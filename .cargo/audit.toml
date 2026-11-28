@@ -19,8 +19,10 @@
 #     ignored here — cargo audit does not fail the build on them by default, so
 #     they stay visible as advisories without gating.
 #
-# Last reconciled 2026-11-13 (cargo audit 0.23.0, advisory DB 4ef2df8e of
-# 2026-11-13): with no ignores, cargo audit reports exactly the five ids below.
+# Last reconciled 2026-11-28 (cargo audit 0.23.0, advisory DB 3eebb903 of
+# 2026-11-28): with no ignores, cargo audit reports exactly the four ids below.
+# RUSTSEC-2026-0204 (crossbeam-epoch) was removed then, when the lock moved to
+# crossbeam-epoch 0.9.21, the fixed version. Reconciled before that on 2026-11-13.
 # RUSTSEC-2026-0538 (quinn-udp) is not among them: quinn-udp is now 0.5.16, the
 # fixed version. Reconciled on 2026-11-09, when RUSTSEC-2026-0462 (rmcp) went
 # the same way at rmcp 3.9.0, and before that on 2026-10-31, when zip (0367/0368/0369, lock
@@ -58,17 +60,6 @@ ignore = [
     # Reachability below is read from Cargo.lock and each crate's declared
     # features, not from a `cargo tree -i` run.
     #
-    # crossbeam-epoch 0.9.18 → >=0.9.20 (invalid-pointer deref in the
-    # `fmt::Pointer` / `fmt::Display` impls of `Atomic` and `Shared`; `Debug` is
-    # unaffected). LINKED into the deployed server: temper-substrate and
-    # temper-services enable temper-ingest's `embed`, whose `tokenizers` takes
-    # `rayon` unconditionally → rayon-core → crossbeam-deque → crossbeam-epoch.
-    # Also in the CLI (the same path, plus kreuzberg and toon-format → arboard →
-    # image). The affected impls are NOT CALLED: crossbeam-deque is the only crate
-    # in the lock that depends on crossbeam-epoch, and it never formats an
-    # `Atomic` or `Shared` (its Debug impls print fixed strings); no temper crate
-    # depends on crossbeam-epoch directly.
-    "RUSTSEC-2026-0204",
     # quick-xml 0.39.4 → >=0.41.0 (quadratic duplicate-attr check) — crosses a
     # 0.x-major, may need a direct-dep edit. CLI ONLY, never in a deployed
     # binary: its single dependent is plist ← syntect ← toon-format, whose

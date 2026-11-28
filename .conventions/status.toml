@@ -73,7 +73,7 @@ RUST-SQL-1 = "gated: .github/workflows/quality-gate.yml#rust-gate, .github/workf
 # `cargo audit`, blocking.
 SC-ADV-1 = "gated: .github/workflows/quality-gate.yml#rust-gate"
 # .cargo/audit.toml is adopted (superset; only advisories.ignore is local). Each entry's reason is review.
-# Four ignores (3 FIX-PENDING, 1 UNFIXABLE), each stating reachability.
+# Four ignores (2 FIX-PENDING, 2 UNFIXABLE), each stating reachability.
 SC-ADV-2 = "convention: each ignore and its reachability statement is reviewed by hand"
 # deny.toml adopted (superset, conventions job); `cargo deny check sources licenses bans`.
 SC-DENY-1 = "gated: .github/workflows/quality-gate.yml#rust-gate"
