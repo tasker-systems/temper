@@ -23,20 +23,88 @@ REQUIRED_COLUMNS = ("key", "mode", "serializes", "rank", "alternative")
 
 # Longest alternative first at each position, so "FOR NO KEY UPDATE" never also reads as "FOR UPDATE"
 # and "FOR KEY SHARE" never as "FOR SHARE". Case-insensitive: SQL keywords are.
+# The LOCK statement: LOCK [TABLE] [ONLY] name [*] [, ...] [IN mode MODE] [NOWAIT]. After LOCK comes
+# TABLE, ONLY, a quoted name, a format() placeholder, or a bare name that the statement's grammar
+# ends (a comma, ';', '*', IN, NOWAIT, the closing quote of an EXECUTE string, or the string's end).
 LOCK_RE = re.compile(
     r"(?i)"
     r"\b(?P<adv>pg_(?:try_)?advisory_(?:xact_)?lock(?:_shared)?)\s*\("
     r"|\bFOR\s+(?P<row>NO\s+KEY\s+UPDATE|KEY\s+SHARE|UPDATE|SHARE)\b"
-    r"|\b(?P<tbl>LOCK\s+(?:TABLE\b|(?:ONLY\s+)?[a-z_][a-z0-9_.]*\s+IN\s+[a-z ]+?\s+MODE\b))"
+    r"|\b(?P<tbl>LOCK)\s+(?=TABLE\b|ONLY\b|\"|%|[A-Za-z_][A-Za-z0-9_.]*\s*(?:[,;*']|\bIN\b|\bNOWAIT\b|$))"
+)
+IDENT_OR_QUOTED = r'(?:"[^"]+"|%[A-Za-z]|[A-Za-z_][A-Za-z0-9_.$]*)'
+LOCK_TARGET_RE = re.compile(
+    rf"(?is)\s*(?:TABLE\s+)?(?:ONLY\s+)?(?P<names>{IDENT_OR_QUOTED}\s*\*?(?:\s*,\s*(?:ONLY\s+)?{IDENT_OR_QUOTED}\s*\*?)*)"
+    r"(?:\s*\bIN\s+(?P<mode>[A-Za-z ]+?)\s+MODE\b)?"
+)
+# The statement a row lock closes: tokens read forward from the last ';' before the lock word.
+STMT_TOKEN_RE = re.compile(
+    rf"(?i)[()]|\b(?:SELECT|PERFORM)\b|\bFROM\s+(?:ONLY\s+)?(?P<rel>{IDENT_OR_QUOTED})?"
 )
 
 
-def mode_of(m: re.Match[str]) -> str:
+def norm_rel(raw: str) -> str:
+    if raw.startswith("%"):
+        return raw  # a format() placeholder: %I and %s differ
+    name = raw.replace('"', "").lower()
+    return name[len("public.") :] if name.startswith("public.") else name
+
+
+def relation_of(text: str, pos: int) -> str:
+    """The relation a row lock at pos locks: the first FROM of the SELECT (or PERFORM) that the lock
+    clause closes, read at the lock's own parenthesis depth, so a subquery's FROM is not taken.
+    A join's other tables and a 'FOR UPDATE OF alias' narrowing are not part of the name."""
+    start = text.rfind(";", 0, pos) + 1
+    depth, first_from = 0, {}
+    for t in STMT_TOKEN_RE.finditer(text, start, pos):
+        tok = t.group(0)
+        if tok == "(":
+            depth += 1
+            first_from.pop(depth, None)
+        elif tok == ")":
+            first_from.pop(depth, None)
+            depth = max(0, depth - 1)
+        elif tok[:4].upper() == "FROM":
+            if first_from.get(depth) == "":
+                first_from[depth] = norm_rel(t.group("rel")) if t.group("rel") else "(subquery)"
+        else:  # SELECT or PERFORM opens a statement at this depth
+            first_from[depth] = ""
+    return first_from.get(depth) or "?"
+
+
+def advisory_key_of(raw: str, open_paren_end: int) -> str:
+    """The advisory key, summarized as the functions it calls and the string literals it names
+    ("hashtextextended 'gating_team:'"), so a variable's name is not part of the site's name."""
+    close = paren_span(raw, open_paren_end - 1)
+    arg = raw[open_paren_end : close - 1]
+    parts = re.findall(r"[A-Za-z_][A-Za-z0-9_.]*(?=\s*\()|'(?:[^']|'')*'", arg)
+    if parts:
+        return " ".join(parts)
+    return " ".join(arg.split())[:60] or "?"
+
+
+def label_of(m: re.Match[str], text: str, raw: str) -> str:
+    """The lock and what it locks, for a site's name: "FOR UPDATE on kb_resources",
+    "pg_advisory_xact_lock on hashtextextended 'jobs'", "LOCK TABLE kb_events IN SHARE MODE".
+    text is the scanned text (literals may be blanked); raw is the same text, offsets kept, with
+    its string literals intact, for an advisory key."""
     if m.group("adv"):
-        return m.group("adv").lower()
+        return f"{m.group('adv').lower()} on {advisory_key_of(raw, m.end())}"
     if m.group("row"):
-        return "FOR " + " ".join(m.group("row").upper().split())
-    return "LOCK TABLE"
+        return f"FOR {' '.join(m.group('row').upper().split())} on {relation_of(text, m.start())}"
+    t = LOCK_TARGET_RE.match(raw, m.end())
+    names = (
+        ", ".join(
+            norm_rel(n.strip().rstrip("*").strip())
+            for n in re.split(r"\s*,\s*", re.sub(r"(?i)\bONLY\s+", "", t.group("names")))
+        )
+        if t
+        else "?"
+    )
+    mode = (
+        " ".join(t.group("mode").upper().split()) if t and t.group("mode") else "ACCESS EXCLUSIVE"
+    )
+    return f"LOCK TABLE {names} IN {mode} MODE"
 
 
 def blank(s: str) -> str:
@@ -97,9 +165,11 @@ def strip_sql_comments(text: str) -> str:
 
 # A lock word inside these string literals is prose, not SQL: a COMMENT ON's text, and a RAISE's
 # message. Every other single-quoted string is kept, because EXECUTE runs one.
+# CREATE POLICY's 'FOR UPDATE' names the command a row-level-security policy applies to, not a lock.
 PROSE_RE = re.compile(
     r"(?is)\bCOMMENT\s+ON\b[^;']*?\bIS\s+E?'(?:[^']|'')*'"
     r"|\bRAISE\s+(?:EXCEPTION|WARNING|NOTICE|INFO|LOG|DEBUG)?\s*'(?:[^']|'')*'"
+    r"|\bCREATE\s+POLICY\b[^;]*?\bFOR\s+(?:ALL|SELECT|INSERT|UPDATE|DELETE)\b"
 )
 
 
@@ -254,7 +324,7 @@ def scan_migrations(root: Path):
                 else:
                     events.append((m.start(), "drop", f"{name}/{arity(nm.group(2)[1:-1])}"))
         for kind, name, start, end in bodies:
-            modes = [mode_of(lm) for lm in LOCK_RE.finditer(text, start, end)]
+            modes = [label_of(lm, text, text) for lm in LOCK_RE.finditer(text, start, end)]
             if kind == "function":
                 events.append((start, "create", (name, modes)))
             elif modes:
@@ -263,8 +333,10 @@ def scan_migrations(root: Path):
         top = list(text)
         for _, _, s, e in bodies:
             top[s:e] = blank(text[s:e])
-        for lm in LOCK_RE.finditer(blank_strings("".join(top))):
-            oneshot[f"{rel} :: top level :: {mode_of(lm)}"] += 1
+        top_raw = "".join(top)
+        top_text = blank_strings(top_raw)
+        for lm in LOCK_RE.finditer(top_text):
+            oneshot[f"{rel} :: top level :: {label_of(lm, top_text, top_raw)}"] += 1
         for _, kind, payload in sorted(events, key=lambda e: e[0]):
             if kind == "create":
                 name, modes = payload
@@ -288,11 +360,15 @@ def scan_migrations(root: Path):
 # --------------------------------------------------------------------------------------------- Rust
 
 RAW_OPEN_RE = re.compile(r'b?r(#*)"')
+CHAR_RE = re.compile(r"'(?:\\u\{[0-9A-Fa-f]{1,6}\}|\\x[0-9A-Fa-f]{2}|\\.|[^\\'\n])'")
+# A backslash-newline in a non-raw string continues it, eating the next line's indentation.
+CONTINUATION_RE = re.compile(r"\\\r?\n[ \t]*")
 IDENT = r"[A-Za-z_][A-Za-z0-9_]*"
 
 
 def rust_tokens(text: str):
-    """Split Rust source into ('code', s, off) and ('str', s, off) pieces; comments are dropped.
+    """Split Rust source into ('code', s, off), ('str', s, off) and ('raw', s, off) pieces (a raw
+    string is r"..." or r#"..."#); comments and char literals are dropped.
     Handles // and nested /* */ comments, "..." with escapes, r#"..."# raw strings, and char
     literals well enough not to mistake '"' for a string start."""
     i, n = 0, len(text)
@@ -327,7 +403,7 @@ def rust_tokens(text: str):
             close = '"' + m.group(1)
             j = text.find(close, m.end())
             j = n if j < 0 else j
-            yield ("str", text[m.end() : j], m.end())
+            yield ("raw", text[m.end() : j], m.end())
             i = code_start = j + len(close)
         elif c == '"':
             if code_start < i:
@@ -337,8 +413,11 @@ def rust_tokens(text: str):
                 j += 2 if text[j] == "\\" else 1
             yield ("str", text[i + 1 : j], i + 1)
             i = code_start = j + 1
-        elif c == "'" and re.match(r"'(\\.|[^\\'])'", text[i : i + 4]):
-            i += 3 if text[i + 1] != "\\" else 4
+        elif c == "'" and (cm := CHAR_RE.match(text, i)):
+            # A char literal leaves the code token, so a '{' or '}' in one is never a brace.
+            if code_start < i:
+                yield ("code", text[code_start:i], code_start)
+            i = code_start = cm.end()
         else:
             i += 1
     if code_start < n:
@@ -376,7 +455,9 @@ SCOPE_RE = re.compile(
 TEST_MODS = ("mod tests", "mod test")
 # A Rust string is read as SQL when it holds one of these, or when its lock word is upper case (this
 # repo writes SQL keywords in upper case, so an upper-case fragment such as " FOR UPDATE" counts).
-SQL_VERB_RE = re.compile(r"(?i)\b(?:SELECT|PERFORM|UPDATE|DELETE|INSERT|WITH|LOCK)\b")
+# LOCK is not one: "could not lock the team" is prose, and a lower-case "lock x in" reads as a
+# LOCK statement. A lower-case LOCK statement in Rust counts only beside one of these verbs.
+SQL_VERB_RE = re.compile(r"(?i)\b(?:SELECT|PERFORM|UPDATE|DELETE|INSERT|WITH)\b")
 
 
 def scan_rust_file(path: Path, rel: str, sites: Counter[str]) -> None:
@@ -386,13 +467,16 @@ def scan_rust_file(path: Path, rel: str, sites: Counter[str]) -> None:
     pending_impl_from: int | None = None
     item: str | None = None  # the last const/static, for a string outside any fn
     for kind, s, off in rust_tokens(text):
-        if kind == "str":
+        if kind in ("str", "raw"):
             if any(f in TEST_MODS for f in stack):
                 continue
+            if kind == "str":
+                s = CONTINUATION_RE.sub("", s)
             # SQL embedded in Rust is plain SQL, never a function body, so a single-quoted literal
             # in it is data (a pg_stat_activity ILIKE pattern), never EXECUTEd: blank it. A dollar-
             # quoted DO block stays readable.
-            body = blank_strings(strip_sql_comments(s), dollar=False)
+            raw_sql = strip_sql_comments(s)
+            body = blank_strings(raw_sql, dollar=False)
             looks_sql = SQL_VERB_RE.search(body) is not None
             frames = [f for f in stack if f]
             in_fn = any(not f.startswith(("mod ", "impl ")) for f in frames)
@@ -403,7 +487,7 @@ def scan_rust_file(path: Path, rel: str, sites: Counter[str]) -> None:
             for lm in LOCK_RE.finditer(body):
                 if not looks_sql and lm.group(0) != lm.group(0).upper():
                     continue  # a lower-case lock word in a string with no SQL verb is prose
-                sites[f"{rel} :: {scope} :: {mode_of(lm)}"] += 1
+                sites[f"{rel} :: {scope} :: {label_of(lm, body, raw_sql)}"] += 1
             continue
         k = 0
         while k < len(s):
@@ -471,6 +555,12 @@ def scan_rust(root: Path) -> tuple[Counter[str], int]:
 # ----------------------------------------------------------------------------------------- register
 
 
+def toml_key(site: str) -> str:
+    """A site name as a TOML basic-string key: backslash and quote escaped, so a key such as
+    concat_ws '\\x1f' reads back as the same text under any TOML version."""
+    return '"' + site.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
 def load_register(text: str, label: str) -> tuple[dict[str, int], dict[str, dict], list[str]]:
     errs: list[str] = []
     try:
@@ -528,12 +618,37 @@ def resolve_base_register(repo: Path) -> tuple[str | None, str]:
             None,
             f"WARNING: cannot resolve {base!r}; baseline growth NOT compared (CI compares it)",
         )
+    # Whether the register exists at the base is read from the tree, which a blobless clone holds
+    # locally. Only a path the tree lacks means "this change seeds it"; a path it holds whose
+    # content cannot be read is a failure to look, never a clean pass.
+    listed = subprocess.run(
+        ["git", "-C", str(repo), "ls-tree", "--name-only", base, "--", REGISTER_REL],
+        capture_output=True,
+        text=True,
+    )
+    if listed.returncode != 0:
+        return cannot_look(in_ci, f"cannot list {REGISTER_REL} in {base!r}'s tree")
+    if not listed.stdout.strip():
+        return None, f"the register does not exist at {base}: this change seeds it"
     shown = subprocess.run(
         ["git", "-C", str(repo), "show", f"{base}:{REGISTER_REL}"], capture_output=True, text=True
     )
     if shown.returncode != 0:
-        return None, f"the register does not exist at {base}: this change seeds it"
+        return cannot_look(
+            in_ci, f"{REGISTER_REL} exists at {base!r} but its content could not be read"
+        )
     return shown.stdout, f"baseline compared against {base}"
+
+
+def cannot_look(in_ci: bool, why: str) -> tuple[None, str]:
+    if in_ci:
+        print(f"audit-lock-sites: FAIL: {why}.", file=sys.stderr)
+        print(
+            "  The baseline cannot be compared against the base, so this run cannot pass.",
+            file=sys.stderr,
+        )
+        sys.exit(2)
+    return None, f"WARNING: {why}; baseline growth NOT compared (CI compares it)"
 
 
 def main() -> int:
@@ -558,7 +673,7 @@ def main() -> int:
 
     if os.environ.get("UPDATE_BASELINE") or "--list" in sys.argv[1:]:
         for k in sorted(current):
-            print(f'"{k}" = {current[k]}')
+            print(f"{toml_key(k)} = {current[k]}")
         return 0
 
     if not reg_path.is_file():
@@ -661,7 +776,7 @@ def main() -> int:
 
     base_text, note = resolve_base_register(repo)
     if base_text is not None:
-        base_baseline, _, base_errs = load_register(base_text, "base register")
+        base_baseline, base_registered, base_errs = load_register(base_text, "base register")
         if base_errs:
             for e in base_errs:
                 print(f"audit-lock-sites: {e}", file=sys.stderr)
@@ -678,6 +793,19 @@ def main() -> int:
                 print(
                     f"audit-lock-sites: baseline entry {site!r} rose from {base_baseline[site]} to {n}. The baseline only shrinks:"
                     " register the new lock with full columns instead.",
+                    file=sys.stderr,
+                )
+                fail = True
+
+        for site, entry in sorted(registered.items()):
+            before = base_registered.get(site)
+            if before is None or entry.get("count", 1) <= before.get("count", 1):
+                continue
+            if all(entry.get(c) == before.get(c) for c in REQUIRED_COLUMNS):
+                print(
+                    f"audit-lock-sites: registered site {site!r} rose from {before.get('count', 1)}"
+                    f" to {entry.get('count', 1)} lock(s) with its columns unchanged. Say in them what"
+                    " the new lock serializes and where it ranks.",
                     file=sys.stderr,
                 )
                 fail = True

@@ -3,11 +3,15 @@
 # Checked by .github/scripts/audit-lock-sites.sh, whose header says what counts as a lock site, how a
 # site is named, and what the scanner does not see. A lock site not held here fails CI.
 #
-# A site is named "<where> :: <scope> :: <lock>", never by line number:
-#   - a live SQL function:            "sql function <name>/<arity> :: <lock>"  (its latest definition)
-#   - a migration's own statement:    "<migration file> :: top level :: <lock>"  (or "DO block")
-#   - SQL embedded in Rust:           "<file> :: <Type::fn, or fn, or CONST> :: <lock>"
-# One name covers every lock of that kind its scope takes, so each entry carries a count.
+# A site is named "<where> :: <scope> :: <lock> on <what>", never by line number:
+#   - a live SQL function:            "sql function <name>/<arity> :: ..."  (its latest definition)
+#   - a migration's own statement:    "<migration file> :: top level :: ..."  (or "DO block")
+#   - SQL embedded in Rust:           "<file> :: <Type::fn, or fn, or CONST> :: ..."
+# and <lock> on <what> is one of:
+#   - "FOR UPDATE on kb_resources"     (a row lock and the relation its SELECT reads first)
+#   - "pg_advisory_xact_lock on hashtextextended 'gating_team:'"  (the key's functions and literals)
+#   - "LOCK TABLE kb_events IN SHARE MODE"
+# One name covers every such lock its scope takes, so each entry carries a count.
 #
 # TWO KINDS OF ENTRY
 #
@@ -19,9 +23,10 @@
 #     serializes  = what the lock serializes, and against which writers
 #     rank        = its global rank (integer): a path that takes several locks takes them in rank order
 #     alternative = the lock-free alternative considered, and why it was rejected
-#   A new lock site lands as a [[site]] entry, in the PR that writes it.
+#   A new lock site lands as a [[site]] entry, in the PR that writes it. A registered count that
+#   rises against the base must change the columns too: they say what the new lock serializes.
 #
-# [baseline] — the sites on main when the gate landed (2026-11-30), named and counted only. It only
+# [baseline] — the sites on main when the gate landed, named and counted only. It only
 # SHRINKS: an entry leaves when its site is registered with full columns or removed, and the gate
 # refuses an entry (or a raised count) the base revision's baseline does not hold. A count that falls
 # is lowered here in the same change. Renaming or moving a baselined site's scope makes it a new
@@ -31,100 +36,108 @@
 # for review. Pasting it over the baseline gains nothing: the gate refuses growth against the base.
 
 [baseline]
-"crates/temper-services/src/auth/mod.rs :: is_system_admin_locked_raw :: FOR KEY SHARE" = 1
-"crates/temper-services/src/authz/team_membership.rs :: lock_team :: FOR NO KEY UPDATE" = 1
-"crates/temper-services/src/authz/team_membership.rs :: locked :: FOR UPDATE" = 1
-"crates/temper-services/src/authz/team_membership.rs :: revoke_invitations_beyond_authority :: FOR UPDATE" = 1
-"crates/temper-services/src/backend/db_backend.rs :: DbBackend::delete_resource :: FOR UPDATE" = 1
-"crates/temper-services/src/backend/db_backend.rs :: DbBackend::fold_goal_edges :: FOR UPDATE" = 1
-"crates/temper-services/src/backend/db_backend.rs :: DbBackend::lock_goal_rows :: pg_advisory_xact_lock" = 1
-"crates/temper-services/src/backend/write_floor.rs :: lock_resource_row_with :: FOR KEY SHARE" = 1
-"crates/temper-services/src/backend/write_floor.rs :: queue_behind_acts :: pg_advisory_xact_lock_shared" = 1
-"crates/temper-services/src/services/access_service.rs :: callers_machine_grant_holds_on :: FOR SHARE" = 1
-"crates/temper-services/src/services/access_service.rs :: delegated_arm_still_grants :: FOR SHARE" = 1
-"crates/temper-services/src/services/access_service.rs :: delegated_may_change_row :: FOR UPDATE" = 1
-"crates/temper-services/src/services/access_service.rs :: still_admin :: FOR KEY SHARE" = 1
-"crates/temper-services/src/services/access_service.rs :: still_admin :: FOR UPDATE" = 1
-"crates/temper-services/src/services/delivery_service.rs :: record_disposition :: FOR UPDATE" = 1
-"crates/temper-services/src/services/erasure_slack_revocation_service.rs :: drain :: FOR UPDATE" = 1
-"crates/temper-services/src/services/invitation_service.rs :: accept_invitation :: FOR UPDATE" = 1
-"crates/temper-services/src/services/machine_client_service.rs :: rotate_secret :: FOR UPDATE" = 1
-"crates/temper-services/src/services/machine_client_service.rs :: sever_personal_reach_from :: FOR UPDATE" = 1
-"crates/temper-services/src/services/machine_registration_service.rs :: rebind :: FOR UPDATE" = 1
-"crates/temper-services/src/services/saml_provisioning_service.rs :: reconcile_pass :: FOR NO KEY UPDATE" = 1
-"crates/temper-services/src/services/slack_grant_vault_service.rs :: mint_access_token :: FOR UPDATE" = 1
-"crates/temper-services/src/services/slack_grant_vault_service.rs :: take_refresh_token_locked :: FOR UPDATE" = 1
-"crates/temper-services/src/services/standing_service.rs :: load_locked :: FOR UPDATE" = 1
-"crates/temper-services/src/services/team_service.rs :: lock_teams_and_subtree :: FOR NO KEY UPDATE" = 1
-"crates/temper-services/src/services/team_service.rs :: lock_teams_ascending :: FOR NO KEY UPDATE" = 1
-"crates/temper-substrate/src/embed.rs :: CHUNK_EMBEDDING_WRITE_BACK :: FOR KEY SHARE" = 2
-"crates/temper-substrate/src/embed.rs :: embed_chunks :: FOR KEY SHARE" = 2
-"crates/temper-substrate/src/embed.rs :: stamp_blank_chunks :: FOR KEY SHARE" = 2
-"crates/temper-substrate/src/uploads.rs :: append_segment :: FOR UPDATE" = 1
-"crates/temper-substrate/src/uploads.rs :: create_session :: pg_advisory_xact_lock" = 1
-"crates/temper-substrate/src/writes.rs :: lock_resource_for_write :: FOR NO KEY UPDATE" = 1
-"crates/temper-substrate/src/writes.rs :: take_hash_lock :: pg_advisory_xact_lock" = 1
-"migrations/20261112000010_team_parent_links_refuse_cycles.sql :: top level :: LOCK TABLE" = 1
-"migrations/20261127000010_block_content_hash_follows_redaction.sql :: top level :: LOCK TABLE" = 1
-"sql function _admin_gating_team_slug_write/2 :: FOR UPDATE" = 1
-"sql function _admin_public_within_policy_write/5 :: FOR NO KEY UPDATE" = 1
-"sql function _admin_saml_group_mapping_write/9 :: FOR KEY SHARE" = 1
-"sql function _admin_saml_group_mapping_write/9 :: FOR SHARE" = 1
-"sql function _admin_team_lifecycle_act/6 :: FOR NO KEY UPDATE" = 3
-"sql function _admin_team_lifecycle_act/6 :: FOR UPDATE" = 1
-"sql function _admin_team_membership_write/13 :: FOR NO KEY UPDATE" = 1
-"sql function _admin_team_membership_write/13 :: FOR UPDATE" = 1
-"sql function _admin_team_parent_link_act/6 :: FOR NO KEY UPDATE" = 1
-"sql function _erasure_legacy_backfill/0 :: FOR UPDATE" = 1
-"sql function _erasure_legacy_backfill/0 :: pg_advisory_xact_lock" = 1
-"sql function _gating_team_lock/1 :: pg_advisory_xact_lock" = 1
-"sql function _gating_team_lock/1 :: pg_advisory_xact_lock_shared" = 1
-"sql function _machine_principal_lock/1 :: pg_advisory_xact_lock" = 1
-"sql function _project_blob_committed/2 :: pg_advisory_xact_lock" = 1
-"sql function _project_relationship_folded/2 :: FOR KEY SHARE" = 1
-"sql function _public_within_effects_lock/0 :: pg_advisory_xact_lock" = 1
-"sql function _public_within_open_locks/2 :: FOR NO KEY UPDATE" = 1
-"sql function _public_within_open_locks/2 :: FOR SHARE" = 1
-"sql function _recompute_resource_body_hash/2 :: FOR NO KEY UPDATE" = 1
-"sql function _replay_target_requires_an_empty_ledger/0 :: LOCK TABLE" = 1
-"sql function _resource_departure_append/6 :: FOR NO KEY UPDATE" = 1
-"sql function _resource_erasure_apply_redaction/3 :: FOR UPDATE" = 1
-"sql function _resource_write_guard/1 :: FOR KEY SHARE" = 1
-"sql function _resource_write_guard_owner/2 :: FOR KEY SHARE" = 1
-"sql function blob_delete/6 :: FOR UPDATE" = 1
-"sql function blob_delete/6 :: pg_advisory_xact_lock" = 1
-"sql function block_append/6 :: FOR KEY SHARE" = 1
-"sql function block_history_scrub_execute/5 :: FOR UPDATE" = 1
-"sql function block_history_scrub_execute/5 :: pg_advisory_xact_lock" = 1
-"sql function block_mutate/6 :: FOR KEY SHARE" = 1
-"sql function context_reassign/5 :: FOR NO KEY UPDATE" = 1
-"sql function context_rename/5 :: FOR NO KEY UPDATE" = 1
-"sql function context_restore/5 :: FOR NO KEY UPDATE" = 1
-"sql function context_retire/5 :: FOR NO KEY UPDATE" = 1
-"sql function edge_erasure_execute/5 :: FOR UPDATE" = 1
-"sql function erasure_delete_claim/2 :: FOR UPDATE" = 1
-"sql function erasure_delete_reap/1 :: FOR UPDATE" = 1
-"sql function kb_oauth_refresh_tokens_refuse_erased/0 :: FOR SHARE" = 2
-"sql function kb_team_cogmaps_one_person/0 :: FOR NO KEY UPDATE" = 1
-"sql function principal_erasure_execute/4 :: FOR NO KEY UPDATE" = 1
-"sql function principal_erasure_execute/4 :: FOR UPDATE" = 2
-"sql function principal_erasure_execute/4 :: pg_advisory_xact_lock" = 1
-"sql function relationship_assert/5 :: FOR UPDATE" = 1
-"sql function relationship_assert/5 :: pg_advisory_xact_lock" = 1
-"sql function resource_delete/5 :: FOR NO KEY UPDATE" = 1
-"sql function resource_erasure_execute/5 :: FOR UPDATE" = 2
-"sql function resource_erasure_execute/5 :: pg_advisory_xact_lock" = 1
-"sql function resource_field_scrub_execute/7 :: FOR UPDATE" = 1
-"sql function resource_field_scrub_execute/7 :: pg_advisory_xact_lock" = 1
-"sql function resource_finalize/4 :: FOR KEY SHARE" = 1
-"sql function resource_reblock/6 :: FOR KEY SHARE" = 1
-"sql function resource_rehome/5 :: FOR NO KEY UPDATE" = 1
-"sql function sensitivity.disable_detector/1 :: FOR UPDATE" = 1
-"sql function sensitivity.enable_detector/2 :: FOR UPDATE" = 1
-"sql function sensitivity.expire_erased_fingerprints/1 :: FOR UPDATE" = 3
-"sql function team_parent_link_refuses_cycle/0 :: pg_advisory_xact_lock" = 1
-"sql function workflow_job_claim/6 :: FOR UPDATE" = 1
-"sql function workflow_job_claim_anchor/4 :: FOR UPDATE" = 1
-"sql function workflow_job_claim_resource/4 :: FOR UPDATE" = 1
-"sql function workflow_job_claim_system/4 :: FOR UPDATE" = 1
-"sql function workflow_job_reap/1 :: FOR UPDATE" = 1
+"crates/temper-services/src/auth/mod.rs :: is_system_admin_locked_raw :: FOR KEY SHARE on kb_principal_governance" = 1
+"crates/temper-services/src/authz/team_membership.rs :: lock_team :: FOR NO KEY UPDATE on kb_teams" = 1
+"crates/temper-services/src/authz/team_membership.rs :: locked :: FOR UPDATE on kb_team_members" = 1
+"crates/temper-services/src/authz/team_membership.rs :: revoke_invitations_beyond_authority :: FOR UPDATE on kb_team_invitations" = 1
+"crates/temper-services/src/backend/db_backend.rs :: DbBackend::delete_resource :: FOR UPDATE on kb_resources" = 1
+"crates/temper-services/src/backend/db_backend.rs :: DbBackend::fold_goal_edges :: FOR UPDATE on kb_edges" = 1
+"crates/temper-services/src/backend/db_backend.rs :: DbBackend::lock_goal_rows :: pg_advisory_xact_lock on hashtextextended" = 1
+"crates/temper-services/src/backend/write_floor.rs :: lock_resource_row_with :: FOR KEY SHARE on kb_resources" = 1
+"crates/temper-services/src/backend/write_floor.rs :: queue_behind_acts :: pg_advisory_xact_lock_shared on _resource_act_queue_key" = 1
+"crates/temper-services/src/services/access_service.rs :: callers_machine_grant_holds_on :: FOR SHARE on kb_access_grants" = 1
+"crates/temper-services/src/services/access_service.rs :: delegated_arm_still_grants :: FOR SHARE on kb_access_grants" = 1
+"crates/temper-services/src/services/access_service.rs :: delegated_may_change_row :: FOR UPDATE on kb_access_grants" = 1
+"crates/temper-services/src/services/access_service.rs :: still_admin :: FOR KEY SHARE on kb_principal_governance" = 1
+"crates/temper-services/src/services/access_service.rs :: still_admin :: FOR UPDATE on kb_principal_governance" = 1
+"crates/temper-services/src/services/delivery_service.rs :: record_disposition :: FOR UPDATE on kb_subscription_deliveries" = 1
+"crates/temper-services/src/services/erasure_slack_revocation_service.rs :: drain :: FOR UPDATE on kb_erasure_slack_revocations" = 1
+"crates/temper-services/src/services/invitation_service.rs :: accept_invitation :: FOR UPDATE on kb_team_invitations" = 1
+"crates/temper-services/src/services/machine_client_service.rs :: rotate_secret :: FOR UPDATE on kb_machine_clients" = 1
+"crates/temper-services/src/services/machine_client_service.rs :: sever_personal_reach_from :: FOR UPDATE on kb_access_grants" = 1
+"crates/temper-services/src/services/machine_registration_service.rs :: rebind :: FOR UPDATE on kb_machine_clients" = 1
+"crates/temper-services/src/services/saml_provisioning_service.rs :: reconcile_pass :: FOR NO KEY UPDATE on kb_teams" = 1
+"crates/temper-services/src/services/slack_grant_vault_service.rs :: mint_access_token :: FOR UPDATE on kb_slack_grant_vault" = 1
+"crates/temper-services/src/services/slack_grant_vault_service.rs :: take_refresh_token_locked :: FOR UPDATE on kb_slack_grant_vault" = 1
+"crates/temper-services/src/services/standing_service.rs :: load_locked :: FOR UPDATE on kb_principal_standing" = 1
+"crates/temper-services/src/services/team_service.rs :: lock_teams_and_subtree :: FOR NO KEY UPDATE on kb_teams" = 1
+"crates/temper-services/src/services/team_service.rs :: lock_teams_ascending :: FOR NO KEY UPDATE on kb_teams" = 1
+"crates/temper-substrate/src/embed.rs :: CHUNK_EMBEDDING_WRITE_BACK :: FOR KEY SHARE on kb_content_blocks" = 1
+"crates/temper-substrate/src/embed.rs :: CHUNK_EMBEDDING_WRITE_BACK :: FOR KEY SHARE on kb_resources" = 1
+"crates/temper-substrate/src/embed.rs :: embed_chunks :: FOR KEY SHARE on kb_content_blocks" = 1
+"crates/temper-substrate/src/embed.rs :: embed_chunks :: FOR KEY SHARE on kb_resources" = 1
+"crates/temper-substrate/src/embed.rs :: stamp_blank_chunks :: FOR KEY SHARE on kb_content_blocks" = 1
+"crates/temper-substrate/src/embed.rs :: stamp_blank_chunks :: FOR KEY SHARE on kb_resources" = 1
+"crates/temper-substrate/src/uploads.rs :: append_segment :: FOR UPDATE on kb_blob_uploads" = 1
+"crates/temper-substrate/src/uploads.rs :: create_session :: pg_advisory_xact_lock on hashtextextended" = 1
+"crates/temper-substrate/src/writes.rs :: lock_resource_for_write :: FOR NO KEY UPDATE on kb_resources" = 1
+"crates/temper-substrate/src/writes.rs :: take_hash_lock :: pg_advisory_xact_lock on hashtextextended" = 1
+"migrations/20261112000010_team_parent_links_refuse_cycles.sql :: top level :: LOCK TABLE kb_teams_parents IN SHARE ROW EXCLUSIVE MODE" = 1
+"migrations/20261127000010_block_content_hash_follows_redaction.sql :: top level :: LOCK TABLE kb_block_content IN SHARE ROW EXCLUSIVE MODE" = 1
+"sql function _admin_gating_team_slug_write/2 :: FOR UPDATE on kb_system_settings" = 1
+"sql function _admin_public_within_policy_write/5 :: FOR NO KEY UPDATE on kb_teams" = 1
+"sql function _admin_saml_group_mapping_write/9 :: FOR KEY SHARE on kb_saml_idp" = 1
+"sql function _admin_saml_group_mapping_write/9 :: FOR SHARE on kb_teams" = 1
+"sql function _admin_team_lifecycle_act/6 :: FOR NO KEY UPDATE on kb_teams" = 3
+"sql function _admin_team_lifecycle_act/6 :: FOR UPDATE on kb_teams" = 1
+"sql function _admin_team_membership_write/13 :: FOR NO KEY UPDATE on kb_teams" = 1
+"sql function _admin_team_membership_write/13 :: FOR UPDATE on kb_team_members" = 1
+"sql function _admin_team_parent_link_act/6 :: FOR NO KEY UPDATE on kb_teams" = 1
+"sql function _erasure_legacy_backfill/0 :: FOR UPDATE on kb_resources" = 1
+"sql function _erasure_legacy_backfill/0 :: pg_advisory_xact_lock on _resource_act_queue_key" = 1
+"sql function _gating_team_lock/1 :: pg_advisory_xact_lock on hashtextextended 'gating_team:'" = 1
+"sql function _gating_team_lock/1 :: pg_advisory_xact_lock_shared on hashtextextended 'gating_team:'" = 1
+"sql function _machine_principal_lock/1 :: pg_advisory_xact_lock on hashtextextended 'machine_principal:'" = 1
+"sql function _project_blob_committed/2 :: pg_advisory_xact_lock on hashtextextended" = 1
+"sql function _project_relationship_folded/2 :: FOR KEY SHARE on kb_edges" = 1
+"sql function _public_within_effects_lock/0 :: pg_advisory_xact_lock on hashtextextended 'public_within_effects:'" = 1
+"sql function _public_within_open_locks/2 :: FOR NO KEY UPDATE on kb_teams" = 1
+"sql function _public_within_open_locks/2 :: FOR SHARE on kb_teams" = 1
+"sql function _recompute_resource_body_hash/2 :: FOR NO KEY UPDATE on kb_resources" = 1
+"sql function _replay_target_requires_an_empty_ledger/0 :: LOCK TABLE kb_events IN SHARE MODE" = 1
+"sql function _resource_departure_append/6 :: FOR NO KEY UPDATE on kb_resources" = 1
+"sql function _resource_erasure_apply_redaction/3 :: FOR UPDATE on kb_remote_sources" = 1
+"sql function _resource_write_guard/1 :: FOR KEY SHARE on kb_resources" = 1
+"sql function _resource_write_guard_owner/2 :: FOR KEY SHARE on kb_edges" = 1
+"sql function blob_delete/6 :: FOR UPDATE on kb_blobs" = 1
+"sql function blob_delete/6 :: pg_advisory_xact_lock on hashtextextended" = 1
+"sql function block_append/6 :: FOR KEY SHARE on kb_resources" = 1
+"sql function block_history_scrub_execute/5 :: FOR UPDATE on kb_resources" = 1
+"sql function block_history_scrub_execute/5 :: pg_advisory_xact_lock on _resource_act_queue_key" = 1
+"sql function block_mutate/6 :: FOR KEY SHARE on kb_resources" = 1
+"sql function context_reassign/5 :: FOR NO KEY UPDATE on kb_contexts" = 1
+"sql function context_rename/5 :: FOR NO KEY UPDATE on kb_contexts" = 1
+"sql function context_restore/5 :: FOR NO KEY UPDATE on kb_contexts" = 1
+"sql function context_retire/5 :: FOR NO KEY UPDATE on kb_contexts" = 1
+"sql function edge_erasure_execute/5 :: FOR UPDATE on kb_edges" = 1
+"sql function erasure_delete_claim/2 :: FOR UPDATE on kb_erasure_blob_deletes" = 1
+"sql function erasure_delete_reap/1 :: FOR UPDATE on kb_erasure_blob_deletes" = 1
+"sql function kb_oauth_refresh_tokens_refuse_erased/0 :: FOR SHARE on kb_oauth_refresh_tokens" = 1
+"sql function kb_oauth_refresh_tokens_refuse_erased/0 :: FOR SHARE on kb_profiles" = 1
+"sql function kb_team_cogmaps_one_person/0 :: FOR NO KEY UPDATE on kb_cogmaps" = 1
+"sql function principal_erasure_execute/4 :: FOR NO KEY UPDATE on kb_contexts" = 1
+"sql function principal_erasure_execute/4 :: FOR UPDATE on kb_edges" = 1
+"sql function principal_erasure_execute/4 :: FOR UPDATE on kb_resources" = 1
+"sql function principal_erasure_execute/4 :: pg_advisory_xact_lock on _resource_act_queue_key" = 1
+"sql function relationship_assert/5 :: FOR UPDATE on kb_edges" = 1
+"sql function relationship_assert/5 :: pg_advisory_xact_lock on hashtextextended concat_ws '\\x1f' 'kb_edges_assertion'" = 1
+"sql function resource_delete/5 :: FOR NO KEY UPDATE on kb_resources" = 1
+"sql function resource_erasure_execute/5 :: FOR UPDATE on kb_edges" = 1
+"sql function resource_erasure_execute/5 :: FOR UPDATE on kb_resources" = 1
+"sql function resource_erasure_execute/5 :: pg_advisory_xact_lock on _resource_act_queue_key" = 1
+"sql function resource_field_scrub_execute/7 :: FOR UPDATE on kb_resources" = 1
+"sql function resource_field_scrub_execute/7 :: pg_advisory_xact_lock on _resource_act_queue_key" = 1
+"sql function resource_finalize/4 :: FOR KEY SHARE on kb_resources" = 1
+"sql function resource_reblock/6 :: FOR KEY SHARE on kb_resources" = 1
+"sql function resource_rehome/5 :: FOR NO KEY UPDATE on kb_resources" = 1
+"sql function sensitivity.disable_detector/1 :: FOR UPDATE on sensitivity.detectors" = 1
+"sql function sensitivity.enable_detector/2 :: FOR UPDATE on sensitivity.detectors" = 1
+"sql function sensitivity.expire_erased_fingerprints/1 :: FOR UPDATE on sensitivity.erased_closures" = 1
+"sql function sensitivity.expire_erased_fingerprints/1 :: FOR UPDATE on sensitivity.memo" = 1
+"sql function sensitivity.expire_erased_fingerprints/1 :: FOR UPDATE on sensitivity.place_observations" = 1
+"sql function team_parent_link_refuses_cycle/0 :: pg_advisory_xact_lock on hashtext 'kb_teams_parents:cycle_check'" = 1
+"sql function workflow_job_claim/6 :: FOR UPDATE on kb_workflow_jobs" = 1
+"sql function workflow_job_claim_anchor/4 :: FOR UPDATE on kb_workflow_jobs" = 1
+"sql function workflow_job_claim_resource/4 :: FOR UPDATE on kb_workflow_jobs" = 1
+"sql function workflow_job_claim_system/4 :: FOR UPDATE on kb_workflow_jobs" = 1
+"sql function workflow_job_reap/1 :: FOR UPDATE on kb_workflow_jobs" = 1

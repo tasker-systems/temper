@@ -20,7 +20,9 @@
 #     pg_try_ forms of each, written as a call;
 #   - a row lock: FOR UPDATE, FOR NO KEY UPDATE, FOR SHARE, FOR KEY SHARE (OF, NOWAIT and
 #     SKIP LOCKED are part of the same site);
-#   - LOCK TABLE, or the bare LOCK <name> IN <mode> MODE form;
+#   - the LOCK statement in every spelling: LOCK [TABLE] [ONLY] <name> [, ...] [IN <mode> MODE]
+#     [NOWAIT], a quoted name, and a format() placeholder (LOCK %I ...); with no IN clause it is
+#     ACCESS EXCLUSIVE;
 # found in either of two places:
 #   - migrations/*.sql. A lock in a function or procedure belongs to the function's LIVE
 #     definition: the last CREATE of that name and arity, unless a later DROP removed it. A body a
@@ -29,13 +31,20 @@
 #     outside any function (a DO block, a top-level statement) ran once, when its migration applied,
 #     and is named by the migration.
 #   - string literals in crates/*/src/**/*.rs, the SQL embedded in shipped Rust, named by file and
-#     enclosing Type::fn (or the const/static that holds the SQL).
+#     enclosing Type::fn (or the const/static that holds the SQL). A backslash-newline continuation
+#     inside a non-raw string is joined first, so "FOR \<newline> UPDATE" is one lock.
+#
+# A SITE'S NAME is "<where> :: <scope> :: <lock> on <what>": what a row lock locks is the first
+# relation the FROM of its SELECT (or PERFORM) names, at the lock's own parenthesis depth; an
+# advisory lock's is its key, summarized as the functions the key calls and the string literals it
+# names; a LOCK's is its tables and mode. Moving a lock to another table or key renames its site.
 #
 # Not a site: text in SQL comments (-- and /* */) or Rust comments; the text of a COMMENT ON, a
 # RAISE message, or any other string literal at a migration's top level (outside a function nothing
-# EXECUTEs a string); a single-quoted literal inside SQL embedded in Rust (data, such as an ILIKE
-# pattern); and a lower-case lock word in a Rust string that holds no SQL verb (SELECT, PERFORM,
-# UPDATE, DELETE, INSERT, WITH, LOCK), which is prose such as a CLI message.
+# EXECUTEs a string); CREATE POLICY's FOR UPDATE (a command, not a lock); a single-quoted literal
+# inside SQL embedded in Rust (data, such as an ILIKE pattern); and a lower-case lock word in a Rust
+# string that holds no SQL verb (SELECT, PERFORM, UPDATE, DELETE, INSERT, WITH), which is prose
+# such as "could not lock waiters in place".
 #
 # THE RULES (exit 1 on any)
 # -------------------------
@@ -43,6 +52,8 @@
 #     entry's: a scope's new lock is a new site.
 #   - A [[site]] entry missing any column (key, mode, serializes, rank, alternative), or whose rank
 #     is not an integer, fails. So does a site both registered and baselined.
+#   - A [[site]] count raised against the base's entry, with every column unchanged, fails: the
+#     columns must say what the added lock serializes and where it ranks.
 #   - An entry, registered or baselined, that matches no site now fails until it is deleted or
 #     lowered, so the register never claims a lock that is gone.
 #   - The baseline only shrinks. Against the base revision's register, a baseline entry the base
@@ -51,7 +62,9 @@
 # THE BASE, in order: the first argument; else $GITHUB_BASE_SHA (CI sets it on a pull_request and a
 # merge_group); else origin/main. In CI an unresolvable base exits 2, never reads as clean; outside
 # CI it warns and skips only the shrink comparison. A CI push to main has no base and skips it with
-# a note. A base with no register (the change that seeds it) has nothing to compare.
+# a note. Whether the base holds a register is read from its tree (git ls-tree), which a blobless
+# clone has locally: only a base whose tree lacks the file has nothing to compare (the change that
+# seeds it). A register the tree holds but whose content cannot be read exits 2 in CI.
 #
 # NOT CHECKED
 # -----------
@@ -60,7 +73,12 @@
 #     site.
 #   - A lock taken through SQL assembled at run time from pieces: format!/concat! in Rust or
 #     format()/|| in plpgsql that splits the lock words, or picks the mode from a variable. A lock
-#     word written whole inside an EXECUTE string in a function body IS seen.
+#     written whole inside an EXECUTE string in a function body IS seen, LOCK %I ... included;
+#     its relation is then the placeholder (%I), so which table it locks is not in its name.
+#   - A swap the name does not carry. A row lock's name holds the first relation its FROM reads,
+#     not a join's other tables or a FOR UPDATE OF narrowing; an advisory key's name holds its
+#     functions and literals, not its variables, so hashtextextended($1) and hashtextextended($2)
+#     are one key. A lock moved within those is the same site.
 #   - A lower-case lock word in a Rust string fragment with no SQL verb (" for update" alone).
 #   - A caller of a locking function: the lock is the function's site, not each caller's. Which
 #     path takes which locks, and in what order, is the rank column's job, not this scanner's.
