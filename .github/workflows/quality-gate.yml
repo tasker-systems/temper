@@ -579,6 +579,20 @@ jobs:
       - name: Guard test — check-migration-order
         run: bash .github/scripts/test-check-migration-order.sh
 
+      # Ruling R5, ratcheted (recon-goal amendments, ruling 7): every lock site in migrations/ and
+      # in SQL embedded in shipped Rust is registered in lock-register.toml with key, mode, what it
+      # serializes, rank and the rejected lock-free alternative, or sits in the baseline of sites
+      # main held when the gate landed. The baseline only shrinks, judged against the base revision
+      # fetched above, so it lives here rather than in rust-gate: a migration-only change must reach
+      # it too. An unresolvable base on a PR or queue run exits 2 rather than reading as clean.
+      - name: Tripwire — every lock site is registered (shrink-only baseline)
+        env:
+          GITHUB_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: bash .github/scripts/audit-lock-sites.sh
+
+      - name: Guard test — audit-lock-sites
+        run: bash .github/scripts/test-audit-lock-sites.sh
+
       # Spec §3's routing half depends on reading the SAME declaration the checker above reads,
       # from a SECOND parser in a different language: the awk one runs here over migrations/*.sql,
       # and a Rust twin runs inside the migration runner over the SQL the binary carries, because a
