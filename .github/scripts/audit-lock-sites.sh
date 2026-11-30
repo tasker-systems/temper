@@ -32,7 +32,8 @@
 #     and is named by the migration.
 #   - string literals in crates/*/src/**/*.rs, the SQL embedded in shipped Rust, named by file and
 #     enclosing Type::fn (or the const/static that holds the SQL). A backslash-newline continuation
-#     inside a non-raw string is joined first, so "FOR \<newline> UPDATE" is one lock.
+#     inside a non-raw string is joined first, and its \n, \r and \t escapes read as spaces, so
+#     "FOR \<newline> UPDATE", "jobs\nFOR UPDATE" and "FOR\tUPDATE" are each one lock.
 #
 # A SITE'S NAME is "<where> :: <scope> :: <lock> on <what>": what a row lock locks is the first
 # relation the FROM of its SELECT (or PERFORM) names, at the lock's own parenthesis depth; an
@@ -78,7 +79,13 @@
 #   - A swap the name does not carry. A row lock's name holds the first relation its FROM reads,
 #     not a join's other tables or a FOR UPDATE OF narrowing; an advisory key's name holds its
 #     functions and literals, not its variables, so hashtextextended($1) and hashtextextended($2)
-#     are one key. A lock moved within those is the same site.
+#     are one key. A lock moved within those is the same site. A key with no call and no literal
+#     (pg_advisory_xact_lock(v_key), ...($1)) is named by its raw argument text instead, so
+#     renaming that variable renames the site.
+#   - Prose that reads as a LOCK statement where the scanner reads SQL: a string literal inside a
+#     function body other than a RAISE message (USING HINT = 'lock rows in key order'), or a Rust
+#     string holding both an SQL verb and words such as "lock wait" before IN, NOWAIT or ','. It
+#     fails loud, as an unregistered site, rather than hiding one; none is on main.
 #   - A lower-case lock word in a Rust string fragment with no SQL verb (" for update" alone).
 #   - A caller of a locking function: the lock is the function's site, not each caller's. Which
 #     path takes which locks, and in what order, is the rank column's job, not this scanner's.

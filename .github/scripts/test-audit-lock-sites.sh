@@ -334,6 +334,30 @@ RS
 check "a backslash continuation between lock words is seen" 1 \
   "crates/svc/src/lib.rs :: cont :: FOR UPDATE on jobs is a lock site"
 
+# A \n or \t escape between the lock words is whitespace to SQL; an escaped backslash is not.
+setup
+cat >> "$TMP/tree/crates/svc/src/lib.rs" <<'RS'
+
+pub async fn esc(pool: &PgPool) {
+    sqlx::query("SELECT 1 FROM jobs\nFOR UPDATE").execute(pool).await.unwrap();
+    sqlx::query("SELECT 1 FROM jobs FOR\tUPDATE").execute(pool).await.unwrap();
+    sqlx::query("SELECT 1 FROM jobs FOR\\tUPDATE").execute(pool).await.unwrap();
+}
+RS
+cat >> "$TMP/register.toml" <<'TOML'
+
+[[site]]
+site = "crates/svc/src/lib.rs :: esc :: FOR UPDATE on jobs"
+count = 2
+key = "jobs rows"
+mode = "FOR UPDATE"
+serializes = "the escape fixture's two statements"
+rank = 30
+alternative = "none: a fixture"
+TOML
+# Registered at exactly 2: a missed escape reads 1 ("Lower 'count'"), a \\t misread reads 3.
+check "\\n and \\t escapes between lock words are seen" 0 "6 lock site(s) in 5 scope(s): 2 registered"
+
 # Prose that only looks like a lock is no site: the tree stays clean.
 setup
 cat >> "$TMP/tree/migrations/20260101000010_first.sql" <<'SQL'

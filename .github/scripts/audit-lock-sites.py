@@ -362,6 +362,7 @@ def scan_migrations(root: Path):
 RAW_OPEN_RE = re.compile(r'b?r(#*)"')
 CHAR_RE = re.compile(r"'(?:\\u\{[0-9A-Fa-f]{1,6}\}|\\x[0-9A-Fa-f]{2}|\\.|[^\\'\n])'")
 # A backslash-newline in a non-raw string continues it, eating the next line's indentation.
+ESCAPE_RE = re.compile(r"\\(.)")
 CONTINUATION_RE = re.compile(r"\\\r?\n[ \t]*")
 IDENT = r"[A-Za-z_][A-Za-z0-9_]*"
 
@@ -472,6 +473,9 @@ def scan_rust_file(path: Path, rel: str, sites: Counter[str]) -> None:
                 continue
             if kind == "str":
                 s = CONTINUATION_RE.sub("", s)
+                # \n, \r and \t are whitespace to SQL; an escape is read as one unit, so \\n
+                # (a backslash, then n) stays as it is.
+                s = ESCAPE_RE.sub(lambda e: " " if e.group(1) in "nrt" else e.group(0), s)
             # SQL embedded in Rust is plain SQL, never a function body, so a single-quoted literal
             # in it is data (a pg_stat_activity ILIKE pattern), never EXECUTEd: blank it. A dollar-
             # quoted DO block stays readable.
