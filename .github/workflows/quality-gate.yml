@@ -579,6 +579,23 @@ jobs:
       - name: Guard test — check-migration-order
         run: bash .github/scripts/test-check-migration-order.sh
 
+      # A resolve_emitter call that spells its surface as a literal records every act through that
+      # door under that surface, whichever surface it came through. Shrink-only: the scan must
+      # equal emitter-surface-ratchet.tsv, and that baseline may not rise above the base
+      # revision's copy, so the base must be fetched (above). The typed Surface retires it.
+      - name: Hard-coded emitter surfaces only shrink
+        env:
+          GITHUB_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: bash .github/scripts/audit-hardcoded-emitter-surfaces.sh
+
+      # Twenty-one probes: a second site in a baselined file (the bite), an unlisted file, a
+      # site after an inline test module, a rustfmt-split call, "cli" and raw-string surfaces, Surface::ApiHttp.marker(), nested
+      # literals, an unrecorded fall, a raised baseline, a lost needle and a desynced scan all red;
+      # the declared misses (variable, const), comments, test modules, tests/, raw SQL, a recorded
+      # shrink and the empty goal state stay green.
+      - name: Guard test — audit-hardcoded-emitter-surfaces
+        run: bash .github/scripts/test-audit-hardcoded-emitter-surfaces.sh
+
       # Spec §3's routing half depends on reading the SAME declaration the checker above reads,
       # from a SECOND parser in a different language: the awk one runs here over migrations/*.sql,
       # and a Rust twin runs inside the migration runner over the SQL the binary carries, because a
