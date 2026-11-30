@@ -121,9 +121,14 @@ If nothing arrives:
   the vendor credential in the clear. Switch it to `https`.
 - **Confirm `OTEL_SDK_DISABLED` is not `true`.** It is off by default; `1` and `yes` do not
   disable export.
-- **Check deployment logs for the flush-budget warning.** A `warn` reading *"span flush
-  exceeded its budget; spans may be lost"* means the endpoint is reachable but slow — spans are
-  being dropped at the 500ms ceiling.
+- **Check deployment logs for export and flush lines.** A `warn` reading *"span export
+  failed"* carries the error chain, with `timeout` and `connect` flags. Where a flush runs depends
+  on the host. On Vercel it runs after the response: a slow endpoint shows as *"span export was
+  slow"* (`info`), and a flush the SDK gave up on as *"span flush timed out or failed; its spans
+  may still be exported by a later flush"*. Neither means a span was lost until the backend is
+  missing it. On a long-lived server the flush runs inline, and *"span flush exceeded its budget;
+  spans may be lost"* means the endpoint is reachable but slow: the response stopped waiting at
+  500 ms. [Telemetry](../concepts/telemetry.md) describes both paths.
 - **Remember `RUST_LOG=off` is not a kill switch.** It silences logs but still exports spans.
   If you intended to stop export, use `OTEL_SDK_DISABLED=true` or unset the endpoint.
 
