@@ -57,11 +57,11 @@ routes match in order:
 | Route | Function | What it is |
 |---|---|---|
 | `/mcp`, `/mcp/(.*)` | `api/mcp.rs` | The MCP server. |
-| `/api/embed/dispatch`, `/api/embed/warm`, `/api/region/dispatch`, `/api/slack/intents/reap`, `/api/as/reap`, `/api/internal-calls/health`, `/api/erasure/drain`, `/api/sensitivity/sweep`, `/api/shape/reconcile` | `api/internal.rs` | Cron-driven work. **Not called by clients** — see below. |
+| `/api/embed/dispatch`, `/api/region/dispatch`, `/api/slack/intents/reap`, `/api/as/reap`, `/api/internal-calls/health`, `/api/erasure/drain`, `/api/sensitivity/sweep`, `/api/shape/reconcile` | `api/internal.rs` | Cron-driven work. **Not called by clients** — see below. |
 | `/internal/(.*)` | `api/internal.rs` | Server-to-server, HMAC-gated (the SAML reconcile channel). |
 | `/oauth/token`, `/oauth/jwks`, `/oauth/authorize`, `/oauth/clients`, `/oauth/saml/{login,acs,metadata}`, `/.well-known/oauth-authorization-server` | `api/oauth/*.ts` | The authorization server. TypeScript, not Rust. |
 | `/oauth/(.*)`, `/.well-known/(.*)` | `api/mcp.rs` | Whatever the named OAuth routes above did not claim. |
-| `/(.*)` | `api/axum.rs` | The REST API (catch-all). |
+| `/(.*)` | `api/axum.rs` | The REST API (catch-all), and the `/api/embed/warm` cron, which has no route of its own so that it warms the function that serves search. |
 
 `framework` is `null`; there is no framework-level routing. `SQLX_OFFLINE=true`
 is set in the build environment so the Rust macros compile against the
@@ -75,7 +75,7 @@ crons are configured**. `vercel.json` declares twelve:
 | Schedule | Path | What stalls without it |
 |---|---|---|
 | every minute | `/api/embed/dispatch?shard=0..3` (four entries) | Embedding: new and changed resources are never vectorised, so semantic search does not see them. |
-| every 2 minutes | `/api/embed/warm` | Cold-start latency on the embedding path. |
+| every 2 minutes | `/api/embed/warm` | Cold-start latency on search's embedding path. It runs on `api/axum.rs`, the function that serves search, not on `api/internal.rs`. |
 | hourly | `/api/slack/intents/reap` | Expired Slack link intents are never swept. |
 | every minute | `/api/region/dispatch` | Region materialization: cognitive-map regions never form. |
 | daily at 03:17 | `/api/as/reap` | Retention: the authorization server's tables and abandoned staged blob uploads are never reaped. |

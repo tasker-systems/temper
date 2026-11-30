@@ -425,11 +425,14 @@ Two committed, target-agnostic mitigations in `vercel.json`, so every target inh
   a serving instance's model cache is hot. Same `EMBED_DISPATCH_SECRET` bearer gate as
   `/api/embed/dispatch` (fail-closed when unset), so it activates once that secret is set (see
   [Async embedding](#async-embedding-off-request-embed-drain-issue-299) above — the same secret
-  gates both). It is routed to the **`api/internal`** function, so it keeps the **embed-drain
-  worker** hot (post-#299 that is where the real repeated ONNX cost lives — dispatch runs every
-  minute); the public Axum/MCP search paths rely on the memory lever, their 8s budget +
-  graceful FTS degrade, and live traffic. Tune the cadence, or the budget via
-  `TEMPER_QUERY_EMBED_BUDGET_MS`, per target.
+  gates both). Unlike the other cron doors, `vercel.json` gives it no route of its own, so it
+  falls to the `/(.*)` catch-all and lands on **`api/axum`**, the function that serves search.
+  Vercel keeps warm instances per function, so that is the only function whose warmth a search
+  request can use. MCP search reaches the same function: the MCP function relays every tool to
+  the API and embeds nothing itself. The embed drain on `api/internal` needs no warm-up, because
+  its dispatch cron fires every minute. The warmth is best-effort (Vercel does not promise the
+  cron and a search land on the same instance); the memory lever above is what bounds a cold
+  embed. Tune the cadence, or the budget via `TEMPER_QUERY_EMBED_BUDGET_MS`, per target.
 
 > **Raising `TEMPER_QUERY_EMBED_BUDGET_MS` alone buys nothing on `/api/query`.**
 > `[added — 2026-08-28]` A composition's embed phase is bounded twice: by that time budget, and by
@@ -504,9 +507,10 @@ never per route — a `routes` entry cannot carry its own timeout. So an endpoin
 different timeout only by being served from a different function. That is why the embed crons
 live on `api/internal.rs` (`maxDuration: 300`) while the public API stays on `api/axum.rs`
 (`maxDuration: 60`): raising the public ceiling to survive a long cron would let **any** public
-request hang for that window. The `routes` block diverts `/api/embed/dispatch`, `/api/embed/warm`,
-and `/internal/*` to `/api/internal` before the `/(.*) → /api/axum` catch-all. The heavy ONNX
-surface is confined to these crons by design — `search` self-bounds at the 8s query-embed budget
+request hang for that window. The `routes` block diverts every cron door except `/api/embed/warm`,
+and `/internal/*`, to `/api/internal` before the `/(.*) → /api/axum` catch-all. The warm cron stays
+on the catch-all because its job is to warm `api/axum`; one warm pass is a single short embed,
+well inside that function's 60s. The heavy ONNX surface is confined to the drain crons by design — `search` self-bounds at the 8s query-embed budget
 and degrades to FTS+graph, and `ingest` defers embedding to the drain (#299) — so no other
 endpoint needs a raised timeout.
 
