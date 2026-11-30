@@ -331,7 +331,7 @@ for why.
 
 The authoritative routing, function and cron configuration is `vercel.json` at
 the repo root. It declares three Rust functions (`api/axum.rs`, `api/mcp.rs`,
-`api/internal.rs`), 24 routes and 12 crons; the Topology section above
+`api/internal.rs`), 23 routes and 12 crons; the Topology section above
 summarises what each one is for.
 
 Do not hand-edit it without also updating the function it routes to.
