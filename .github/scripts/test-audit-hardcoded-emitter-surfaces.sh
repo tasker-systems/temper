@@ -26,6 +26,9 @@
 #   RED   (ad) an unresolvable base in CI: exit 2
 #   RED   (ae) a base that carries the gate but no baseline
 #   RED   (ag) a site in api/*.rs
+#   RED   (ah) a negative row beside a duplicate key that would admit a net new site, (ai) a key
+#         listed twice, (aj) a zero count: the baseline is refused as malformed
+#   RED   (ak) a site after a '\u{…}' char literal, counted once
 #   GREEN (x) a definition fn resolve_emitter( is not read as a call
 #   GREEN (z) a site moved between files, the baseline updated per file
 #   GREEN (ac) a CI push with no base, noted
@@ -436,6 +439,31 @@ append "$F" api/axum.rs <<'RS'
 async fn handler(pool: &PgPool, p: ProfileId) { let _ = resolve_emitter(pool, p, "web").await; }
 RS
 run_case "(ag) a site in api/*.rs reds" "$F" 1 "$GREW" 'api/axum.rs  "web": 1 site(s), baseline 0'
+
+# ── (ah)-(aj) a malformed baseline ─────────────────────────────────────────────────────────────
+# The per-file check keeps one row per key and a sum keeps them all: "new.rs web -1" beside
+# "new.rs web 1" once matched the scan per file and summed to the base's total.
+F="$(tree ah)"
+append "$F" crates/svc/src/new.rs <<'RS'
+pub async fn n(pool: &PgPool, p: ProfileId) { let _ = resolve_emitter(pool, p, "web").await; }
+RS
+printf 'crates/svc/src/lib.rs\tweb\t1\ncrates/svc/src/new.rs\tweb\t-1\ncrates/svc/src/new.rs\tweb\t1\n' | baseline "$F"
+run_case "(ah) a negative duplicate row admitting a new site reds as malformed" "$F" 1 "has malformed rows" "positive count: crates/svc/src/new.rs	web	-1"
+
+F="$(tree ai)"
+printf 'crates/svc/src/lib.rs\tweb\t1\ncrates/svc/src/lib.rs\tweb\t1\n' | baseline "$F"
+run_case "(ai) a key listed twice reds as malformed" "$F" 1 "has malformed rows" 'listed twice: crates/svc/src/lib.rs  "web"'
+
+F="$(tree aj)"
+printf 'crates/svc/src/lib.rs\tweb\t1\ncrates/svc/src/other.rs\tweb\t0\n' | baseline "$F"
+run_case "(aj) a zero count reds as malformed" "$F" 1 "has malformed rows" "positive count: crates/svc/src/other.rs	web	0"
+
+# ── (ak) a unicode-escape char literal ─────────────────────────────────────────────────────────
+F="$(tree ak)"
+append "$F" crates/svc/src/uni.rs <<'RS'
+pub async fn f(pool: &PgPool, p: ProfileId) { let cs = ['\u{41}','"']; let e = resolve_emitter(pool, p, "web").await; }
+RS
+run_case "(ak) a site after a '\\u{41}' char literal reds, counted once" "$F" 1 "$GREW" 'crates/svc/src/uni.rs  "web": 1 site(s), baseline 0'
 
 # ── CI wiring ──────────────────────────────────────────────────────────────────────────────────
 WF="$REPO_ROOT/.github/workflows/quality-gate.yml"

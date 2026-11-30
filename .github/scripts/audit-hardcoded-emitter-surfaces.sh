@@ -35,8 +35,9 @@
 #     wrapper's resolve_emitter call passes a parameter, and the wrapper's call is not read.
 #   * A call through a renamed import (`use … resolve_emitter as re;`) or a macro.
 #   * Nested block comments, and a `resolve_emitter` whose "(" is on the next line.
-#   * A swap inside one file: one hard-coded site removed and another added in the same change
-#     leaves the file's count, and so the gate, unchanged. It counts sites; it does not track them.
+#   * A swap: one hard-coded site removed and another added in the same change leaves the counts
+#     unchanged and passes, whether both sites are in one file or the swap crosses files (each
+#     file's row updated, the surface total the same). It counts sites; it does not track them.
 #   * Integration tests (crates/*/tests), tests/, examples and benches: not production.
 # It over-counts in one place: a literal fed to the executor or profile argument counts although
 # it is no surface. There is none today; it would fail closed.
@@ -233,7 +234,24 @@ if [ ! -f "$BASELINE_REL" ]; then
 fi
 
 strip() { grep -v '^#' | grep -v '^[[:space:]]*$' | LC_ALL=C sort || true; }
+# validate FILE — print each row that is not "path<TAB>surface<TAB>positive integer", and each
+# (path, surface) key listed twice; exit 1 if any. A per-file comparison keeps one row per key and
+# a sum keeps them all, so a duplicate or a negative row would let the two disagree.
+validate() {
+    awk -F'\t' '
+        NF != 3 || $3 !~ /^[1-9][0-9]*$/ { printf "  not path<TAB>surface<TAB>positive count: %s\n", $0; bad = 1; next }
+        ($1 "\t" $2) in seen { printf "  listed twice: %s  \"%s\"\n", $1, $2; bad = 1 }
+        { seen[$1 "\t" $2] = 1 }
+        END { exit bad }
+    ' "$1"
+}
 strip < "$BASELINE_REL" > "$TMP/baseline"
+if ! validate "$TMP/baseline" > "$TMP/invalid"; then
+    echo "$NAME: FAIL — ${BASELINE_REL} has malformed rows:" >&2
+    cat "$TMP/invalid" >&2
+    echo "  Rewrite it with UPDATE_BASELINE=1 .github/scripts/audit-hardcoded-emitter-surfaces.sh" >&2
+    exit 1
+fi
 
 # compare A B — "path<TAB>surface<TAB>a<TAB>b" for every key in either file; a missing side is 0.
 compare() {
@@ -324,7 +342,14 @@ if [ -n "$BASE" ]; then
         exit 2
     else
         strip < "$TMP/base_raw" > "$TMP/base_baseline"
-        totals "$TMP/baseline" > "$TMP/head_totals"
+        if ! validate "$TMP/base_baseline" > "$TMP/base_invalid"; then
+            echo "$NAME: FAIL — the base's ${BASELINE_REL} has malformed rows; nothing sound to shrink from:" >&2
+            cat "$TMP/base_invalid" >&2
+            exit 2
+        fi
+        # Head totals from the scan, not the baseline: the scan is what the code holds, and the
+        # baseline is only trusted once the per-file check above has matched it to the scan.
+        totals "$TMP/current" > "$TMP/head_totals"
         totals "$TMP/base_baseline" > "$TMP/base_totals"
         awk -F'\t' '
             FILENAME == ARGV[1] { h[$1] = $2; k[$1] = 1; next }
