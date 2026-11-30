@@ -353,7 +353,32 @@ To stand up a new target (or document an existing one):
 3. **Choose the production trigger** — git auto-deploy from a production branch
    (temperkb.io uses `main`), or manual promotion if the operator wants deploys gated.
 4. **Provision the schema** on its Neon DB from `migrations/` before first traffic.
-5. **Verify** a live read/write through the deployed `/api/axum` against its DB.
+5. **Disable scale-to-zero** on its production Neon endpoint. See
+   [The production database does not suspend](#the-production-database-does-not-suspend).
+6. **Verify** a live read/write through the deployed `/api/axum` against its DB.
+
+### The production database does not suspend
+
+temperkb.io's production Neon endpoint has scale-to-zero disabled, so its compute never
+suspends. The Rust functions depend on that:
+
+- **A suspended compute makes the next connection wait for it to start.** Each Rust function
+  that reads the database (`api/axum.rs`, `api/internal.rs`) opens its pool at boot with an
+  8 s `acquire_timeout` and `.expect`s the result. A resume longer than 8 s panics the
+  instance, and the request that booted it fails. A shorter resume still adds its whole wait to
+  that request. An instance already running pays the same wait on its next request when the
+  compute suspends under it, and past 8 s that request fails with a pool timeout. This
+  deployment has not measured how long its endpoint takes to resume: 8 s is the ceiling the
+  code tolerates, not a resume time.
+- **The every-minute crons are not what keeps it up.** They do query the database, but whether
+  a cron runs depends on `vercel.json` and on its secret being set (an unset secret makes the
+  door fail closed before it reaches the database). Neither is a database setting. The
+  endpoint's setting is the posture.
+- **A self-hosted target should disable scale-to-zero on its production endpoint too.**
+  Enabling it saves the compute time the endpoint would spend idle. In exchange, the first
+  request after an idle period waits for the compute to resume and fails if that takes longer
+  than 8 s, and whether the database is up depends on traffic. Preview and development
+  branches can keep scale-to-zero: a failed first request there costs a retry, not a user.
 
 ## Async embedding (off-request embed drain, issue #299)
 
