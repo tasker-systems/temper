@@ -17,6 +17,20 @@
 #   RED   (i) the needle gone: no fn resolve_emitter anywhere
 #   RED   (j) an unterminated string fails the scan rather than shrinking it
 #   RED   (r) a site AFTER an inline test module (only the module's body is skipped)
+#   RED   (s) a blobless clone that cannot fetch the base's baseline: exit 2, not "no baseline"
+#   RED   (t) a site after a test-gated `mod tests; // comment` declaration
+#   RED   (u) a ')' char literal inside the arguments does not end the argument read
+#   RED   (v) a site after a '"' char literal, and (w) after a '\"' one
+#   RED   (y) a net-new site admitted by raising another file's row (base half, by total)
+#   RED   (aa) a CI pull_request run and (ab) a merge_group run with no base: exit 2
+#   RED   (ad) an unresolvable base in CI: exit 2
+#   RED   (ae) a base that carries the gate but no baseline
+#   RED   (ag) a site in api/*.rs
+#   GREEN (x) a definition fn resolve_emitter( is not read as a call
+#   GREEN (z) a site moved between files, the baseline updated per file
+#   GREEN (ac) a CI push with no base, noted
+#   GREEN (af) a base with neither the gate nor a baseline (the introducing change)
+#   WIRED the gate and harness run in quality-gate.yml, the gate step with GITHUB_BASE_SHA
 #   GREEN (k) a surface passed through a variable or a const (declared miss)
 #   GREEN (l) a comment, a doc comment and a string naming the call
 #   GREEN (m) a call inside an inline #[cfg(test)] mod, and in an out-of-line test module file
@@ -31,6 +45,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 AUDIT="${SCRIPT_DIR}/audit-hardcoded-emitter-surfaces.sh"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 PASS=0
 FAIL=0
 
@@ -66,15 +81,20 @@ RS
 # append ROOT RELPATH — append stdin to ROOT/RELPATH.
 append() { mkdir -p "$(dirname "$1/$2")"; cat >> "$1/$2"; }
 # baseline ROOT — replace the fixture's baseline rows with stdin.
-baseline() { { echo '# baseline'; cat; } > "$1/$BASELINE_REL"; }
+baseline() { mkdir -p "$(dirname "$1/$BASELINE_REL")"; { echo '# baseline'; cat; } > "$1/$BASELINE_REL"; }
 
 # run_case NAME ROOT EXPECTED_EXIT [EXPECTED_SUBSTRING…]
 # Every red case pins its reason with a substring: it asserts the gate failed FOR THE REASON THE
-# FIXTURE CONSTRUCTED, not merely that it failed.
+# FIXTURE CONSTRUCTED, not merely that it failed. The CI environment is cleared first, so a case
+# run inside GitHub Actions sees only what it asks for; EXTRA_ENV (VAR=value words) is that ask,
+# applied after the default RATCHET_BASE=HEAD so a case can override or empty it.
+EXTRA_ENV=()
 run_case() {
     local name="$1" root="$2" expected_exit="$3"; shift 3
     local output actual_exit=0
-    output="$(cd "$root" && SCAN_ROOT="$root" RATCHET_BASE=HEAD GITHUB_ACTIONS='' bash "$AUDIT" 2>&1)" || actual_exit=$?
+    output="$(cd "$root" && env -u GITHUB_ACTIONS -u GITHUB_BASE_SHA -u GITHUB_EVENT_NAME \
+        SCAN_ROOT="$root" RATCHET_BASE=HEAD ${EXTRA_ENV[@]+"${EXTRA_ENV[@]}"} bash "$AUDIT" 2>&1)" || actual_exit=$?
+    EXTRA_ENV=()
     if [[ "$actual_exit" != "$expected_exit" ]]; then
         echo "  FAIL  $name — expected exit $expected_exit, got $actual_exit"
         echo "$output" | sed 's/^/          /' | head -14
@@ -101,7 +121,7 @@ echo "test-audit-hardcoded-emitter-surfaces"
 
 # ── the controls ────────────────────────────────────────────────────────────────────────────────
 real_out="" ; real_exit=0
-real_out="$(RATCHET_BASE=none bash "$AUDIT" 2>&1)" || real_exit=$?
+real_out="$(env -u GITHUB_ACTIONS -u GITHUB_BASE_SHA -u GITHUB_EVENT_NAME RATCHET_BASE=none bash "$AUDIT" 2>&1)" || real_exit=$?
 if [[ "$real_exit" == 0 ]] && grep -qF "$OK" <<< "$real_out"; then
     echo "  ok    real tree passes"; PASS=$((PASS + 1))
 else
@@ -188,7 +208,7 @@ append "$F" crates/svc/src/lib.rs <<'RS'
 pub async fn g(pool: &PgPool, caller: ProfileId) { let _ = resolve_emitter(pool, caller, "web").await; }
 RS
 printf 'crates/svc/src/lib.rs\tweb\t2\n' | baseline "$F"
-run_case "(h) a baseline raised above the base's copy reds" "$F" 1 "$RAISED" '"web": baseline 2, base 1'
+run_case "(h) a baseline raised above the base's copy reds" "$F" 1 "$RAISED" '"web": baseline total 2, base total 1'
 
 # ── (i) the needle gone ────────────────────────────────────────────────────────────────────────
 F="$(tree i)"
@@ -304,6 +324,138 @@ if SCAN_ROOT="$F" RATCHET_BASE=none bash "$AUDIT" 2>&1 | grep -qF '"cli"'; then
     echo "  FAIL  (r) the test module's \"cli\" site was counted"; FAIL=$((FAIL + 1))
 else
     echo "  ok    (r) the test module's \"cli\" site is not counted"; PASS=$((PASS + 1))
+fi
+
+# ── (s) a blobless clone that cannot fetch the base's baseline ─────────────────────────────────
+F="$(tree s)"
+append "$F" crates/svc/src/lib.rs <<'RS'
+pub async fn g(pool: &PgPool, caller: ProfileId) { let _ = resolve_emitter(pool, caller, "web").await; }
+RS
+printf 'crates/svc/src/lib.rs\tweb\t2\n' | baseline "$F"
+git -C "$F" -c user.email=t@t -c user.name=t commit -qam head
+git -C "$F" config uploadpack.allowFilter true
+CLONE="$WORK/s-clone"
+git clone -q --filter=blob:none --no-local "file://$F" "$CLONE" 2>/dev/null
+mv "$F" "$F.unreachable"
+if git -C "$CLONE" cat-file -e "HEAD~1:$BASELINE_REL" 2>/dev/null; then
+    echo "  FAIL  (s) fixture: the clone holds the base's baseline blob, so it reproduces nothing"
+    FAIL=$((FAIL + 1))
+else
+    EXTRA_ENV=(RATCHET_BASE=HEAD~1)
+    run_case "(s) an unfetchable base baseline exits 2, not 'no baseline'" "$CLONE" 2 "exists but could not be read"
+fi
+
+# ── (t) a test-gated out-of-line declaration with a trailing comment ───────────────────────────
+F="$(tree t)"
+append "$F" crates/svc/src/lib.rs <<'RS'
+
+#[cfg(test)]
+mod tests; // the sibling file
+
+pub async fn after(pool: &PgPool, p: ProfileId) { let _ = resolve_emitter(pool, p, "web").await; }
+RS
+run_case "(t) a site after 'mod tests; // comment' reds" "$F" 1 "$GREW" 'crates/svc/src/lib.rs  "web": 2 site(s), baseline 1'
+
+# ── (u) a ')' char literal inside the arguments ────────────────────────────────────────────────
+F="$(tree u)"
+append "$F" crates/svc/src/paren.rs <<'RS'
+pub async fn f(pool: &PgPool, p: ProfileId, c: char) {
+    let e = resolve_emitter(pool, p, if c == ')' { "cli" } else { "web" }).await;
+}
+RS
+run_case "(u) a ')' char literal does not end the argument read" "$F" 1 "$GREW" 'crates/svc/src/paren.rs  "cli": 1' 'crates/svc/src/paren.rs  "web": 1'
+
+# ── (v), (w) char literals holding a double quote ──────────────────────────────────────────────
+F="$(tree v)"
+append "$F" crates/svc/src/quote.rs <<'RS'
+pub async fn f(pool: &PgPool, p: ProfileId) { let q = '"'; let e = resolve_emitter(pool, p, "web").await; }
+RS
+run_case "(v) a site after a '\"' char literal reds, counted once" "$F" 1 "$GREW" 'crates/svc/src/quote.rs  "web": 1 site(s), baseline 0'
+
+F="$(tree w)"
+append "$F" crates/svc/src/quote.rs <<'RS'
+pub async fn f(pool: &PgPool, p: ProfileId) { let q = '\"'; let e = resolve_emitter(pool, p, "web").await; }
+RS
+run_case "(w) a site after a '\\\"' char literal reds, counted once" "$F" 1 "$GREW" 'crates/svc/src/quote.rs  "web": 1 site(s), baseline 0'
+
+# ── (x) the definition is not a call ───────────────────────────────────────────────────────────
+# Its parameter text holds a literal, so reading it as a call would count one.
+F="$(tree x)"
+cat > "$F/crates/substrate/src/writes.rs" <<'RS'
+pub async fn resolve_emitter(executor: E, profile: ProfileId, surface: Marker<"web">) -> Result<EntityId> {
+    todo!()
+}
+RS
+run_case "(x) fn resolve_emitter( with a literal in its parameters is not counted" "$F" 0 "$OK" "1 hard-coded surface(s)"
+
+# ── (y) a net-new site admitted by a raised row in another file ────────────────────────────────
+F="$(tree y)"
+append "$F" crates/svc/src/new.rs <<'RS'
+pub async fn f(pool: &PgPool, p: ProfileId) { let _ = resolve_emitter(pool, p, "web").await; }
+RS
+printf 'crates/svc/src/lib.rs\tweb\t1\ncrates/svc/src/new.rs\tweb\t1\n' | baseline "$F"
+run_case "(y) a new file's raised row reds by surface total" "$F" 1 "$RAISED" '"web": baseline total 2, base total 1'
+
+# ── (z) a site moved between files ─────────────────────────────────────────────────────────────
+F="$(tree z)"
+mkdir -p "$F/crates/svc/src/members"
+git -C "$F" mv crates/svc/src/lib.rs crates/svc/src/members/add.rs
+printf 'pub mod members;\n' > "$F/crates/svc/src/lib.rs"
+printf 'crates/svc/src/members/add.rs\tweb\t1\n' | baseline "$F"
+run_case "(z) a moved site with the baseline updated per file passes" "$F" 0 "$OK" "baseline totals no higher"
+
+# ── (aa)-(ad) CI base resolution ───────────────────────────────────────────────────────────────
+F="$(tree aa)"
+EXTRA_ENV=(GITHUB_ACTIONS=true GITHUB_EVENT_NAME=pull_request RATCHET_BASE=)
+run_case "(aa) a CI pull_request run with no base exits 2" "$F" 2 "a pull_request run with no base revision"
+EXTRA_ENV=(GITHUB_ACTIONS=true GITHUB_EVENT_NAME=merge_group RATCHET_BASE=)
+run_case "(ab) a CI merge_group run with no base exits 2" "$F" 2 "a merge_group run with no base revision"
+EXTRA_ENV=(GITHUB_ACTIONS=true GITHUB_EVENT_NAME=push RATCHET_BASE=)
+run_case "(ac) a CI push with no base passes, noted" "$F" 0 "$OK" "no base revision (a push"
+EXTRA_ENV=(GITHUB_ACTIONS=true RATCHET_BASE=0000000000000000000000000000000000000000)
+run_case "(ad) an unresolvable base in CI exits 2" "$F" 2 "cannot resolve the base revision"
+
+# ── (ae), (af) a base with no baseline ─────────────────────────────────────────────────────────
+F="$(tree ae)"
+git -C "$F" rm -q "$BASELINE_REL"
+mkdir -p "$F/.github/scripts"
+printf '#!/usr/bin/env bash\n' > "$F/.github/scripts/audit-hardcoded-emitter-surfaces.sh"
+git -C "$F" add -A && git -C "$F" -c user.email=t@t -c user.name=t commit -qm "gate without baseline"
+printf 'crates/svc/src/lib.rs\tweb\t1\n' | baseline "$F"
+run_case "(ae) a base carrying the gate but no baseline reds" "$F" 1 "carries this gate but no"
+
+F="$(tree af)"
+git -C "$F" rm -q "$BASELINE_REL"
+git -C "$F" -c user.email=t@t -c user.name=t commit -qm "no gate yet"
+printf 'crates/svc/src/lib.rs\tweb\t1\n' | baseline "$F"
+run_case "(af) a base with neither the gate nor a baseline passes, noted" "$F" 0 "$OK" "this change introduces them"
+
+# ── (ag) the api/ entry points ─────────────────────────────────────────────────────────────────
+F="$(tree ag)"
+append "$F" api/axum.rs <<'RS'
+async fn handler(pool: &PgPool, p: ProfileId) { let _ = resolve_emitter(pool, p, "web").await; }
+RS
+run_case "(ag) a site in api/*.rs reds" "$F" 1 "$GREW" 'api/axum.rs  "web": 1 site(s), baseline 0'
+
+# ── CI wiring ──────────────────────────────────────────────────────────────────────────────────
+WF="$REPO_ROOT/.github/workflows/quality-gate.yml"
+wired() {
+    if grep -qE "^[[:space:]]+(-[[:space:]]+)?run: $2[[:space:]]*$" "$WF"; then
+        echo "  ok    $1"; PASS=$((PASS + 1))
+    else
+        echo "  FAIL  $1 — no one-line step running: $2"; FAIL=$((FAIL + 1))
+    fi
+}
+wired "the gate runs in CI" 'bash \.github/scripts/audit-hardcoded-emitter-surfaces\.sh'
+wired "its harness runs in CI" 'bash \.github/scripts/test-audit-hardcoded-emitter-surfaces\.sh'
+# The base must reach THIS step: other steps in the file set GITHUB_BASE_SHA too, so a file-wide
+# grep would pass with the gate's own env block deleted. Without it a PR run exits 2 (case aa).
+gate_line="$(grep -nF 'run: bash .github/scripts/audit-hardcoded-emitter-surfaces.sh' "$WF" | head -1 | cut -d: -f1)"
+if [ -n "$gate_line" ] && sed -n "$((gate_line - 3)),$((gate_line - 1))p" "$WF" |
+    grep -qF 'GITHUB_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}'; then
+    echo "  ok    CI hands the gate step the base revision"; PASS=$((PASS + 1))
+else
+    echo "  FAIL  CI hands the gate step the base revision: no GITHUB_BASE_SHA env on its step"; FAIL=$((FAIL + 1))
 fi
 
 echo ""

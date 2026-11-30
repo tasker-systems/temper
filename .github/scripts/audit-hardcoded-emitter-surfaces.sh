@@ -14,11 +14,11 @@
 #
 # WHAT IT MATCHES
 # ---------------
-# Rust under crates/*/src only. The braced body of each test-gated inline MODULE
-# (#[cfg(test)] or #[cfg(all(… test …))] directly above a mod) is skipped and the file read on
-# past it, and a file that is wholly test code by an out-of-line test gate is skipped
-# (out-of-line-test-modules.sh). Inside that region a
-# tokenizer skips comments (//, ///, //!, /* … */) and string contents, finds each call
+# Rust under crates/*/src and api/**/*.rs (the Vercel entry points). The braced body of each
+# test-gated inline MODULE (#[cfg(test)] or #[cfg(all(… test …))] directly above a mod) is
+# skipped and the file read on past it; a file that is wholly test code by an out-of-line test
+# gate is skipped (out-of-line-test-modules.sh). A tokenizer skips comments (//, ///, //!,
+# /* … */), string contents and char literals ('"', ')', '\u{…}'), finds each call
 # `resolve_emitter(` (any path prefix; `fn resolve_emitter(` is the definition, not a call), and
 # reads its whole argument list, across lines, to the matching ")". Inside the arguments it
 # counts, at any nesting depth:
@@ -35,6 +35,8 @@
 #     wrapper's resolve_emitter call passes a parameter, and the wrapper's call is not read.
 #   * A call through a renamed import (`use … resolve_emitter as re;`) or a macro.
 #   * Nested block comments, and a `resolve_emitter` whose "(" is on the next line.
+#   * A swap inside one file: one hard-coded site removed and another added in the same change
+#     leaves the file's count, and so the gate, unchanged. It counts sites; it does not track them.
 #   * Integration tests (crates/*/tests), tests/, examples and benches: not production.
 # It over-counts in one place: a literal fed to the executor or profile argument counts although
 # it is no surface. There is none today; it would fail closed.
@@ -44,13 +46,20 @@
 # emitter-surface-ratchet.tsv pins, per file and surface, the count of hard-coded sites. The scan
 # must equal it: a rise or a new (file, surface) pair fails, and so does a fall, until the
 # baseline is lowered in the same change, so the recorded number stays the true one. The baseline
-# itself is compared with the base revision's copy: no entry may rise and none may be added, so a
-# change cannot admit a new site by raising the number it is checked against.
+# itself is compared with the base revision's copy BY SURFACE TOTAL: the total for no surface may
+# rise and no surface may be added, so a change cannot admit a new site by raising the number it
+# is checked against, while a site moved between files (a split, a rename) still passes.
 #
-# The base, in order: $RATCHET_BASE; else $GITHUB_BASE_SHA (CI sets it on a pull_request and a
-# merge_group); else, outside CI, the merge-base with origin/main. RATCHET_BASE=none skips the
-# base half (fixtures with no history). On a CI push there is no base, and that half passes with a
-# note. An unresolvable base fails in CI (exit 2) and warns outside it.
+# The base, in order: $RATCHET_BASE; else $GITHUB_BASE_SHA (the workflow step sets it on a
+# pull_request and a merge_group); else, outside CI, the merge-base with origin/main.
+# RATCHET_BASE=none skips the base half (fixtures with no history). Fail-closed cases:
+#   * a CI run whose GITHUB_EVENT_NAME is pull_request or merge_group with no base: exit 2 (the
+#     step lost its env). A CI push has no base, and that half passes with a note;
+#   * a base revision that does not resolve: exit 2 in CI, a warning outside it;
+#   * a base whose baseline exists in its tree but whose content cannot be read (a blobless clone
+#     that cannot fetch the blob): exit 2. Existence is read from the tree, never from the blob;
+#   * a base that carries this gate but no baseline: fail. Only a base without the gate itself
+#     (the change that introduces it) passes with no baseline to compare.
 #
 # USAGE
 #   .github/scripts/audit-hardcoded-emitter-surfaces.sh           # check (CI mode)
@@ -67,6 +76,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCAN_ROOT="${SCAN_ROOT:-$(cd "${SCRIPT_DIR}/../.." && pwd)}"
 cd "$SCAN_ROOT"
 BASELINE_REL=".github/scripts/emitter-surface-ratchet.tsv"
+SELF_REL=".github/scripts/audit-hardcoded-emitter-surfaces.sh"
 NAME="audit-hardcoded-emitter-surfaces"
 
 LIST=0
@@ -96,8 +106,10 @@ fi
 # Candidate files: production src that names the needle at all. A file that never names it cannot
 # hold a call, so the tokenizer reads only these.
 out_of_line_test_files crates > "$TMP/skipped"
-find crates -path '*/src/*' -name '*.rs' -not -path '*/target/*' -print 2>/dev/null \
-    | LC_ALL=C sort > "$TMP/all"
+{
+    find crates -path '*/src/*' -name '*.rs' -not -path '*/target/*' -print 2>/dev/null
+    if [ -d api ]; then find api -name '*.rs' -print 2>/dev/null; fi
+} | LC_ALL=C sort > "$TMP/all"
 if [ ! -s "$TMP/all" ]; then
     echo "$NAME: FAIL — no .rs files under crates/*/src; the scan matched nothing." >&2
     exit 1
@@ -119,10 +131,12 @@ while IFS= read -r f; do
             line = $0
             if (!instr && !inblk && !cap && !skip) {
                 if (pending && (line ~ /^[[:space:]]*$/ || line ~ /^[[:space:]]*#\[/ || line ~ /^[[:space:]]*\/\//)) next
-                # A test-gated inline module: skip its braced body, then read on. (A gated mod NAME;
-                # declares a file that out_of_line_test_files already skips.)
-                if (pending && line ~ /^[[:space:]]*(pub(\([^)]*\))?[[:space:]]+)?mod[[:space:]]/ && line !~ /;[[:space:]]*$/) {
-                    skip = 1; sd = 0
+                # A test-gated inline module: skip its braced body, then read on. A gated mod NAME;
+                # (a ";" and no "{" once a trailing comment is cut) declares a file that
+                # out_of_line_test_files already skips, so nothing is skipped here.
+                if (pending && line ~ /^[[:space:]]*(pub(\([^)]*\))?[[:space:]]+)?mod[[:space:]]/) {
+                    decl = line; sub(/\/\/.*/, "", decl)
+                    if (decl ~ /\{/ || decl !~ /;/) { skip = 1; sd = 0 }
                 }
                 pending = skip ? 0 : opener(line)
                 if (pending) next
@@ -146,10 +160,14 @@ while IFS= read -r f; do
                 two = substr(line, i, 2)
                 if (two == "//") break
                 if (two == "/*") { inblk = 1; i += 2; continue }
-                # A char literal holding a double quote must not open a string.
+                # A char literal (one char, a backslash escape, or a unicode escape between two
+                # apostrophes) is skipped whole: a double quote in one must not open a string, and a
+                # bracket in one must not end an argument list. A lifetime never closes its
+                # apostrophe one character later, so it is not matched.
                 if (c == q) {
-                    if (substr(line, i, 3) == q "\"" q) { i += 3; continue }
-                    if (substr(line, i, 4) == q "\\\"" q) { i += 4; continue }
+                    if (substr(line, i, 2) == q "\\" && match(substr(line, i), /^.\\u\{[0-9A-Fa-f]+\}./) && substr(line, i + RLENGTH - 1, 1) == q) { i += RLENGTH; continue }
+                    if (substr(line, i, 2) == q "\\" && substr(line, i + 3, 1) == q) { i += 4; continue }
+                    if (substr(line, i + 1, 1) != "\\" && substr(line, i + 2, 1) == q) { i += 3; continue }
                 }
                 prev = (i > 1) ? substr(line, i - 1, 1) : ""
                 if (c == "r" && match(substr(line, i), /^r#*"/) &&
@@ -255,7 +273,10 @@ if [ -s "$TMP/fell" ]; then
     } >&2
 fi
 
-# ── the base half: the baseline itself may only shrink ──────────────────────────────────────────
+# ── the base half: the baseline itself may only shrink, by surface total ───────────────────────
+# totals FILE — "surface<TAB>count" summed over files.
+totals() { awk -F'\t' '{ n[$2] += $3 } END { for (s in n) printf "%s\t%d\n", s, n[s] }' "$1" | LC_ALL=C sort; }
+
 BASE="${RATCHET_BASE:-${GITHUB_BASE_SHA:-}}"
 BASE_NOTE=""
 if [ "$BASE" = "none" ]; then
@@ -263,7 +284,14 @@ if [ "$BASE" = "none" ]; then
     BASE=""
 elif [ -z "$BASE" ]; then
     if [ -n "${GITHUB_ACTIONS:-}" ]; then
-        BASE_NOTE="no base revision (a push, not a PR or queue run): baseline not compared"
+        case "${GITHUB_EVENT_NAME:-}" in
+            pull_request | pull_request_target | merge_group)
+                echo "$NAME: FAIL — a ${GITHUB_EVENT_NAME} run with no base revision; the step must set" >&2
+                echo "  GITHUB_BASE_SHA, or a raised baseline would pass unseen." >&2
+                exit 2
+                ;;
+        esac
+        BASE_NOTE="no base revision (a ${GITHUB_EVENT_NAME:-push}, not a PR or queue run): baseline not compared"
     else
         BASE="$(git merge-base origin/main HEAD 2>/dev/null || true)"
         if [ -z "$BASE" ]; then
@@ -280,12 +308,29 @@ if [ -n "$BASE" ]; then
         fi
         echo "$NAME: WARNING: cannot resolve '${BASE}'; a raised baseline is NOT checked." >&2
         BASE_NOTE="base unresolved: baseline not compared"
-    elif ! git cat-file -e "${BASE}:${BASELINE_REL}" 2>/dev/null; then
-        BASE_NOTE="the base has no baseline: this change introduces it"
+    # Existence from the tree alone: in a blobless clone, cat-file -e on a blob that cannot be
+    # fetched reads exactly like a file that does not exist.
+    elif ! git rev-parse --verify --quiet "${BASE}:${BASELINE_REL}" > /dev/null 2>&1; then
+        if git rev-parse --verify --quiet "${BASE}:${SELF_REL}" > /dev/null 2>&1; then
+            FAILED=1
+            echo "$NAME: FAIL — the base carries this gate but no ${BASELINE_REL}; nothing to shrink from." >&2
+        else
+            BASE_NOTE="the base has neither this gate nor its baseline: this change introduces them"
+        fi
+    elif ! git show "${BASE}:${BASELINE_REL}" > "$TMP/base_raw" 2> "$TMP/base_err"; then
+        echo "$NAME: FAIL — the base's ${BASELINE_REL} exists but could not be read:" >&2
+        sed 's/^/  /' "$TMP/base_err" >&2
+        echo "  (a blobless clone that cannot fetch it reads here, never as an absent baseline)" >&2
+        exit 2
     else
-        git show "${BASE}:${BASELINE_REL}" | strip > "$TMP/base_baseline"
-        compare "$TMP/baseline" "$TMP/base_baseline" \
-            | awk -F'\t' '$3 > $4 { printf "  %s  \"%s\": baseline %d, base %d\n", $1, $2, $3, $4 }' > "$TMP/raised"
+        strip < "$TMP/base_raw" > "$TMP/base_baseline"
+        totals "$TMP/baseline" > "$TMP/head_totals"
+        totals "$TMP/base_baseline" > "$TMP/base_totals"
+        awk -F'\t' '
+            FILENAME == ARGV[1] { h[$1] = $2; k[$1] = 1; next }
+            { b[$1] = $2; k[$1] = 1 }
+            END { for (s in k) if (h[s] + 0 > b[s] + 0) printf "  \"%s\": baseline total %d, base total %d\n", s, h[s], b[s] }
+        ' "$TMP/head_totals" "$TMP/base_totals" | LC_ALL=C sort > "$TMP/raised"
         if [ -s "$TMP/raised" ]; then
             FAILED=1
             {
@@ -293,10 +338,10 @@ if [ -n "$BASE" ]; then
                 cat "$TMP/raised"
                 echo ""
                 echo "The baseline can only shrink. A raise admits a new hard-coded surface; pass the"
-                echo "request's own surface instead."
+                echo "request's own surface instead. (A site moved between files keeps its total.)"
             } >&2
         fi
-        BASE_NOTE="baseline no higher than the base's"
+        BASE_NOTE="baseline totals no higher than the base's"
     fi
 fi
 
