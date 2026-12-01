@@ -20421,7 +20421,7 @@ export interface operations {
                     "application/json": components["schemas"]["ResourceView"];
                 };
             };
-            /** @description Unknown context or doc_type ID; an `open_meta` that is not an object, carries a recognized key with the wrong shape, or carries a `null` value; or a top-level `tags` key (tags belong in `open_meta.tags`) */
+            /** @description Unknown context or doc_type ID; an `open_meta` that is not an object, carries a recognized key with the wrong shape, or carries a `null` value; or `tags` sent both top-level (a shorthand for `open_meta.tags`) and inside `open_meta` */
             400: {
                 headers: {
                     [name: string]: unknown;

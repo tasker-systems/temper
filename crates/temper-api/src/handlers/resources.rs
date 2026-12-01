@@ -304,32 +304,45 @@ pub async fn annotate(
     Ok(Json(out.value))
 }
 
-/// The wire body of `POST /api/resources`: the request DTO plus the one stray key this door
-/// refuses by name.
+/// The wire body of `POST /api/resources`: the request DTO plus a top-level `tags` shorthand.
 ///
 /// `ResourceCreateRequest` ignores unknown keys, so a top-level `tags` used to be dropped
-/// without a word and the resource was created untagged. Tags have one channel,
-/// `open_meta.tags`; a `tags` beside it is refused with a 400 that says where it belongs, so a
-/// client learns on its first request instead of finding untagged resources later. Kept out of
-/// the DTO so the OpenAPI document never advertises the key.
+/// without a word and the resource was created untagged. Community clients already send it, so
+/// it is accepted as shorthand for `open_meta.tags`: it is moved there before the create, and
+/// meets the same open-tier gates (a misshapen or `null` value is a 400). Sending tags through
+/// both channels at once is a 400, since neither could be chosen silently. Kept out of the DTO so
+/// the OpenAPI document advertises one channel, `open_meta.tags`.
 #[derive(serde::Deserialize)]
 pub struct CreateBody {
     #[serde(flatten)]
     request: ResourceCreateRequest,
     #[serde(default)]
-    tags: Option<serde::de::IgnoredAny>,
+    tags: Option<serde_json::Value>,
 }
 
 impl CreateBody {
     fn into_request(self) -> Result<ResourceCreateRequest, ApiError> {
-        if self.tags.is_some() {
-            return Err(ApiError::BadRequest(
-                "`tags` is not a top-level field of a resource create; send it as \
-                 `open_meta.tags` (e.g. {\"open_meta\": {\"tags\": [\"a\"]}})"
-                    .to_owned(),
-            ));
+        let mut request = self.request;
+        let Some(tags) = self.tags else {
+            return Ok(request);
+        };
+        match request
+            .open_meta
+            .get_or_insert_with(|| serde_json::json!({}))
+        {
+            serde_json::Value::Object(open) if open.contains_key("tags") => {
+                return Err(ApiError::BadRequest(
+                    "`tags` was sent both top-level and as `open_meta.tags`; send it once"
+                        .to_owned(),
+                ));
+            }
+            serde_json::Value::Object(open) => {
+                open.insert("tags".to_owned(), tags);
+            }
+            // A non-object `open_meta` is refused by the open-tier gate the create meets.
+            _ => {}
         }
-        Ok(self.request)
+        Ok(request)
     }
 }
 
@@ -343,7 +356,7 @@ impl CreateBody {
     security(("bearer_auth" = [])),
     responses(
         (status = 200, description = "Created resource", body = ResourceView),
-        (status = 400, description = "Unknown context or doc_type ID; an `open_meta` that is not an object, carries a recognized key with the wrong shape, or carries a `null` value; or a top-level `tags` key (tags belong in `open_meta.tags`)", body = ErrorBody),
+        (status = 400, description = "Unknown context or doc_type ID; an `open_meta` that is not an object, carries a recognized key with the wrong shape, or carries a `null` value; or `tags` sent both top-level (a shorthand for `open_meta.tags`) and inside `open_meta`", body = ErrorBody),
         (status = 401, description = "Unauthorized", body = ErrorBody),
         (status = 403, description = "Caller can read the context but cannot author into it", body = ErrorBody),
         (status = 404, description = "Context not visible to profile; or an idempotent replay names a resource that has since been deleted (or erased, to a caller who never held it)", body = ErrorBody),

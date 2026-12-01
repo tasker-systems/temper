@@ -1,6 +1,6 @@
 //! `POST /api/resources` carrying `open_meta`: the keys land in the one create, under the
 //! same open-tier gates a create through any other door meets, and a top-level `tags` key is
-//! refused rather than dropped.
+//! accepted as shorthand for `open_meta.tags` rather than dropped.
 #![cfg(feature = "test-db")]
 
 mod common;
@@ -114,8 +114,53 @@ async fn create_without_open_meta_stores_no_open_keys(pool: PgPool) {
     assert!(empty, "no open_meta sent, none stored; got {open}");
 }
 
+// FAILS IF: a top-level `tags` is dropped (the pre-fix behaviour) or refused.
 #[sqlx::test(migrator = "temper_api::MIGRATOR")]
-async fn top_level_tags_is_refused_naming_the_field(pool: PgPool) {
+async fn top_level_tags_is_stored_as_open_meta_tags(pool: PgPool) {
+    let app = common::setup_test_app(pool.clone()).await;
+    let (token, context_id) = caller(&pool).await;
+
+    let (status, created) = post_create(
+        &app,
+        &token,
+        &create_body(
+            context_id,
+            json!({ "tags": ["alpha"], "open_meta": { "sync-source": "drive" } }),
+        ),
+    )
+    .await;
+    assert_eq!(
+        status, 200,
+        "top-level tags is a shorthand; body: {created}"
+    );
+
+    let open = fetch_open_meta(&app, &token, created["id"].as_str().expect("id")).await;
+    assert_eq!(open["tags"], json!(["alpha"]), "open_meta: {open}");
+    assert_eq!(open["sync-source"], json!("drive"), "open_meta: {open}");
+}
+
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn top_level_tags_alone_is_stored_as_open_meta_tags(pool: PgPool) {
+    let app = common::setup_test_app(pool.clone()).await;
+    let (token, context_id) = caller(&pool).await;
+
+    let (status, created) = post_create(
+        &app,
+        &token,
+        &create_body(context_id, json!({ "tags": ["alpha", "beta"] })),
+    )
+    .await;
+    assert_eq!(
+        status, 200,
+        "top-level tags is a shorthand; body: {created}"
+    );
+
+    let open = fetch_open_meta(&app, &token, created["id"].as_str().expect("id")).await;
+    assert_eq!(open["tags"], json!(["alpha", "beta"]), "open_meta: {open}");
+}
+
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn tags_in_both_channels_is_refused(pool: PgPool) {
     let app = common::setup_test_app(pool.clone()).await;
     let (token, context_id) = caller(&pool).await;
     let before = listed_count(&app, &token).await;
@@ -123,19 +168,37 @@ async fn top_level_tags_is_refused_naming_the_field(pool: PgPool) {
     let (status, body) = post_create(
         &app,
         &token,
-        &create_body(context_id, json!({ "tags": ["alpha"] })),
+        &create_body(
+            context_id,
+            json!({ "tags": ["alpha"], "open_meta": { "tags": ["beta"] } }),
+        ),
     )
     .await;
-    assert_eq!(status, 400, "top-level tags must be refused; body: {body}");
-    let text = body.to_string();
-    assert!(
-        text.contains("tags") && text.contains("open_meta"),
-        "the refusal names the field and where it belongs; got {text}"
+    assert_eq!(
+        status, 400,
+        "two tag channels at once must be refused; body: {body}"
     );
     assert_eq!(
         listed_count(&app, &token).await,
         before,
         "nothing was created"
+    );
+}
+
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn a_misshapen_top_level_tags_is_refused(pool: PgPool) {
+    let app = common::setup_test_app(pool.clone()).await;
+    let (token, context_id) = caller(&pool).await;
+
+    let (status, body) = post_create(
+        &app,
+        &token,
+        &create_body(context_id, json!({ "tags": 42 })),
+    )
+    .await;
+    assert_eq!(
+        status, 400,
+        "a misshapen shorthand meets the same gate as open_meta.tags; body: {body}"
     );
 }
 
