@@ -884,6 +884,7 @@ async fn seed_resource(app: &E2eTestApp) -> Uuid {
         .client
         .resources()
         .create(&temper_workflow::types::resource::ResourceCreateRequest {
+            open_meta: None,
             kb_context_id: ctx,
             idempotency_key: Some(Uuid::now_v7()),
             doc_type: "research".to_string(),

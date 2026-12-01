@@ -25,6 +25,7 @@ async fn resource_create_and_get(pool: sqlx::PgPool) {
         .expect("context create failed");
 
     let request = ResourceCreateRequest {
+        open_meta: None,
         kb_context_id: context.id.into(),
         idempotency_key: None,
         doc_type: "research".to_string(),
@@ -80,6 +81,7 @@ async fn resource_update(pool: sqlx::PgPool) {
         .client
         .resources()
         .create(&ResourceCreateRequest {
+            open_meta: None,
             kb_context_id: context.id.into(),
             idempotency_key: None,
             doc_type: "research".to_string(),
@@ -140,6 +142,7 @@ async fn resource_delete(pool: sqlx::PgPool) {
         .client
         .resources()
         .create(&ResourceCreateRequest {
+            open_meta: None,
             kb_context_id: context.id.into(),
             idempotency_key: None,
             doc_type: "research".to_string(),
@@ -208,6 +211,7 @@ async fn body_only_update_of_a_deleted_resource_is_rejected(pool: sqlx::PgPool) 
         .client
         .resources()
         .create(&ResourceCreateRequest {
+            open_meta: None,
             kb_context_id: context.id.into(),
             idempotency_key: None,
             doc_type: "research".to_string(),
@@ -266,6 +270,7 @@ async fn resource_timestamps_are_real_and_stable(pool: sqlx::PgPool) {
         .client
         .resources()
         .create(&ResourceCreateRequest {
+            open_meta: None,
             kb_context_id: context.id.into(),
             idempotency_key: None,
             doc_type: "research".to_string(),
@@ -348,6 +353,7 @@ async fn resource_row_native_shape_drops_shim_fields(pool: sqlx::PgPool) {
         .client
         .resources()
         .create(&ResourceCreateRequest {
+            open_meta: None,
             kb_context_id: context.id.into(),
             idempotency_key: None,
             doc_type: "research".to_string(),
@@ -404,6 +410,7 @@ async fn resource_list_pagination(pool: sqlx::PgPool) {
         app.client
             .resources()
             .create(&ResourceCreateRequest {
+                open_meta: None,
                 kb_context_id: context.id.into(),
                 idempotency_key: None,
                 doc_type: "research".to_string(),
