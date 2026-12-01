@@ -1,0 +1,15 @@
+title    = "The embed warm cron lands on the function that serves search"
+pr       = "self"
+classes  = ["behavioral"]
+surfaces = ["internal"]
+status   = "signal-only"
+body = '''
+`vercel.json` no longer routes `/api/embed/warm` to `api/internal`; the cron now falls to the
+`/(.*)` catch-all and runs on `api/axum`, the function that serves `/api/search` and `/api/query`
+(MCP search relays there too). Vercel keeps warm instances per function, so the warm-up now loads the
+model on the function whose cold start it exists to hide. The door, its `CronSecret` gate, its
+cadence and its response are unchanged; both routers still mount it. Who observes: an operator
+reading the warm cron's logs, which move from the `temper-internal` service to `temper-api`.
+Release relevance: a routing change, so it takes effect on the next deploy of the Vercel project,
+not on merge alone; the self-host routing table and `DEPLOYING.md` say so.
+'''

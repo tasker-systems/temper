@@ -34,6 +34,9 @@ pub(super) fn embed_internal_routes() -> Router<AppState> {
         // Cold-start warmup (issue #427): loads/exercises the ONNX embedder so a subsequent
         // server-side query embed on this instance is a cheap cached inference rather than a cold
         // model load that blows the query-embed budget. Same `CronSecret` tier as `dispatch`.
+        // Unlike the other doors here, `vercel.json` leaves it on the catch-all, so the cron lands
+        // on `api/axum`, the function that serves search; warming `api/internal` warms nothing a
+        // search request loads.
         .route("/api/embed/warm", get(handlers::embed::warm))
         // Hourly retention sweep for Slack link intents (T4/Task 8). Same `CronSecret` tier as
         // `dispatch`/`warm` (reusing EMBED_DISPATCH_SECRET) and the same
@@ -123,6 +126,107 @@ mod tests {
             .filter(|literal| literal.starts_with("/api/"))
             .map(str::to_string)
             .collect()
+    }
+
+    /// One token of a `vercel.json` `src` pattern, as far as this file's matcher reads one.
+    enum Token {
+        Char(char),
+        AnyChar,
+        AnyRun,
+    }
+
+    /// A `vercel.json` `src` pattern as tokens. Vercel matches `src` as a regular expression
+    /// anchored at both ends. This reads only the forms the file uses: literal characters, `.`,
+    /// and a group, named or not, whose body is `.*`. Anything else panics, so a new pattern fails
+    /// this test loudly rather than being misread.
+    fn tokens(src: &str) -> Vec<Token> {
+        let mut out = Vec::new();
+        let mut rest = src;
+        while let Some(c) = rest.chars().next() {
+            if c == '(' {
+                let close = rest
+                    .find(')')
+                    .unwrap_or_else(|| panic!("vercel.json src {src}: unclosed group"));
+                let body = &rest[1..close];
+                let body = body
+                    .strip_prefix("?<")
+                    .and_then(|named| named.split_once('>'))
+                    .map_or(body, |(_, inner)| inner);
+                assert_eq!(
+                    body, ".*",
+                    "vercel.json src {src}: only `(.*)` groups are understood here"
+                );
+                out.push(Token::AnyRun);
+                rest = &rest[close + 1..];
+            } else {
+                assert!(
+                    !"\\[]{}*+?^$|)".contains(c),
+                    "vercel.json src {src}: `{c}` is not understood here"
+                );
+                out.push(if c == '.' {
+                    Token::AnyChar
+                } else {
+                    Token::Char(c)
+                });
+                rest = &rest[c.len_utf8()..];
+            }
+        }
+        out
+    }
+
+    fn matches(pattern: &[Token], path: &[char]) -> bool {
+        match pattern.split_first() {
+            None => path.is_empty(),
+            Some((Token::AnyRun, rest)) => (0..=path.len()).any(|i| matches(rest, &path[i..])),
+            Some((Token::AnyChar, rest)) => !path.is_empty() && matches(rest, &path[1..]),
+            Some((Token::Char(c), rest)) => path.first() == Some(c) && matches(rest, &path[1..]),
+        }
+    }
+
+    /// The Vercel function `vercel.json`'s `routes` hand `path` to: the `dest` of the first
+    /// route whose `src` matches the whole path, its query string dropped. The `handle` entries
+    /// carry no `src` and are skipped; no static file shadows an `/api/` path.
+    fn served_by(vercel: &serde_json::Value, path: &str) -> String {
+        let path: Vec<char> = path.chars().collect();
+        vercel["routes"]
+            .as_array()
+            .expect("vercel.json declares routes")
+            .iter()
+            .filter_map(|route| Some((route["src"].as_str()?, route["dest"].as_str()?)))
+            .find(|(src, _)| matches(&tokens(src), &path))
+            .map(|(_, dest)| dest.split('?').next().unwrap_or(dest).to_string())
+            .unwrap_or_else(|| panic!("no vercel.json route serves {}", String::from_iter(path)))
+    }
+
+    // FAILS IF: `vercel.json` hands the warm cron to a different Vercel function from the one
+    // that serves search, or the function serving both does not build the router that mounts both.
+    // Vercel keeps warm instances per function, so a warm-up that lands on another function loads
+    // a model no search request reads (goal 01a1be3b, clause `a-warm-cron-warms-what-serves`).
+    #[test]
+    fn the_warm_cron_reaches_the_function_that_serves_search() {
+        let vercel: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../vercel.json")).expect("vercel.json");
+        let warm = served_by(&vercel, "/api/embed/warm");
+        // `/api/query` embeds a composition's intentions in the request, as search embeds its query.
+        for search in ["/api/search", "/api/query"] {
+            assert_eq!(
+                served_by(&vercel, search),
+                warm,
+                "the warm cron and {search} are served by different functions"
+            );
+        }
+        // `create_app` mounts every group, search's and this one. `create_internal_app` mounts
+        // only this one, and the MCP function's router mounts neither.
+        let entry = match warm.as_str() {
+            "/api/axum" => include_str!("../../../../api/axum.rs"),
+            "/api/internal" => include_str!("../../../../api/internal.rs"),
+            "/api/mcp" => include_str!("../../../../api/mcp.rs"),
+            other => panic!("{other} is not one of the Rust functions"),
+        };
+        assert!(
+            entry.contains("temper_api::create_app(state)"),
+            "{warm} does not build `create_app`, the router that mounts search and the warm door"
+        );
     }
 
     // FAILS IF: a cron door is mounted here with no Vercel cron calling it, or `vercel.json` gains a
