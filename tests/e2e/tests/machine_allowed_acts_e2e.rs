@@ -102,6 +102,7 @@ async fn a_machine_creates_renames_and_writes_a_context(pool: sqlx::PgPool) {
     let resource = client
         .resources()
         .create(&ResourceCreateRequest {
+            open_meta: None,
             kb_context_id: context,
             doc_type: "research".to_string(),
             origin_uri: format!("test://allowed-acts/{}", Uuid::now_v7()),

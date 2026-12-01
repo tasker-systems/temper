@@ -11636,7 +11636,7 @@
             }
           },
           "400": {
-            "description": "Unknown context or doc_type ID",
+            "description": "Unknown context or doc_type ID; an `open_meta` that is not an object, carries a recognized key with the wrong shape, or carries a `null` value; or a top-level `tags` key (tags belong in `open_meta.tags`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -27402,6 +27402,9 @@
                 "type": "string",
                 "format": "uuid",
                 "description": "Context addressed by UUID. The API wraps this as `ContextRef::Id` and resolves it through\n`resolve_context_ref` (visibility-gated). Stays UUID-keyed intentionally (spec §7 decision):\nthe create path is server-to-server / MCP and always has the UUID at hand; a `context_ref`\nstring here would add blast-radius with no practical benefit (deferred)."
+              },
+              "open_meta": {
+                "description": "Open (caller-defined) frontmatter as a JSON object, stored with the resource in this one\nrequest: tags go here, as `{\"tags\": [...]}`. It meets the open-tier gates every create\nmeets — a recognized key with the wrong shape is a 400, and so is a `null` value (null\ndeletes a key on update; on create there is nothing to delete). `None` stores no open keys."
               },
               "origin_uri": {
                 "type": "string"

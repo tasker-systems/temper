@@ -46,6 +46,8 @@ module Temper::Generated
     # Context addressed by UUID. The API wraps this as `ContextRef::Id` and resolves it through `resolve_context_ref` (visibility-gated). Stays UUID-keyed intentionally (spec §7 decision): the create path is server-to-server / MCP and always has the UUID at hand; a `context_ref` string here would add blast-radius with no practical benefit (deferred).
     attr_accessor :kb_context_id
 
+    attr_accessor :open_meta
+
     attr_accessor :origin_uri
 
     attr_accessor :title
@@ -85,6 +87,7 @@ module Temper::Generated
         :'doc_type' => :'doc_type',
         :'idempotency_key' => :'idempotency_key',
         :'kb_context_id' => :'kb_context_id',
+        :'open_meta' => :'open_meta',
         :'origin_uri' => :'origin_uri',
         :'title' => :'title'
       }
@@ -113,6 +116,7 @@ module Temper::Generated
         :'doc_type' => :'String',
         :'idempotency_key' => :'String',
         :'kb_context_id' => :'String',
+        :'open_meta' => :'Object',
         :'origin_uri' => :'String',
         :'title' => :'String'
       }
@@ -129,6 +133,7 @@ module Temper::Generated
         :'rationale',
         :'reasoning',
         :'idempotency_key',
+        :'open_meta',
       ])
     end
 
@@ -190,6 +195,10 @@ module Temper::Generated
         self.kb_context_id = attributes[:'kb_context_id']
       else
         self.kb_context_id = nil
+      end
+
+      if attributes.key?(:'open_meta')
+        self.open_meta = attributes[:'open_meta']
       end
 
       if attributes.key?(:'origin_uri')
@@ -295,6 +304,7 @@ module Temper::Generated
           doc_type == o.doc_type &&
           idempotency_key == o.idempotency_key &&
           kb_context_id == o.kb_context_id &&
+          open_meta == o.open_meta &&
           origin_uri == o.origin_uri &&
           title == o.title
     end
@@ -308,7 +318,7 @@ module Temper::Generated
     # Calculates hash code according to all attributes.
     # @return [Integer] Hash code
     def hash
-      [confidence, correlation_id, invocation_id, model, persona, rationale, reasoning, doc_type, idempotency_key, kb_context_id, origin_uri, title].hash
+      [confidence, correlation_id, invocation_id, model, persona, rationale, reasoning, doc_type, idempotency_key, kb_context_id, open_meta, origin_uri, title].hash
     end
 
     # Builds the object from hash

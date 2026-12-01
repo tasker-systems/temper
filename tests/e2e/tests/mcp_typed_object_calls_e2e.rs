@@ -90,6 +90,7 @@ async fn typed_object_calls_drive_both_formerly_ref_carrying_instances_end_to_en
         .client
         .resources()
         .create(&temper_workflow::types::resource::ResourceCreateRequest {
+            open_meta: None,
             kb_context_id: *ctx.id,
             doc_type: "task".to_string(),
             origin_uri: "temper://fixture/typed-object-e2e".to_string(),

@@ -39,9 +39,10 @@ class ResourceCreateRequest(BaseModel):
     doc_type: StrictStr = Field(description="Doc-type name (the substrate stores doc-type as a property name; the backend create path passes it straight through to `CreateResource`).")
     idempotency_key: Optional[UUID] = Field(default=None, description="Owner-scoped create idempotency key (issue #581). A client-minted opaque token (a UUIDv7 by convention): a retried create carrying the same key converges on the already-committed resource instead of minting a duplicate, deduped on `(owner, key)`. `None` = an ordinary, non-idempotent create. The server mints the resource id; the key never supplies one.")
     kb_context_id: UUID = Field(description="Context addressed by UUID. The API wraps this as `ContextRef::Id` and resolves it through `resolve_context_ref` (visibility-gated). Stays UUID-keyed intentionally (spec §7 decision): the create path is server-to-server / MCP and always has the UUID at hand; a `context_ref` string here would add blast-radius with no practical benefit (deferred).")
+    open_meta: Optional[Any] = None
     origin_uri: StrictStr
     title: StrictStr
-    __properties: ClassVar[List[str]] = ["confidence", "correlation_id", "invocation_id", "model", "persona", "rationale", "reasoning", "doc_type", "idempotency_key", "kb_context_id", "origin_uri", "title"]
+    __properties: ClassVar[List[str]] = ["confidence", "correlation_id", "invocation_id", "model", "persona", "rationale", "reasoning", "doc_type", "idempotency_key", "kb_context_id", "open_meta", "origin_uri", "title"]
 
     model_config = ConfigDict(
         validate_by_name=True,
@@ -122,6 +123,11 @@ class ResourceCreateRequest(BaseModel):
         if self.idempotency_key is None and "idempotency_key" in self.model_fields_set:
             _dict['idempotency_key'] = None
 
+        # set to None if open_meta (nullable) is None
+        # and model_fields_set contains the field
+        if self.open_meta is None and "open_meta" in self.model_fields_set:
+            _dict['open_meta'] = None
+
         return _dict
 
     @classmethod
@@ -144,6 +150,7 @@ class ResourceCreateRequest(BaseModel):
             "doc_type": obj.get("doc_type"),
             "idempotency_key": obj.get("idempotency_key"),
             "kb_context_id": obj.get("kb_context_id"),
+            "open_meta": obj.get("open_meta"),
             "origin_uri": obj.get("origin_uri"),
             "title": obj.get("title")
         })

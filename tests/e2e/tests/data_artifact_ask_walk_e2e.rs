@@ -605,6 +605,7 @@ async fn world(pool: PgPool) -> World {
             .client
             .resources()
             .create(&ResourceCreateRequest {
+                open_meta: None,
                 kb_context_id: context.id.into(),
                 idempotency_key: None,
                 doc_type: "research".to_string(),

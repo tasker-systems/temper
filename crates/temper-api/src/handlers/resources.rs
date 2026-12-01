@@ -304,6 +304,35 @@ pub async fn annotate(
     Ok(Json(out.value))
 }
 
+/// The wire body of `POST /api/resources`: the request DTO plus the one stray key this door
+/// refuses by name.
+///
+/// `ResourceCreateRequest` ignores unknown keys, so a top-level `tags` used to be dropped
+/// without a word and the resource was created untagged. Tags have one channel,
+/// `open_meta.tags`; a `tags` beside it is refused with a 400 that says where it belongs, so a
+/// client learns on its first request instead of finding untagged resources later. Kept out of
+/// the DTO so the OpenAPI document never advertises the key.
+#[derive(serde::Deserialize)]
+pub struct CreateBody {
+    #[serde(flatten)]
+    request: ResourceCreateRequest,
+    #[serde(default)]
+    tags: Option<serde::de::IgnoredAny>,
+}
+
+impl CreateBody {
+    fn into_request(self) -> Result<ResourceCreateRequest, ApiError> {
+        if self.tags.is_some() {
+            return Err(ApiError::BadRequest(
+                "`tags` is not a top-level field of a resource create; send it as \
+                 `open_meta.tags` (e.g. {\"open_meta\": {\"tags\": [\"a\"]}})"
+                    .to_owned(),
+            ));
+        }
+        Ok(self.request)
+    }
+}
+
 /// Create a resource
 #[utoipa::path(
     post,
@@ -314,7 +343,7 @@ pub async fn annotate(
     security(("bearer_auth" = [])),
     responses(
         (status = 200, description = "Created resource", body = ResourceView),
-        (status = 400, description = "Unknown context or doc_type ID", body = ErrorBody),
+        (status = 400, description = "Unknown context or doc_type ID; an `open_meta` that is not an object, carries a recognized key with the wrong shape, or carries a `null` value; or a top-level `tags` key (tags belong in `open_meta.tags`)", body = ErrorBody),
         (status = 401, description = "Unauthorized", body = ErrorBody),
         (status = 403, description = "Caller can read the context but cannot author into it", body = ErrorBody),
         (status = 404, description = "Context not visible to profile; or an idempotent replay names a resource that has since been deleted (or erased, to a caller who never held it)", body = ErrorBody),
@@ -326,8 +355,9 @@ pub async fn create(
     State(state): State<AppState>,
     auth: AnyPrincipal,
     RequestSurface(surface): RequestSurface,
-    Json(req): Json<ResourceCreateRequest>,
+    Json(body): Json<CreateBody>,
 ) -> ApiResult<Json<ResourceView>> {
+    let req = body.into_request()?;
     // Resolve the context UUID from the request — visibility-gated to the principal.
     // `ContextRef::Id` does the profile-visibility check without needing a name lookup.
     let context = context_service::resolve_context_ref(
@@ -352,7 +382,7 @@ pub async fn create(
         title: req.title,
         body: None,
         managed_meta: ManagedMeta::default(),
-        open_meta: None,
+        open_meta: req.open_meta,
         // POST /api/resources is a metadata-only create; ResourceCreateRequest carries no goal.
         // Goal-bearing creates go through POST /api/ingest.
         goal: None,
