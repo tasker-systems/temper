@@ -10,7 +10,8 @@
 # The opener is the inline skip's predicate: `any(…)`, `not(…)` and a feature-only gate compile
 # into some production build, so a module under one is NOT test code here.
 #
-# Sourced by audit-team-membership-sinks.sh and audit-raw-standing-writers.sh. Defines:
+# Sourced by audit-team-membership-sinks.sh, audit-raw-standing-writers.sh and
+# audit-hardcoded-emitter-surfaces.sh. Defines:
 #   out_of_line_test_files ROOT   print every *.rs under ROOT/**/src/ that is wholly test code
 #
 # Text, not the module tree: a `#[path]` attribute or a macro-generated `mod` is not followed.
