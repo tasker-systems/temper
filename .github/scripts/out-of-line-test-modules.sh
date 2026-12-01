@@ -15,6 +15,13 @@
 #   out_of_line_test_files ROOT   print every *.rs under ROOT/**/src/ that is wholly test code
 #
 # Text, not the module tree: a `#[path]` attribute or a macro-generated `mod` is not followed.
+#
+# One process substitution in all, around `find`: the per-file reads are here-strings. Stock macOS
+# bash 3.2 does not release a `< <(…)` opened inside a loop, so one per .rs file exhausted it — the
+# caller hung for minutes and died with "Bus error: 10", or read too few modules and passed a test
+# file as production code. A here-string always yields one line, empty when there are no modules,
+# so the loop bodies are `if`s: an `&&` chain that ends false there would end the loop non-zero,
+# and a caller under `set -e` would exit on it without a word.
 
 # The file `mod NAME;` in file $1 resolves to (lib.rs, main.rs and mod.rs declare siblings; any
 # other foo.rs declares into foo/), or nothing.
@@ -51,8 +58,11 @@ out_of_line_test_files() {
   local root="$1" f name child queue=() seen=" "
   while read -r f; do
     while read -r name; do
-      [[ -n "$name" ]] && child="$(child_module_file "$f" "$name")" && [[ -n "$child" ]] && queue+=("$child")
-    done < <(declared_modules "$f")
+      if [[ -n "$name" ]]; then
+        child="$(child_module_file "$f" "$name")"
+        if [[ -n "$child" ]]; then queue+=("$child"); fi
+      fi
+    done <<< "$(declared_modules "$f")"
   done < <(find "$root" -type f -name '*.rs' -path '*/src/*' 2>/dev/null | sort)
   while [[ ${#queue[@]} -gt 0 ]]; do
     f="${queue[0]}"; queue=("${queue[@]:1}")
@@ -60,7 +70,10 @@ out_of_line_test_files() {
     seen+="$f "
     echo "$f"
     while read -r name; do
-      [[ -n "$name" ]] && child="$(child_module_file "$f" "$name")" && [[ -n "$child" ]] && queue+=("$child")
-    done < <(declared_modules "$f" 1)
+      if [[ -n "$name" ]]; then
+        child="$(child_module_file "$f" "$name")"
+        if [[ -n "$child" ]]; then queue+=("$child"); fi
+      fi
+    done <<< "$(declared_modules "$f" 1)"
   done
 }
