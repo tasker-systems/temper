@@ -63,6 +63,7 @@ async fn commit_an_authored_act(
         .client
         .resources()
         .create(&temper_workflow::types::resource::ResourceCreateRequest {
+            open_meta: None,
             kb_context_id: ctx_id,
             idempotency_key: Some(Uuid::now_v7()),
             doc_type: "research".to_string(),

@@ -25,6 +25,7 @@ async fn resource_reassign_moves_ownership(pool: sqlx::PgPool) {
         .client
         .resources()
         .create(&ResourceCreateRequest {
+            open_meta: None,
             kb_context_id: context.id.into(),
             idempotency_key: None,
             doc_type: "research".to_string(),

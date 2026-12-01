@@ -479,8 +479,8 @@ pub fn create_app(state: AppState) -> Router {
 /// as [`create_app`], but none of the public/auth/gated API and no Swagger.
 ///
 /// This exists so Vercel can serve these paths from a **separate function**
-/// (`api/internal.rs`) with its own `maxDuration`. The embed crons run ONNX
-/// warmups and drain passes that can exceed the 60s public-API ceiling; isolating
+/// (`api/internal.rs`) with its own `maxDuration`. The crons run drain passes
+/// that can exceed the 60s public-API ceiling; isolating
 /// them here lets that ceiling be raised for the crons without letting a public
 /// request hang for the same window. `create_app` still mounts these routes too,
 /// so a single-process deploy (local dev, e2e, self-hosted) keeps serving the full
@@ -554,6 +554,7 @@ async fn root_span(
         {
             span.record("inbound_request_id", inbound.0.as_str());
         }
+        crate::query_shape::record(&span, request.uri().query());
         span
     })
     .await

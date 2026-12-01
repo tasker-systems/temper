@@ -83,6 +83,7 @@ async fn context_with_resource(app: &common::E2eTestApp, slug: &str) -> (uuid::U
         .client
         .resources()
         .create(&ResourceCreateRequest {
+            open_meta: None,
             kb_context_id: context.id.into(),
             idempotency_key: None,
             doc_type: "research".to_string(),

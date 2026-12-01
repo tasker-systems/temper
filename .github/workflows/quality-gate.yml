@@ -593,6 +593,26 @@ jobs:
       - name: Guard test — audit-lock-sites
         run: bash .github/scripts/test-audit-lock-sites.sh
 
+      # A resolve_emitter call that spells its surface as a literal records every act through that
+      # door under that surface, whichever surface it came through. Shrink-only: the scan must
+      # equal emitter-surface-ratchet.tsv per file, and that baseline's per-surface totals may not
+      # rise above the base revision's copy. A PR or queue run without GITHUB_BASE_SHA, and a
+      # base baseline this blobless clone cannot read, exit 2. The typed Surface retires it.
+      - name: Hard-coded emitter surfaces only shrink
+        env:
+          GITHUB_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: bash .github/scripts/audit-hardcoded-emitter-surfaces.sh
+
+      # Thirty-nine probes. Red: a second site in a baselined file (the bite), an unlisted file,
+      # api/*.rs, a site after an inline test module or a commented mod declaration, a split call,
+      # other and typed surfaces, char literals that would derail the read, an unrecorded fall, a
+      # raised baseline (in place or via another file), an unreadable base baseline in a blobless
+      # clone, a PR or queue run with no base, an unresolvable base, a lost needle, a desynced
+      # scan. Green: the declared misses, the definition, a moved site, the introducing change,
+      # a CI push. The step-env grep pins this step's GITHUB_BASE_SHA.
+      - name: Guard test — audit-hardcoded-emitter-surfaces
+        run: bash .github/scripts/test-audit-hardcoded-emitter-surfaces.sh
+
       # Spec §3's routing half depends on reading the SAME declaration the checker above reads,
       # from a SECOND parser in a different language: the awk one runs here over migrations/*.sql,
       # and a Rust twin runs inside the migration runner over the SQL the binary carries, because a

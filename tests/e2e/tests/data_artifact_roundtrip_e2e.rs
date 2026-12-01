@@ -46,6 +46,7 @@ async fn data_artifact_commit_show_round_trip(pool: PgPool) {
         .client
         .resources()
         .create(&ResourceCreateRequest {
+            open_meta: None,
             kb_context_id: context.id.into(),
             idempotency_key: None,
             doc_type: "research".to_string(),
@@ -161,6 +162,7 @@ async fn data_artifact_supersedes_folding(pool: PgPool) {
         .client
         .resources()
         .create(&ResourceCreateRequest {
+            open_meta: None,
             kb_context_id: context.id.into(),
             idempotency_key: None,
             doc_type: "research".to_string(),
@@ -303,6 +305,7 @@ async fn resource_with_artifacts(
         .client
         .resources()
         .create(&ResourceCreateRequest {
+            open_meta: None,
             kb_context_id: context.id.into(),
             idempotency_key: None,
             doc_type: "research".to_string(),
@@ -709,6 +712,7 @@ async fn flat_artifact_get_by_id_answers_folded_rows_and_gates_invisible_callers
         .client
         .resources()
         .create(&ResourceCreateRequest {
+            open_meta: None,
             kb_context_id: context.id.into(),
             idempotency_key: None,
             doc_type: "research".to_string(),

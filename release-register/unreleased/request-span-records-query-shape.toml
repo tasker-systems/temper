@@ -1,0 +1,13 @@
+title    = "Request spans record the query's shape — parameter names, bounded values and row counts — never its values"
+pr       = "self"
+classes  = ["behavioral"]
+surfaces = ["internal"]
+status   = "signal-only"
+body = '''
+The request root span gains `query.keys` (documented parameter names only), `query.unknown_keys`
+(a count), `query.limit`, `query.offset`, `query.sections`, `query.ids_count`, and
+`http.response.body.size` where the response length is exact; `GET /api/resources` also records
+`rows_returned`. Telemetry only: no HTTP, MCP, CLI or client shape changes, and no query value
+(search terms, tags, context refs, ids) is recorded. Who observes: operators reading traces.
+Release relevance: none.
+'''

@@ -48,7 +48,7 @@ requires the carrying span **not** to be the root, identified by the absence of 
 
 | Span | Created by | Fields |
 |---|---|---|
-| `http_request` | `apply_transport_layers`, `crates/temper-api/src/routes/mod.rs` | `method`, `path`, `version`, `profile_id` (deferred), `relay_trust` (deferred, `relay_trust` middleware: `trusted` / `no_credential` / `invalid_credential` / `carrier_missing` / `carrier_refused`), `request_id` and `inbound_request_id` (deferred, `root_span`, from the outer service in `anonymous_surface`), plus `ROOT_TRACE_FIELDS` (deferred) |
+| `http_request` | `apply_transport_layers`, `crates/temper-api/src/routes/mod.rs` | `method`, `path`, `version`, `profile_id` (deferred), `relay_trust` (deferred, `relay_trust` middleware: `trusted` / `no_credential` / `invalid_credential` / `carrier_missing` / `carrier_refused`), `request_id` and `inbound_request_id` (deferred, `root_span`, from the outer service in `anonymous_surface`), `query.*` and `rows_returned` / `http.response.body.size` (deferred, below), plus `ROOT_TRACE_FIELDS` (deferred) |
 | `mcp_request` | `build_router`, `crates/temper-mcp-server/src/router.rs` | same declared set (one macro); `profile_id`, `relay_trust`, `request_id` and `inbound_request_id` stay empty here (the edge resolves no profile, checks no relay credential and mints no request id); `auth_failure` (deferred, `require_mcp_auth`: `missing_bearer` / `unknown_kid` / `expired` / `invalid_audience` / … / `malformed`; and the fallback `router::unmatched`: `unmatched_path`, `UnauthCause::as_str`) |
 | act spans | `#[act_span]` (`temper-macros`) on each write command in `crates/temper-services/src/backend/db_backend.rs` | `ACT_SPAN_FIELDS` — `correlation_id`, `invocation_id` (both deferred) |
 
@@ -129,6 +129,29 @@ surfaces. `crates/temper-telemetry/tests/root_span_status_and_route.rs` drives a
 `traced_request` and asserts on the **exported** span (name and status, through an in-memory
 exporter); `tests/e2e/tests/logging_test.rs` asserts the same on the real temper-api router at the
 tracing-field level, including that a `401` is not marked a server error.
+
+### The query's shape, never its content
+
+A list call is anonymous at `http.route`: `GET /api/resources` does not say whether it was a page
+of a context, an id-set lookup or a tag filter. The raw query string cannot say it instead — it
+carries search terms, tag values, context refs and ids, which are the caller's content, and
+`url.query` stays empty on purpose. `temper_api::query_shape::record` writes only what is bounded by
+construction, from the `http_request` root span's middleware:
+
+| Field | Value |
+|---|---|
+| `query.keys` | Parameter names sent, sorted and deduplicated, **only** from `QUERY_KEYS` (a superset of every name `openapi.json` documents, gated by `every_documented_query_parameter_is_named`). A key is caller-chosen text too, so an undocumented one is never written. |
+| `query.unknown_keys` | How many names fell outside `QUERY_KEYS`. |
+| `query.limit` / `query.offset` | Integers, when they parse as one. |
+| `query.sections` | Names from `ResourceSection::ALL` only. |
+| `query.ids_count` | How many ids `ids` named — never the ids. |
+| `rows_returned` | The `ResponseRows` response extension a handler planted (`GET /api/resources` today), recorded by `traced_request`. A response extension, not `Span::current()`, for the reason act ids get their own span. |
+| `http.response.body.size` | The body's exact length when it knows it (every buffered JSON body); a stream records nothing. |
+
+Every other value — `q`, `tags`, `context_ref`, `doc_type_name`, `stage`, `owner` — is visible only
+as its key's presence. `crates/temper-api/tests/telemetry_query_shape_test.rs` sends distinctive
+values through the real router and asserts none reaches any exported span's name, attributes or
+events. The `query.*` fields stay empty on `mcp_request`, whose arguments ride a JSON-RPC body.
 
 ### Inbound trace context
 

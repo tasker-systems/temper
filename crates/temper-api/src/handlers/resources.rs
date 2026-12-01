@@ -1,6 +1,7 @@
 use axum::extract::{Path, Query, State};
 use axum::response::IntoResponse;
-use axum::Json;
+use axum::{Extension, Json};
+use temper_telemetry::ResponseRows;
 use uuid::Uuid;
 
 use crate::middleware::auth::{AnyPrincipal, AuthUser};
@@ -54,7 +55,7 @@ pub async fn list(
     State(state): State<AppState>,
     auth: AnyPrincipal,
     Query(params): Query<ResourceListParams>,
-) -> ApiResult<Json<ResourceListResponse>> {
+) -> ApiResult<(Extension<ResponseRows>, Json<ResourceListResponse>)> {
     // `sections` is parsed inside `list_select`, not here: MCP and any other in-process caller
     // reach that function directly, and a vocabulary parsed at one door is one the others lack.
     let response = temper_services::backend::substrate_read::list_select(
@@ -63,7 +64,9 @@ pub async fn list(
         params,
     )
     .await?;
-    Ok(Json(response))
+    // The root span records the row count from this extension; see `ResponseRows`.
+    let rows = ResponseRows(response.rows.len() as u64);
+    Ok((Extension(rows), Json(response)))
 }
 
 /// Get one resource
@@ -304,6 +307,48 @@ pub async fn annotate(
     Ok(Json(out.value))
 }
 
+/// The wire body of `POST /api/resources`: the request DTO plus a top-level `tags` shorthand.
+///
+/// `ResourceCreateRequest` ignores unknown keys, so a top-level `tags` used to be dropped
+/// without a word and the resource was created untagged. Community clients already send it, so
+/// it is accepted as shorthand for `open_meta.tags`: it is moved there before the create, and
+/// meets the same open-tier gates (a misshapen or `null` value is a 400). Sending tags through
+/// both channels at once is a 400, since neither could be chosen silently. Kept out of the DTO so
+/// the OpenAPI document advertises one channel, `open_meta.tags`.
+#[derive(serde::Deserialize)]
+pub struct CreateBody {
+    #[serde(flatten)]
+    request: ResourceCreateRequest,
+    #[serde(default)]
+    tags: Option<serde_json::Value>,
+}
+
+impl CreateBody {
+    fn into_request(self) -> Result<ResourceCreateRequest, ApiError> {
+        let mut request = self.request;
+        let Some(tags) = self.tags else {
+            return Ok(request);
+        };
+        match request
+            .open_meta
+            .get_or_insert_with(|| serde_json::json!({}))
+        {
+            serde_json::Value::Object(open) if open.contains_key("tags") => {
+                return Err(ApiError::BadRequest(
+                    "`tags` was sent both top-level and as `open_meta.tags`; send it once"
+                        .to_owned(),
+                ));
+            }
+            serde_json::Value::Object(open) => {
+                open.insert("tags".to_owned(), tags);
+            }
+            // A non-object `open_meta` is refused by the open-tier gate the create meets.
+            _ => {}
+        }
+        Ok(request)
+    }
+}
+
 /// Create a resource
 #[utoipa::path(
     post,
@@ -314,7 +359,7 @@ pub async fn annotate(
     security(("bearer_auth" = [])),
     responses(
         (status = 200, description = "Created resource", body = ResourceView),
-        (status = 400, description = "Unknown context or doc_type ID", body = ErrorBody),
+        (status = 400, description = "Unknown context or doc_type ID; an `open_meta` that is not an object, carries a recognized key with the wrong shape, or carries a `null` value; or `tags` sent both top-level (a shorthand for `open_meta.tags`) and inside `open_meta`", body = ErrorBody),
         (status = 401, description = "Unauthorized", body = ErrorBody),
         (status = 403, description = "Caller can read the context but cannot author into it", body = ErrorBody),
         (status = 404, description = "Context not visible to profile; or an idempotent replay names a resource that has since been deleted (or erased, to a caller who never held it)", body = ErrorBody),
@@ -326,8 +371,9 @@ pub async fn create(
     State(state): State<AppState>,
     auth: AnyPrincipal,
     RequestSurface(surface): RequestSurface,
-    Json(req): Json<ResourceCreateRequest>,
+    Json(body): Json<CreateBody>,
 ) -> ApiResult<Json<ResourceView>> {
+    let req = body.into_request()?;
     // Resolve the context UUID from the request — visibility-gated to the principal.
     // `ContextRef::Id` does the profile-visibility check without needing a name lookup.
     let context = context_service::resolve_context_ref(
@@ -352,7 +398,7 @@ pub async fn create(
         title: req.title,
         body: None,
         managed_meta: ManagedMeta::default(),
-        open_meta: None,
+        open_meta: req.open_meta,
         // POST /api/resources is a metadata-only create; ResourceCreateRequest carries no goal.
         // Goal-bearing creates go through POST /api/ingest.
         goal: None,

@@ -10260,6 +10260,13 @@ export interface components {
              *     string here would add blast-radius with no practical benefit (deferred).
              */
             kb_context_id: string;
+            /**
+             * @description Open (caller-defined) frontmatter as a JSON object, stored with the resource in this one
+             *     request: tags go here, as `{"tags": [...]}`. It meets the open-tier gates every create
+             *     meets — a recognized key with the wrong shape is a 400, and so is a `null` value (null
+             *     deletes a key on update; on create there is nothing to delete). `None` stores no open keys.
+             */
+            open_meta?: unknown;
             origin_uri: string;
             title: string;
         };
@@ -20414,7 +20421,7 @@ export interface operations {
                     "application/json": components["schemas"]["ResourceView"];
                 };
             };
-            /** @description Unknown context or doc_type ID */
+            /** @description Unknown context or doc_type ID; an `open_meta` that is not an object, carries a recognized key with the wrong shape, or carries a `null` value; or `tags` sent both top-level (a shorthand for `open_meta.tags`) and inside `open_meta` */
             400: {
                 headers: {
                     [name: string]: unknown;

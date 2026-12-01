@@ -353,7 +353,32 @@ To stand up a new target (or document an existing one):
 3. **Choose the production trigger** — git auto-deploy from a production branch
    (temperkb.io uses `main`), or manual promotion if the operator wants deploys gated.
 4. **Provision the schema** on its Neon DB from `migrations/` before first traffic.
-5. **Verify** a live read/write through the deployed `/api/axum` against its DB.
+5. **Disable scale-to-zero** on its production Neon endpoint. See
+   [The production database does not suspend](#the-production-database-does-not-suspend).
+6. **Verify** a live read/write through the deployed `/api/axum` against its DB.
+
+### The production database does not suspend
+
+temperkb.io's production Neon endpoint has scale-to-zero disabled, so its compute never
+suspends. The Rust functions depend on that:
+
+- **A suspended compute makes the next connection wait for it to start.** Each Rust function
+  that reads the database (`api/axum.rs`, `api/internal.rs`) opens its pool at boot with an
+  8 s `acquire_timeout` and `.expect`s the result. A resume longer than 8 s panics the
+  instance, and the request that booted it fails. A shorter resume still adds its whole wait to
+  that request. An instance already running pays the same wait on its next request when the
+  compute suspends under it, and past 8 s that request fails with a pool timeout. This
+  deployment has not measured how long its endpoint takes to resume: 8 s is the ceiling the
+  code tolerates, not a resume time.
+- **The every-minute crons are not what keeps it up.** They do query the database, but whether
+  a cron runs depends on `vercel.json` and on its secret being set (an unset secret makes the
+  door fail closed before it reaches the database). Neither is a database setting. The
+  endpoint's setting is the posture.
+- **A self-hosted target should disable scale-to-zero on its production endpoint too.**
+  Enabling it saves the compute time the endpoint would spend idle. In exchange, the first
+  request after an idle period waits for the compute to resume and fails if that takes longer
+  than 8 s, and whether the database is up depends on traffic. Preview and development
+  branches can keep scale-to-zero: a failed first request there costs a retry, not a user.
 
 ## Async embedding (off-request embed drain, issue #299)
 
@@ -425,11 +450,14 @@ Two committed, target-agnostic mitigations in `vercel.json`, so every target inh
   a serving instance's model cache is hot. Same `EMBED_DISPATCH_SECRET` bearer gate as
   `/api/embed/dispatch` (fail-closed when unset), so it activates once that secret is set (see
   [Async embedding](#async-embedding-off-request-embed-drain-issue-299) above — the same secret
-  gates both). It is routed to the **`api/internal`** function, so it keeps the **embed-drain
-  worker** hot (post-#299 that is where the real repeated ONNX cost lives — dispatch runs every
-  minute); the public Axum/MCP search paths rely on the memory lever, their 8s budget +
-  graceful FTS degrade, and live traffic. Tune the cadence, or the budget via
-  `TEMPER_QUERY_EMBED_BUDGET_MS`, per target.
+  gates both). Unlike the other cron doors, `vercel.json` gives it no route of its own, so it
+  falls to the `/(.*)` catch-all and lands on **`api/axum`**, the function that serves search.
+  Vercel keeps warm instances per function, so that is the only function whose warmth a search
+  request can use. MCP search reaches the same function: the MCP function relays every tool to
+  the API and embeds nothing itself. The embed drain on `api/internal` needs no warm-up, because
+  its dispatch cron fires every minute. The warmth is best-effort (Vercel does not promise the
+  cron and a search land on the same instance); the memory lever above is what bounds a cold
+  embed. Tune the cadence, or the budget via `TEMPER_QUERY_EMBED_BUDGET_MS`, per target.
 
 > **Raising `TEMPER_QUERY_EMBED_BUDGET_MS` alone buys nothing on `/api/query`.**
 > `[added — 2026-08-28]` A composition's embed phase is bounded twice: by that time budget, and by
@@ -504,9 +532,10 @@ never per route — a `routes` entry cannot carry its own timeout. So an endpoin
 different timeout only by being served from a different function. That is why the embed crons
 live on `api/internal.rs` (`maxDuration: 300`) while the public API stays on `api/axum.rs`
 (`maxDuration: 60`): raising the public ceiling to survive a long cron would let **any** public
-request hang for that window. The `routes` block diverts `/api/embed/dispatch`, `/api/embed/warm`,
-and `/internal/*` to `/api/internal` before the `/(.*) → /api/axum` catch-all. The heavy ONNX
-surface is confined to these crons by design — `search` self-bounds at the 8s query-embed budget
+request hang for that window. The `routes` block diverts every cron door except `/api/embed/warm`,
+and `/internal/*`, to `/api/internal` before the `/(.*) → /api/axum` catch-all. The warm cron stays
+on the catch-all because its job is to warm `api/axum`; one warm pass is a single short embed,
+well inside that function's 60s. The heavy ONNX surface is confined to the drain crons by design — `search` self-bounds at the 8s query-embed budget
 and degrades to FTS+graph, and `ingest` defers embedding to the drain (#299) — so no other
 endpoint needs a raised timeout.
 

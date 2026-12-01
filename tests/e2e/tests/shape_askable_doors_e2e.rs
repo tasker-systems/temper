@@ -39,6 +39,7 @@ async fn askable_rides_the_by_id_read_at_every_door_and_no_listing(pool: PgPool)
     app.client
         .resources()
         .create(&ResourceCreateRequest {
+            open_meta: None,
             kb_context_id: context.id.into(),
             idempotency_key: None,
             doc_type: "research".to_string(),

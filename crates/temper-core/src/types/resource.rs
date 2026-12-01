@@ -429,6 +429,12 @@ pub struct ResourceCreateRequest {
     /// non-idempotent create. The server mints the resource id; the key never supplies one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub idempotency_key: Option<uuid::Uuid>,
+    /// Open (caller-defined) frontmatter as a JSON object, stored with the resource in this one
+    /// request: tags go here, as `{"tags": [...]}`. It meets the open-tier gates every create
+    /// meets — a recognized key with the wrong shape is a 400, and so is a `null` value (null
+    /// deletes a key on update; on create there is nothing to delete). `None` stores no open keys.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_meta: Option<serde_json::Value>,
     /// Per-act correlation (`invocation_id`) + discrete agent authorship for the create act.
     /// Flattened as top-level keys; all optional (empty when nothing is supplied).
     #[serde(default, flatten)]

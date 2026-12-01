@@ -5,7 +5,7 @@
 //! `EMBED_DISPATCH_SECRET`) and the server-to-server internal routes (`/internal/*`,
 //! signature-gated). It is a
 //! separate Vercel Function from `api/axum.rs` for one reason: Vercel's `maxDuration`
-//! is per-function, and the embed crons run ONNX warmups + drain passes that can
+//! is per-function, and the crons' drain passes (the embed drain, region settling) can
 //! exceed the 60s public-API ceiling. Isolating them here lets `vercel.json` give this
 //! function a longer timeout without letting a public request hang for that window.
 //!

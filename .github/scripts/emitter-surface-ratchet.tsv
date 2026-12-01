@@ -1,0 +1,14 @@
+# Production resolve_emitter calls that pass a hard-coded surface, pinned per file and surface.
+# Written by: UPDATE_BASELINE=1 .github/scripts/audit-hardcoded-emitter-surfaces.sh
+# A count may fall, never rise; CI also refuses a raise against the base revision's copy.
+crates/temper-services/src/authz/team_membership.rs	web	1
+crates/temper-services/src/services/access_service.rs	web	3
+crates/temper-services/src/services/connection_service.rs	web	3
+crates/temper-services/src/services/context_service.rs	web	4
+crates/temper-services/src/services/delivery_service.rs	web	1
+crates/temper-services/src/services/machine_client_service.rs	web	1
+crates/temper-services/src/services/machine_registration_service.rs	web	2
+crates/temper-services/src/services/reassign_service.rs	web	2
+crates/temper-services/src/services/saml_mapping_service.rs	web	1
+crates/temper-services/src/services/slack_disconnect_service.rs	web	1
+crates/temper-services/src/services/team_service.rs	web	12

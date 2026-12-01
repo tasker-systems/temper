@@ -33,7 +33,6 @@
     { "src": "/mcp", "dest": "/api/mcp" },
     { "src": "/mcp/(.*)", "dest": "/api/mcp" },
     { "src": "/api/embed/dispatch", "dest": "/api/internal" },
-    { "src": "/api/embed/warm", "dest": "/api/internal" },
     { "src": "/api/slack/intents/reap", "dest": "/api/internal" },
     { "src": "/api/region/dispatch", "dest": "/api/internal" },
     { "src": "/api/as/reap", "dest": "/api/internal" },
