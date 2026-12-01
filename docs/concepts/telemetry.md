@@ -65,32 +65,55 @@ direction matters as much: a caller sending `...-00` must not be able to silentl
 that other hops link to. Every hop exports with a sampler that ignores the remote flag
 (`telemetrySampler()` in `temper-telemetry-ts`; the Rust exporter never parents at all).
 
-**Spans are flushed inside the invocation, on a budget.** Serverless platforms freeze the
-sandbox after a response rather than exiting the process, so a batch-export timer may never
-fire — spans queued at freeze are lost silently. Temper exports on an explicit flush at the
-response seam instead of trusting a timer. That flush is a real network round trip, bounded at
-**500ms**, run on a blocking thread so it cannot stall an async runtime, and single-flight so
-concurrent flushes do not each pay the sum of those ahead. Past the budget the response goes out
-and the span rides the next flush or is lost. Losing a span is the right trade against stalling
-a request.
+**Spans are flushed before the invocation ends, on one of two paths.** Serverless platforms
+freeze the sandbox after a response rather than exiting the process, so a batch-export timer may
+never fire — spans queued at freeze are lost silently. Temper does not trust a timer: once a
+request's root span closes, it drains the export queue with an explicit flush, a real network
+round trip run on a blocking thread so it cannot stall an async runtime. Which path that flush
+takes depends on whether the host can keep an invocation alive after its response.
 
-The flush cost is reported as **`flush_ms`**, a field separate from `latency_ms`. The flush can
-only happen after the request span closes, so it is genuinely not part of the span it flushes.
-A caller's observed latency is `latency_ms + flush_ms`.
+- **After the response**, where the host can. On Vercel each Rust function (`api/axum.rs`,
+  `api/mcp.rs`, `api/internal.rs`) installs an adapter that puts an `AfterResponse` handle in
+  every request's extensions, backed by the runtime's `wait_until`. The response goes out at
+  once, and the host keeps the invocation alive until the flush settles, so the client waits for
+  none of it. The bound is the SDK's own five-second flush timeout. When the collector stalls, an
+  invocation can outlive its response by up to 5 s, holding its concurrency slot meanwhile. That
+  is this path's accepted cost: the collector's occasional 5 s stalls land on the invocation, never
+  on the client. Flushes here are not single-flight. Each queues on the processor's one thread,
+  because skipping one would end its invocation with its span still queued for the freeze to take.
+- **Inline**, everywhere else: whenever the request carries no `AfterResponse`, which is the
+  long-lived `temper-api` server of a local or self-hosted deployment and any host that installs
+  none, and **always on the panic path**, whatever the host. (On Vercel a resumed panic ends the
+  connection's task before the runtime waits on the request's background work, so a flush handed
+  off there could be taken by a freeze.) The response waits for the flush, bounded at **500 ms**
+  (`FLUSH_BUDGET`). The flush is single-flight: a request that finds one already running skips its
+  own, so concurrent requests do not each pay the sum of the flushes ahead, and its span rides a
+  later flush. Past the budget the response goes out, and the span rides the next flush or is
+  lost. Losing a span is the right trade against stalling a request.
+
+What each path can log, quoted as the code writes it:
+
+| Line | Level | Path | What it means |
+|---|---|---|---|
+| *"span flush exceeded its budget; spans may be lost…"* | `warn` | inline only | The response stopped waiting at 500 ms. The flush runs on, and spans can be dropped. |
+| *"span flush after the response did not complete; some spans may be lost"* | `warn` | after-response only | The handed-off flush task itself did not finish (it panicked or was cancelled), so it did not drain this request's spans. |
+| *"span flush timed out or failed; its spans may still be exported by a later flush"* | `warn` | both | The SDK gave up on a flush. Its `error` field says which: `Timeout(5s)` is the SDK's flush timeout, and anything else is a failure. After a timeout the spans usually leave on a later flush, so check the trace backend before calling them lost. |
+| *"span export was slow"* | `info` | both | One export attempt got a response but took at least 500 ms. |
+| *"span export failed"* | `warn` | both | One export attempt got no response. The line carries the error chain, and `timeout` and `connect` flags. |
 
 The flush budget is deliberately not configurable. A knob nobody can yet evaluate is complexity
 bought on credit, and a too-low setting is a silent kill switch — every flush times out,
-nothing exports, and the logs still say export is on. The signal to watch is a `warn`: *"span
-flush exceeded its budget; spans may be lost."* If that fires routinely in a healthy deployment,
-the constant is wrong.
+nothing exports, and the logs still say export is on. On the inline path the signal to watch is
+the budget `warn`. If it fires routinely in a healthy deployment, the constant is wrong. The
+after-response path has no budget, because no response waits on it, so it has no budget warning
+either. There a slow collector shows as *"span export was slow"* and as the timed-out-or-failed
+warning.
 
-On Vercel, where the host can keep an invocation alive after its response, the request's flush
-runs after the response instead and has no budget warning, because no response waits on it. A
-slow export there shows as *"span export was slow"*. A flush the SDK gave up on shows as *"span
-flush timed out or failed; its spans may still be exported by a later flush"*. Its `error` field
-says which: `Timeout(5s)` is the SDK's flush timeout, and anything else is a failure. After a
-timeout the spans usually do leave on a later flush, so check the trace backend before calling
-them lost.
+On the inline path the flush cost is reported as **`flush_ms`**, on a `debug`-level
+`span flush` event, separate from `latency_ms`. The flush can only happen after the request span
+closes, so it is genuinely not part of the span it flushes. A caller's observed latency there is
+`latency_ms + flush_ms`. On the after-response path the caller waits for none of the flush, and no
+`flush_ms` is recorded.
 
 **Count these warnings by event, not by log line.** Vercel's runtime logs attribute a line that
 a function instance writes to every request in flight on that instance. One flush event can
