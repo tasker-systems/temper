@@ -38,12 +38,22 @@ use std::panic::AssertUnwindSafe;
 use std::pin::pin;
 use std::task::Poll;
 
+use axum::body::HttpBody;
 use axum::extract::Request;
 use axum::middleware::Next;
 use axum::response::Response;
 use tracing::{Instrument, Span};
 
 use crate::after_response::AfterResponse;
+
+/// The number of rows a handler answered with, planted as a **response** extension.
+///
+/// A handler cannot record onto the root span directly without reaching for `Span::current()`,
+/// which is the root only until the first nested span opens — the trap the act-span convention
+/// exists to close. A response extension names the value without naming a span, and
+/// [`traced_request`], which holds the root span, records it as `rows_returned`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResponseRows(pub u64);
 
 /// End the span and drain the queue — the ordering the module exists to own.
 ///
@@ -162,6 +172,14 @@ where
 
     let status = response.status();
     let latency_ms = started.elapsed().as_millis() as u64;
+
+    // Sizes, never content: a count a handler planted, and a length the body already knows.
+    if let Some(ResponseRows(rows)) = response.extensions().get::<ResponseRows>() {
+        span.record("rows_returned", *rows);
+    }
+    if let Some(bytes) = response.body().size_hint().exact() {
+        span.record("http.response.body.size", bytes);
+    }
 
     // `parent: &span` rather than entering it: the event belongs to this request's span, and
     // entering here would be a second way to say so that only works while the span is current.

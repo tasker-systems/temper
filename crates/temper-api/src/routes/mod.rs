@@ -554,6 +554,7 @@ async fn root_span(
         {
             span.record("inbound_request_id", inbound.0.as_str());
         }
+        crate::query_shape::record(&span, request.uri().query());
         span
     })
     .await

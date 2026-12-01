@@ -93,7 +93,7 @@ pub use init::init_server_logging_with_writer;
 pub use init::{init_cli_logging, init_server_logging};
 pub use link::link_trusted_caller;
 pub use propagate::inject_trace_context;
-pub use request_span::traced_request;
+pub use request_span::{traced_request, ResponseRows};
 
 use http::{Extensions, HeaderMap, Method};
 use tracing::Span;
@@ -190,6 +190,22 @@ macro_rules! root_span {
             trace_sampled = $crate::tracing::field::Empty,
             vercel_id = $crate::tracing::field::Empty,
             vercel_invocation_id = $crate::tracing::field::Empty,
+            // The query's *shape*, never its content: which parameters were sent (by name, from
+            // the surface's own closed vocabulary), how many names fell outside it, and the few
+            // values that are bounded by type — integers, a count, names from a closed set.
+            // Filled by temper-api's `query_shape::record`; empty on the MCP surface, whose
+            // requests carry their arguments in a JSON-RPC body.
+            query.keys = $crate::tracing::field::Empty,
+            query.unknown_keys = $crate::tracing::field::Empty,
+            query.limit = $crate::tracing::field::Empty,
+            query.offset = $crate::tracing::field::Empty,
+            query.sections = $crate::tracing::field::Empty,
+            query.ids_count = $crate::tracing::field::Empty,
+            // Filled by `traced_request` from the response: the rows a list handler said it
+            // answered with (`ResponseRows`), and the body's length when the body knows it
+            // exactly — a buffered JSON body does; a stream does not, and records nothing.
+            rows_returned = $crate::tracing::field::Empty,
+            http.response.body.size = $crate::tracing::field::Empty,
         );
         // Unlike the act ids — which arrive in the request *body* and so cannot be known here —
         // headers are in hand at construction, so this records onto the span just built rather than

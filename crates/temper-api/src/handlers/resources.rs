@@ -1,6 +1,7 @@
 use axum::extract::{Path, Query, State};
 use axum::response::IntoResponse;
-use axum::Json;
+use axum::{Extension, Json};
+use temper_telemetry::ResponseRows;
 use uuid::Uuid;
 
 use crate::middleware::auth::{AnyPrincipal, AuthUser};
@@ -54,7 +55,7 @@ pub async fn list(
     State(state): State<AppState>,
     auth: AnyPrincipal,
     Query(params): Query<ResourceListParams>,
-) -> ApiResult<Json<ResourceListResponse>> {
+) -> ApiResult<(Extension<ResponseRows>, Json<ResourceListResponse>)> {
     // `sections` is parsed inside `list_select`, not here: MCP and any other in-process caller
     // reach that function directly, and a vocabulary parsed at one door is one the others lack.
     let response = temper_services::backend::substrate_read::list_select(
@@ -63,7 +64,9 @@ pub async fn list(
         params,
     )
     .await?;
-    Ok(Json(response))
+    // The root span records the row count from this extension; see `ResponseRows`.
+    let rows = ResponseRows(response.rows.len() as u64);
+    Ok((Extension(rows), Json(response)))
 }
 
 /// Get one resource

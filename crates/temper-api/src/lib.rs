@@ -8,6 +8,7 @@ mod anonymous_surface;
 pub mod handlers;
 pub mod middleware;
 pub mod openapi;
+pub mod query_shape;
 pub mod routes;
 
 pub use routes::{create_app, create_internal_app, openapi_spec};
