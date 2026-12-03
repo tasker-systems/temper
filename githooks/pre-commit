@@ -251,7 +251,13 @@ if [ "$HAS_SH" = "true" ]; then
     echo "  Running $h..."
     # Captured and replayed only on failure, as the OpenAPI gates are: a passing harness
     # prints dozens of PASS lines nobody needs to read.
-    if ! harness_out=$(bash "$h" 2>&1 < /dev/null); then
+    #
+    # Git exports GIT_DIR and GIT_INDEX_FILE to a hook run from a worktree. A harness that builds a
+    # fixture with `git -C "$tmp" init` then initialises THIS repository instead, writing
+    # core.bare = true into the shared config and breaking every checkout; so each harness runs
+    # with git's repository-local variables cleared, as it does in CI.
+    # shellcheck disable=SC2046  # each variable name is one word
+    if ! harness_out=$(unset $(git rev-parse --local-env-vars); bash "$h" 2>&1 < /dev/null); then
       echo "$harness_out" >&2
       echo "  ✗ $h failed" >&2
       exit 1
