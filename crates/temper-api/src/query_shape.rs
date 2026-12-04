@@ -157,7 +157,10 @@ pub fn record(span: &Span, query: Option<&str>) {
         span.record("query.keys", shape.keys.join(",").as_str());
     }
     if shape.unknown_keys > 0 {
-        span.record("query.unknown_keys", shape.unknown_keys);
+        span.record(
+            "query.unknown_keys",
+            temper_telemetry::otel_int(shape.unknown_keys),
+        );
     }
     if let Some(limit) = shape.limit {
         span.record("query.limit", limit);
@@ -169,7 +172,7 @@ pub fn record(span: &Span, query: Option<&str>) {
         span.record("query.sections", shape.sections.join(",").as_str());
     }
     if let Some(count) = shape.ids_count {
-        span.record("query.ids_count", count);
+        span.record("query.ids_count", temper_telemetry::otel_int(count));
     }
 }
 

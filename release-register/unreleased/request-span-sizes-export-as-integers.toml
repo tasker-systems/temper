@@ -1,0 +1,13 @@
+title    = "Request-span sizes and counts export as integers, so a trace backend can compare and sum them"
+pr       = "self"
+classes  = ["behavioral"]
+surfaces = ["internal"]
+status   = "signal-only"
+body = '''
+`rows_returned`, `http.response.body.size`, `query.unknown_keys` and `query.ids_count` on the
+request root span were exported as string attributes, because the tracing-to-OpenTelemetry bridge
+has no unsigned-integer path. They now export as integers. Same names, same values; only the
+attribute's type changes, so TraceQL comparisons and `sum_over_time` work on them. Telemetry only:
+no HTTP, MCP, CLI or client shape changes. Who observes: operators reading traces. Release
+relevance: none.
+'''
