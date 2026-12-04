@@ -32,7 +32,7 @@
     "@types/d3-selection": "^3",
     "@types/d3-zoom": "^3",
     "jsdom": "^30",
-    "playwright": "^1.65.1",
+    "playwright": "^1.65.2",
     "svelte": "^5",
     "svelte-check": "^4",
     "tailwindcss": "^4",
@@ -47,12 +47,12 @@
     "@opentelemetry/api": "^1.10.0",
     "@tasker-systems/temper-design": "file:../temper-design",
     "@tasker-systems/temper-telemetry-ts": "file:../../clients/temper-telemetry-ts",
-    "@vercel/functions": "^3.11.3",
+    "@vercel/functions": "^3.12.0",
     "d3-hierarchy": "^3",
     "d3-polygon": "^3",
     "d3-selection": "^3",
     "d3-zoom": "^3",
-    "jose": "^6.2.18",
+    "jose": "^6.2.19",
     "wx-svelte-grid": "^2.7.0"
   }
 }
