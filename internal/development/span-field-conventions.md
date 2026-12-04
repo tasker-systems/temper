@@ -184,6 +184,16 @@ Established by `profile_id` in `crates/temper-api/src/middleware/auth.rs`, and n
 field in the table above. It is what lets a span carry a value that does not exist yet when the span
 opens — which is true of every identifier worth correlating on.
 
+### Unsigned integers go through `otel_int`
+
+`tracing-opentelemetry` implements `record_i64` but not `record_u64`, and `tracing` routes every
+unsigned type (`u8`–`u64`, `usize`) through `record_u64`. So an unsigned field is exported as a
+**string**: it matches `!= nil` in TraceQL, but `> 0` matches nothing and `sum_over_time` returns
+no series. Record a count or size as `temper_telemetry::otel_int(n)`, which exports an `I64`
+(saturating at `i64::MAX`). A signed or `bool` value needs nothing. The request span's sizes and
+counts are held to this by `size_attributes_export_as_integers` (temper-telemetry) and
+`query_shape_span_types_test` (temper-api), which assert the exported value's type.
+
 ### End-user identifiers: `profile_id`, never the raw OAuth `sub`
 
 The identifier that correlates a human across our spans is `profile_id`. The raw OAuth `sub` is

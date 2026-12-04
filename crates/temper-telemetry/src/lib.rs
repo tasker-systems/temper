@@ -102,6 +102,21 @@ use tracing::Span;
 /// what the calling crate happens to have in scope.
 pub use tracing;
 
+/// An unsigned count or size, as the signed integer an exported span attribute must be.
+///
+/// `tracing-opentelemetry`'s span visitor implements `record_i64` but not `record_u64` (0.34.0,
+/// `SpanAttributeVisitor`), so a `u64` field — and every `u8`–`u32` and `usize`, which `tracing`
+/// hands to `record_u64` too — falls through to `record_debug` and is exported as a **string**.
+/// Tempo stores it as text: `{ span.x > 0 }` matches nothing and `sum_over_time(span.x)` returns no
+/// series, while `!= nil` still matches, so the field looks present and is unusable as a number.
+///
+/// Recording `otel_int(n)` sends the value down `record_i64`, which exports `Value::I64`. It
+/// saturates at `i64::MAX`, which no row count or body length reaches.
+#[must_use]
+pub fn otel_int(value: u64) -> i64 {
+    i64::try_from(value).unwrap_or(i64::MAX)
+}
+
 /// Build a request root span with the full field set, and stamp inbound trace context onto it.
 ///
 /// ## Why a macro and not a function taking the name

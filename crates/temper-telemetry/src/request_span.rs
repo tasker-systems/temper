@@ -173,12 +173,13 @@ where
     let status = response.status();
     let latency_ms = started.elapsed().as_millis() as u64;
 
-    // Sizes, never content: a count a handler planted, and a length the body already knows.
+    // Sizes, never content: a count a handler planted, and a length the body already knows. Both
+    // through `otel_int`, so they export as integers Tempo can sum rather than as strings.
     if let Some(ResponseRows(rows)) = response.extensions().get::<ResponseRows>() {
-        span.record("rows_returned", *rows);
+        span.record("rows_returned", crate::otel_int(*rows));
     }
     if let Some(bytes) = response.body().size_hint().exact() {
-        span.record("http.response.body.size", bytes);
+        span.record("http.response.body.size", crate::otel_int(bytes));
     }
 
     // `parent: &span` rather than entering it: the event belongs to this request's span, and
