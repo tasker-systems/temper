@@ -5,6 +5,8 @@
 //! cold-start resilience contract: safe (idempotent) requests retry transient
 //! 5xx failures; writes never do; and retries are bounded.
 
+use std::time::{Duration, Instant};
+
 use reqwest::Method;
 use temper_client::error::ClientError;
 use temper_client::http::HttpClient;
@@ -136,6 +138,117 @@ fn resource_busy() -> ResponseTemplate {
         })
         .to_string(),
     )
+}
+
+/// A `RESOURCE_BUSY` answer naming its own `Retry-After`.
+fn resource_busy_after(secs: u64) -> ResponseTemplate {
+    resource_busy().insert_header("Retry-After", secs.to_string().as_str())
+}
+
+/// A `429` carries the server's `Retry-After` to the caller, and is sent once: the client never
+/// re-sends a rate-limit refusal itself.
+///
+/// FAILS IF the wait is read from the body (the server's body is the JSON error envelope, so the
+/// old body parse fell back to 60 s), or if a `429` becomes retry-eligible.
+#[tokio::test]
+async fn a_429_reports_its_retry_after_header_and_is_not_resent() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/resources"))
+        .respond_with(
+            ResponseTemplate::new(429)
+                .insert_header("Retry-After", "3")
+                .set_body_string(
+                    serde_json::json!({
+                        "error": {"code": "RATE_LIMITED", "message": "too many requests"}
+                    })
+                    .to_string(),
+                ),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let client = HttpClient::new(&server.uri(), None, Surface::CliCloud, None)
+        .expect("test server URL (loopback) validates");
+    let req = client.get("/api/resources");
+    let err = client
+        .send(&Method::GET, "/api/resources", req, None)
+        .await
+        .expect_err("a 429 propagates");
+    assert!(
+        matches!(err, ClientError::RateLimited { retry_after } if retry_after == Duration::from_secs(3)),
+        "{err:?}"
+    );
+}
+
+/// A `RESOURCE_BUSY` re-send waits what the server said, not a constant: `Retry-After: 0` is
+/// re-sent at once, so three attempts finish well inside one old 2 s wait.
+///
+/// FAILS IF the retry loop waits a hard-coded delay instead of the header (three attempts at the
+/// old 2 s took 4 s), or the header's value does not reach the surfaced error.
+#[tokio::test]
+async fn resource_busy_retries_after_the_servers_retry_after_not_a_constant() {
+    let server = MockServer::start().await;
+    Mock::given(method("PATCH"))
+        .and(path("/api/resources/r"))
+        .respond_with(resource_busy_after(0))
+        .expect(3)
+        .mount(&server)
+        .await;
+
+    let client = HttpClient::new(&server.uri(), None, Surface::CliCloud, None)
+        .expect("test server URL (loopback) validates");
+    let req = client.patch("/api/resources/r");
+    let started = Instant::now();
+    let err = client
+        .send(&Method::PATCH, "/api/resources/r", req, None)
+        .await
+        .expect_err("a persistent RESOURCE_BUSY surfaces after the attempts run out");
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "Retry-After: 0 was not honoured; three attempts took {:?}",
+        started.elapsed()
+    );
+    assert!(
+        matches!(err, ClientError::ResourceBusy { retry_after, .. } if retry_after == Duration::ZERO),
+        "{err:?}"
+    );
+}
+
+/// The other direction: a `Retry-After` longer than the old constant is waited out in full.
+///
+/// FAILS IF the re-send goes out before the server's 3 s (the old constant re-sent at 2 s).
+#[tokio::test]
+async fn resource_busy_waits_a_retry_after_longer_than_the_old_constant() {
+    let server = MockServer::start().await;
+    Mock::given(method("PATCH"))
+        .and(path("/api/resources/r"))
+        .respond_with(resource_busy_after(3))
+        .up_to_n_times(1)
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("PATCH"))
+        .and(path("/api/resources/r"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("{}"))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let client = HttpClient::new(&server.uri(), None, Surface::CliCloud, None)
+        .expect("test server URL (loopback) validates");
+    let req = client.patch("/api/resources/r");
+    let started = Instant::now();
+    client
+        .send(&Method::PATCH, "/api/resources/r", req, None)
+        .await
+        .expect("a RESOURCE_BUSY write is retried and lands");
+    assert!(
+        started.elapsed() >= Duration::from_secs(3),
+        "re-sent after {:?}, before the server's Retry-After of 3 s",
+        started.elapsed()
+    );
 }
 
 /// An unkeyed write the server answered `RESOURCE_BUSY` is sent again, because the server applied

@@ -523,6 +523,7 @@ mod tests {
         assert_lifts(
             ClientError::ResourceBusy {
                 message: "busy".into(),
+                retry_after: std::time::Duration::from_secs(2),
             },
             |e| matches!(e, TemperError::ResourceBusy),
             temper_core::error::RESOURCE_BUSY_CODE,
