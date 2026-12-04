@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use reqwest::{
-    header::{HeaderValue, AUTHORIZATION},
+    header::{HeaderMap, HeaderValue, AUTHORIZATION, RETRY_AFTER},
     Client, RequestBuilder, Response, StatusCode,
 };
 use secrecy::ExposeSecret;
@@ -63,16 +63,65 @@ const RETRY_BASE_DELAY_MS: u64 = 200;
 /// result, whereas this is a slower failure on a connection that is already dead.
 const HTTP_REQUEST_TIMEOUT_SECS: u64 = 75;
 
-/// How long to wait before re-sending a request the server answered `RESOURCE_BUSY`: the
-/// server's `Retry-After` for that answer (`temper_services::error::RESOURCE_BUSY_RETRY_AFTER_SECS`,
-/// which this crate cannot depend on). The status mapper sees only the body, so the header is
-/// not read; the two values move together.
-const RESOURCE_BUSY_RETRY_DELAY: Duration = Duration::from_secs(2);
+/// The wait a `429` or a `503 RESOURCE_BUSY` carries when its `Retry-After` header is missing or
+/// unreadable.
+///
+/// temper's server sends the header on both answers, so this applies only when something between
+/// the client and the server answered, or stripped the header. It is deliberately short: a
+/// rate-limit refusal frees in about a second, and a `429` is never re-sent by this client (the
+/// value is reported to the caller), so a long fallback would only teach callers to overstay. A
+/// `RESOURCE_BUSY` re-send that comes too soon costs one more bounded attempt, never a
+/// double-apply: the server applied nothing.
+const RETRY_AFTER_FALLBACK: Duration = Duration::from_secs(1);
+
+/// The longest this client sleeps inside its own retry loop on a server's `Retry-After`.
+///
+/// The server's `RESOURCE_BUSY` answer names seconds, so this never binds against temper. It
+/// bounds a retry the caller did not ask to wait for: a header naming an hour would otherwise park
+/// the request for an hour per attempt. The error still carries the header's own value, so a
+/// caller that wants to honour a longer wait can.
+const RETRY_AFTER_CEILING: Duration = Duration::from_secs(30);
 
 /// Backoff to wait after `after_attempt` (1-indexed) has failed, before the
 /// next attempt. Doubles each retry. Pure so the schedule is unit-testable.
 fn retry_delay(after_attempt: u32) -> Duration {
     Duration::from_millis(RETRY_BASE_DELAY_MS << (after_attempt - 1))
+}
+
+/// The wait before re-sending a request whose attempt `after_attempt` (1-indexed) failed with
+/// `err`: the server's own `Retry-After` for a `RESOURCE_BUSY` answer (held to
+/// [`RETRY_AFTER_CEILING`]), the doubling backoff for every other retried failure. Whether to
+/// retry at all is [`HttpClient::may_retry`]'s call, not this one's.
+fn retry_wait(err: &ClientError, after_attempt: u32) -> Duration {
+    match err {
+        ClientError::ResourceBusy { retry_after, .. } => (*retry_after).min(RETRY_AFTER_CEILING),
+        _ => retry_delay(after_attempt),
+    }
+}
+
+/// The delay a response's `Retry-After` header names, or `None` when it is absent or unreadable.
+///
+/// Both forms RFC 9110 allows are read: delay-seconds (what temper's server sends) and an
+/// HTTP-date, which an intermediary may send instead and which counts down from now. A date
+/// already past reads as zero.
+fn parse_retry_after(headers: &HeaderMap) -> Option<Duration> {
+    let value = headers.get(RETRY_AFTER)?.to_str().ok()?;
+    retry_after_from(value, chrono::Utc::now())
+}
+
+/// [`parse_retry_after`]'s reading of one header value at `now`. Pure so the date form is
+/// testable without a clock.
+fn retry_after_from(value: &str, now: chrono::DateTime<chrono::Utc>) -> Option<Duration> {
+    let value = value.trim();
+    if let Ok(secs) = value.parse::<u64>() {
+        return Some(Duration::from_secs(secs));
+    }
+    let at = chrono::DateTime::parse_from_rfc2822(value).ok()?;
+    Some(
+        (at.with_timezone(&chrono::Utc) - now)
+            .to_std()
+            .unwrap_or(Duration::ZERO),
+    )
 }
 
 /// The synthetic base URL an in-process request is built against.
@@ -700,10 +749,7 @@ impl HttpClient {
                     Ok(resp) => return Ok(resp),
                     Err(err) => {
                         if self.may_retry(method, &err, idempotent, attempt) {
-                            let delay = match err {
-                                ClientError::ResourceBusy { .. } => RESOURCE_BUSY_RETRY_DELAY,
-                                _ => retry_delay(attempt),
-                            };
+                            let delay = retry_wait(&err, attempt);
                             tracing::warn!(
                                 attempt,
                                 max_attempts = MAX_ATTEMPTS,
@@ -910,8 +956,9 @@ async fn finish_attempt(
         return Ok(resp);
     }
 
+    let headers = resp.headers().clone();
     let body_text = resp.text().await.unwrap_or_default();
-    let err = map_status_to_error(status, &body_text);
+    let err = map_response_to_error(status, &headers, &body_text);
     // **The level says whose fault it is, and that is what stops the CLI printing every error
     // twice.** This logged every failure at `warn` with `error = %err` — the error's whole
     // `Display` — and then the same error propagated and was rendered again by the caller. With
@@ -941,10 +988,28 @@ async fn finish_attempt(
     Err(err)
 }
 
-/// Maps an HTTP status code and raw response body to a [`ClientError`].
-///
-/// Extracted as a pure function so it can be unit-tested without network calls.
+/// Maps an HTTP status code and raw response body to a [`ClientError`], for a caller that holds
+/// the body but not the response's headers. A `429` or `503 RESOURCE_BUSY` mapped here carries
+/// the short missing-header fallback; a caller holding the headers uses [`map_response_to_error`].
 pub fn map_status_to_error(status: StatusCode, body: &str) -> ClientError {
+    map_status_with_retry_after(status, None, body)
+}
+
+/// Maps a response's status, headers and raw body to a [`ClientError`]. The headers supply the
+/// `Retry-After` a `429` or a `503 RESOURCE_BUSY` carries to the caller and the retry loop.
+pub fn map_response_to_error(status: StatusCode, headers: &HeaderMap, body: &str) -> ClientError {
+    map_status_with_retry_after(status, parse_retry_after(headers), body)
+}
+
+/// The mapping both entry points share. `retry_after` is the response's `Retry-After`, already
+/// read; `None` falls back to [`RETRY_AFTER_FALLBACK`]. Pure, so it is unit-testable without
+/// network calls.
+fn map_status_with_retry_after(
+    status: StatusCode,
+    retry_after: Option<Duration>,
+    body: &str,
+) -> ClientError {
+    let retry_after = retry_after.unwrap_or(RETRY_AFTER_FALLBACK);
     // Keyed on the CODE alone, ahead of the status arms: the reader picks the status (`400`
     // malformed, `413`, `415`, `422` a wrong type), and every one of them is the same caller fault.
     if status.is_client_error()
@@ -1104,13 +1169,7 @@ pub fn map_status_to_error(status: StatusCode, body: &str) -> ClientError {
                 .unwrap_or_else(|| "content integrity check failed".to_owned());
             ClientError::ContentIntegrity { message }
         }
-        429 => {
-            // Parse `Retry-After` value from body if embedded, or fall back to 60 s.
-            let secs = body.parse::<u64>().unwrap_or(60);
-            ClientError::RateLimited {
-                retry_after: Duration::from_secs(secs),
-            }
-        }
+        429 => ClientError::RateLimited { retry_after },
         // Keyed on the CODE: a 503 is otherwise an ordinary server error, which a write never
         // retries; this one applied nothing, which is what lets `may_retry` replay it.
         503 if parse_error_field(body, "code").as_deref()
@@ -1118,7 +1177,10 @@ pub fn map_status_to_error(status: StatusCode, body: &str) -> ClientError {
         {
             let message = parse_error_field(body, "message")
                 .unwrap_or_else(|| "the resource is busy; nothing was applied".to_owned());
-            ClientError::ResourceBusy { message }
+            ClientError::ResourceBusy {
+                message,
+                retry_after,
+            }
         }
         s if s >= 500 => {
             let message = parse_error_message(body).unwrap_or_else(|| {
@@ -1376,20 +1438,108 @@ mod tests {
         assert!(matches!(err, ClientError::Conflict { message } if message == "conflict"));
     }
 
+    fn retry_after_header(value: &str) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            RETRY_AFTER,
+            HeaderValue::from_str(value).expect("valid header"),
+        );
+        headers
+    }
+
+    const RATE_LIMITED_BODY: &str =
+        r#"{"error":{"code":"RATE_LIMITED","message":"too many requests"}}"#;
+
+    /// FAILS IF the `429` arm reads its wait from anywhere but the `Retry-After` header: the
+    /// server's body is the JSON error envelope, never a bare integer.
     #[test]
-    fn test_429_parses_retry_after_seconds() {
-        let err = map_status_to_error(status(429), "30");
+    fn test_429_carries_the_retry_after_header() {
+        let err = map_response_to_error(status(429), &retry_after_header("3"), RATE_LIMITED_BODY);
         assert!(
-            matches!(err, ClientError::RateLimited { retry_after } if retry_after == Duration::from_secs(30))
+            matches!(err, ClientError::RateLimited { retry_after } if retry_after == Duration::from_secs(3)),
+            "{err:?}"
         );
     }
 
+    /// FAILS IF a body integer is still read as the wait, or the missing-header fallback is 60 s.
     #[test]
-    fn test_429_defaults_to_60_seconds() {
-        let err = map_status_to_error(status(429), "not-a-number");
+    fn test_429_without_a_header_falls_back_and_ignores_the_body() {
+        for (headers, body) in [
+            (HeaderMap::new(), "30"),
+            (HeaderMap::new(), RATE_LIMITED_BODY),
+            (retry_after_header("soon"), RATE_LIMITED_BODY),
+            (retry_after_header("-1"), RATE_LIMITED_BODY),
+        ] {
+            let err = map_response_to_error(status(429), &headers, body);
+            assert!(
+                matches!(err, ClientError::RateLimited { retry_after } if retry_after == RETRY_AFTER_FALLBACK),
+                "{headers:?} / {body}: {err:?}"
+            );
+        }
+        assert_ne!(RETRY_AFTER_FALLBACK, Duration::from_secs(60));
+    }
+
+    /// FAILS IF a `503 RESOURCE_BUSY` drops its header, or the retry loop waits anything but it.
+    #[test]
+    fn test_503_resource_busy_waits_its_retry_after_header() {
+        let body = serde_json::json!({
+            "error": {"code": temper_core::error::RESOURCE_BUSY_CODE, "message": "busy"}
+        })
+        .to_string();
+        let err = map_response_to_error(status(503), &retry_after_header("5"), &body);
         assert!(
-            matches!(err, ClientError::RateLimited { retry_after } if retry_after == Duration::from_secs(60))
+            matches!(&err, ClientError::ResourceBusy { retry_after, .. } if *retry_after == Duration::from_secs(5)),
+            "{err:?}"
         );
+        assert_eq!(retry_wait(&err, 1), Duration::from_secs(5));
+        assert_eq!(retry_wait(&err, 2), Duration::from_secs(5));
+
+        let headerless = map_status_to_error(status(503), &body);
+        assert_eq!(retry_wait(&headerless, 1), RETRY_AFTER_FALLBACK);
+    }
+
+    #[test]
+    fn retry_wait_holds_a_long_retry_after_to_the_ceiling_and_leaves_other_errors_on_backoff() {
+        let long = ClientError::ResourceBusy {
+            message: "busy".to_owned(),
+            retry_after: Duration::from_secs(3600),
+        };
+        assert_eq!(retry_wait(&long, 1), RETRY_AFTER_CEILING);
+        for attempt in 1..=2 {
+            assert_eq!(retry_wait(&server_err(500), attempt), retry_delay(attempt));
+        }
+    }
+
+    /// No other status reads the header: a `500` or a plain `503` that names a `Retry-After` maps
+    /// exactly as it did.
+    #[test]
+    fn other_statuses_ignore_retry_after() {
+        for code in [500, 503] {
+            let err = map_response_to_error(status(code), &retry_after_header("5"), "");
+            assert!(
+                matches!(err, ClientError::Server { status, .. } if status == code),
+                "{err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn retry_after_reads_both_rfc_9110_forms() {
+        let now = chrono::DateTime::parse_from_rfc2822("Wed, 21 Oct 2026 07:28:00 GMT")
+            .expect("valid date")
+            .with_timezone(&chrono::Utc);
+        assert_eq!(retry_after_from(" 7 ", now), Some(Duration::from_secs(7)));
+        assert_eq!(
+            retry_after_from("Wed, 21 Oct 2026 07:28:10 GMT", now),
+            Some(Duration::from_secs(10))
+        );
+        // A date already past reads as no wait at all.
+        assert_eq!(
+            retry_after_from("Wed, 21 Oct 2026 07:27:00 GMT", now),
+            Some(Duration::ZERO)
+        );
+        assert_eq!(retry_after_from("soon", now), None);
+        assert_eq!(retry_after_from("-1", now), None);
     }
 
     #[test]

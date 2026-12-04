@@ -1,0 +1,30 @@
+title    = "temperkb-client waits the server's Retry-After on a 429 and a 503 RESOURCE_BUSY, never a guessed delay"
+pr       = "self"
+classes  = ["behavioral"]
+surfaces = ["clients", "cli-stdout", "mcp"]
+status   = "signal-only"
+body = '''
+Client-side only: no server, wire shape or route changes. temperkb-client now reads the
+`Retry-After` header (delay-seconds, or an HTTP-date counted down from now) on the two answers the
+server sends it on. A `429` carries the header's value as `ClientError::RateLimited.retry_after`;
+before, it parsed the body as an integer, and since the body is the JSON error envelope it always
+reported 60 s. A `429` is still never re-sent by the client. A `503 RESOURCE_BUSY` is re-sent (same
+three attempts, every method, as before) after the header's wait, held to a 30 s ceiling inside the
+client's own retry loop; before, it waited a constant 2 s. A missing or unreadable header falls back
+to 1 s on both. No other status reads the header.
+
+Who observes: Rust callers of temperkb-client, the CLI (the rate-limit message names the server's
+wait), and the MCP surface, which relays through the client. Against today's server the
+RESOURCE_BUSY wait is unchanged (the server sends 2 s); a 429's reported wait drops from 60 s to the
+server's figure. Rust-API break for the release notes (0.x carries no Cargo semver promise):
+`ClientError::ResourceBusy` gains a `retry_after: Duration` field, so a downstream crate that
+constructs it or destructures it without `..` needs a change; `map_response_to_error` is new, and
+`map_status_to_error` (no headers) now reports the 1 s fallback for a `429` instead of a body
+integer. Witnesses: `a_429_reports_its_retry_after_header_and_is_not_resent`,
+`resource_busy_retries_after_the_servers_retry_after_not_a_constant` and
+`resource_busy_waits_a_retry_after_longer_than_the_old_constant` in
+`crates/temper-client/tests/retry_tests.rs`, each failing against the previous client.
+
+Release relevance: signal-only. It is the client half no per-principal budget moves to enforce
+without: a budget stays in observe until this is released on the clients that matter.
+'''

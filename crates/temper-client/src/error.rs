@@ -210,6 +210,9 @@ pub enum ClientError {
         failure: temper_core::types::precondition::PreconditionFailure,
     },
 
+    /// The server refused the request for rate (HTTP 429). `retry_after` is the wait its
+    /// `Retry-After` header named, or a short fallback when the header was missing. This client
+    /// never re-sends a `429` itself; when to try again is the caller's call.
     #[error("rate limited — retry after {retry_after:?}")]
     RateLimited { retry_after: Duration },
 
@@ -217,9 +220,13 @@ pub enum ClientError {
     /// applied nothing (HTTP 503, code [`temper_core::error::RESOURCE_BUSY_CODE`]). Distinct from
     /// [`Self::Server`] because it carries a promise a `500` does not: sending the same request
     /// again cannot double-apply. So `HttpClient` retries it for every method, unkeyed writes
-    /// included, which it never does for a `Server` error.
+    /// included, which it never does for a `Server` error, waiting `retry_after`: the wait the
+    /// answer's `Retry-After` header named, or a short fallback when the header was missing.
     #[error("{message}")]
-    ResourceBusy { message: String },
+    ResourceBusy {
+        message: String,
+        retry_after: Duration,
+    },
 
     #[error("server error ({status}): {message}")]
     Server { status: u16, message: String },
