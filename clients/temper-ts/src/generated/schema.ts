@@ -16022,6 +16022,15 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description Too many graph requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     list_cognitive_maps: {
@@ -18318,6 +18327,15 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description Too many graph requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     context_composition: {
@@ -18385,6 +18403,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many graph requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     context_panorama: {
@@ -18443,6 +18470,15 @@ export interface operations {
             };
             /** @description Context not found or not visible to caller */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many graph requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited) */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -18537,6 +18573,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many graph requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     atlas_home: {
@@ -18558,6 +18603,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AtlasHome"];
+                };
+            };
+            /** @description Too many graph requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };
@@ -18601,6 +18655,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Too many graph requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
             };
         };
     };
@@ -18647,6 +18710,15 @@ export interface operations {
             };
             /** @description Unauthorized */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many graph requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited) */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -18736,6 +18808,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many ingest requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     update_ingest: {
@@ -18791,6 +18872,15 @@ export interface operations {
             };
             /** @description The resource was erased (code RESOURCE_ERASED); answered only to a caller who held standing on it, everyone else gets 403 */
             410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many ingest requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited) */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -19719,6 +19809,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many query requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     assert: {
@@ -20394,6 +20493,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many list requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     create_resource: {
@@ -20780,6 +20888,15 @@ export interface operations {
             };
             /** @description An `expect` or `If-Match` did not hold (code PRECONDITION_FAILED); nothing was written, and `error.precondition` lists each failed expectation with what is there now (a `body` entry's `current` is the current body's token) */
             412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many resource write requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited) */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -21862,6 +21979,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Too many resource write requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     provenance: {
@@ -22191,6 +22317,15 @@ export interface operations {
             };
             /** @description Unauthorized */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Too many search requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited) */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

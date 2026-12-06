@@ -1,0 +1,360 @@
+#![cfg(feature = "test-db")]
+//! Witnesses for the per-principal budgets on the expensive doors
+//! (`temper_services::rate_limit::PrincipalDoor`), driven through the real router (`create_app`),
+//! so the route table's split is what is under test, not a hand-built router.
+//!
+//! - every budgeted door refuses past its budget, `429` with a `Retry-After`, and a door's routes
+//!   share one budget;
+//! - the unbudgeted doors that share a path with a budgeted one spend nothing;
+//! - a refused conditional write spends the budget like a landed one;
+//! - GCRA's shape: a burst from idle, then the rate, and a refusal never moves the door's state.
+//!
+//! Observe mode's trace is witnessed in `rate_limit_observe_span_test.rs`, its own binary because
+//! the span exporter is process-global. Blob writes are in `blob_rate_limit_test.rs`.
+
+mod common;
+
+use serde_json::{json, Value};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+use common::{fixtures, generate_test_jwt, setup_test_app_with_state, TestApp};
+use temper_core::types::ids::ProfileId;
+use temper_services::rate_limit::{
+    check_principal, Budget, PrincipalDoor, RateLimitConfig, RateLimitMode,
+};
+
+/// The six doors this build budgets, each with the routes that spend it. Ids are throwaway: the
+/// budget runs before the handler reads a path, a query or a body.
+fn doors() -> Vec<(PrincipalDoor, Vec<(reqwest::Method, String)>)> {
+    use reqwest::Method;
+    let id = Uuid::now_v7();
+    vec![
+        (
+            PrincipalDoor::Search,
+            vec![(Method::POST, "/api/search".into())],
+        ),
+        (
+            PrincipalDoor::Query,
+            vec![(Method::POST, "/api/query".into())],
+        ),
+        (
+            PrincipalDoor::Ingest,
+            vec![
+                (Method::POST, "/api/ingest".into()),
+                (Method::PUT, format!("/api/ingest/{id}")),
+            ],
+        ),
+        (
+            PrincipalDoor::Graph,
+            vec![
+                (Method::GET, "/api/graph/entry".into()),
+                (Method::GET, "/api/graph/traverse".into()),
+                (Method::GET, "/api/graph/home".into()),
+                (Method::GET, "/api/graph/regions/composition".into()),
+                (Method::GET, "/api/graph/contexts/panorama".into()),
+                (Method::GET, "/api/graph/contexts/composition".into()),
+                (Method::GET, format!("/api/graph/cogmaps/{id}/panorama")),
+                (Method::POST, format!("/api/cogmaps/{id}/graph/slice")),
+            ],
+        ),
+        (
+            PrincipalDoor::List,
+            vec![(Method::GET, "/api/resources".into())],
+        ),
+        (
+            PrincipalDoor::ResourceWrite,
+            vec![
+                (Method::PATCH, format!("/api/resources/{id}")),
+                (Method::PUT, format!("/api/resources/{id}/meta")),
+            ],
+        ),
+    ]
+}
+
+/// The app with every door in `doors()` at `budget`, in `mode`.
+async fn app_with(pool: PgPool, budget: Budget, mode: RateLimitMode) -> TestApp {
+    setup_test_app_with_state(pool, move |state| {
+        let mut config = (*state.config).clone();
+        let mut limits = RateLimitConfig::with_mode(mode);
+        limits.search = Some(budget);
+        limits.query = Some(budget);
+        limits.ingest = Some(budget);
+        limits.graph = Some(budget);
+        limits.list = Some(budget);
+        limits.resource_write = Some(budget);
+        config.rate_limit = Some(limits);
+        state.config = std::sync::Arc::new(config);
+    })
+    .await
+}
+
+fn per_hour(max: i64, burst: i64) -> Budget {
+    Budget {
+        max,
+        window_secs: 3600,
+        burst,
+    }
+}
+
+struct Caller {
+    profile: Uuid,
+    context: Uuid,
+    token: String,
+}
+
+async fn caller(pool: &PgPool) -> Caller {
+    let email = format!("budget-{}@example.com", Uuid::new_v4());
+    let (profile, context) = fixtures::create_test_profile_with_context(pool, &email).await;
+    Caller {
+        profile,
+        context,
+        token: generate_test_jwt(&format!("test|{profile}"), &email),
+    }
+}
+
+async fn send(
+    app: &TestApp,
+    who: &Caller,
+    method: reqwest::Method,
+    path: &str,
+    body: Value,
+) -> reqwest::Response {
+    let mut request = app
+        .client
+        .request(method.clone(), app.url(path))
+        .header("Authorization", format!("Bearer {}", who.token));
+    if method != reqwest::Method::GET {
+        request = request.json(&body);
+    }
+    request.send().await.expect("request failed")
+}
+
+async fn assert_refused(resp: reqwest::Response, what: &str) {
+    assert_eq!(resp.status().as_u16(), 429, "{what} is past its budget");
+    let retry: i64 = resp
+        .headers()
+        .get("retry-after")
+        .unwrap_or_else(|| panic!("{what}: a refusal carries Retry-After"))
+        .to_str()
+        .expect("ascii")
+        .parse()
+        .expect("Retry-After is seconds");
+    assert!(retry >= 1, "{what}: Retry-After {retry}");
+    let body: Value = resp.json().await.expect("json body");
+    assert_eq!(body["error"]["code"], "TOO_MANY_REQUESTS", "{what}: {body}");
+}
+
+async fn counter_rows(pool: &PgPool) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM kb_principal_rate_counters")
+        .fetch_one(pool)
+        .await
+        .expect("count counter rows")
+}
+
+/// **Limit-bites witness, one per door.** With every door at one call an hour, a door's first call
+/// is admitted (whatever the handler then answers) and every later call on any of its routes is
+/// refused with the seam's `429`. The graph family, ingest and the conditional writes each spend
+/// one budget across their routes. Fails on any door that carries no budget: its second call is
+/// answered by its handler.
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn every_budgeted_door_refuses_past_its_budget(pool: PgPool) {
+    let app = app_with(pool, per_hour(1, 1), RateLimitMode::Enforce).await;
+    let who = caller(&app.pool).await;
+
+    for (door, routes) in doors() {
+        let (method, path) = &routes[0];
+        let first = send(&app, &who, method.clone(), path, json!({})).await;
+        assert_ne!(
+            first.status().as_u16(),
+            429,
+            "{}: the first call is inside the budget",
+            door.name()
+        );
+        for (method, path) in &routes {
+            let resp = send(&app, &who, method.clone(), path, json!({})).await;
+            assert_refused(resp, &format!("{} {method} {path}", door.name())).await;
+        }
+    }
+    assert_eq!(
+        counter_rows(&app.pool).await,
+        doors().len() as i64,
+        "one row per door for the one principal"
+    );
+}
+
+/// **Split witness: an unbudgeted door on a budgeted path spends nothing.** Every budgeted door is
+/// shut (`MAX = 0`), and still the doors that share their paths, and the cheap doors beside
+/// them, answer as they would with no budget: create, the single read, delete, the meta read, the
+/// segmented ingest doors and the change feed. Fails if a budgeted row swallows a whole path.
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn the_unbudgeted_doors_spend_nothing_even_beside_a_shut_one(pool: PgPool) {
+    let app = app_with(pool, per_hour(0, 1), RateLimitMode::Enforce).await;
+    let who = caller(&app.pool).await;
+
+    let created = send(
+        &app,
+        &who,
+        reqwest::Method::POST,
+        "/api/resources",
+        json!({
+            "title": "Unbudgeted",
+            "origin_uri": format!("test://unbudgeted-{}", Uuid::new_v4()),
+            "kb_context_id": who.context,
+            "doc_type": "research",
+        }),
+    )
+    .await;
+    assert_eq!(created.status().as_u16(), 200, "create is unbudgeted");
+    let created: Value = created.json().await.expect("create JSON");
+    let id = created["id"].as_str().expect("id").to_string();
+
+    use reqwest::Method;
+    for (method, path) in [
+        (Method::GET, format!("/api/resources/{id}")),
+        (Method::GET, format!("/api/resources/{id}/meta")),
+        (Method::GET, format!("/api/resources/{id}/content")),
+        (Method::GET, format!("/api/resources/{id}/blocks")),
+        (Method::POST, format!("/api/resources/{id}/finalize")),
+        (Method::GET, format!("/api/events/{}/changes", who.context)),
+        (Method::DELETE, format!("/api/resources/{id}")),
+    ] {
+        let resp = send(&app, &who, method.clone(), &path, json!({})).await;
+        assert_ne!(
+            resp.status().as_u16(),
+            429,
+            "{method} {path} carries no budget"
+        );
+    }
+    for (door, routes) in doors() {
+        let (method, path) = &routes[0];
+        let resp = send(&app, &who, method.clone(), path, json!({})).await;
+        assert_refused(resp, &format!("{} (shut)", door.name())).await;
+    }
+    assert_eq!(
+        counter_rows(&app.pool).await,
+        0,
+        "a shut door writes no row"
+    );
+}
+
+/// **Refusals-count witness.** A conditional write the door refuses `412` spends the
+/// `ResourceWrite` budget like a landed one: two refused writes spend a budget of two, and the
+/// third write is refused `429` before its precondition is read. Fails if the budget counts only
+/// writes that land: the third would be another `412`.
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn a_refused_conditional_write_spends_the_budget(pool: PgPool) {
+    let app = app_with(pool, per_hour(2, 2), RateLimitMode::Enforce).await;
+    let who = caller(&app.pool).await;
+
+    let created = send(
+        &app,
+        &who,
+        reqwest::Method::POST,
+        "/api/resources",
+        json!({
+            "title": "Claimed",
+            "origin_uri": format!("test://claimed-{}", Uuid::new_v4()),
+            "kb_context_id": who.context,
+            "doc_type": "research",
+            "open_meta": {"claim": "held"},
+        }),
+    )
+    .await;
+    assert_eq!(created.status().as_u16(), 200, "create is unbudgeted");
+    let created: Value = created.json().await.expect("create JSON");
+    let id = created["id"].as_str().expect("id").to_string();
+
+    let meta = format!("/api/resources/{id}/meta");
+    let claim = json!({
+        "resource_id": id,
+        "managed_meta": {},
+        "open_meta": {"claim": "mine"},
+        "managed_hash": "",
+        "open_hash": "",
+        "expect": {"open": {"claim": null}},
+    });
+    let patch = format!("/api/resources/{id}");
+    let patch_claim = json!({"open_meta": {"claim": "mine"}, "expect": {"open": {"claim": null}}});
+
+    let resp = send(&app, &who, reqwest::Method::PUT, &meta, claim.clone()).await;
+    assert_eq!(resp.status().as_u16(), 412, "the claim is held: refused");
+    let resp = send(&app, &who, reqwest::Method::PATCH, &patch, patch_claim).await;
+    assert_eq!(resp.status().as_u16(), 412, "the claim is held: refused");
+    let resp = send(&app, &who, reqwest::Method::PUT, &meta, claim).await;
+    assert_refused(resp, "the third conditional write").await;
+}
+
+/// **GCRA witness.** From idle a door admits its burst at once, then refuses; the refusal names
+/// the moment the next call fits (one emission interval at the sustained rate, here one second),
+/// and a refusal never moves the door's state, so calling into a refusal does not push the
+/// principal's next admission later. Fails under the fixed window (the burst would be `MAX`, and
+/// `Retry-After` the rest of the window) and if a refusal advances `tat`.
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn a_door_admits_its_burst_then_its_rate_and_a_refusal_moves_nothing(pool: PgPool) {
+    let who = caller(&pool).await;
+    let profile = ProfileId::from(who.profile);
+    let mut config = RateLimitConfig::with_mode(RateLimitMode::Enforce);
+    // 3,600 an hour is one a second; three at once from idle.
+    config.search = Some(per_hour(3600, 3));
+
+    for call in 0..3 {
+        check_principal(&pool, Some(&config), PrincipalDoor::Search, profile)
+            .await
+            .unwrap_or_else(|e| panic!("call {call} is inside the burst: {e:?}"));
+    }
+    let tat = || async {
+        sqlx::query_scalar::<_, chrono::DateTime<chrono::Utc>>(
+            "SELECT tat FROM kb_principal_rate_counters WHERE profile_id = $1 AND door = 'search'",
+        )
+        .bind(who.profile)
+        .fetch_one(&pool)
+        .await
+        .expect("the door's row")
+    };
+    let before = tat().await;
+    for _ in 0..3 {
+        match check_principal(&pool, Some(&config), PrincipalDoor::Search, profile).await {
+            Err(temper_services::error::ApiError::TooManyRequests {
+                retry_after_secs, ..
+            }) => assert!(
+                (1..=2).contains(&retry_after_secs),
+                "one interval, rounded up: {retry_after_secs}"
+            ),
+            other => panic!("past the burst is refused: {other:?}"),
+        }
+    }
+    assert_eq!(
+        tat().await,
+        before,
+        "a refusal leaves the door's state alone"
+    );
+}
+
+/// **Observe witness, behavioral half.** In observe mode a door past its budget admits every call:
+/// the same traffic that is refused under enforce reaches its handler. The trace it leaves is
+/// witnessed in `rate_limit_observe_span_test.rs`.
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn observe_mode_refuses_nothing(pool: PgPool) {
+    let app = app_with(pool, per_hour(1, 1), RateLimitMode::Observe).await;
+    let who = caller(&app.pool).await;
+
+    for (door, routes) in doors() {
+        for _ in 0..3 {
+            for (method, path) in &routes {
+                let resp = send(&app, &who, method.clone(), path, json!({})).await;
+                assert_ne!(
+                    resp.status().as_u16(),
+                    429,
+                    "{} {method} {path}: observe never refuses",
+                    door.name()
+                );
+            }
+        }
+    }
+    assert_eq!(
+        counter_rows(&app.pool).await,
+        doors().len() as i64,
+        "observe counts exactly as enforce does"
+    );
+}

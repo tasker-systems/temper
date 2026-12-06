@@ -52,6 +52,7 @@ use temper_workflow::operations::{RelayedSurface, Surface};
         ),
         (status = 401, description = "Unauthorized", body = ErrorBody),
         (status = 403, description = "System access required", body = ErrorBody),
+        (status = 429, description = "Too many query requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited)", body = ErrorBody),
     )
 )]
 // The door onto the composition contract: a caller sends a plan, the server answers it or

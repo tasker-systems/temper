@@ -337,6 +337,10 @@ impl ApiConfig {
 
         let (blob, blob_disabled_by_policy) = parse_blob(&lookup);
 
+        // Parsed before the struct so the boot event reports exactly what this instance holds.
+        let rate_limit = crate::rate_limit::parse_rate_limit(&lookup)?;
+        crate::rate_limit::emit_boot_event(rate_limit.as_ref());
+
         Ok(Self {
             database_url: lookup("DATABASE_URL").ok_or(ConfigError::Missing("DATABASE_URL"))?,
             auth,
@@ -354,7 +358,7 @@ impl ApiConfig {
             github_webhook_secret: shared_secret(&lookup, "GITHUB_WEBHOOK_SECRET"),
             slack_link: parse_slack_link(&lookup),
             slack_mint_secret: shared_secret(&lookup, "SLACK_MINT_SECRET"),
-            rate_limit: crate::rate_limit::parse_rate_limit(&lookup)?,
+            rate_limit,
             blob,
             blob_disabled_by_policy,
         })

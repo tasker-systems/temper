@@ -18,7 +18,7 @@ use axum::body::to_bytes;
 use axum::http::{header, Request, StatusCode};
 use jsonwebtoken::{Algorithm, DecodingKey};
 use serde_json::Value;
-use temper_services::rate_limit::{RateLimitConfig, WindowLimit};
+use temper_services::rate_limit::{RateLimitConfig, RateLimitMode, WindowLimit};
 use temper_services::{
     auth_config::{AuthConfig, AuthMode},
     config::ApiConfig,
@@ -81,7 +81,11 @@ fn request() -> access_service::CreateJoinRequestParams {
 
 /// One Request/Withdraw half-cycle. `withdraw_request` needs no gating setup (its
 /// not-found exits are uniform), so only the request side can fail here.
-async fn request_then_withdraw(pool: &sqlx::PgPool, profile: Uuid, rate: Option<WindowLimit>) {
+async fn request_then_withdraw(
+    pool: &sqlx::PgPool,
+    profile: Uuid,
+    rate: Option<(WindowLimit, RateLimitMode)>,
+) {
     access_service::create_join_request(pool, &person(pool, profile).await, request(), rate)
         .await
         .expect("request filed");
@@ -102,7 +106,7 @@ async fn request_then_withdraw(pool: &sqlx::PgPool, profile: Uuid, rate: Option<
 async fn the_third_request_in_the_window_is_refused(pool: sqlx::PgPool) {
     seed_gating_team(&pool).await;
     let profile = denied_profile(&pool, "rl-bites@test.example.com").await;
-    let rate = Some(BITES);
+    let rate = Some((BITES, RateLimitMode::Enforce));
 
     request_then_withdraw(&pool, profile, rate).await;
     request_then_withdraw(&pool, profile, rate).await;
@@ -141,7 +145,7 @@ async fn the_third_request_in_the_window_is_refused(pool: sqlx::PgPool) {
 async fn withdrawal_is_never_rate_limited(pool: sqlx::PgPool) {
     seed_gating_team(&pool).await;
     let profile = denied_profile(&pool, "rl-withdraw@test.example.com").await;
-    let rate = Some(BITES);
+    let rate = Some((BITES, RateLimitMode::Enforce));
 
     // Two full cycles: the request side is now at its window's edge.
     request_then_withdraw(&pool, profile, rate).await;
@@ -228,8 +232,7 @@ fn limited_reconcile_app(pool: sqlx::PgPool) -> axum::Router {
         slack_mint_secret: None,
         rate_limit: Some(RateLimitConfig {
             reconcile: Some(BITES),
-            create_request: None,
-            blob_write: None,
+            ..RateLimitConfig::with_mode(RateLimitMode::Enforce)
         }),
         blob: None,
         blob_disabled_by_policy: false,
@@ -462,8 +465,7 @@ async fn an_unsigned_caller_spends_no_budget(pool: sqlx::PgPool) {
         slack_mint_secret: None,
         rate_limit: Some(RateLimitConfig {
             reconcile: Some(BITES),
-            create_request: None,
-            blob_write: None,
+            ..RateLimitConfig::with_mode(RateLimitMode::Enforce)
         }),
         blob: None,
         blob_disabled_by_policy: false,

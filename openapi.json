@@ -4609,6 +4609,16 @@
           },
           "404": {
             "description": "Cogmap not readable by this profile"
+          },
+          "429": {
+            "description": "Too many graph requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -8304,6 +8314,16 @@
           },
           "404": {
             "description": "Cogmap not readable by this profile"
+          },
+          "429": {
+            "description": "Too many graph requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -8450,6 +8470,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Too many graph requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -8563,6 +8593,16 @@
           },
           "404": {
             "description": "Context not found or not visible to caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many graph requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited)",
             "content": {
               "application/json": {
                 "schema": {
@@ -8726,6 +8766,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Too many graph requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -8765,6 +8815,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AtlasHome"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many graph requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -8840,6 +8900,16 @@
           },
           "404": {
             "description": "A requested region is not readable by this profile"
+          },
+          "429": {
+            "description": "Too many graph requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -8920,6 +8990,16 @@
           },
           "401": {
             "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many graph requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited)",
             "content": {
               "application/json": {
                 "schema": {
@@ -9042,6 +9122,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Too many ingest requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -9125,6 +9215,16 @@
           },
           "410": {
             "description": "The resource was erased (code RESOURCE_ERASED); answered only to a caller who held standing on it, everyone else gets 403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many ingest requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited)",
             "content": {
               "application/json": {
                 "schema": {
@@ -10529,6 +10629,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Too many query requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -11599,6 +11709,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Too many list requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -12151,6 +12271,16 @@
           },
           "412": {
             "description": "An `expect` or `If-Match` did not hold (code PRECONDITION_FAILED); nothing was written, and `error.precondition` lists each failed expectation with what is there now (a `body` entry's `current` is the current body's token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many resource write requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited)",
             "content": {
               "application/json": {
                 "schema": {
@@ -13881,6 +14011,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Too many resource write requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -14400,6 +14540,16 @@
           },
           "401": {
             "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many search requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited)",
             "content": {
               "application/json": {
                 "schema": {

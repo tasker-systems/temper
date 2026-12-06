@@ -1,11 +1,9 @@
 //! `/api/query` alone, carrying the one bound on a composition that the schema cannot express.
 //!
-//! **Merged into `gated_routes` rather than mounted there, purely so the layer is scoped.** A
-//! `DefaultBodyLimit` applies to every route in the router it is attached to, and no other gated
-//! route has any reason to accept a body this size — the same argument that keeps
-//! `webhook_intake_routes` separate, and the reason this is a merge rather than one more
-//! `.routes(...)` line. It stays inside `gated_routes`' auth and system-access layers, which are
-//! applied to the merged whole in `create_app`; nothing about the mounting changes who may knock.
+//! **Its own route-table row**, at the gated tier, for two reasons that each need a scope of one
+//! door: its body limit ([`QUERY_MAX_BODY_BYTES`], the row's `body_limit`, inner to the tier stack
+//! so it wins on this route) and its per-principal budget (`PrincipalDoor::Query`, the row's
+//! `rate_limit`). Nothing about the mounting changes who may knock: the tier is `gated_routes`'.
 
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -14,11 +12,7 @@ use crate::handlers;
 use temper_services::state::AppState;
 
 pub(super) fn query_routes() -> OpenApiRouter<AppState> {
-    use axum::extract::DefaultBodyLimit;
-
-    OpenApiRouter::new()
-        .routes(routes!(handlers::query::query))
-        .layer(DefaultBodyLimit::max(QUERY_MAX_BODY_BYTES))
+    OpenApiRouter::new().routes(routes!(handlers::query::query))
 }
 
 /// The largest composition `/api/query` will read.

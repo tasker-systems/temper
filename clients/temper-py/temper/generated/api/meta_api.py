@@ -390,6 +390,7 @@ class MetaApi:
             '404': "ErrorBody",
             '410': "ErrorBody",
             '412': "ErrorBody",
+            '429': "ErrorBody",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -470,6 +471,7 @@ class MetaApi:
             '404': "ErrorBody",
             '410': "ErrorBody",
             '412': "ErrorBody",
+            '429': "ErrorBody",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -550,6 +552,7 @@ class MetaApi:
             '404': "ErrorBody",
             '410': "ErrorBody",
             '412': "ErrorBody",
+            '429': "ErrorBody",
         }
         response_data = self.api_client.call_api(
             *_param,

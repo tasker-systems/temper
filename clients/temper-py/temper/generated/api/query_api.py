@@ -102,6 +102,7 @@ class QueryApi:
             '401': "ErrorBody",
             '403': "ErrorBody",
             '422': "ErrorBody",
+            '429': "ErrorBody",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -177,6 +178,7 @@ class QueryApi:
             '401': "ErrorBody",
             '403': "ErrorBody",
             '422': "ErrorBody",
+            '429': "ErrorBody",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -252,6 +254,7 @@ class QueryApi:
             '401': "ErrorBody",
             '403': "ErrorBody",
             '422': "ErrorBody",
+            '429': "ErrorBody",
         }
         response_data = self.api_client.call_api(
             *_param,

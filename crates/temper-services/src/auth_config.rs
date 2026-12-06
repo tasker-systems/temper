@@ -58,4 +58,15 @@ pub enum ConfigError {
          ever counts is an absent limit wearing a configured one's clothes."
     )]
     RateLimitOutOfRange(&'static str, &'static str),
+
+    #[error(
+        "RATE_LIMIT_MODE is not set, and a per-principal budget (RATE_LIMIT_<DOOR>_MAX) is. Set it to observe (count every \
+         call, trace each one a budget would refuse, refuse nothing) or enforce (refuse past the \
+         budget with a 429). Whether a budget refuses is the operator's statement, so the instance \
+         refuses to start rather than choose for you."
+    )]
+    RateLimitModeUnset,
+
+    #[error("RATE_LIMIT_MODE must be observe or enforce.")]
+    RateLimitModeInvalid,
 }

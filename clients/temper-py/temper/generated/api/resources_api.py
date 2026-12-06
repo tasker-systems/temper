@@ -2968,6 +2968,7 @@ class ResourcesApi:
             '200': "ResourceListResponse",
             '400': "ErrorBody",
             '401': "ErrorBody",
+            '429': "ErrorBody",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -3109,6 +3110,7 @@ class ResourcesApi:
             '200': "ResourceListResponse",
             '400': "ErrorBody",
             '401': "ErrorBody",
+            '429': "ErrorBody",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -3250,6 +3252,7 @@ class ResourcesApi:
             '200': "ResourceListResponse",
             '400': "ErrorBody",
             '401': "ErrorBody",
+            '429': "ErrorBody",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -5877,6 +5880,7 @@ class ResourcesApi:
             '404': "ErrorBody",
             '410': "ErrorBody",
             '412': "ErrorBody",
+            '429': "ErrorBody",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -5961,6 +5965,7 @@ class ResourcesApi:
             '404': "ErrorBody",
             '410': "ErrorBody",
             '412': "ErrorBody",
+            '429': "ErrorBody",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -6045,6 +6050,7 @@ class ResourcesApi:
             '404': "ErrorBody",
             '410': "ErrorBody",
             '412': "ErrorBody",
+            '429': "ErrorBody",
         }
         response_data = self.api_client.call_api(
             *_param,

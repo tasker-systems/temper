@@ -19,6 +19,12 @@
 #   blob_segment_routes          Gated (+ inner body limit)    Refused        Refused    same stack as gated_routes
 #   blob_write_routes            Gated                         Refused        Refused    same stack as gated_routes
 #   shape_declare_routes         Gated (+ inner body limit)    Refused        Refused    same stack as gated_routes
+#   search_routes                Gated                         Refused        Refused    same stack as gated_routes
+#   query_routes                 Gated (+ inner body limit)    Refused        Refused    same stack as gated_routes
+#   ingest_routes                Gated                         Refused        Refused    same stack as gated_routes
+#   graph_routes                 Gated                         Refused        Refused    same stack as gated_routes
+#   list_routes                  Gated                         Refused        Refused    same stack as gated_routes
+#   resource_write_routes        Gated                         Refused        Refused    same stack as gated_routes
 #   embed_internal_routes        CronSecret                    Exempt         Refused    require_cron_secret                   host pin + EMBED_DISPATCH_SECRET
 #   internal_routes              InternalHmac(Reconcile)       Refused        Refused    require_internal_signature            HMAC (INTERNAL_RECONCILE_SECRET)
 #   slack_link_internal_routes   InternalHmac(SlackLink)       Refused        Refused    require_slack_link_signature          HMAC (SLACK_LINK_SECRET)
@@ -34,8 +40,10 @@
 #
 # RATE_LIMIT is the row's `rate_limit:` designation (the per-principal budget, a
 # temper_services::rate_limit::PrincipalDoor, or None). The three blob write groups carry
-# Some(PrincipalDoor::BlobWrite); every other row carries None. It is part of each pinned row, and
-# its placement (inside mount_group, before apply_tier, so inner to every gate) is asserted below.
+# Some(PrincipalDoor::BlobWrite); search_routes, query_routes, ingest_routes, graph_routes,
+# list_routes and resource_write_routes each carry their own door; every other row carries None. It
+# is part of each pinned row, its placement (inside mount_group, before apply_tier, so inner to
+# every gate) is asserted below, and which handlers each budgeted group mounts is pinned by (b1).
 #
 # PRECONDITIONS is the row's `preconditions:` designation (routes::Preconditions): Refused applies
 # the If-Match / If-None-Match / If-Unmodified-Since refusal INNERMOST in the tier stack, after
@@ -119,12 +127,7 @@ fi
 APP_BUILDERS='create_app create_internal_app'
 
 # Groups whose routes are authenticated by construction (a require_auth layer). They grow freely.
-# `query_routes` is auth-covered NOT by carrying the layers itself but by being MERGED into
-# `gated_routes` — it is a sub-router of one only so that its `DefaultBodyLimit` binds to `/api/query`
-# and to nothing else. That indirection is exactly what makes a bare AUTH_COVERED entry too weak
-# here: the entry asserts a posture, and the posture is a property of where the merge lands. The
-# merge-landing assertion below is what closes that, and it is why this name may sit here at all.
-AUTH_COVERED='auth_only_routes|auth_only_status_routes|gated_routes|admin_routes|query_routes|blob_segment_routes|blob_commit_routes|blob_write_routes|shape_declare_routes'
+AUTH_COVERED='auth_only_routes|auth_only_status_routes|gated_routes|admin_routes|query_routes|blob_segment_routes|blob_commit_routes|blob_write_routes|shape_declare_routes|search_routes|ingest_routes|graph_routes|list_routes|resource_write_routes'
 # Groups whose routes are NOT behind require_auth — every entry is a reviewed compensating control.
 REVIEW_GROUPS='public_routes|embed_internal_routes|internal_routes|slack_link_internal_routes|slack_mint_internal_routes|slack_link_public_routes|webhook_intake_routes'
 
@@ -254,6 +257,12 @@ require_row 'blob_commit_routes'         'Group { key: "blob_commit_routes", tie
 require_row 'blob_segment_routes'        'Group { key: "blob_segment_routes", tier: Tier::Gated, build: Documented(blob_segment_routes), body_limit: Some(BodyLimit::Fixed(blob_doors::BLOB_SEGMENT_MAX_BODY_BYTES)), serves: Serves::AppOnly, preconditions: Preconditions::Refused, anonymous: Anonymous::Refused, rate_limit: Some(PrincipalDoor::BlobWrite) },'
 require_row 'blob_write_routes'          'Group { key: "blob_write_routes", tier: Tier::Gated, build: Documented(blob_write_routes), body_limit: None, serves: Serves::AppOnly, preconditions: Preconditions::Refused, anonymous: Anonymous::Refused, rate_limit: Some(PrincipalDoor::BlobWrite) },'
 require_row 'shape_declare_routes'       'Group { key: "shape_declare_routes", tier: Tier::Gated, build: Documented(shape_declare_routes), body_limit: Some(BodyLimit::Fixed(gated::SHAPE_DECLARE_MAX_BODY_BYTES)), serves: Serves::AppOnly, preconditions: Preconditions::Refused, anonymous: Anonymous::Refused, rate_limit: None },'
+require_row 'search_routes'            'Group { key: "search_routes", tier: Tier::Gated, build: Documented(search_routes), body_limit: None, serves: Serves::AppOnly, preconditions: Preconditions::Refused, anonymous: Anonymous::Refused, rate_limit: Some(PrincipalDoor::Search) },'
+require_row 'query_routes'             'Group { key: "query_routes", tier: Tier::Gated, build: Documented(query_routes), body_limit: Some(BodyLimit::Fixed(QUERY_MAX_BODY_BYTES)), serves: Serves::AppOnly, preconditions: Preconditions::Refused, anonymous: Anonymous::Refused, rate_limit: Some(PrincipalDoor::Query) },'
+require_row 'ingest_routes'            'Group { key: "ingest_routes", tier: Tier::Gated, build: Documented(ingest_routes), body_limit: None, serves: Serves::AppOnly, preconditions: Preconditions::Refused, anonymous: Anonymous::Refused, rate_limit: Some(PrincipalDoor::Ingest) },'
+require_row 'graph_routes'             'Group { key: "graph_routes", tier: Tier::Gated, build: Documented(graph_routes), body_limit: None, serves: Serves::AppOnly, preconditions: Preconditions::Refused, anonymous: Anonymous::Refused, rate_limit: Some(PrincipalDoor::Graph) },'
+require_row 'list_routes'              'Group { key: "list_routes", tier: Tier::Gated, build: Documented(list_routes), body_limit: None, serves: Serves::AppOnly, preconditions: Preconditions::Refused, anonymous: Anonymous::Refused, rate_limit: Some(PrincipalDoor::List) },'
+require_row 'resource_write_routes'    'Group { key: "resource_write_routes", tier: Tier::Gated, build: Documented(resource_write_routes), body_limit: None, serves: Serves::AppOnly, preconditions: Preconditions::Refused, anonymous: Anonymous::Refused, rate_limit: Some(PrincipalDoor::ResourceWrite) },'
 require_row 'internal_routes'            'Group { key: "internal_routes", tier: Tier::InternalHmac(SignatureKind::Reconcile), build: Undocumented(internal_routes), body_limit: None, serves: Serves::BothBuilders, preconditions: Preconditions::Refused, anonymous: Anonymous::Refused, rate_limit: None },'
 require_row 'slack_link_internal_routes' 'Group { key: "slack_link_internal_routes", tier: Tier::InternalHmac(SignatureKind::SlackLink), build: Undocumented(slack_link_internal_routes), body_limit: None, serves: Serves::BothBuilders, preconditions: Preconditions::Refused, anonymous: Anonymous::Refused, rate_limit: None },'
 require_row 'slack_mint_internal_routes' 'Group { key: "slack_mint_internal_routes", tier: Tier::InternalHmac(SignatureKind::SlackMint), build: Undocumented(slack_mint_internal_routes), body_limit: None, serves: Serves::BothBuilders, preconditions: Preconditions::Refused, anonymous: Anonymous::Refused, rate_limit: None },'
@@ -407,17 +416,45 @@ for app in $APP_BUILDERS; do
   }
 done
 
-# A merged sub-router inherits its posture from the group it lands in, so the LANDING is the wiring.
-# `query_routes` carries no auth layer of its own — it exists to scope a body limit — and is
-# auth-covered only for as long as `gated_routes` is where it is merged.
-GATED_BODY="$(fn_body gated_routes)"
-[[ "$GATED_BODY" == *'query_routes()'* ]] || {
-  echo "audit-route-auth: FAIL — missing merge: 'query_routes()' not merged into gated_routes()" >&2
-  echo "  The query door is auth-covered only for as long as it merges into the gated group." >&2
+# (b1) Each budgeted door's handlers are mounted in its group and nowhere else, and each budgeted
+#      group mounts exactly them. A door's budget binds through its row's `rate_limit:`, so a handler
+#      moved back into gated_routes (or a second mount of it there) is served unbudgeted while the
+#      operator's limit reads as live; a handler added to a budgeted group spends a budget nobody
+#      chose for it. The blob write groups are pinned by (b1-blob) below.
+read -r -d '' BUDGETED_DOORS <<'EOF3' || true
+graph_routes	handlers::graph::atlas_home
+graph_routes	handlers::graph::cogmap_neighborhood_slice
+graph_routes	handlers::graph::cogmap_panorama
+graph_routes	handlers::graph::context_composition
+graph_routes	handlers::graph::context_panorama
+graph_routes	handlers::graph::entry
+graph_routes	handlers::graph::region_composition
+graph_routes	handlers::graph::traverse
+ingest_routes	handlers::ingest::create
+ingest_routes	handlers::ingest::update
+list_routes	handlers::resources::list
+query_routes	handlers::query::query
+resource_write_routes	handlers::meta::update_meta
+resource_write_routes	handlers::resources::update
+search_routes	handlers::search::search
+EOF3
+BUDGETED_GROUPS='search_routes|query_routes|ingest_routes|graph_routes|list_routes|resource_write_routes'
+BUDGETED_NOW="$(printf '%s\n' "$ALL" | awk -F'\t' -v g="^($BUDGETED_GROUPS)$" '$1 ~ g' | sort -u)"
+if [[ "$BUDGETED_NOW" != "$(printf '%s\n' "$BUDGETED_DOORS" | sort -u)" ]]; then
+  echo "audit-route-auth: FAIL — the budgeted groups do not mount exactly the reviewed budgeted handlers:" >&2
+  diff <(printf '%s\n' "$BUDGETED_DOORS" | sort -u) <(printf '%s\n' "$BUDGETED_NOW") >&2 || true
+  echo "  A handler joins or leaves a per-principal budget only here and in its group, in review." >&2
   fail=1
-}
+fi
+BUDGETED_HANDLERS="$(printf '%s\n' "$BUDGETED_DOORS" | cut -f2 | sort -u)"
+ESCAPED="$(printf '%s\n' "$ALL" | awk -F'\t' -v g="^($BUDGETED_GROUPS)$" 'NR==FNR{h[$0]=1; next} $1 !~ g && ($2 in h) {print $1"\t"$2}' <(printf '%s\n' "$BUDGETED_HANDLERS") -)"
+if [[ -n "$ESCAPED" ]]; then
+  echo "audit-route-auth: FAIL — a budgeted handler is also mounted outside its budgeted group:" >&2
+  printf '  %s\n' "$ESCAPED" >&2
+  fail=1
+fi
 
-# (b1) Every blob handler is either budgeted or reviewed as unbudgeted. The blob write doors spend
+# (b1-blob) Every blob handler is either budgeted or reviewed as unbudgeted. The blob write doors spend
 #      the per-principal blob-write budget, which binds to the three blob write groups through their
 #      rows' `rate_limit:` designation. A blob handler mounted in any other group carries no budget,
 #      so it must be one of the reviewed reads (or `relate`, one edge write with no provider I/O).

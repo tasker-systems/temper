@@ -1,9 +1,9 @@
-//! The rate-limit seam: windowed limits per door, Postgres-backed, **default off**.
+//! The rate-limit seam: budgets per door, Postgres-backed, **default off**.
 //!
 //! Design authority: `temper-artifacts/specs/2026-08-31-tmpr22-rate-limit-seam-design.md`
-//! (decided; every axis answered or declared there). This module implements its chosen
-//! approach; the load-bearing invariants are quoted in the doc comments beside the code
-//! that enforces them.
+//! (keying, counters, the refusal shape), and `temper-artifacts/plans/2026-11-30-per-principal-budgets.md`
+//! (the per-principal doors, GCRA, observe mode). The load-bearing invariants are quoted in the doc
+//! comments beside the code that enforces them.
 //!
 //! # The two invariants this seam exists to hold
 //!
@@ -16,10 +16,19 @@
 //! that before design begins.
 //!
 //! **A limit's number is chosen, never inherited.** Nothing in this module carries a
-//! default limit, a default window, or any fallback number: with the environment unset
-//! the seam is *absent*, not silent. The operator chooses values in the deployment
-//! environment and records them in the PR that sets them, beside the reasoning this
-//! module's comments carry.
+//! default limit, a default window, a default mode, or any fallback number: with the
+//! environment unset the seam is *absent*, not silent. The operator chooses values in the
+//! deployment environment; the instance reports what it parsed in one boot span event
+//! ([`emit_boot_event`]).
+//!
+//! # Observe and enforce
+//!
+//! Every configured door counts exactly the same way in both modes ([`RateLimitMode`]). In
+//! `enforce` a call past the budget is refused `429` with a `Retry-After`; in `observe` it
+//! is admitted, and the request's span carries a `rate_limit.would_refuse` event naming the
+//! door, the budget and the principal. Because a refusal never changes a door's state, the calls
+//! observe traces are exactly the calls enforce would refuse under the same traffic. The mode is
+//! required as soon as any budget is set: a budget with no stated mode refuses to boot.
 //!
 //! # Where the counters live (spec A2)
 //!
@@ -29,11 +38,17 @@
 //!
 //! | Door | Keyed on | Counted from | Mechanism | Per-instance consequence of the keying |
 //! |---|---|---|---|---|
-//! | reconcile pair (`internal_routes`) | the route itself | `kb_rate_counters` (no per-call artifact exists — the handlers trace only) | [`require_route_rate_limit`] middleware | one budget per route for the whole deployment: every signed caller shares it, so a flood from the one secret-bearer spends it for all |
-//! | `POST /api/access/requests` | the verified JWT principal | the `kb_join_requests` rows themselves (the audit trail) | the `create_join_request` guard | one budget per principal; other principals are untouched |
-//! | the blob write doors ([`PrincipalDoor::BlobWrite`]): `POST /api/blobs`, `POST /api/blobs/uploads`, `POST /api/blobs/uploads/{id}/segments`, `POST /api/blobs/uploads/{id}/finalize`, `DELETE /api/blobs/{id}` | the verified principal (person or machine), one budget shared across the five doors | `kb_principal_rate_counters`, one row per principal and door, a foreign key to the profile (a refused or failed attempt leaves no artifact to count) | `require_principal_rate_limit` middleware (temper-api) over [`check_principal`] | one budget per principal across every instance; a principal past it is refused on all five doors, other principals are untouched. It bounds a principal's call rate, not how many of its calls run at once, and many principals together are not bounded by it. One budget across the five means commits can spend a principal's allowance for delete too |
+//! | reconcile pair (`internal_routes`) | the route itself | `kb_rate_counters`, a fixed window (no per-call artifact exists — the handlers trace only) | [`require_route_rate_limit`] middleware | one budget per route for the whole deployment: every signed caller shares it, so a flood from the one secret-bearer spends it for all |
+//! | `POST /api/access/requests` | the verified JWT principal | the `kb_join_requests` rows themselves (the audit trail), a sliding window | the `create_join_request` guard | one budget per principal; other principals are untouched |
+//! | the per-principal doors ([`PrincipalDoor`]; each variant names its routes) | the verified principal (person or machine), one budget per door shared across that door's routes | `kb_principal_rate_counters`, one GCRA row per principal and door, a foreign key to the profile (a refused or failed attempt leaves no artifact to count) | `require_principal_rate_limit` middleware (temper-api) over [`check_principal`] | one budget per principal and door across every instance; a principal past it is refused on that door's routes, other principals and other doors are untouched. It bounds a principal's call rate, not how many of its calls run at once, and many principals together are not bounded by it |
 //!
-//! **Why these five, and not the other blob doors.** Each of the five can hold a pool
+//! **The per-principal doors are the expensive ones.** Each budgeted call costs one upsert on
+//! the shared pool before the door's own work, so the cheap high-volume doors stay unbudgeted:
+//! `GET /api/events/{ctx}/changes`, the single-resource reads, `POST /api/resources` and
+//! `DELETE /api/resources/{id}`. A budget there would double the statements of the calls it
+//! guards.
+//!
+//! **Why these five blob doors, and not the others.** Each of the five can hold a pool
 //! connection across provider I/O or move request bytes into the database: commit and
 //! finalize hold the content-hash lock across the provider existence check and a possible
 //! restore-put, delete holds it across the byte release, append writes staged bytes, and
@@ -55,15 +70,13 @@
 //! # The MCP door is not bounded here
 //!
 //! `/mcp` is `nest_service` over a raw tower service, so no axum per-route layer reaches
-//! it, and its AS entry points are public-by-protocol where keying is hardest. Spec A8
-//! declared it open; ruling R4 (codebase recon rulings, 2026-11-08) brings it into scope
-//! for a later build. Until that lands, no limit here covers the `/mcp` door's own work.
-//!
-//! The MCP blob tools are not yet bounded either, and this is not parity with the HTTP
-//! doors. The `blob_manage` commit relays to `POST /api/blobs` with the caller's own
-//! bearer, so that relayed call spends the caller's blob-write budget at the API; but the
-//! `/mcp` door's own work for it (the JSON-RPC parse, the base64 decode, the relay)
-//! happens before the API counts anything, and nothing bounds it.
+//! it. Its tools relay to the API with the caller's own bearer, so each relayed call spends the
+//! caller's budget on the API door it reaches; the `/mcp` door's own work (the JSON-RPC parse,
+//! a base64 decode, the relay) happens before the API counts anything, and nothing here bounds
+//! it. A layer there keys on the verified principal and calls [`check_principal`] with its own
+//! [`PrincipalDoor`] variant, exactly as the API's middleware does.
+
+use std::fmt;
 
 use axum::extract::Request;
 use axum::extract::State;
@@ -76,9 +89,34 @@ use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 use temper_core::types::ids::ProfileId;
 
-/// One door's limit: at most [`Self::max`] events per [`Self::window_secs`], as chosen
-/// by the operator in the environment. No defaults — a `None` on the door means the
-/// seam is absent there, which is the shipped posture (default off).
+/// What a configured door does with a call past its budget, chosen by the operator in
+/// `RATE_LIMIT_MODE`. There is no default: a budget set with the mode unset refuses to boot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RateLimitMode {
+    /// Count every call, admit every call, and trace each call enforce would have refused.
+    Observe,
+    /// Count every call and refuse the ones past the budget `429` with a `Retry-After`.
+    Enforce,
+}
+
+impl RateLimitMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Observe => "observe",
+            Self::Enforce => "enforce",
+        }
+    }
+}
+
+impl fmt::Display for RateLimitMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// A windowed limit: at most [`Self::max`] events per [`Self::window_secs`], as chosen by the
+/// operator. The reconcile pair counts it as a fixed window, the join-request door as a sliding
+/// one over its own rows.
 ///
 /// `max = 0` is coherent and allowed: it declines *every* request on that door, which is
 /// a legitimate operator statement ("this door stays shut until I raise it"). A negative
@@ -89,67 +127,143 @@ pub struct WindowLimit {
     pub window_secs: i32,
 }
 
-/// The seam's configuration: one optional [`WindowLimit`] per opt-in door.
+/// A per-principal door's budget, counted by GCRA: a sustained rate of [`Self::max`] calls per
+/// [`Self::window_secs`], and up to [`Self::burst`] calls at once from idle.
 ///
-/// `None` on a door ⇒ unlimited, and that is the *default* — the numbers below exist
-/// only when an operator sets them. This is the default-off posture from the task's own
-/// criterion: shipped code, zero shipped enforcement, the operator's knob.
+/// From idle the door admits `burst + max × t / window_secs` calls over `t` seconds. `burst`
+/// defaults to `max` when its variable is unset, which is the capacity a fixed window of the
+/// same pair would hold at once, so a deployment that states only the pair keeps that capacity.
+/// `max = 0` shuts the door, as for [`WindowLimit`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Budget {
+    pub max: i64,
+    pub window_secs: i32,
+    pub burst: i64,
+}
+
+impl Budget {
+    /// Seconds between calls at the sustained rate (GCRA's emission interval). Only meaningful
+    /// for `max > 0`.
+    fn emission_interval_secs(self) -> f64 {
+        f64::from(self.window_secs) / self.max as f64
+    }
+}
+
+/// The seam's configuration: the mode, and one optional limit per opt-in door.
 ///
-/// # The numbers, and where they are recorded
+/// `None` on a door ⇒ unlimited, and that is the *default* — the numbers below exist only when
+/// an operator sets them. The whole struct exists only when at least one door is set
+/// ([`parse_rate_limit`] returns `None` otherwise), and then [`Self::mode`] was stated too.
 ///
-/// Per spec A9 this module fixes the *form* — named environment variables, one window
-/// each, recorded here and in the PR that chooses values — and no value. When the
-/// operator chooses numbers, the PR description carries them beside the reasoning in
-/// these comments: what each door is, what keys it, and the per-instance consequence of
-/// that keying (see the door table in the module docs).
+/// # The variables
 ///
-/// **The operator's choice for the first deployment, recorded at build (2026-08-31):**
-/// the reconcile pair at **30 calls per route per 3600 s window**
-/// (`RATE_LIMIT_RECONCILE_MAX=30`), `POST /api/access/requests` at **10 requests per
-/// principal per 3600 s window** (`RATE_LIMIT_CREATE_REQUEST_MAX=10`). Both sit far
-/// above any legitimate traffic on doors that are low-volume by design, while bounding
-/// the tight Request/Withdraw cycling this seam exists to answer. The values live in the
-/// deployment environment, never here — nothing in this module falls back to them.
+/// Each per-principal door reads `RATE_LIMIT_<DOOR>_MAX` and `RATE_LIMIT_<DOOR>_WINDOW_SECS`,
+/// both or neither, and an optional `RATE_LIMIT_<DOOR>_BURST` (the names are in
+/// [`PrincipalDoor::variables`]). The two older doors read their pairs, with no burst:
 ///
-/// | Variable pair | Door |
+/// | Variables | Door |
 /// |---|---|
+/// | `RATE_LIMIT_MODE` | every door: `observe` or `enforce`, required once any budget is set |
 /// | `RATE_LIMIT_RECONCILE_MAX` / `RATE_LIMIT_RECONCILE_WINDOW_SECS` | the reconcile pair (`/internal/saml/reconcile`, `/internal/principal/resolve`) |
 /// | `RATE_LIMIT_CREATE_REQUEST_MAX` / `RATE_LIMIT_CREATE_REQUEST_WINDOW_SECS` | `POST /api/access/requests` |
-/// | `RATE_LIMIT_BLOB_WRITE_MAX` / `RATE_LIMIT_BLOB_WRITE_WINDOW_SECS` | the five blob write doors ([`PrincipalDoor::BlobWrite`]), one budget per principal across them |
+/// | `RATE_LIMIT_<DOOR>_MAX` / `_WINDOW_SECS` / `_BURST` | one [`PrincipalDoor`] each |
 ///
-/// The blob-write budget has no chosen value yet: it ships unset, so those doors stay
-/// unlimited until an operator sets the pair. A segmented upload spends one call on begin,
-/// one per segment and one on finalize, so a budget must cover the largest legal upload
-/// (`BLOB_MAX_BYTES` over the segment size, plus two) for every upload a principal may
-/// start in one window.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// No value is recorded here or anywhere in this repository: the deployment's environment holds
+/// them, and the boot span event reports what an instance parsed.
+///
+/// A segmented blob upload spends one blob-write call on begin, one per segment and one on
+/// finalize, so a blob-write budget must cover the largest legal upload (`BLOB_MAX_BYTES` over
+/// the segment size, plus two) for every upload a principal may start at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RateLimitConfig {
+    pub mode: RateLimitMode,
+    /// `RATE_LIMIT_MODE` was unset, which boots only when no per-principal budget is set: the
+    /// reconcile pair and the join-request door then enforce, as they did before the mode existed,
+    /// and the boot event says so. Always `false` when [`Self::mode`] was stated.
+    pub mode_unset_legacy_enforce: bool,
     /// The reconcile channel's limit, applied per route (each route counts separately —
     /// the key is the route, so the two endpoints never spend one budget) to every route
     /// on `internal_routes`, which is exactly the reconcile pair today.
     pub reconcile: Option<WindowLimit>,
     /// The self-service join-request door's limit, keyed on the verified principal.
     pub create_request: Option<WindowLimit>,
-    /// The blob write doors' limit, keyed on the verified principal, one budget across
-    /// the five doors of [`PrincipalDoor::BlobWrite`].
-    pub blob_write: Option<WindowLimit>,
+    /// [`PrincipalDoor::BlobWrite`].
+    pub blob_write: Option<Budget>,
+    /// [`PrincipalDoor::Search`].
+    pub search: Option<Budget>,
+    /// [`PrincipalDoor::Query`].
+    pub query: Option<Budget>,
+    /// [`PrincipalDoor::Ingest`].
+    pub ingest: Option<Budget>,
+    /// [`PrincipalDoor::Graph`].
+    pub graph: Option<Budget>,
+    /// [`PrincipalDoor::List`].
+    pub list: Option<Budget>,
+    /// [`PrincipalDoor::ResourceWrite`].
+    pub resource_write: Option<Budget>,
 }
 
-/// How a door parses out of the environment: all-or-nothing per door, values validated.
+impl RateLimitConfig {
+    /// A config in `mode` with no door set: the base a caller fills one door on. Never the result
+    /// of a parse, which returns `None` when no door is set.
+    pub fn with_mode(mode: RateLimitMode) -> Self {
+        Self {
+            mode,
+            mode_unset_legacy_enforce: false,
+            reconcile: None,
+            create_request: None,
+            blob_write: None,
+            search: None,
+            query: None,
+            ingest: None,
+            graph: None,
+            list: None,
+            resource_write: None,
+        }
+    }
+
+    /// The join-request door's limit and the mode it runs in, if the door is set.
+    pub fn join_request(&self) -> Option<(WindowLimit, RateLimitMode)> {
+        self.create_request.map(|limit| (limit, self.mode))
+    }
+
+    fn budget_mut(&mut self, door: PrincipalDoor) -> &mut Option<Budget> {
+        match door {
+            PrincipalDoor::BlobWrite => &mut self.blob_write,
+            PrincipalDoor::Search => &mut self.search,
+            PrincipalDoor::Query => &mut self.query,
+            PrincipalDoor::Ingest => &mut self.ingest,
+            PrincipalDoor::Graph => &mut self.graph,
+            PrincipalDoor::List => &mut self.list,
+            PrincipalDoor::ResourceWrite => &mut self.resource_write,
+        }
+    }
+}
+
+/// Parse the seam out of the environment: all-or-nothing per door, values validated, and the
+/// mode required once any door is set.
 ///
 /// A *partial* pair is a boot error, not a silently-unconfigured door. The precedent
 /// (`parse_vercel_connect`, `parse_slack_link`) treats partial as unconfigured because a
 /// half-configured *flow* fails loudly at request time. A half-configured **limit** is
 /// the opposite failure: it passes every request while the operator believes a bound is
 /// live — the inherited-value trap this seam exists to close. So: set one of the pair
-/// without the other and boot refuses, naming the missing variable.
+/// without the other and boot refuses, naming the missing variable. A burst without its pair
+/// refuses the same way.
 ///
-/// A malformed or degenerate value (`max < 0`, `window_secs <= 0`) is likewise a boot
-/// error: a limit that silently does nothing is worse than no limit, because no limit
+/// A malformed or degenerate value (`max < 0`, `window_secs <= 0`, `burst < 1`) is likewise a
+/// boot error: a limit that silently does nothing is worse than no limit, because no limit
 /// announces itself.
+///
+/// `RATE_LIMIT_MODE` unset while any per-principal budget is set refuses to boot: whether a budget
+/// refuses or only observes is the operator's statement, never this module's default. The one
+/// exception keeps a deployment that predates the mode booting unchanged: with the mode unset and
+/// only the reconcile pair or the join-request door set, those doors enforce, as they always did,
+/// and the boot event says the mode was unset. A mode with no door set boots, as no seam.
 pub fn parse_rate_limit(
     lookup: impl Fn(&str) -> Option<String>,
 ) -> Result<Option<RateLimitConfig>, ConfigError> {
+    let mode = parse_mode(&lookup)?;
     let reconcile = parse_window(
         &lookup,
         "RATE_LIMIT_RECONCILE_MAX",
@@ -160,20 +274,45 @@ pub fn parse_rate_limit(
         "RATE_LIMIT_CREATE_REQUEST_MAX",
         "RATE_LIMIT_CREATE_REQUEST_WINDOW_SECS",
     )?;
-    let blob_write = parse_window(
-        &lookup,
-        "RATE_LIMIT_BLOB_WRITE_MAX",
-        "RATE_LIMIT_BLOB_WRITE_WINDOW_SECS",
-    )?;
+    let mut budgets = Vec::new();
+    for door in PrincipalDoor::ALL {
+        if let Some(budget) = parse_budget(&lookup, door)? {
+            budgets.push((door, budget));
+        }
+    }
 
-    if reconcile.is_none() && create_request.is_none() && blob_write.is_none() {
+    if reconcile.is_none() && create_request.is_none() && budgets.is_empty() {
         return Ok(None);
     }
-    Ok(Some(RateLimitConfig {
-        reconcile,
-        create_request,
-        blob_write,
-    }))
+    let mut config = match mode {
+        Some(mode) => RateLimitConfig::with_mode(mode),
+        None if budgets.is_empty() => RateLimitConfig {
+            mode_unset_legacy_enforce: true,
+            ..RateLimitConfig::with_mode(RateLimitMode::Enforce)
+        },
+        None => return Err(ConfigError::RateLimitModeUnset),
+    };
+    config.reconcile = reconcile;
+    config.create_request = create_request;
+    for (door, budget) in budgets {
+        *config.budget_mut(door) = Some(budget);
+    }
+    Ok(Some(config))
+}
+
+/// `RATE_LIMIT_MODE`: `observe` or `enforce`, trimmed, any case. Unset or empty is `None`; any
+/// other value refuses to boot (and is never echoed).
+fn parse_mode(
+    lookup: &impl Fn(&str) -> Option<String>,
+) -> Result<Option<RateLimitMode>, ConfigError> {
+    let Some(raw) = lookup("RATE_LIMIT_MODE").filter(|s| !s.trim().is_empty()) else {
+        return Ok(None);
+    };
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "observe" => Ok(Some(RateLimitMode::Observe)),
+        "enforce" => Ok(Some(RateLimitMode::Enforce)),
+        _ => Err(ConfigError::RateLimitModeInvalid),
+    }
 }
 
 /// Parse one door's pair with the all-or-nothing + validated rules documented on
@@ -214,6 +353,96 @@ fn parse_window(
             Ok(Some(WindowLimit { max, window_secs }))
         }
     }
+}
+
+/// Parse one per-principal door: its pair by [`parse_window`]'s rules, and its optional burst.
+fn parse_budget(
+    lookup: &impl Fn(&str) -> Option<String>,
+    door: PrincipalDoor,
+) -> Result<Option<Budget>, ConfigError> {
+    let (max_var, window_var, burst_var) = door.variables();
+    let raw_burst = lookup(burst_var).filter(|s| !s.is_empty());
+    let Some(WindowLimit { max, window_secs }) = parse_window(lookup, max_var, window_var)? else {
+        return match raw_burst {
+            Some(_) => Err(ConfigError::Missing(max_var)),
+            None => Ok(None),
+        };
+    };
+    let burst = match raw_burst {
+        None => max,
+        Some(raw) => {
+            let burst = raw
+                .trim()
+                .parse::<i64>()
+                .map_err(|_| ConfigError::NotAnInteger(burst_var, "a whole number of requests"))?;
+            if burst < 1 {
+                return Err(ConfigError::RateLimitOutOfRange(
+                    burst_var,
+                    "at least 1 (a burst of 0 admits nothing; set the door's MAX to 0 to shut it)",
+                ));
+            }
+            burst
+        }
+    };
+    Ok(Some(Budget {
+        max,
+        window_secs,
+        burst,
+    }))
+}
+
+/// Report the parsed seam once, at boot: one `rate_limit_config` span carrying one
+/// `rate_limit.configured` event with the mode and every set door's numbers, and nothing else.
+/// `mode` is `off` when no door is set, and `mode_unset` is `true` when the legacy doors enforce
+/// because the mode was unset ([`RateLimitConfig::mode_unset_legacy_enforce`]). This event is how a running instance's budgets are read
+/// back, so a deployment's environment never has to be.
+pub fn emit_boot_event(config: Option<&RateLimitConfig>) {
+    let span = tracing::info_span!("rate_limit_config");
+    let _entered = span.enter();
+    let mode = config.map_or("off", |c| c.mode.as_str());
+    let budget = |door: PrincipalDoor| door.limit(config);
+    let (blob, search, query, ingest, graph, list, write) = (
+        budget(PrincipalDoor::BlobWrite),
+        budget(PrincipalDoor::Search),
+        budget(PrincipalDoor::Query),
+        budget(PrincipalDoor::Ingest),
+        budget(PrincipalDoor::Graph),
+        budget(PrincipalDoor::List),
+        budget(PrincipalDoor::ResourceWrite),
+    );
+    let reconcile = config.and_then(|c| c.reconcile);
+    let create_request = config.and_then(|c| c.create_request);
+    let mode_unset = config.is_some_and(|c| c.mode_unset_legacy_enforce);
+    tracing::info!(
+        mode,
+        mode_unset,
+        reconcile.max = reconcile.map(|l| l.max),
+        reconcile.window_secs = reconcile.map(|l| l.window_secs),
+        create_request.max = create_request.map(|l| l.max),
+        create_request.window_secs = create_request.map(|l| l.window_secs),
+        blob_write.max = blob.map(|b| b.max),
+        blob_write.window_secs = blob.map(|b| b.window_secs),
+        blob_write.burst = blob.map(|b| b.burst),
+        search.max = search.map(|b| b.max),
+        search.window_secs = search.map(|b| b.window_secs),
+        search.burst = search.map(|b| b.burst),
+        query.max = query.map(|b| b.max),
+        query.window_secs = query.map(|b| b.window_secs),
+        query.burst = query.map(|b| b.burst),
+        ingest.max = ingest.map(|b| b.max),
+        ingest.window_secs = ingest.map(|b| b.window_secs),
+        ingest.burst = ingest.map(|b| b.burst),
+        graph.max = graph.map(|b| b.max),
+        graph.window_secs = graph.map(|b| b.window_secs),
+        graph.burst = graph.map(|b| b.burst),
+        list.max = list.map(|b| b.max),
+        list.window_secs = list.map(|b| b.window_secs),
+        list.burst = list.map(|b| b.burst),
+        resource_write.max = write.map(|b| b.max),
+        resource_write.window_secs = write.map(|b| b.window_secs),
+        resource_write.burst = write.map(|b| b.burst),
+        "rate_limit.configured"
+    );
 }
 
 /// The reconcile channel's counter: one row per route, bumped by a **single statement**
@@ -270,112 +499,270 @@ pub async fn bump_route(pool: &PgPool, route: &str, limit: WindowLimit) -> ApiRe
 /// A door budgeted per principal: the caller's verified identity is the key, so one
 /// principal's pressure never spends another's budget.
 ///
-/// One variant per budget, not per route: a variant names the routes that share it (the
-/// door table in the module docs lists them) and the config field that sets it. A new
-/// budgeted door adds a variant, a config pair and a row in the door table, and mounts
-/// the same middleware.
+/// One variant per budget, not per route: a variant names the routes that share it and the
+/// config field that sets it. A new budgeted door adds a variant, its variables and a config
+/// field, and its routes mount through a route-table row that names the variant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PrincipalDoor {
     /// The five blob write doors: commit, begin, append, finalize and delete.
     BlobWrite,
+    /// `POST /api/search`.
+    Search,
+    /// `POST /api/query`.
+    Query,
+    /// `POST /api/ingest` and `PUT /api/ingest/{id}`.
+    Ingest,
+    /// Every graph read: the `/api/graph/*` routes and `GET /api/cogmaps/{id}/graph/slice`. One
+    /// budget across the family, so a client cannot shift load between entry, traverse, the slice
+    /// and the panoramas.
+    Graph,
+    /// `GET /api/resources`.
+    List,
+    /// The conditional-write doors: `PUT /api/resources/{id}/meta` and
+    /// `PATCH /api/resources/{id}`. The call is counted before the door evaluates any
+    /// precondition, so a `412` or a `503` spends the budget like a landed write: a refused
+    /// guarded write still pays its visibility checks and its row lock.
+    ResourceWrite,
 }
 
 impl PrincipalDoor {
-    /// The door's name: the `door` column of its counter rows, and the refusal's wording.
+    /// Every door, in the order the boot event and the tests read them.
+    pub const ALL: [Self; 7] = [
+        Self::BlobWrite,
+        Self::Search,
+        Self::Query,
+        Self::Ingest,
+        Self::Graph,
+        Self::List,
+        Self::ResourceWrite,
+    ];
+
+    /// The door's name: the `door` column of its counter rows, the trace events' `door`, and
+    /// the refusal's wording.
     pub fn name(self) -> &'static str {
         match self {
             Self::BlobWrite => "blob_write",
+            Self::Search => "search",
+            Self::Query => "query",
+            Self::Ingest => "ingest",
+            Self::Graph => "graph",
+            Self::List => "list",
+            Self::ResourceWrite => "resource_write",
         }
     }
 
-    /// The operator's limit for this door, if one is set. `None` is the shipped default.
-    pub fn limit(self, config: Option<&RateLimitConfig>) -> Option<WindowLimit> {
+    /// The door's `(MAX, WINDOW_SECS, BURST)` environment variables.
+    pub fn variables(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Self::BlobWrite => (
+                "RATE_LIMIT_BLOB_WRITE_MAX",
+                "RATE_LIMIT_BLOB_WRITE_WINDOW_SECS",
+                "RATE_LIMIT_BLOB_WRITE_BURST",
+            ),
+            Self::Search => (
+                "RATE_LIMIT_SEARCH_MAX",
+                "RATE_LIMIT_SEARCH_WINDOW_SECS",
+                "RATE_LIMIT_SEARCH_BURST",
+            ),
+            Self::Query => (
+                "RATE_LIMIT_QUERY_MAX",
+                "RATE_LIMIT_QUERY_WINDOW_SECS",
+                "RATE_LIMIT_QUERY_BURST",
+            ),
+            Self::Ingest => (
+                "RATE_LIMIT_INGEST_MAX",
+                "RATE_LIMIT_INGEST_WINDOW_SECS",
+                "RATE_LIMIT_INGEST_BURST",
+            ),
+            Self::Graph => (
+                "RATE_LIMIT_GRAPH_MAX",
+                "RATE_LIMIT_GRAPH_WINDOW_SECS",
+                "RATE_LIMIT_GRAPH_BURST",
+            ),
+            Self::List => (
+                "RATE_LIMIT_LIST_MAX",
+                "RATE_LIMIT_LIST_WINDOW_SECS",
+                "RATE_LIMIT_LIST_BURST",
+            ),
+            Self::ResourceWrite => (
+                "RATE_LIMIT_RESOURCE_WRITE_MAX",
+                "RATE_LIMIT_RESOURCE_WRITE_WINDOW_SECS",
+                "RATE_LIMIT_RESOURCE_WRITE_BURST",
+            ),
+        }
+    }
+
+    /// The operator's budget for this door, if one is set. `None` is the shipped default.
+    pub fn limit(self, config: Option<&RateLimitConfig>) -> Option<Budget> {
         let config = config?;
         match self {
             Self::BlobWrite => config.blob_write,
+            Self::Search => config.search,
+            Self::Query => config.query,
+            Self::Ingest => config.ingest,
+            Self::Graph => config.graph,
+            Self::List => config.list,
+            Self::ResourceWrite => config.resource_write,
         }
     }
 }
 
-/// The per-principal counter: one `kb_principal_rate_counters` row per (principal, door),
-/// counted and rolled over by one atomic statement, exactly as [`bump_route`] does for a
-/// route, with the retry value taken from the database's clock in the same statement.
+/// GCRA's state, in whole microseconds, so that `burst` calls from idle sum to exactly the
+/// tolerance: an emission interval rounded by the database once per call could otherwise refuse
+/// the burst's last call.
+fn gcra_intervals(budget: Budget) -> (f64, f64) {
+    let interval_micros = (budget.emission_interval_secs() * 1e6).round().max(1.0);
+    (
+        interval_micros / 1e6,
+        interval_micros * budget.burst as f64 / 1e6,
+    )
+}
+
+/// The per-principal counter: GCRA over one `kb_principal_rate_counters` row per (principal,
+/// door), decided and advanced by **one statement**.
 ///
-/// Returns `(allowed, retry_after_secs)`, with `allowed` meaning `call_count <= max`. The retry
-/// value is the window's remaining time rounded up, and never below one second: a refusal never
-/// invites an immediate retry into the window that refused it.
+/// The row holds `tat`, the theoretical arrival time: when the door would be idle again at the
+/// sustained rate. A call is admitted when `max(tat, now) + interval` is at most `now +
+/// burst × interval`, and admitting it moves `tat` there; a refused call leaves the row as it
+/// was, so a principal calling into a refusal is never held off past its own rate. The decision is
+/// the `ON CONFLICT … DO UPDATE … WHERE`, judged on the row's latest version under its lock, so
+/// concurrent calls cannot both take the last slot; no row returned from it is the refusal. The
+/// first call inserts the row and is always admitted (`burst` is at least 1).
+///
+/// Returns `(admitted, retry_after_secs)`. The retry value is the moment the refused call would
+/// be admitted, rounded up and never below one second, on the database's clock. It reads the
+/// row's `tat` from the statement's snapshot, so a concurrent call admitted just before can make
+/// it short by that call's interval; the decision itself is exact.
 async fn bump_principal(
     pool: &PgPool,
     profile_id: ProfileId,
     door: PrincipalDoor,
-    limit: WindowLimit,
+    budget: Budget,
 ) -> ApiResult<(bool, i64)> {
+    let (interval_secs, tolerance_secs) = gcra_intervals(budget);
     let row = sqlx::query!(
         r#"
-        INSERT INTO kb_principal_rate_counters AS c
-               (profile_id, door, window_started_at, call_count)
-        VALUES ($1, $2, now(), 1)
-        ON CONFLICT (profile_id, door) DO UPDATE SET
-            call_count = CASE
-                WHEN c.window_started_at < now() - make_interval(secs => $3)
-                    THEN 1
-                    ELSE c.call_count + 1
-            END,
-            window_started_at = CASE
-                WHEN c.window_started_at < now() - make_interval(secs => $3)
-                    THEN now()
-                    ELSE c.window_started_at
-            END
-        RETURNING call_count,
-                  GREATEST(1, ceil(extract(epoch FROM
-                      (window_started_at + make_interval(secs => $3)) - now())))::bigint
-                      AS "retry_after_secs!"
+        WITH prior AS (
+            SELECT tat FROM kb_principal_rate_counters WHERE profile_id = $1 AND door = $2
+        ), admitted AS (
+            INSERT INTO kb_principal_rate_counters AS c (profile_id, door, tat)
+            VALUES ($1, $2, now() + make_interval(secs => $3))
+            ON CONFLICT (profile_id, door) DO UPDATE
+                SET tat = GREATEST(c.tat, now()) + make_interval(secs => $3)
+                WHERE GREATEST(c.tat, now()) + make_interval(secs => $3)
+                      <= now() + make_interval(secs => $4)
+            RETURNING tat
+        )
+        SELECT EXISTS (SELECT 1 FROM admitted) AS "admitted!",
+               GREATEST(1, ceil(extract(epoch FROM
+                   COALESCE((SELECT tat FROM prior), now())
+                   + make_interval(secs => $3) - make_interval(secs => $4) - now())))::bigint
+                   AS "retry_after_secs!"
         "#,
         profile_id.uuid(),
         door.name(),
-        // Same double-precision `secs` bind as `bump_route`.
-        f64::from(limit.window_secs),
+        // `make_interval`'s `secs` parameter is double precision; whole microseconds are exact.
+        interval_secs,
+        tolerance_secs,
     )
     .fetch_one(pool)
     .await?;
 
-    Ok((row.call_count <= limit.max, row.retry_after_secs))
+    Ok((row.admitted, row.retry_after_secs))
 }
 
-/// Count one call by `profile_id` against `door`, and refuse it past the operator's limit.
+/// A call past a door's limit: in `enforce`, the seam's one refusal shape (`429
+/// TOO_MANY_REQUESTS` with a `Retry-After` from the database's clock); in `observe`, admitted.
+/// Either way the current span gets one event naming the door, its numbers and the principal:
+/// `rate_limit.refused` or `rate_limit.would_refuse`. Only numbers and ids; never a request's
+/// content.
+struct OverLimit<'a> {
+    door: &'a str,
+    max: i64,
+    window_secs: i32,
+    burst: Option<i64>,
+    profile_id: Option<uuid::Uuid>,
+    message: String,
+    retry_after_secs: i64,
+}
+
+impl OverLimit<'_> {
+    fn answer(self, mode: RateLimitMode) -> ApiResult<()> {
+        let profile_id = self.profile_id.map(tracing::field::display);
+        match mode {
+            RateLimitMode::Observe => {
+                tracing::info!(
+                    door = self.door,
+                    max = self.max,
+                    window_secs = self.window_secs,
+                    burst = self.burst,
+                    profile_id,
+                    mode = "observe",
+                    "rate_limit.would_refuse"
+                );
+                Ok(())
+            }
+            RateLimitMode::Enforce => {
+                tracing::info!(
+                    door = self.door,
+                    max = self.max,
+                    window_secs = self.window_secs,
+                    burst = self.burst,
+                    profile_id,
+                    mode = "enforce",
+                    retry_after_secs = self.retry_after_secs,
+                    "rate_limit.refused"
+                );
+                Err(ApiError::TooManyRequests {
+                    message: self.message,
+                    retry_after_secs: self.retry_after_secs,
+                })
+            }
+        }
+    }
+}
+
+/// Count one call by `profile_id` against `door`, and answer it past the operator's budget
+/// in the configured mode.
 ///
-/// No limit set ⇒ `Ok(())` with no database touch: default off means the seam is absent,
-/// not a check that always passes. With a limit, the count is `bump_principal`, and the
-/// refusal is the seam's one refusal shape: `429 TOO_MANY_REQUESTS` with a `Retry-After`
-/// taken from the database's clock.
+/// No budget set ⇒ `Ok(())` with no database touch: default off means the seam is absent,
+/// not a check that always passes. With a budget, the count is `bump_principal`; a budget of
+/// `max = 0` refuses (or, observing, traces) every call without touching the database.
 ///
 /// The call is counted before the door does any work, so a call refused here is counted
 /// too, and so is one the door itself then refuses. The budget bounds how often a principal
-/// calls in a window; it does not bound how many of its calls run at once.
+/// calls; it does not bound how many of its calls run at once.
 pub async fn check_principal(
     pool: &PgPool,
     config: Option<&RateLimitConfig>,
     door: PrincipalDoor,
     profile_id: ProfileId,
 ) -> ApiResult<()> {
-    let Some(limit) = door.limit(config) else {
+    let (Some(config), Some(budget)) = (config, door.limit(config)) else {
         return Ok(());
     };
 
-    let (allowed, retry_after_secs) = bump_principal(pool, profile_id, door, limit).await?;
-
-    if !allowed {
-        tracing::info!(
-            door = door.name(),
-            max = limit.max,
-            "principal rate limit reached"
-        );
-        return Err(ApiError::TooManyRequests {
-            message: format!("too many {} requests in the current window", door.name()),
-            retry_after_secs,
-        });
+    let (admitted, retry_after_secs) = if budget.max == 0 {
+        (false, i64::from(budget.window_secs))
+    } else {
+        bump_principal(pool, profile_id, door, budget).await?
+    };
+    if admitted {
+        return Ok(());
     }
-    Ok(())
+    OverLimit {
+        door: door.name(),
+        max: budget.max,
+        window_secs: budget.window_secs,
+        burst: Some(budget.burst),
+        profile_id: Some(profile_id.uuid()),
+        message: format!(
+            "too many {} requests: this principal's budget is spent",
+            door.name()
+        ),
+        retry_after_secs,
+    }
+    .answer(config.mode)
 }
 
 /// The self-service guard: **count the canonical artifact** (spec A2). "This principal
@@ -391,16 +778,15 @@ pub async fn check_principal(
 /// count next drops: the sliding-window honest answer. The COUNT is approximate under
 /// races (two concurrent callers near the edge may both pass); that is
 /// accepted by spec and must stay *stated* in the operator-facing reasoning: a limit is
-/// pressure control, not a ledger.
+/// pressure control, not a ledger. In `observe` the guard traces and admits.
 pub async fn guard_join_request(
     pool: &PgPool,
     profile_id: uuid::Uuid,
-    limit: Option<WindowLimit>,
+    limit: Option<(WindowLimit, RateLimitMode)>,
 ) -> ApiResult<()> {
-    let Some(limit) = limit else {
+    let Some((limit, mode)) = limit else {
         return Ok(());
     };
-
     let row = sqlx::query!(
         r#"
         SELECT count(*) AS "count!",
@@ -419,15 +805,16 @@ pub async fn guard_join_request(
     .await?;
 
     if row.count >= limit.max {
-        tracing::info!(
-            count = row.count,
-            max = limit.max,
-            "join-request rate limit reached"
-        );
-        return Err(ApiError::TooManyRequests {
+        return OverLimit {
+            door: "create_request",
+            max: limit.max,
+            window_secs: limit.window_secs,
+            burst: None,
+            profile_id: Some(profile_id),
             message: "too many access requests in the current window".to_string(),
             retry_after_secs: row.retry_after_secs,
-        });
+        }
+        .answer(mode);
     }
 
     Ok(())
@@ -441,7 +828,8 @@ pub async fn guard_join_request(
 /// Keyed on the route path itself (spec A1: the reconcile caller is
 /// anonymous-but-secret-bearing, so the route is the only controlled input). Config
 /// `None` ⇒ pass-through with no database touch: default off means *absent*, not
-/// "checks something and always says yes".
+/// "checks something and always says yes". In `observe` a call past the window is traced and
+/// admitted.
 ///
 /// Mounted *inside* the signature gate at every site (the signature layer is applied
 /// after this one, so it runs first on the request): an unsigned caller must never be
@@ -452,7 +840,11 @@ pub async fn require_route_rate_limit(
     request: Request,
     next: Next,
 ) -> Result<Response, ApiError> {
-    let Some(limit) = state.config.rate_limit.and_then(|r| r.reconcile) else {
+    let Some((limit, mode)) = state
+        .config
+        .rate_limit
+        .and_then(|r| r.reconcile.map(|limit| (limit, r.mode)))
+    else {
         return Ok(next.run(request).await);
     };
 
@@ -460,11 +852,16 @@ pub async fn require_route_rate_limit(
     let (allowed, retry_after_secs) = bump_route(&state.pool, &route, limit).await?;
 
     if !allowed {
-        tracing::info!(%route, max = limit.max, "reconcile rate limit reached");
-        return Err(ApiError::TooManyRequests {
+        OverLimit {
+            door: "reconcile",
+            max: limit.max,
+            window_secs: limit.window_secs,
+            burst: None,
+            profile_id: None,
             message: format!("too many requests to {route} in the current window"),
             retry_after_secs,
-        });
+        }
+        .answer(mode)?;
     }
 
     Ok(next.run(request).await)
@@ -483,6 +880,12 @@ mod tests {
         move |k: &str| map.get(k).cloned()
     }
 
+    fn enforcing(f: impl FnOnce(&mut RateLimitConfig)) -> RateLimitConfig {
+        let mut config = RateLimitConfig::with_mode(RateLimitMode::Enforce);
+        f(&mut config);
+        config
+    }
+
     // --- default off: the posture the task ships ---
 
     // FAILS IF: the seam ever grows a default limit or a fallback number. Unset is
@@ -498,9 +901,110 @@ mod tests {
             parse_rate_limit(env(&[
                 ("RATE_LIMIT_RECONCILE_MAX", ""),
                 ("RATE_LIMIT_RECONCILE_WINDOW_SECS", ""),
+                ("RATE_LIMIT_SEARCH_BURST", ""),
+                ("RATE_LIMIT_MODE", ""),
             ])),
             Ok(None)
         );
+    }
+
+    // FAILS IF: a mode alone turns anything on. It states how budgets behave, and there is none.
+    #[test]
+    fn a_mode_with_no_budget_is_no_seam() {
+        assert_eq!(
+            parse_rate_limit(env(&[("RATE_LIMIT_MODE", "enforce")])),
+            Ok(None)
+        );
+    }
+
+    // --- the mode is the operator's statement, never a default ---
+
+    // FAILS IF: a per-principal budget boots without a stated mode, on any door, alone or beside
+    // the legacy doors. Whether the budget refuses or only observes is never this module's choice.
+    #[test]
+    fn a_principal_budget_with_no_mode_refuses_to_boot() {
+        for door in PrincipalDoor::ALL {
+            let (max, window, _) = door.variables();
+            assert_eq!(
+                parse_rate_limit(env(&[(max, "10"), (window, "60")])),
+                Err(ConfigError::RateLimitModeUnset),
+                "{}",
+                door.name()
+            );
+            assert_eq!(
+                parse_rate_limit(env(&[
+                    ("RATE_LIMIT_RECONCILE_MAX", "30"),
+                    ("RATE_LIMIT_RECONCILE_WINDOW_SECS", "3600"),
+                    (max, "10"),
+                    (window, "60"),
+                ])),
+                Err(ConfigError::RateLimitModeUnset),
+                "{} beside a legacy door",
+                door.name()
+            );
+        }
+    }
+
+    // FAILS IF: a deployment that set only the pre-mode doors stops booting, or its doors stop
+    // enforcing, or the fallback is not marked for the boot event to report.
+    #[test]
+    fn the_legacy_doors_alone_enforce_with_the_mode_unset() {
+        let parsed = parse_rate_limit(env(&[
+            ("RATE_LIMIT_RECONCILE_MAX", "30"),
+            ("RATE_LIMIT_RECONCILE_WINDOW_SECS", "3600"),
+            ("RATE_LIMIT_CREATE_REQUEST_MAX", "10"),
+            ("RATE_LIMIT_CREATE_REQUEST_WINDOW_SECS", "3600"),
+        ]))
+        .expect("boots")
+        .expect("configured");
+        assert_eq!(parsed.mode, RateLimitMode::Enforce);
+        assert!(parsed.mode_unset_legacy_enforce);
+
+        let stated = parse_rate_limit(env(&[
+            ("RATE_LIMIT_MODE", "observe"),
+            ("RATE_LIMIT_RECONCILE_MAX", "30"),
+            ("RATE_LIMIT_RECONCILE_WINDOW_SECS", "3600"),
+        ]))
+        .expect("boots")
+        .expect("configured");
+        assert_eq!(stated.mode, RateLimitMode::Observe);
+        assert!(!stated.mode_unset_legacy_enforce);
+
+        let line = boot_event(Some(&parsed));
+        assert!(line.contains("mode_unset=true"), "{line}");
+    }
+
+    #[test]
+    fn an_unknown_mode_refuses_to_boot() {
+        for bad in ["log", "on", "true", "enforcing"] {
+            assert_eq!(
+                parse_rate_limit(env(&[
+                    ("RATE_LIMIT_MODE", bad),
+                    ("RATE_LIMIT_SEARCH_MAX", "10"),
+                    ("RATE_LIMIT_SEARCH_WINDOW_SECS", "60"),
+                ])),
+                Err(ConfigError::RateLimitModeInvalid),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_mode_parses_trimmed_in_any_case() {
+        for (raw, mode) in [
+            ("observe", RateLimitMode::Observe),
+            (" Enforce ", RateLimitMode::Enforce),
+            ("OBSERVE", RateLimitMode::Observe),
+        ] {
+            let parsed = parse_rate_limit(env(&[
+                ("RATE_LIMIT_MODE", raw),
+                ("RATE_LIMIT_LIST_MAX", "10"),
+                ("RATE_LIMIT_LIST_WINDOW_SECS", "60"),
+            ]))
+            .expect("boots")
+            .expect("configured");
+            assert_eq!(parsed.mode, mode);
+        }
     }
 
     // --- a limit exists only when both of its numbers were chosen ---
@@ -509,17 +1013,16 @@ mod tests {
     fn one_chosen_pair_parses() {
         assert_eq!(
             parse_rate_limit(env(&[
+                ("RATE_LIMIT_MODE", "enforce"),
                 ("RATE_LIMIT_RECONCILE_MAX", "30"),
                 ("RATE_LIMIT_RECONCILE_WINDOW_SECS", "3600"),
             ])),
-            Ok(Some(RateLimitConfig {
-                reconcile: Some(WindowLimit {
+            Ok(Some(enforcing(|c| {
+                c.reconcile = Some(WindowLimit {
                     max: 30,
-                    window_secs: 3600
-                }),
-                create_request: None,
-                blob_write: None,
-            }))
+                    window_secs: 3600,
+                })
+            })))
         );
     }
 
@@ -542,6 +1045,23 @@ mod tests {
             parse_rate_limit(env(&[("RATE_LIMIT_RECONCILE_WINDOW_SECS", "60"),])),
             Err(ConfigError::Missing("RATE_LIMIT_RECONCILE_MAX"))
         );
+    }
+
+    // FAILS IF: any per-principal door's half-set pair boots as an unlimited door that looks
+    // configured.
+    #[test]
+    fn every_principal_door_is_all_or_nothing() {
+        for door in PrincipalDoor::ALL {
+            let (max, window, _) = door.variables();
+            assert_eq!(
+                parse_rate_limit(env(&[("RATE_LIMIT_MODE", "enforce"), (max, "10")])),
+                Err(ConfigError::Missing(window))
+            );
+            assert_eq!(
+                parse_rate_limit(env(&[("RATE_LIMIT_MODE", "enforce"), (window, "60")])),
+                Err(ConfigError::Missing(max))
+            );
+        }
     }
 
     // --- degenerate values refuse rather than silently doing nothing ---
@@ -594,17 +1114,16 @@ mod tests {
     fn a_zero_max_is_a_chosen_block_all() {
         assert_eq!(
             parse_rate_limit(env(&[
+                ("RATE_LIMIT_MODE", "enforce"),
                 ("RATE_LIMIT_RECONCILE_MAX", "0"),
                 ("RATE_LIMIT_RECONCILE_WINDOW_SECS", "60"),
             ])),
-            Ok(Some(RateLimitConfig {
-                reconcile: Some(WindowLimit {
+            Ok(Some(enforcing(|c| {
+                c.reconcile = Some(WindowLimit {
                     max: 0,
-                    window_secs: 60
-                }),
-                create_request: None,
-                blob_write: None,
-            }))
+                    window_secs: 60,
+                })
+            })))
         );
     }
 
@@ -625,48 +1144,177 @@ mod tests {
         );
     }
 
-    // --- the blob write budget parses like every other door, and only when chosen ---
+    // --- the per-principal budgets: a pair and a burst ---
 
+    // FAILS IF: an unset burst is anything but MAX — a number this module chose.
     #[test]
-    fn the_blob_write_pair_parses_alone() {
+    fn an_unset_burst_is_the_max() {
         assert_eq!(
             parse_rate_limit(env(&[
+                ("RATE_LIMIT_MODE", "observe"),
                 ("RATE_LIMIT_BLOB_WRITE_MAX", "100"),
                 ("RATE_LIMIT_BLOB_WRITE_WINDOW_SECS", "60"),
             ])),
-            Ok(Some(RateLimitConfig {
-                reconcile: None,
-                create_request: None,
-                blob_write: Some(WindowLimit {
+            Ok(Some({
+                let mut c = RateLimitConfig::with_mode(RateLimitMode::Observe);
+                c.blob_write = Some(Budget {
                     max: 100,
-                    window_secs: 60
-                }),
+                    window_secs: 60,
+                    burst: 100,
+                });
+                c
             }))
         );
     }
 
-    // FAILS IF: a half-set blob budget boots as an unlimited door that looks configured.
+    // FAILS IF: a door's variables set another door's budget, or a door's budget is not read
+    // from its own three variables.
     #[test]
-    fn a_blob_write_max_without_a_window_refuses_to_boot() {
+    fn each_door_reads_only_its_own_variables() {
+        for door in PrincipalDoor::ALL {
+            let (max, window, burst) = door.variables();
+            let config = parse_rate_limit(env(&[
+                ("RATE_LIMIT_MODE", "enforce"),
+                (max, "7"),
+                (window, "3600"),
+                (burst, "3"),
+            ]))
+            .expect("boots")
+            .expect("configured");
+            for other in PrincipalDoor::ALL {
+                let expected = (other == door).then_some(Budget {
+                    max: 7,
+                    window_secs: 3600,
+                    burst: 3,
+                });
+                assert_eq!(
+                    other.limit(Some(&config)),
+                    expected,
+                    "{} from {}",
+                    other.name(),
+                    door.name()
+                );
+            }
+            assert_eq!(config.reconcile, None);
+            assert_eq!(config.create_request, None);
+        }
+    }
+
+    // FAILS IF: a burst with no pair boots as an unlimited door that looks configured.
+    #[test]
+    fn a_burst_without_its_pair_refuses_to_boot() {
         assert_eq!(
-            parse_rate_limit(env(&[("RATE_LIMIT_BLOB_WRITE_MAX", "100")])),
-            Err(ConfigError::Missing("RATE_LIMIT_BLOB_WRITE_WINDOW_SECS"))
+            parse_rate_limit(env(&[
+                ("RATE_LIMIT_MODE", "enforce"),
+                ("RATE_LIMIT_GRAPH_BURST", "40"),
+            ])),
+            Err(ConfigError::Missing("RATE_LIMIT_GRAPH_MAX"))
         );
     }
 
-    // FAILS IF: another door's limit leaks into the blob budget, or the blob budget gains
-    // a fallback when only another door is set.
     #[test]
-    fn the_blob_write_door_reads_only_its_own_limit() {
-        let reconcile_only = RateLimitConfig {
-            reconcile: Some(WindowLimit {
-                max: 30,
-                window_secs: 3600,
-            }),
-            create_request: None,
-            blob_write: None,
+    fn a_burst_below_one_refuses_to_boot() {
+        for bad in ["0", "-3"] {
+            assert!(matches!(
+                parse_rate_limit(env(&[
+                    ("RATE_LIMIT_MODE", "enforce"),
+                    ("RATE_LIMIT_GRAPH_MAX", "240"),
+                    ("RATE_LIMIT_GRAPH_WINDOW_SECS", "3600"),
+                    ("RATE_LIMIT_GRAPH_BURST", bad),
+                ])),
+                Err(ConfigError::RateLimitOutOfRange(
+                    "RATE_LIMIT_GRAPH_BURST",
+                    _
+                ))
+            ));
+        }
+    }
+
+    #[test]
+    fn no_door_reads_a_budget_from_no_config() {
+        for door in PrincipalDoor::ALL {
+            assert_eq!(door.limit(None), None);
+        }
+    }
+
+    // FAILS IF: the burst's last call from idle is refused by rounding: the tolerance must be
+    // exactly `burst` emission intervals as the database adds them up.
+    #[test]
+    fn the_tolerance_is_a_whole_number_of_rounded_intervals() {
+        let budget = Budget {
+            max: 3,
+            window_secs: 2,
+            burst: 3,
         };
-        assert_eq!(PrincipalDoor::BlobWrite.limit(Some(&reconcile_only)), None);
-        assert_eq!(PrincipalDoor::BlobWrite.limit(None), None);
+        let (interval, tolerance) = gcra_intervals(budget);
+        let micros = |secs: f64| (secs * 1e6).round() as i64;
+        assert_eq!(micros(interval), 666_667);
+        assert_eq!(micros(tolerance), 3 * micros(interval));
+    }
+
+    // --- the boot event reports the parse, numbers only ---
+
+    #[derive(Clone, Default)]
+    struct Capture(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Capture {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().expect("capture").extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn boot_event(config: Option<&RateLimitConfig>) -> String {
+        let capture = Capture::default();
+        let writer = capture.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(move || writer.clone())
+            .with_ansi(false)
+            .finish();
+        tracing::subscriber::with_default(subscriber, || emit_boot_event(config));
+        let bytes = capture.0.lock().expect("capture").clone();
+        String::from_utf8(bytes).expect("utf8")
+    }
+
+    // FAILS IF: the boot event stops carrying the mode or a set door's three numbers, or reports a
+    // door that is not set.
+    #[test]
+    fn the_boot_event_carries_the_mode_and_each_set_doors_numbers() {
+        let mut config = RateLimitConfig::with_mode(RateLimitMode::Observe);
+        config.search = Some(Budget {
+            max: 1200,
+            window_secs: 3600,
+            burst: 150,
+        });
+        config.reconcile = Some(WindowLimit {
+            max: 30,
+            window_secs: 3600,
+        });
+        let line = boot_event(Some(&config));
+        assert!(line.contains("rate_limit.configured"), "{line}");
+        assert!(line.contains("observe"), "{line}");
+        for field in [
+            "search.max=1200",
+            "search.window_secs=3600",
+            "search.burst=150",
+            "reconcile.max=30",
+        ] {
+            assert!(line.contains(field), "{field} missing: {line}");
+        }
+        assert!(
+            !line.contains("list.max"),
+            "an unset door is reported: {line}"
+        );
+    }
+
+    #[test]
+    fn the_boot_event_says_off_when_nothing_is_set() {
+        let line = boot_event(None);
+        assert!(line.contains("rate_limit.configured"), "{line}");
+        assert!(line.contains("off"), "{line}");
+        assert!(!line.contains(".max="), "{line}");
     }
 }

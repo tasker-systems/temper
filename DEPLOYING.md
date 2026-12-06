@@ -604,6 +604,62 @@ value.
    blocking the queue, a lapsed lease, an unset salt and a salt the database may log each
    raise an ERROR event.
 
+## Per-principal budgets (rate limits)
+
+Every budget is **off until you set it**: no budget value ships in the code, and with none of the
+variables below set the instance counts nothing and refuses nothing. Each budget is keyed on the
+verified caller (a person or a machine), so one principal's traffic never spends another's, and its
+state lives in Postgres, so it holds across every instance of a horizontally scaled deployment.
+
+### The mode
+
+`RATE_LIMIT_MODE` is `observe` or `enforce`, and it is required as soon as any per-principal
+budget is set: a budget with no mode refuses to boot.
+
+- **`observe`** counts every call exactly as `enforce` would, refuses nothing, and adds a
+  `rate_limit.would_refuse` event to the request's span for each call `enforce` would have
+  refused. The event carries `door`, `max`, `window_secs`, `burst` and `profile_id`. Run a
+  new budget in `observe` first, and read those events before you switch.
+- **`enforce`** refuses a call past its budget with `429 TOO_MANY_REQUESTS` and a `Retry-After`
+  header naming when the next call would be admitted, and adds a `rate_limit.refused` event.
+
+The mode applies to every budget below, including the two older doors. A deployment that sets
+only those two doors and no mode keeps the behavior it had before the mode existed: they enforce,
+and the boot event says the mode was unset.
+
+### The doors
+
+Each per-principal door takes `RATE_LIMIT_<DOOR>_MAX` and `RATE_LIMIT_<DOOR>_WINDOW_SECS` (both or
+neither: a half-set pair refuses to boot), and an optional `RATE_LIMIT_<DOOR>_BURST`. A door then
+admits `MAX` calls per `WINDOW_SECS` sustained, and up to `BURST` calls at once from idle (GCRA).
+`BURST` unset is `MAX`. `MAX=0` shuts the door.
+
+| `<DOOR>` | Routes |
+|---|---|
+| `SEARCH` | `POST /api/search` |
+| `QUERY` | `POST /api/query` |
+| `INGEST` | `POST /api/ingest`, `PUT /api/ingest/{id}` |
+| `GRAPH` | every `/api/graph/*` route and `POST /api/cogmaps/{id}/graph/slice`, as one budget |
+| `LIST` | `GET /api/resources` |
+| `RESOURCE_WRITE` | `PUT /api/resources/{id}/meta`, `PATCH /api/resources/{id}`, as one budget |
+| `BLOB_WRITE` | `POST /api/blobs`, `POST /api/blobs/uploads`, `POST /api/blobs/uploads/{id}/segments`, `POST /api/blobs/uploads/{id}/finalize`, `DELETE /api/blobs/{id}`, as one budget |
+
+A call is counted before the door does any work, so a call the door itself then refuses (a `412`
+on a conditional write, say) spends the budget like one that lands. The change feed, single-resource
+reads, create, delete and the segmented ingest doors carry no budget.
+
+Two older doors take a `MAX`/`WINDOW_SECS` pair and no burst: `RATE_LIMIT_RECONCILE_*` (the
+internal reconcile pair, one fixed window per route) and `RATE_LIMIT_CREATE_REQUEST_*` (`POST
+/api/access/requests`, per principal, counted from its own requests).
+
+### Reading back what an instance holds
+
+At boot the instance emits one `rate_limit_config` span carrying a `rate_limit.configured` event:
+the mode (`off` when nothing is set), `mode_unset`, and `<door>.max`, `<door>.window_secs` and
+`<door>.burst` for each door that is set. It carries numbers only. Read it in your trace backend to
+confirm what a deployment parsed; listing the environment's variable names does not show their
+values.
+
 ## Rollback
 
 Each target rolls back independently via Vercel's immutable deployments:

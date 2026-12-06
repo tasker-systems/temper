@@ -100,6 +100,7 @@ class SearchApi:
             '200': "SearchResponse",
             '400': "ErrorBody",
             '401': "ErrorBody",
+            '429': "ErrorBody",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -173,6 +174,7 @@ class SearchApi:
             '200': "SearchResponse",
             '400': "ErrorBody",
             '401': "ErrorBody",
+            '429': "ErrorBody",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -246,6 +248,7 @@ class SearchApi:
             '200': "SearchResponse",
             '400': "ErrorBody",
             '401': "ErrorBody",
+            '429': "ErrorBody",
         }
         response_data = self.api_client.call_api(
             *_param,

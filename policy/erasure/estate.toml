@@ -519,7 +519,7 @@ reason = "apparatus: a row is keyed by profile id and the identity provider's ke
 
 [tables.kb_principal_rate_counters.grain]
 kind = "declared-out"
-reason = "apparatus: a row is keyed by profile id and the rate-limit door's name, and holds a request count and the start of its window. It holds a reference, a count and a timestamp, not the identifiers the profile's tombstone removes. An erasure keeps it; a deleted profile row cascades its counters"
+reason = "apparatus: a row is keyed by profile id and the rate-limit door's name, and holds the door's GCRA state (one timestamp) beside two retired window columns (a count and a timestamp). It holds a reference, counts and timestamps, not the identifiers the profile's tombstone removes. An erasure keeps it; a deleted profile row cascades its counters"
 
 [tables.kb_resource_homes.grain]
 kind = "declared-out"

@@ -33,7 +33,8 @@ use temper_services::state::AppState;
     responses(
         (status = 200, description = "Cogmap neighborhood slice", body = AtlasSubgraph),
         (status = 400, description = "Empty seed set"),
-        (status = 404, description = "Cogmap not readable by this profile")
+        (status = 404, description = "Cogmap not readable by this profile"),
+        (status = 429, description = "Too many graph requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited)", body = ErrorBody),
     )
 )]
 pub async fn cogmap_neighborhood_slice(
@@ -61,7 +62,8 @@ pub async fn cogmap_neighborhood_slice(
     security(("bearer_auth" = [])),
     responses(
         (status = 200, description = "Cogmap panorama", body = TerritoryOverview),
-        (status = 404, description = "Cogmap not readable by this profile")
+        (status = 404, description = "Cogmap not readable by this profile"),
+        (status = 429, description = "Too many graph requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited)", body = ErrorBody),
     )
 )]
 pub async fn cogmap_panorama(
@@ -90,7 +92,8 @@ pub async fn cogmap_panorama(
     responses(
         (status = 200, description = "Region composition subgraph (facets + linked context-resources)", body = AtlasSubgraph),
         (status = 400, description = "Malformed or empty region id list"),
-        (status = 404, description = "A requested region is not readable by this profile")
+        (status = 404, description = "A requested region is not readable by this profile"),
+        (status = 429, description = "Too many graph requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited)", body = ErrorBody),
     )
 )]
 pub async fn region_composition(
@@ -131,6 +134,7 @@ pub async fn region_composition(
         (status = 200, description = "Orientation subgraph — top-K by degree with their induced edges and bounds", body = AtlasEntry),
         (status = 400, description = "Non-positive k, or a malformed anchor id", body = ErrorBody),
         (status = 401, description = "Unauthorized", body = ErrorBody),
+        (status = 429, description = "Too many graph requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited)", body = ErrorBody),
     )
 )]
 pub async fn entry(
@@ -172,6 +176,7 @@ pub async fn entry(
         (status = 200, description = "The subgraph reached from the given nodes", body = AtlasSubgraph),
         (status = 400, description = "Malformed or empty node id list", body = ErrorBody),
         (status = 401, description = "Unauthorized", body = ErrorBody),
+        (status = 429, description = "Too many graph requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited)", body = ErrorBody),
     )
 )]
 pub async fn traverse(
@@ -202,7 +207,10 @@ pub async fn traverse(
     path = "/api/graph/home",
     tag = "Graph",
     security(("bearer_auth" = [])),
-    responses((status = 200, description = "Atlas membership home", body = AtlasHome))
+    responses(
+        (status = 200, description = "Atlas membership home", body = AtlasHome),
+        (status = 429, description = "Too many graph requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited)", body = ErrorBody),
+    )
 )]
 pub async fn atlas_home(
     State(state): State<AppState>,
@@ -293,6 +301,7 @@ fn parse_composition_target(
         (status = 400, description = "Bad query parameters", body = ErrorBody),
         (status = 401, description = "Unauthorized", body = ErrorBody),
         (status = 404, description = "Context not found or not visible to caller", body = ErrorBody),
+        (status = 429, description = "Too many graph requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited)", body = ErrorBody),
     )
 )]
 pub async fn context_panorama(
@@ -336,6 +345,7 @@ pub async fn context_panorama(
         (status = 400, description = "Neither/both of container|group, or a malformed group", body = ErrorBody),
         (status = 401, description = "Unauthorized", body = ErrorBody),
         (status = 404, description = "Context not found or not visible to caller", body = ErrorBody),
+        (status = 429, description = "Too many graph requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited)", body = ErrorBody),
     )
 )]
 pub async fn context_composition(
