@@ -636,7 +636,8 @@ and the boot event says the mode was unset.
 Each per-principal door takes `RATE_LIMIT_<DOOR>_MAX` and `RATE_LIMIT_<DOOR>_WINDOW_SECS` (both or
 neither: a half-set pair refuses to boot), and an optional `RATE_LIMIT_<DOOR>_BURST`. A door then
 admits `MAX` calls per `WINDOW_SECS` sustained, and up to `BURST` calls at once from idle (GCRA).
-`BURST` unset is `MAX`. `MAX=0` shuts the door.
+`BURST` unset is `MAX`; a `BURST` large enough that `BURST × WINDOW_SECS / MAX` passes 1,000 years
+refuses to boot. `MAX=0` shuts the door.
 
 | `<DOOR>` | Routes |
 |---|---|

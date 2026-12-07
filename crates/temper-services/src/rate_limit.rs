@@ -256,8 +256,8 @@ impl RateLimitConfig {
 /// without the other and boot refuses, naming the missing variable. A burst without its pair
 /// refuses the same way.
 ///
-/// A malformed or degenerate value (`max < 0`, `window_secs <= 0`, `burst < 1`) is likewise a
-/// boot error: a limit that silently does nothing is worse than no limit, because no limit
+/// A malformed or degenerate value (`max < 0`, `window_secs <= 0`, `burst < 1`, or a burst whose
+/// tolerance passes [`MAX_TOLERANCE_SECS`]) is likewise a boot error: a limit that silently does nothing is worse than no limit, because no limit
 /// announces itself.
 ///
 /// `RATE_LIMIT_MODE` unset while any per-principal budget is set refuses to boot: whether a budget
@@ -389,11 +389,15 @@ fn parse_budget(
             burst
         }
     };
-    Ok(Some(Budget {
+    let budget = Budget {
         max,
         window_secs,
         burst,
-    }))
+    };
+    if max > 0 && gcra_intervals(budget).1 > MAX_TOLERANCE_SECS {
+        return Err(ConfigError::RateLimitBurstTooLarge(burst_var));
+    }
+    Ok(Some(budget))
 }
 
 /// Report the parsed seam once, at boot: one `rate_limit_config` span carrying one
@@ -615,6 +619,12 @@ impl PrincipalDoor {
         }
     }
 }
+
+/// The longest GCRA tolerance, `burst` emission intervals, a door may hold: 1,000 years. The
+/// counter adds the tolerance to `now()` and subtracts it from a door's next admission, and both
+/// must stay timestamps, which run from 4713 BC; a burst past this bound would make the counter
+/// statement fail on every call, so boot refuses it ([`parse_rate_limit`]).
+pub const MAX_TOLERANCE_SECS: f64 = 1_000.0 * 365.25 * 86_400.0;
 
 /// GCRA's state, in whole microseconds, so that `burst` calls from idle sum to exactly the
 /// tolerance: an emission interval rounded by the database once per call could otherwise refuse
@@ -1272,6 +1282,39 @@ mod tests {
                 ))
             ));
         }
+    }
+
+    // FAILS IF: a burst whose tolerance overflows the database's interval boots, and every call to
+    // its door then fails in the counter statement.
+    #[test]
+    fn a_burst_past_the_tolerance_bound_refuses_to_boot() {
+        assert_eq!(
+            parse_rate_limit(env(&[
+                ("RATE_LIMIT_MODE", "observe"),
+                ("RATE_LIMIT_GRAPH_MAX", "1"),
+                ("RATE_LIMIT_GRAPH_WINDOW_SECS", "3600"),
+                ("RATE_LIMIT_GRAPH_BURST", "10000000000"),
+            ])),
+            Err(ConfigError::RateLimitBurstTooLarge("RATE_LIMIT_GRAPH_BURST"))
+        );
+        let at_the_bound = (MAX_TOLERANCE_SECS / 3600.0).floor() as i64;
+        let parsed = parse_rate_limit(env(&[
+            ("RATE_LIMIT_MODE", "observe"),
+            ("RATE_LIMIT_GRAPH_MAX", "1"),
+            ("RATE_LIMIT_GRAPH_WINDOW_SECS", "3600"),
+            ("RATE_LIMIT_GRAPH_BURST", &at_the_bound.to_string()),
+        ]))
+        .expect("a burst at the bound boots");
+        assert_eq!(parsed.expect("set").graph.map(|b| b.burst), Some(at_the_bound));
+        assert!(matches!(
+            parse_rate_limit(env(&[
+                ("RATE_LIMIT_MODE", "observe"),
+                ("RATE_LIMIT_GRAPH_MAX", "1"),
+                ("RATE_LIMIT_GRAPH_WINDOW_SECS", "3600"),
+                ("RATE_LIMIT_GRAPH_BURST", &(at_the_bound + 1).to_string()),
+            ])),
+            Err(ConfigError::RateLimitBurstTooLarge(_))
+        ));
     }
 
     #[test]

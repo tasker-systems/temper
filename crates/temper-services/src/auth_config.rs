@@ -60,6 +60,12 @@ pub enum ConfigError {
     RateLimitOutOfRange(&'static str, &'static str),
 
     #[error(
+        "{0} is too large for its door: BURST × WINDOW_SECS / MAX must be at most 1,000 years. \
+         Past that the database cannot hold the door's state, and every call to the door would fail."
+    )]
+    RateLimitBurstTooLarge(&'static str),
+
+    #[error(
         "RATE_LIMIT_MODE is not set, and a per-principal budget (RATE_LIMIT_<DOOR>_MAX) is. Set it to observe (count every \
          call, trace each one a budget would refuse, refuse nothing) or enforce (refuse past the \
          budget with a 429). Whether a budget refuses is the operator's statement, so the instance \
