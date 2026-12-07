@@ -525,9 +525,9 @@ pub enum PrincipalDoor {
     Query,
     /// `POST /api/ingest` and `PUT /api/ingest/{id}`.
     Ingest,
-    /// Every graph read: the `/api/graph/*` routes and `GET /api/cogmaps/{id}/graph/slice`. One
-    /// budget across the family, so a client cannot shift load between entry, traverse, the slice
-    /// and the panoramas.
+    /// Every graph read: every `/api/graph/*` route, the element event trail among them, and
+    /// `POST /api/cogmaps/{id}/graph/slice`. One budget across the family, so a client cannot shift
+    /// load between entry, traverse, the slice and the panoramas.
     Graph,
     /// `GET /api/resources`.
     List,
