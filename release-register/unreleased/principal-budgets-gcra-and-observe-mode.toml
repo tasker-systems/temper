@@ -10,7 +10,8 @@ search (POST /api/search), query (POST /api/query), ingest (POST /api/ingest, PU
 list (GET /api/resources) and resource write (PUT /api/resources/{id}/meta, PATCH
 /api/resources/{id}). Each reads RATE_LIMIT_<DOOR>_MAX and _WINDOW_SECS plus an optional _BURST.
 The blob-write budget moves from a fixed window to the same GCRA: MAX per WINDOW_SECS sustained,
-BURST (default MAX) at once from idle, and a refused call no longer moves the door's state.
+BURST (default MAX) at once from idle, and a refused call no longer moves the door's state. A
+BURST whose tolerance (BURST × WINDOW_SECS / MAX) passes 1,000 years refuses to boot.
 
 Behavioral: RATE_LIMIT_MODE (observe | enforce) is now required once any per-principal budget is
 set; a budget with no mode refuses to boot. Observe counts and adds a rate_limit.would_refuse
