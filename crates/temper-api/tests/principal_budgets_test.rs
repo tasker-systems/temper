@@ -358,3 +358,81 @@ async fn observe_mode_refuses_nothing(pool: PgPool) {
         "observe counts exactly as enforce does"
     );
 }
+
+/// The previous release's blob-write statement, verbatim: what a function still running that code
+/// runs against this table during the deploy, or after a rollback. Its compile-time decode reads
+/// `call_count` as non-null.
+const PREVIOUS_RELEASE_BUMP: &str = r#"
+    INSERT INTO kb_principal_rate_counters AS c
+           (profile_id, door, window_started_at, call_count)
+    VALUES ($1, $2, now(), 1)
+    ON CONFLICT (profile_id, door) DO UPDATE SET
+        call_count = CASE
+            WHEN c.window_started_at < now() - make_interval(secs => $3)
+                THEN 1
+                ELSE c.call_count + 1
+        END,
+        window_started_at = CASE
+            WHEN c.window_started_at < now() - make_interval(secs => $3)
+                THEN now()
+                ELSE c.window_started_at
+        END
+    RETURNING call_count,
+              GREATEST(1, ceil(extract(epoch FROM
+                  (window_started_at + make_interval(secs => $3)) - now())))::bigint
+                  AS "retry_after_secs!"
+"#;
+
+/// **Deploy-overlap witness.** A row this release inserted stays valid for the previous release's
+/// statement: the retired columns take their defaults, so the old statement counts from the row
+/// and returns a non-null `call_count`. And a row the previous release inserted, with no `tat`,
+/// reads here as an idle door. Fails if a row this release inserts holds NULL in the retired
+/// columns: the old statement carries the NULL forward on every call, and its decode fails.
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn a_row_either_release_wrote_stays_valid_for_the_other(pool: PgPool) {
+    let mut config = RateLimitConfig::with_mode(RateLimitMode::Enforce);
+    config.blob_write = Some(per_hour(2, 2));
+
+    let new_first = caller(&pool).await;
+    check_principal(
+        &pool,
+        Some(&config),
+        PrincipalDoor::BlobWrite,
+        ProfileId::from(new_first.profile),
+    )
+    .await
+    .expect("the first call is admitted");
+    for expected in [1_i64, 2] {
+        let (call_count, _retry): (Option<i64>, i64) = sqlx::query_as(PREVIOUS_RELEASE_BUMP)
+            .bind(new_first.profile)
+            .bind(PrincipalDoor::BlobWrite.name())
+            .bind(3600_f64)
+            .fetch_one(&pool)
+            .await
+            .expect("the previous release's statement runs on this release's row");
+        assert_eq!(
+            call_count,
+            Some(expected),
+            "the previous release counts from a row this release inserted"
+        );
+    }
+
+    let old_first = caller(&pool).await;
+    sqlx::query(PREVIOUS_RELEASE_BUMP)
+        .bind(old_first.profile)
+        .bind(PrincipalDoor::BlobWrite.name())
+        .bind(3600_f64)
+        .execute(&pool)
+        .await
+        .expect("the previous release inserts its row");
+    for call in 0..2 {
+        check_principal(
+            &pool,
+            Some(&config),
+            PrincipalDoor::BlobWrite,
+            ProfileId::from(old_first.profile),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("call {call}: a row with no tat is an idle door: {e:?}"));
+    }
+}
