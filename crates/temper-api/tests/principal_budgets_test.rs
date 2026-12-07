@@ -494,7 +494,11 @@ async fn a_counter_failure_admits_in_observe_and_fails_closed_in_enforce(pool: P
             ),
         }
     }
-    assert_eq!(counter_rows(&pool).await, 0, "the failed statement wrote nothing");
+    assert_eq!(
+        counter_rows(&pool).await,
+        0,
+        "the failed statement wrote nothing"
+    );
 }
 
 /// **Burst-bound witness, database half.** The largest burst boot accepts
@@ -508,7 +512,8 @@ async fn a_burst_at_the_boot_bound_counts_without_error(pool: PgPool) {
     config.search = Some(Budget {
         max: 1,
         window_secs: i32::MAX,
-        burst: (temper_services::rate_limit::MAX_TOLERANCE_SECS / f64::from(i32::MAX)).floor() as i64,
+        burst: (temper_services::rate_limit::MAX_TOLERANCE_SECS / f64::from(i32::MAX)).floor()
+            as i64,
     });
     for call in 0..2 {
         check_principal(

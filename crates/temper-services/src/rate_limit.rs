@@ -1295,7 +1295,9 @@ mod tests {
                 ("RATE_LIMIT_GRAPH_WINDOW_SECS", "3600"),
                 ("RATE_LIMIT_GRAPH_BURST", "10000000000"),
             ])),
-            Err(ConfigError::RateLimitBurstTooLarge("RATE_LIMIT_GRAPH_BURST"))
+            Err(ConfigError::RateLimitBurstTooLarge(
+                "RATE_LIMIT_GRAPH_BURST"
+            ))
         );
         let at_the_bound = (MAX_TOLERANCE_SECS / 3600.0).floor() as i64;
         let parsed = parse_rate_limit(env(&[
@@ -1305,7 +1307,10 @@ mod tests {
             ("RATE_LIMIT_GRAPH_BURST", &at_the_bound.to_string()),
         ]))
         .expect("a burst at the bound boots");
-        assert_eq!(parsed.expect("set").graph.map(|b| b.burst), Some(at_the_bound));
+        assert_eq!(
+            parsed.expect("set").graph.map(|b| b.burst),
+            Some(at_the_bound)
+        );
         assert!(matches!(
             parse_rate_limit(env(&[
                 ("RATE_LIMIT_MODE", "observe"),

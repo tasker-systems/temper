@@ -539,9 +539,12 @@ async fn a_failed_counter_admits_in_observe_and_fails_closed_in_enforce(pool: sq
         let (status, _, body) = post_reconcile(limited_reconcile_app_in(pool.clone(), mode)).await;
         assert_eq!(status, reconcile_status, "reconcile in {mode}: {body}");
 
-        let guarded =
-            temper_services::rate_limit::guard_join_request(&pool, Uuid::now_v7(), Some((BITES, mode)))
-                .await;
+        let guarded = temper_services::rate_limit::guard_join_request(
+            &pool,
+            Uuid::now_v7(),
+            Some((BITES, mode)),
+        )
+        .await;
         match mode {
             RateLimitMode::Observe => assert!(
                 guarded.is_ok(),
@@ -566,7 +569,11 @@ async fn observe_admits_past_the_window_on_the_two_older_doors(pool: sqlx::PgPoo
     let app = limited_reconcile_app_in(pool.clone(), RateLimitMode::Observe);
     for call in 0..4 {
         let (status, retry, body) = post_reconcile(app.clone()).await;
-        assert_eq!(status, StatusCode::OK, "reconcile call {call} in observe: {body}");
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "reconcile call {call} in observe: {body}"
+        );
         assert!(retry.is_none(), "an admitted call carries no Retry-After");
     }
 
