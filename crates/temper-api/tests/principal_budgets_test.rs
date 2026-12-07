@@ -333,8 +333,10 @@ async fn a_door_admits_its_burst_then_its_rate_and_a_refusal_moves_nothing(pool:
 }
 
 /// **Observe witness, behavioral half.** In observe mode a door past its budget admits every call:
-/// the same traffic that is refused under enforce reaches its handler. The trace it leaves is
-/// witnessed in `rate_limit_observe_span_test.rs`.
+/// the same traffic that is refused under enforce reaches its handler, and each door's state moves
+/// only for the one call its budget admits, exactly as under enforce. The trace it leaves is
+/// witnessed in `rate_limit_observe_span_test.rs`. Fails if observe refuses, or if a call observe
+/// would refuse advances the door's `tat`.
 #[sqlx::test(migrator = "temper_api::MIGRATOR")]
 async fn observe_mode_refuses_nothing(pool: PgPool) {
     let app = app_with(pool, per_hour(1, 1), RateLimitMode::Observe).await;
@@ -356,8 +358,25 @@ async fn observe_mode_refuses_nothing(pool: PgPool) {
     assert_eq!(
         counter_rows(&app.pool).await,
         doors().len() as i64,
-        "observe counts exactly as enforce does"
+        "one row per door for the one principal"
     );
+    // One admitted call at one an hour puts a door's tat one hour ahead; every call past it left
+    // the row alone. A refusal that advanced tat would put it hours ahead.
+    let ahead: Vec<(String, f64)> = sqlx::query_as(
+        "SELECT door, extract(epoch FROM tat - now())::float8 \
+           FROM kb_principal_rate_counters WHERE profile_id = $1 ORDER BY door",
+    )
+    .bind(who.profile)
+    .fetch_all(&app.pool)
+    .await
+    .expect("read the doors' state");
+    assert_eq!(ahead.len(), doors().len());
+    for (door, secs) in ahead {
+        assert!(
+            (3000.0..=3600.0).contains(&secs),
+            "{door}: tat is {secs}s ahead; observe moves it only for the admitted call"
+        );
+    }
 }
 
 /// The previous release's blob-write statement, verbatim: what a function still running that code
