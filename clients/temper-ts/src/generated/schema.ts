@@ -18736,6 +18736,13 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description The body is JSON but not the expected shape, e.g. an unknown or mistyped `managed_meta` key: `managed_meta` is the closed `temper-*` vocabulary, and caller-defined keys belong in `open_meta` (a plain-text rejection, not an ErrorBody) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     update_ingest: {
@@ -18797,6 +18804,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
+            };
+            /** @description The body is JSON but not the expected shape, e.g. an unknown or mistyped `managed_meta` key: `managed_meta` is the closed `temper-*` vocabulary, and caller-defined keys belong in `open_meta` (a plain-text rejection, not an ErrorBody) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

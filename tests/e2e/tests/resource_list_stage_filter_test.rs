@@ -17,6 +17,7 @@
 mod common;
 
 use temper_core::types::ingest::{pack_chunks, IngestPayload};
+use temper_workflow::types::managed_meta::ManagedMeta;
 use temper_workflow::types::resource::ResourceListParams;
 
 /// Seed a task at a given stage via the API client (cloud-only; no vault
@@ -29,10 +30,12 @@ async fn seed_task(
     title: &str,
     stage: &str,
 ) {
-    let mut managed = serde_json::Map::new();
-    managed.insert("temper-stage".to_string(), serde_json::json!(stage));
-    managed.insert("temper-mode".to_string(), serde_json::json!("build"));
-    managed.insert("temper-effort".to_string(), serde_json::json!("small"));
+    let managed = ManagedMeta {
+        stage: Some(stage.into()),
+        mode: Some("build".into()),
+        effort: Some("small".into()),
+        ..ManagedMeta::default()
+    };
 
     let payload = IngestPayload {
         idempotency_key: None,
@@ -46,7 +49,7 @@ async fn seed_task(
         content_hash: None,
         content: String::new(),
         metadata: None,
-        managed_meta: Some(serde_json::Value::Object(managed)),
+        managed_meta: Some(managed),
         open_meta: None,
         chunks_packed: Some(pack_chunks(&[]).expect("encode empty chunks")),
         act: Default::default(),

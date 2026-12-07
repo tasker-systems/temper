@@ -24,6 +24,7 @@
 mod common;
 
 use temper_core::types::ingest::{pack_chunks, IngestPayload};
+use temper_workflow::types::managed_meta::ManagedMeta;
 
 /// Shared env-var builder for cloud-mode CLI lib invocations. Mirrors the
 /// helper in `cloud_writes_test.rs`. `TEMPER_GLOBAL_CONFIG` points at a
@@ -54,13 +55,13 @@ async fn seed_task(
     stage: &str,
     seq: Option<i64>,
 ) {
-    let mut managed = serde_json::Map::new();
-    managed.insert("temper-stage".to_string(), serde_json::json!(stage));
-    managed.insert("temper-mode".to_string(), serde_json::json!("build"));
-    managed.insert("temper-effort".to_string(), serde_json::json!("small"));
-    if let Some(s) = seq {
-        managed.insert("temper-seq".to_string(), serde_json::json!(s));
-    }
+    let managed = ManagedMeta {
+        stage: Some(stage.into()),
+        mode: Some("build".into()),
+        effort: Some("small".into()),
+        seq,
+        ..ManagedMeta::default()
+    };
 
     let payload = IngestPayload {
         idempotency_key: None,
@@ -74,7 +75,7 @@ async fn seed_task(
         content_hash: None,
         content: String::new(),
         metadata: None,
-        managed_meta: Some(serde_json::Value::Object(managed)),
+        managed_meta: Some(managed),
         open_meta: None,
         chunks_packed: Some(pack_chunks(&[]).expect("encode empty chunks")),
         act: Default::default(),

@@ -45,8 +45,15 @@ pub struct IngestPayload {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub metadata: Option<serde_json::Value>,
     /// Managed frontmatter (temper-* fields) as JSON.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub managed_meta: Option<serde_json::Value>,
+    // Typed as the closed `temper-*` vocabulary, so an unknown or mistyped key fails
+    // deserialization at the door (422); caller-defined keys belong in `open_meta`.
+    //
+    // Published untyped in OpenAPI, with the 0.6 pin's description: the pin carries this field
+    // free-form, and narrowing a pinned request field is movement `check-openapi-pin.sh` refuses.
+    // Publishing `ManagedMeta` here waits on task 01a2503a-75bf-7024-8595-dee996b34213.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "web-api", schema(value_type = Option<serde_json::Value>))]
+    pub managed_meta: Option<crate::types::managed_meta::ManagedMeta>,
     /// Open frontmatter (user-owned fields) as JSON.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub open_meta: Option<serde_json::Value>,
@@ -483,7 +490,10 @@ mod tests {
             content_hash: Some("sha256:abc".to_owned()),
             content: "# Test".to_owned(),
             metadata: None,
-            managed_meta: Some(serde_json::json!({"temper-stage": "backlog"})),
+            managed_meta: Some(crate::types::managed_meta::ManagedMeta {
+                stage: Some("backlog".to_owned()),
+                ..Default::default()
+            }),
             open_meta: Some(serde_json::json!({"tags": ["rust"]})),
             chunks_packed: Some(pack_chunks(&sample_chunks()).unwrap()),
             sources: Vec::new(),
@@ -492,12 +502,18 @@ mod tests {
         };
 
         let json = serde_json::to_string(&payload).unwrap();
+        // The typed tier is the same JSON object on the wire as the free-form one it replaced.
+        let wire: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            wire["managed_meta"],
+            serde_json::json!({"temper-stage": "backlog"})
+        );
         let deserialized: IngestPayload = serde_json::from_str(&json).unwrap();
         assert_eq!(deserialized.title, "Test");
         assert_eq!(deserialized.context_ref, "ctx");
         assert_eq!(
-            deserialized.managed_meta,
-            Some(serde_json::json!({"temper-stage": "backlog"}))
+            deserialized.managed_meta.and_then(|m| m.stage).as_deref(),
+            Some("backlog")
         );
         assert_eq!(
             deserialized.open_meta,
@@ -506,6 +522,31 @@ mod tests {
 
         let chunks = unpack_chunks(&deserialized.chunks_packed.unwrap()).unwrap();
         assert_eq!(chunks.len(), 2);
+    }
+
+    // `managed_meta` is the closed temper-* vocabulary, so an unknown key fails the whole
+    // payload's deserialization, even though `act` is `#[serde(flatten)]` (which makes the
+    // payload itself accept unknown top-level keys).
+    #[test]
+    fn payload_with_an_unknown_managed_key_does_not_deserialize() {
+        let json = r#"{"title":"T","origin_uri":"","context_ref":"ctx","doc_type_name":"task","content":"","invocation_id":"01a2502a-40ee-757f-84c1-36a607799178","managed_meta":{"temper-title":"x"}}"#;
+        let err = serde_json::from_str::<IngestPayload>(json).unwrap_err();
+        assert!(err.to_string().contains("temper-title"), "{err}");
+    }
+
+    #[test]
+    fn payload_with_a_mistyped_managed_value_does_not_deserialize() {
+        let json = r#"{"title":"T","origin_uri":"","context_ref":"ctx","doc_type_name":"task","content":"","managed_meta":{"temper-seq":"one"}}"#;
+        assert!(serde_json::from_str::<IngestPayload>(json).is_err());
+    }
+
+    #[test]
+    fn payload_with_a_known_managed_key_deserializes() {
+        let json = r#"{"title":"T","origin_uri":"","context_ref":"ctx","doc_type_name":"task","content":"","invocation_id":"01a2502a-40ee-757f-84c1-36a607799178","managed_meta":{"temper-stage":"backlog","temper-seq":3}}"#;
+        let payload: IngestPayload = serde_json::from_str(json).unwrap();
+        let mm = payload.managed_meta.expect("managed_meta");
+        assert_eq!(mm.stage.as_deref(), Some("backlog"));
+        assert_eq!(mm.seq, Some(3));
     }
 
     #[test]

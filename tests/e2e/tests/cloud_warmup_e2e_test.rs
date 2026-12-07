@@ -26,6 +26,7 @@
 mod common;
 
 use temper_core::types::ingest::{pack_chunks, IngestPayload};
+use temper_workflow::types::managed_meta::ManagedMeta;
 
 /// Shared env-var builder for cloud-mode CLI lib invocations. Mirrors the
 /// helper in `cloud_task_lookup_e2e_test.rs`. `TEMPER_GLOBAL_CONFIG` points at
@@ -86,7 +87,7 @@ async fn seed_session(
         content_hash: Some(content_hash),
         content: body.to_string(),
         metadata: None,
-        managed_meta: Some(serde_json::json!({})),
+        managed_meta: Some(ManagedMeta::default()),
         open_meta: None,
         chunks_packed: Some(pack_chunks(&chunk).expect("encode session chunk")),
         act: Default::default(),
@@ -108,12 +109,13 @@ async fn seed_task(
     stage: &str,
     seq: i64,
 ) {
-    let managed = serde_json::json!({
-        "temper-stage": stage,
-        "temper-mode": "build",
-        "temper-effort": "small",
-        "temper-seq": seq,
-    });
+    let managed = ManagedMeta {
+        stage: Some(stage.into()),
+        mode: Some("build".into()),
+        effort: Some("small".into()),
+        seq: Some(seq),
+        ..ManagedMeta::default()
+    };
     let payload = IngestPayload {
         idempotency_key: None,
         segmented: None,
@@ -148,7 +150,10 @@ async fn seed_goal(
     title: &str,
     status: &str,
 ) {
-    let managed = serde_json::json!({ "temper-status": status });
+    let managed = ManagedMeta {
+        status: Some(status.into()),
+        ..ManagedMeta::default()
+    };
     let payload = IngestPayload {
         idempotency_key: None,
         segmented: None,
