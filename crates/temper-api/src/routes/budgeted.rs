@@ -31,8 +31,9 @@ pub(super) fn ingest_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::ingest::update))
 }
 
-/// Every graph read — `PrincipalDoor::Graph`: the `/api/graph/*` routes and the cognitive map
-/// slice, one budget across the family.
+/// Every graph read — `PrincipalDoor::Graph`: every `/api/graph/*` route (the element event trail
+/// among them) and the cognitive map slice, one budget across the family. `audit-route-auth.sh`
+/// fails a `/api/graph/` route mounted in any other group.
 pub(super) fn graph_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(handlers::graph::cogmap_neighborhood_slice))
@@ -43,6 +44,7 @@ pub(super) fn graph_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::graph::traverse))
         .routes(routes!(handlers::graph::atlas_home))
         .routes(routes!(handlers::graph::cogmap_panorama))
+        .routes(routes!(handlers::events::element_trail))
 }
 
 /// `GET /api/resources` — `PrincipalDoor::List`. Create shares the path and stays in

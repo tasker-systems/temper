@@ -18521,6 +18521,15 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description Too many graph requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     entry: {

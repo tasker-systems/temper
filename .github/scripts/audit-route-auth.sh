@@ -430,6 +430,7 @@ graph_routes	handlers::graph::context_panorama
 graph_routes	handlers::graph::entry
 graph_routes	handlers::graph::region_composition
 graph_routes	handlers::graph::traverse
+graph_routes	handlers::events::element_trail
 ingest_routes	handlers::ingest::create
 ingest_routes	handlers::ingest::update
 list_routes	handlers::resources::list
@@ -451,6 +452,29 @@ ESCAPED="$(printf '%s\n' "$ALL" | awk -F'\t' -v g="^($BUDGETED_GROUPS)$" 'NR==FN
 if [[ -n "$ESCAPED" ]]; then
   echo "audit-route-auth: FAIL — a budgeted handler is also mounted outside its budgeted group:" >&2
   printf '  %s\n' "$ESCAPED" >&2
+  fail=1
+fi
+
+# (b1-graph) Every route under /api/graph/ is a graph read and spends the graph budget, so its
+#      handler is mounted in graph_routes and in no other group. (b1) pins handlers by name; this
+#      reads each handler's utoipa `path = "/api/graph/..."`, so a new graph route mounted in
+#      another group fails here before anyone lists it.
+GRAPH_PATH_HANDLERS="$(for f in "${HANDLERS_DIR:-crates/temper-api/src/handlers}"/*.rs; do
+  awk -v mod="$(basename "$f" .rs)" '
+    /path = "\/api\/graph\// { p = 1 }
+    p && match($0, /pub async fn [A-Za-z0-9_]+\(/) {
+      print "handlers::" mod "::" substr($0, RSTART + 13, RLENGTH - 14)
+      p = 0
+    }' "$f"
+done | sort -u)"
+if [[ -z "$GRAPH_PATH_HANDLERS" ]]; then
+  echo "audit-route-auth: FAIL — no handler declares a path under /api/graph/ (or the handlers moved)" >&2
+  fail=1
+fi
+OFF_GRAPH="$(printf '%s\n' "$ALL" | awk -F'\t' 'NR==FNR{h[$0]=1; next} $1 != "graph_routes" && ($2 in h) {print $1"\t"$2}' <(printf '%s\n' "$GRAPH_PATH_HANDLERS") -)"
+if [[ -n "$OFF_GRAPH" ]]; then
+  echo "audit-route-auth: FAIL — a route under /api/graph/ is mounted outside graph_routes, so it spends no graph budget:" >&2
+  printf '  %s\n' "$OFF_GRAPH" >&2
   fail=1
 fi
 

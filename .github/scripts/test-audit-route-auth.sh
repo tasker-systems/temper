@@ -1060,5 +1060,36 @@ PYEOF
 run_test "the change feed moved into list_routes: fails" "$FIX" 1 \
     "do not mount exactly the reviewed budgeted handlers"
 
+# A new route under /api/graph/ mounted in gated_routes is a graph read that spends no graph budget.
+# No name pin lists it, so only the path check (b1-graph) can fail it.
+FIX="${FIXTURE_DIR}/graph_path_unbudgeted"
+copy_module "$FIX"
+FIX_SRC="${FIXTURE_DIR}/src_graph_path_unbudgeted"
+cp -R "$REAL_API_SRC" "$FIX_SRC"
+python3 - "$FIX_SRC/handlers/graph.rs" "$FIX/gated.rs" <<'PYEOF'
+import sys
+handlers, gated = sys.argv[1], sys.argv[2]
+s = open(handlers).read()
+s += '''
+#[utoipa::path(get, path = "/api/graph/fixture", tag = "Graph", responses((status = 200)))]
+pub async fn fixture_probe(
+    State(state): State<AppState>,
+    auth: AnyPrincipal,
+) -> ApiResult<Json<()>> {
+    let _ = (state, auth);
+    Ok(Json(()))
+}
+'''
+open(handlers, "w").write(s)
+g = open(gated).read()
+anchor = "        .routes(routes!(handlers::meta::get_meta))\n"
+assert anchor in g
+open(gated, "w").write(g.replace(anchor, anchor + "        .routes(routes!(handlers::graph::fixture_probe))\n", 1))
+PYEOF
+FIX_HANDLERS_DIR="$FIX_SRC/handlers" FIX_API_SRC_DIR="$FIX_SRC"
+run_test "a new /api/graph/ route mounted in gated_routes: fails" "$FIX" 1 \
+    "a route under /api/graph/ is mounted outside graph_routes"
+unset FIX_HANDLERS_DIR FIX_API_SRC_DIR
+
 echo "Results: ${PASS} passed, ${FAIL} failed (total: $((PASS + FAIL)))"
 [ "$FAIL" -eq 0 ]

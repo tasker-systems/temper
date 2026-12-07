@@ -56,6 +56,7 @@ fn doors() -> Vec<(PrincipalDoor, Vec<(reqwest::Method, String)>)> {
                 (Method::GET, "/api/graph/contexts/composition".into()),
                 (Method::GET, format!("/api/graph/cogmaps/{id}/panorama")),
                 (Method::POST, format!("/api/cogmaps/{id}/graph/slice")),
+                (Method::GET, format!("/api/graph/elements/node/{id}/trail")),
             ],
         ),
         (

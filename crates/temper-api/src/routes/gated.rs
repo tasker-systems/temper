@@ -113,8 +113,8 @@ pub(super) fn gated_routes() -> OpenApiRouter<AppState> {
             handlers::facets::list_edge_facets,
             handlers::facets::retract_edge_facet
         ))
-        // The graph reads spend the per-principal graph budget: `graph_routes`
-        // (`routes::budgeted`).
+        // The graph reads, the event trail among them, spend the per-principal graph budget:
+        // `graph_routes` (`routes::budgeted`).
         .routes(routes!(handlers::meta::get_meta))
         .routes(routes!(
             handlers::resources::grant,
@@ -211,7 +211,6 @@ pub(super) fn gated_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::auditor::complete))
         .routes(routes!(handlers::events::cursor))
         .routes(routes!(handlers::events::changes))
-        .routes(routes!(handlers::events::element_trail))
         // The vocabularies each kind of work carries. Caller-independent answers over the
         // embedded schemas — still on the gated surface, because caller-independence is a
         // property of the answer and not a reason to publish it.

@@ -8676,6 +8676,16 @@
           },
           "400": {
             "description": "Unknown element kind"
+          },
+          "429": {
+            "description": "Too many graph requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         },
         "security": [
