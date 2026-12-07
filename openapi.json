@@ -9133,6 +9133,9 @@
               }
             }
           },
+          "422": {
+            "description": "The body is JSON but not the expected shape, e.g. an unknown or mistyped `managed_meta` key: `managed_meta` is the closed `temper-*` vocabulary, and caller-defined keys belong in `open_meta` (a plain-text rejection, not an ErrorBody)"
+          },
           "429": {
             "description": "Too many ingest requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited)",
             "content": {
@@ -9232,6 +9235,9 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "The body is JSON but not the expected shape, e.g. an unknown or mistyped `managed_meta` key: `managed_meta` is the closed `temper-*` vocabulary, and caller-defined keys belong in `open_meta` (a plain-text rejection, not an ErrorBody)"
           },
           "429": {
             "description": "Too many ingest requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited)",

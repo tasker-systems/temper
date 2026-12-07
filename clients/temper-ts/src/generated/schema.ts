@@ -18817,6 +18817,13 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description The body is JSON but not the expected shape, e.g. an unknown or mistyped `managed_meta` key: `managed_meta` is the closed `temper-*` vocabulary, and caller-defined keys belong in `open_meta` (a plain-text rejection, not an ErrorBody) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Too many ingest requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited) */
             429: {
                 headers: {
@@ -18887,6 +18894,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
+            };
+            /** @description The body is JSON but not the expected shape, e.g. an unknown or mistyped `managed_meta` key: `managed_meta` is the closed `temper-*` vocabulary, and caller-defined keys belong in `open_meta` (a plain-text rejection, not an ErrorBody) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Too many ingest requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited) */
             429: {

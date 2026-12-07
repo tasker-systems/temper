@@ -15,7 +15,6 @@ use temper_core::types::ingest::IngestCreateResponse;
 use temper_core::types::ingest::IngestPayload;
 use temper_core::types::resource_view::ResourceView;
 use temper_services::commands::{BodyUpdate, CreateResource, UpdateResource};
-use temper_workflow::types::managed_meta::ManagedMeta;
 
 /// Begin a segmented ingest
 #[utoipa::path(
@@ -31,6 +30,7 @@ use temper_workflow::types::managed_meta::ManagedMeta;
         (status = 403, description = "Caller cannot author into the home context or cognitive map; or a segmented idempotent replay names a resource the caller can no longer modify (e.g. since deleted)", body = ErrorBody),
         (status = 404, description = "Context not found; or a one-shot idempotent replay names a resource that has since been deleted (or erased, to a caller who never held it)"),
         (status = 410, description = "An idempotent replay names a resource that has since been erased (code RESOURCE_ERASED); answered only to a caller who held standing on it, everyone else gets 404 (one-shot) or 403 (segmented)", body = ErrorBody),
+        (status = 422, description = "The body is JSON but not the expected shape, e.g. an unknown or mistyped `managed_meta` key: `managed_meta` is the closed `temper-*` vocabulary, and caller-defined keys belong in `open_meta` (a plain-text rejection, not an ErrorBody)"),
         (status = 429, description = "Too many ingest requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited)", body = ErrorBody),
     )
 )]
@@ -73,18 +73,6 @@ pub async fn create(
         }
     };
 
-    // Convert IngestPayload's Option<Value> managed_meta to typed ManagedMeta.
-    // Parse failures (malformed JSON for ManagedMeta shape) surface as BadRequest.
-    let managed_meta: ManagedMeta = match payload.managed_meta {
-        Some(v) => serde_json::from_value(v).map_err(|e| {
-            ApiError::BadRequest(format!(
-                "invalid managed_meta: {e}. managed_meta is a closed vocabulary; \
-                 caller-defined keys belong in open_meta"
-            ))
-        })?,
-        None => ManagedMeta::default(),
-    };
-
     let body = if payload.content.is_empty() {
         None
     } else {
@@ -111,7 +99,7 @@ pub async fn create(
         slug: temper_workflow::operations::sluggify(&payload.title),
         title: payload.title,
         body,
-        managed_meta,
+        managed_meta: payload.managed_meta.unwrap_or_default(),
         open_meta: payload.open_meta,
         // First-class goal link: the CLI/MCP resolved `--goal <ref>` to this id client-side; the
         // backend projects the live `advances`→goal edge after create.
@@ -156,6 +144,7 @@ pub async fn create(
         (status = 403, description = "Caller cannot modify this resource", body = ErrorBody),
         (status = 404, description = "Resource not found"),
         (status = 410, description = "The resource was erased (code RESOURCE_ERASED); answered only to a caller who held standing on it, everyone else gets 403", body = ErrorBody),
+        (status = 422, description = "The body is JSON but not the expected shape, e.g. an unknown or mistyped `managed_meta` key: `managed_meta` is the closed `temper-*` vocabulary, and caller-defined keys belong in `open_meta` (a plain-text rejection, not an ErrorBody)"),
         (status = 429, description = "Too many ingest requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited)", body = ErrorBody),
     )
 )]
@@ -166,17 +155,6 @@ pub async fn update(
     Path(resource_id): Path<Uuid>,
     Json(payload): Json<IngestPayload>,
 ) -> ApiResult<Json<ResourceView>> {
-    // Convert IngestPayload's Option<Value> managed_meta to typed ManagedMeta.
-    let managed_meta: Option<ManagedMeta> = match payload.managed_meta {
-        Some(v) => Some(serde_json::from_value(v).map_err(|e| {
-            ApiError::BadRequest(format!(
-                "invalid managed_meta: {e}. managed_meta is a closed vocabulary; \
-                 caller-defined keys belong in open_meta"
-            ))
-        })?),
-        None => None,
-    };
-
     let body = if payload.content.is_empty() {
         None
     } else {
@@ -201,7 +179,7 @@ pub async fn update(
         title: None,
         slug: None,
         body,
-        managed_meta,
+        managed_meta: payload.managed_meta,
         open_meta: payload.open_meta,
         // Ingest carries no additive open-tier channel: it is a whole-document write, and the
         // add semantics exist for the incremental PATCH surface (`--tags`) where "keep what is

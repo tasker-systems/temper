@@ -22,6 +22,7 @@ mod common;
 
 use temper_core::types::ingest::{pack_chunks, IngestPayload};
 use temper_mcp::tools::resources::{GetResourceInput, ListResourcesInput};
+use temper_workflow::types::managed_meta::ManagedMeta;
 
 fn sha2_hex(content: &str) -> String {
     use sha2::{Digest, Sha256};
@@ -47,7 +48,7 @@ async fn seed_resource(
     app: &common::E2eTestApp,
     context_name: &str,
     slug: &str,
-    managed_meta: &serde_json::Value,
+    managed_meta: &ManagedMeta,
     open_meta: &serde_json::Value,
 ) -> uuid::Uuid {
     app.client
@@ -112,7 +113,10 @@ async fn mcp_get_resource_carries_both_meta_tiers(pool: sqlx::PgPool) {
         &app,
         "mcp-get-meta",
         "mcp-get-meta",
-        &serde_json::json!({ "temper-stage": "in-progress" }),
+        &ManagedMeta {
+            stage: Some("in-progress".into()),
+            ..ManagedMeta::default()
+        },
         &seeded_open,
     )
     .await;
@@ -170,7 +174,7 @@ async fn mcp_get_resource_surfaces_empty_open_meta(pool: sqlx::PgPool) {
         &app,
         "mcp-empty-open",
         "empty-open",
-        &serde_json::json!({}),
+        &ManagedMeta::default(),
         &serde_json::json!({}),
     )
     .await;
@@ -223,7 +227,7 @@ async fn mcp_list_emits_ref_for_every_row(pool: sqlx::PgPool) {
         &app,
         "mcp-ref-witness",
         "ref-witness-a",
-        &serde_json::json!({}),
+        &ManagedMeta::default(),
         &serde_json::json!({}),
     )
     .await;
@@ -231,7 +235,7 @@ async fn mcp_list_emits_ref_for_every_row(pool: sqlx::PgPool) {
         &app,
         "mcp-ref-witness-2",
         "ref-witness-b",
-        &serde_json::json!({}),
+        &ManagedMeta::default(),
         &serde_json::json!({}),
     )
     .await;
@@ -304,7 +308,7 @@ async fn mcp_list_envelope_carries_paging_state(pool: sqlx::PgPool) {
             &app,
             &format!("mcp-paging-{n}"),
             &format!("paging-{n}"),
-            &serde_json::json!({}),
+            &ManagedMeta::default(),
             &serde_json::json!({}),
         )
         .await;
@@ -384,7 +388,10 @@ async fn mcp_list_carries_both_meta_tiers_for_every_row(pool: sqlx::PgPool) {
         &app,
         "mcp-batch",
         "batch-a",
-        &serde_json::json!({"temper-stage": "backlog"}),
+        &ManagedMeta {
+            stage: Some("backlog".into()),
+            ..ManagedMeta::default()
+        },
         &serde_json::json!({"tags": ["a"]}),
     )
     .await;
@@ -392,7 +399,10 @@ async fn mcp_list_carries_both_meta_tiers_for_every_row(pool: sqlx::PgPool) {
         &app,
         "mcp-batch-2",
         "batch-b",
-        &serde_json::json!({"temper-stage": "done"}),
+        &ManagedMeta {
+            stage: Some("done".into()),
+            ..ManagedMeta::default()
+        },
         &serde_json::json!({"tags": ["b"]}),
     )
     .await;

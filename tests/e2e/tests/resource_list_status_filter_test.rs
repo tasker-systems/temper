@@ -25,6 +25,7 @@
 mod common;
 
 use temper_core::types::ingest::{pack_chunks, IngestPayload};
+use temper_workflow::types::managed_meta::ManagedMeta;
 use temper_workflow::types::resource::ResourceListParams;
 
 /// Seed a goal at a given status via the API client (cloud-only; no vault files written).
@@ -36,8 +37,10 @@ async fn seed_goal(
     title: &str,
     status: &str,
 ) {
-    let mut managed = serde_json::Map::new();
-    managed.insert("temper-status".to_string(), serde_json::json!(status));
+    let managed = ManagedMeta {
+        status: Some(status.into()),
+        ..ManagedMeta::default()
+    };
 
     let payload = IngestPayload {
         idempotency_key: None,
@@ -51,7 +54,7 @@ async fn seed_goal(
         content_hash: None,
         content: String::new(),
         metadata: None,
-        managed_meta: Some(serde_json::Value::Object(managed)),
+        managed_meta: Some(managed),
         open_meta: None,
         chunks_packed: Some(pack_chunks(&[]).expect("encode empty chunks")),
         act: Default::default(),

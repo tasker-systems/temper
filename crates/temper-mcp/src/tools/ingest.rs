@@ -223,7 +223,7 @@ fn wire_begin(input: IngestBeginInput) -> Result<IngestPayload, rmcp::ErrorData>
         .map_err(|e| {
             rmcp::ErrorData::invalid_params(format!("invalid sources value: {e}"), None)
         })?;
-    shape_segmented_begin(
+    Ok(shape_segmented_begin(
         CreateInput {
             title: create.title,
             doc_type: create.doc_type_name,
@@ -242,8 +242,7 @@ fn wire_begin(input: IngestBeginInput) -> Result<IngestPayload, rmcp::ErrorData>
             block_budget: input.block_budget.unwrap_or(DEFAULT_BLOCK_BUDGET),
             source_hash: input.source_hash,
         },
-    )
-    .map_err(|e| rmcp::ErrorData::internal_error(e.to_string(), None))
+    ))
 }
 
 // ── Tool handlers ──────────────────────────────────────────────────────────────

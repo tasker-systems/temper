@@ -4,6 +4,7 @@ mod common;
 
 use serde_json::Value;
 use temper_core::types::ingest::{pack_chunks, IngestPayload};
+use temper_workflow::types::managed_meta::ManagedMeta;
 
 /// `temper resource show <slug> --without body --format json` returns the full
 /// `show` view **minus the body**: the identity/home/attribution fields plus both the
@@ -40,7 +41,10 @@ async fn show_without_body_returns_the_view_minus_the_body(pool: sqlx::PgPool) {
         ),
         content: "# Show Meta\n\nBody here.".to_string(),
         metadata: None,
-        managed_meta: Some(serde_json::json!({"temper-stage": "in-progress"})),
+        managed_meta: Some(ManagedMeta {
+            stage: Some("in-progress".into()),
+            ..ManagedMeta::default()
+        }),
         open_meta: None,
         chunks_packed: Some(
             pack_chunks(&common::chunked("# Show Meta\n\nBody here.", 0.1)).unwrap(),
@@ -203,7 +207,10 @@ async fn show_without_body_with_fields_filters_response(pool: sqlx::PgPool) {
         ),
         content: "# Test".to_string(),
         metadata: None,
-        managed_meta: Some(serde_json::json!({"temper-stage": "backlog"})),
+        managed_meta: Some(ManagedMeta {
+            stage: Some("backlog".into()),
+            ..ManagedMeta::default()
+        }),
         open_meta: None,
         chunks_packed: Some(pack_chunks(&[]).unwrap()),
         act: Default::default(),
@@ -275,7 +282,10 @@ async fn show_without_body_with_dotted_path_errors(pool: sqlx::PgPool) {
         ),
         content: "# Test".to_string(),
         metadata: None,
-        managed_meta: Some(serde_json::json!({"temper-stage": "backlog"})),
+        managed_meta: Some(ManagedMeta {
+            stage: Some("backlog".into()),
+            ..ManagedMeta::default()
+        }),
         open_meta: None,
         chunks_packed: Some(pack_chunks(&[]).unwrap()),
         act: Default::default(),
@@ -357,7 +367,10 @@ async fn list_with_open_meta_returns_the_one_list_shape(pool: sqlx::PgPool) {
             // the stage-filter seed does too).
             content: String::new(),
             metadata: None,
-            managed_meta: Some(serde_json::json!({"temper-stage": "in-progress"})),
+            managed_meta: Some(ManagedMeta {
+                stage: Some("in-progress".into()),
+                ..ManagedMeta::default()
+            }),
             open_meta: None,
             chunks_packed: Some(pack_chunks(&[]).unwrap()),
             act: Default::default(),
@@ -451,7 +464,10 @@ async fn list_default_with_fields_filters_response(pool: sqlx::PgPool) {
         ),
         content: "# Test".to_string(),
         metadata: None,
-        managed_meta: Some(serde_json::json!({"temper-stage": "in-progress"})),
+        managed_meta: Some(ManagedMeta {
+            stage: Some("in-progress".into()),
+            ..ManagedMeta::default()
+        }),
         open_meta: None,
         chunks_packed: Some(pack_chunks(&[]).unwrap()),
         act: Default::default(),

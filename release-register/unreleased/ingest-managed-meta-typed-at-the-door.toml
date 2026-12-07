@@ -1,0 +1,26 @@
+title    = "The ingest door types `managed_meta`, and refuses a malformed one with 422"
+pr       = "self"
+classes  = ["additive", "behavioral", "spec-correction"]
+surfaces = ["http", "clients"]
+status   = "signal-only"
+body = '''
+Additive: `POST /api/ingest` and `PUT /api/ingest/{id}` declare a 422 response. `IngestPayload`
+is unchanged in `openapi.json`: `managed_meta` is still published free-form, exactly as the 0.6 pin
+carries it, so the SDKs change only by the declared 422.
+
+Behavioral: the server deserializes `managed_meta` into the closed `temper-*` vocabulary inside the
+JSON extractor. An unknown or mistyped key on either ingest operation is refused there with 422 and
+a plain-text body, where it was a 400 `BAD_REQUEST` whose message pointed at `open_meta`. It still
+writes nothing, and the set of accepted payloads is unchanged in both skew directions. Observed by
+HTTP clients that send a key outside the vocabulary; the CLI and MCP shape the field from the typed
+struct and cannot send one.
+
+Why spec-correction too: the shape movement the declared-class gate charges on both ingest
+operations is not this PR's. It is the window's oneOf→anyOf correction of RefusalReason (entry
+`open-enums-publish-any-of`), reached through ErrorBody on their 403 and 410 answers, which the
+release-relative reading re-charges on every operation a PR touches (precedent:
+`resource-create-carries-open-meta`). Against main, this PR's only change to either operation is the
+added 422. `managed_meta` is not corrected: it stays published free-form, and the pin records nothing.
+
+Release relevance: signal-only.
+'''
