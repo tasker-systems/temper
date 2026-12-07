@@ -32,7 +32,9 @@ fn attribute(event: &opentelemetry::trace::Event, key: &str) -> Option<String> {
 
 // FAILS IF: observe refuses a call past the budget, or the calls past it leave no exported event,
 // or the event stops naming the door, its numbers and the principal, or an admitted call inside
-// the budget is reported as one that would be refused.
+// the budget is reported as one that would be refused. And FAILS IF a counter statement that errors
+// in observe fails the request, or leaves no `rate_limit.counter_error` event naming the door and
+// the error.
 #[sqlx::test(migrator = "temper_api::MIGRATOR")]
 async fn observe_admits_and_traces_each_call_it_would_refuse(pool: PgPool) {
     let exporter = InMemorySpanExporter::default();
@@ -51,6 +53,13 @@ async fn observe_admits_and_traces_each_call_it_would_refuse(pool: PgPool) {
             max: 2,
             window_secs: 3600,
             burst: 2,
+        });
+        // A burst past Postgres's interval range: the counter statement errors on every call.
+        // Boot refuses such a burst; it is built directly here to make the counter fail.
+        limits.graph = Some(Budget {
+            max: 1,
+            window_secs: 3600,
+            burst: 10_000_000_000,
         });
         config.rate_limit = Some(limits);
         state.config = std::sync::Arc::new(config);
@@ -76,6 +85,20 @@ async fn observe_admits_and_traces_each_call_it_would_refuse(pool: PgPool) {
         let _ = resp.bytes().await;
     }
 
+    let resp = app
+        .client
+        .get(app.url("/api/graph/home"))
+        .header("Authorization", format!("Bearer {token}"))
+        .send()
+        .await
+        .expect("request sent");
+    assert!(
+        resp.status().is_success(),
+        "observe admits a call its counter could not count: {}",
+        resp.status()
+    );
+    let _ = resp.bytes().await;
+
     temper_telemetry::export::force_flush_spans();
     let spans = exporter.get_finished_spans().expect("exporter readable");
     let would = events_named(&spans, "rate_limit.would_refuse");
@@ -98,5 +121,14 @@ async fn observe_admits_and_traces_each_call_it_would_refuse(pool: PgPool) {
     assert!(
         events_named(&spans, "rate_limit.refused").is_empty(),
         "observe never records a refusal"
+    );
+    let failed = events_named(&spans, "rate_limit.counter_error");
+    assert_eq!(failed.len(), 1, "the one call whose counter failed");
+    assert_eq!(attribute(failed[0], "door").as_deref(), Some("graph"));
+    assert_eq!(attribute(failed[0], "mode").as_deref(), Some("observe"));
+    let error = attribute(failed[0], "error").expect("the event names the error");
+    assert!(
+        error.contains("out of range"),
+        "the database's own error: {error}"
     );
 }

@@ -201,9 +201,14 @@ async fn an_unset_door_limits_nothing(pool: sqlx::PgPool) {
 // The reconcile-channel layer (spec A2's "mint counter state only where none exists")
 // ---------------------------------------------------------------------------
 
-/// An `AppState` with only the reconcile door limited, and a minimal router carrying the
-/// middleware the way the merge sites mount it.
+/// An `AppState` with only the reconcile door limited, enforcing, and a minimal router carrying
+/// the middleware the way the merge sites mount it.
 fn limited_reconcile_app(pool: sqlx::PgPool) -> axum::Router {
+    limited_reconcile_app_in(pool, RateLimitMode::Enforce)
+}
+
+/// [`limited_reconcile_app`] in `mode`. The routes answer without touching the database.
+fn limited_reconcile_app_in(pool: sqlx::PgPool, mode: RateLimitMode) -> axum::Router {
     let decoding_key =
         DecodingKey::from_rsa_pem(include_bytes!("common/test_rsa.pub")).expect("test RSA key");
     let jwks = JwksKeyStore::with_static_key(decoding_key, Algorithm::RS256);
@@ -232,7 +237,7 @@ fn limited_reconcile_app(pool: sqlx::PgPool) -> axum::Router {
         slack_mint_secret: None,
         rate_limit: Some(RateLimitConfig {
             reconcile: Some(BITES),
-            ..RateLimitConfig::with_mode(RateLimitMode::Enforce)
+            ..RateLimitConfig::with_mode(mode)
         }),
         blob: None,
         blob_disabled_by_policy: false,
@@ -518,4 +523,37 @@ async fn an_unsigned_caller_spends_no_budget(pool: sqlx::PgPool) {
         counters, 0,
         "unsigned calls must never reach the counter — garbage gets the 401, not a bump"
     );
+}
+
+/// **Counter-failure witness (the two older doors).** With the pool closed, the reconcile
+/// counter and the join-request count both fail: observe admits the call, and enforce answers
+/// with the error, never admitting a call it could not count. Fails if observe propagates the
+/// error, or if enforce swallows it.
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn a_failed_counter_admits_in_observe_and_fails_closed_in_enforce(pool: sqlx::PgPool) {
+    pool.close().await;
+    for (mode, reconcile_status) in [
+        (RateLimitMode::Observe, StatusCode::OK),
+        (RateLimitMode::Enforce, StatusCode::INTERNAL_SERVER_ERROR),
+    ] {
+        let (status, _, body) = post_reconcile(limited_reconcile_app_in(pool.clone(), mode)).await;
+        assert_eq!(status, reconcile_status, "reconcile in {mode}: {body}");
+
+        let guarded =
+            temper_services::rate_limit::guard_join_request(&pool, Uuid::now_v7(), Some((BITES, mode)))
+                .await;
+        match mode {
+            RateLimitMode::Observe => assert!(
+                guarded.is_ok(),
+                "observe admits a request its count could not read: {guarded:?}"
+            ),
+            RateLimitMode::Enforce => assert!(
+                matches!(
+                    guarded,
+                    Err(ref e) if !matches!(e, temper_services::error::ApiError::TooManyRequests { .. })
+                ),
+                "enforce answers with the count's error: {guarded:?}"
+            ),
+        }
+    }
 }

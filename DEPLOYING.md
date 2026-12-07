@@ -623,6 +623,10 @@ budget is set: a budget with no mode refuses to boot.
 - **`enforce`** refuses a call past its budget with `429 TOO_MANY_REQUESTS` and a `Retry-After`
   header naming when the next call would be admitted, and adds a `rate_limit.refused` event.
 
+If a door's counter statement fails (the database errors), `observe` admits the call and adds a
+`rate_limit.counter_error` event naming the door and the error, while `enforce` answers with the
+error and never admits a call it could not count.
+
 The mode applies to every budget below, including the two older doors. A deployment that sets
 only those two doors and no mode keeps the behavior it had before the mode existed: they enforce,
 and the boot event says the mode was unset.

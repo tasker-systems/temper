@@ -15,7 +15,9 @@ BURST (default MAX) at once from idle, and a refused call no longer moves the do
 Behavioral: RATE_LIMIT_MODE (observe | enforce) is now required once any per-principal budget is
 set; a budget with no mode refuses to boot. Observe counts and adds a rate_limit.would_refuse
 span event per call it would refuse, refusing nothing; enforce answers 429 TOO_MANY_REQUESTS with
-Retry-After. A deployment that sets only RATE_LIMIT_RECONCILE_* or RATE_LIMIT_CREATE_REQUEST_*
+Retry-After. When a counter statement fails, observe admits the call and adds a
+rate_limit.counter_error span event naming the door and the error; enforce answers with the error.
+A deployment that sets only RATE_LIMIT_RECONCILE_* or RATE_LIMIT_CREATE_REQUEST_*
 and no mode boots unchanged and enforces as before. A conditional write refused 412 or 503
 spends the resource-write budget. At boot one rate_limit.configured span event reports the
 parsed mode and numbers.

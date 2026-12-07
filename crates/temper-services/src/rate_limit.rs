@@ -30,6 +30,11 @@
 //! observe traces are exactly the calls enforce would refuse under the same traffic. The mode is
 //! required as soon as any budget is set: a budget with no stated mode refuses to boot.
 //!
+//! A counter statement that fails is answered by the mode too ([`counter_failed`]): `observe`
+//! admits the call and records a `rate_limit.counter_error` event, since a mode that refuses
+//! nothing cannot refuse on a broken counter either; `enforce` answers with the error, so an
+//! enforced budget never admits a call it could not count.
+//!
 //! # Where the counters live (spec A2)
 //!
 //! *Count the canonical artifact where one exists; mint counter state only where no
@@ -463,7 +468,11 @@ pub fn emit_boot_event(config: Option<&RateLimitConfig>) {
 /// statement; what stays approximate is the operator's intent — a window boundary can
 /// admit `max` more calls one instant after refusing the `max + 1`-th, which is what a
 /// window is.
-pub async fn bump_route(pool: &PgPool, route: &str, limit: WindowLimit) -> ApiResult<(bool, i64)> {
+pub async fn bump_route(
+    pool: &PgPool,
+    route: &str,
+    limit: WindowLimit,
+) -> Result<(bool, i64), sqlx::Error> {
     let row = sqlx::query!(
         r#"
         INSERT INTO kb_rate_counters AS c (route, window_started_at, call_count)
@@ -638,7 +647,7 @@ async fn bump_principal(
     profile_id: ProfileId,
     door: PrincipalDoor,
     budget: Budget,
-) -> ApiResult<(bool, i64)> {
+) -> Result<(bool, i64), sqlx::Error> {
     let (interval_secs, tolerance_secs) = gcra_intervals(budget);
     let row = sqlx::query!(
         r#"
@@ -669,6 +678,27 @@ async fn bump_principal(
     .await?;
 
     Ok((row.admitted, row.retry_after_secs))
+}
+
+/// A counter statement that failed, answered in `mode`. In `observe` the call is admitted and the
+/// current span gets one `rate_limit.counter_error` event naming the door and the database's error
+/// (bounded, as every database error event is): observe refuses nothing, so a broken counter does
+/// not refuse either. In `enforce` the error is the answer, as for any failed statement: an enforced
+/// budget never admits a call it could not count.
+fn counter_failed(door: &str, mode: RateLimitMode, error: sqlx::Error) -> ApiResult<()> {
+    match mode {
+        RateLimitMode::Observe => {
+            let text = error.to_string();
+            tracing::warn!(
+                door,
+                mode = "observe",
+                error = %crate::error::bounded(&text),
+                "rate_limit.counter_error"
+            );
+            Ok(())
+        }
+        RateLimitMode::Enforce => Err(error.into()),
+    }
 }
 
 /// A call past a door's limit: in `enforce`, the seam's one refusal shape (`429
@@ -745,7 +775,10 @@ pub async fn check_principal(
     let (admitted, retry_after_secs) = if budget.max == 0 {
         (false, i64::from(budget.window_secs))
     } else {
-        bump_principal(pool, profile_id, door, budget).await?
+        match bump_principal(pool, profile_id, door, budget).await {
+            Ok(counted) => counted,
+            Err(error) => return counter_failed(door.name(), config.mode, error),
+        }
     };
     if admitted {
         return Ok(());
@@ -778,7 +811,8 @@ pub async fn check_principal(
 /// count next drops: the sliding-window honest answer. The COUNT is approximate under
 /// races (two concurrent callers near the edge may both pass); that is
 /// accepted by spec and must stay *stated* in the operator-facing reasoning: a limit is
-/// pressure control, not a ledger. In `observe` the guard traces and admits.
+/// pressure control, not a ledger. In `observe` the guard traces and admits, and a count that
+/// fails admits too ([`counter_failed`]).
 pub async fn guard_join_request(
     pool: &PgPool,
     profile_id: uuid::Uuid,
@@ -787,7 +821,7 @@ pub async fn guard_join_request(
     let Some((limit, mode)) = limit else {
         return Ok(());
     };
-    let row = sqlx::query!(
+    let row = match sqlx::query!(
         r#"
         SELECT count(*) AS "count!",
                GREATEST(0, extract(epoch FROM
@@ -802,7 +836,11 @@ pub async fn guard_join_request(
         f64::from(limit.window_secs),
     )
     .fetch_one(pool)
-    .await?;
+    .await
+    {
+        Ok(row) => row,
+        Err(error) => return counter_failed("create_request", mode, error),
+    };
 
     if row.count >= limit.max {
         return OverLimit {
@@ -829,7 +867,7 @@ pub async fn guard_join_request(
 /// anonymous-but-secret-bearing, so the route is the only controlled input). Config
 /// `None` ⇒ pass-through with no database touch: default off means *absent*, not
 /// "checks something and always says yes". In `observe` a call past the window is traced and
-/// admitted.
+/// admitted, and so is a call whose count fails ([`counter_failed`]).
 ///
 /// Mounted *inside* the signature gate at every site (the signature layer is applied
 /// after this one, so it runs first on the request): an unsigned caller must never be
@@ -849,7 +887,13 @@ pub async fn require_route_rate_limit(
     };
 
     let route = request.uri().path().to_string();
-    let (allowed, retry_after_secs) = bump_route(&state.pool, &route, limit).await?;
+    let (allowed, retry_after_secs) = match bump_route(&state.pool, &route, limit).await {
+        Ok(counted) => counted,
+        Err(error) => {
+            counter_failed("reconcile", mode, error)?;
+            return Ok(next.run(request).await);
+        }
+    };
 
     if !allowed {
         OverLimit {

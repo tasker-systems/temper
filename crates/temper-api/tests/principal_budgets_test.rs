@@ -437,3 +437,43 @@ async fn a_row_either_release_wrote_stays_valid_for_the_other(pool: PgPool) {
         .unwrap_or_else(|e| panic!("call {call}: a row with no tat is an idle door: {e:?}"));
     }
 }
+
+/// A budget whose tolerance (`burst` intervals) is past Postgres's interval range, so the counter
+/// statement itself fails. Boot refuses such a burst; the tests build it directly to make the
+/// counter fail on demand.
+fn overflowing() -> Budget {
+    Budget {
+        max: 1,
+        window_secs: 3600,
+        burst: 10_000_000_000,
+    }
+}
+
+/// **Counter-failure witness.** When the counter statement fails, observe admits the call (it
+/// refuses nothing, so a broken counter cannot refuse either) and enforce answers with the error,
+/// never admitting a call it could not count. Fails if observe propagates the error, or if enforce
+/// swallows it.
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn a_counter_failure_admits_in_observe_and_fails_closed_in_enforce(pool: PgPool) {
+    let who = caller(&pool).await;
+    let profile = ProfileId::from(who.profile);
+    for mode in [RateLimitMode::Observe, RateLimitMode::Enforce] {
+        let mut config = RateLimitConfig::with_mode(mode);
+        config.search = Some(overflowing());
+        let outcome = check_principal(&pool, Some(&config), PrincipalDoor::Search, profile).await;
+        match mode {
+            RateLimitMode::Observe => assert!(
+                outcome.is_ok(),
+                "observe admits a call its counter could not count: {outcome:?}"
+            ),
+            RateLimitMode::Enforce => assert!(
+                matches!(
+                    outcome,
+                    Err(ref e) if !matches!(e, temper_services::error::ApiError::TooManyRequests { .. })
+                ),
+                "enforce answers with the counter's error: {outcome:?}"
+            ),
+        }
+    }
+    assert_eq!(counter_rows(&pool).await, 0, "the failed statement wrote nothing");
+}
