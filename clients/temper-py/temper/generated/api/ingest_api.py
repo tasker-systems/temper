@@ -422,6 +422,7 @@ class IngestApi:
             '403': "ErrorBody",
             '404': None,
             '410': "ErrorBody",
+            '422': None,
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -496,6 +497,7 @@ class IngestApi:
             '403': "ErrorBody",
             '404': None,
             '410': "ErrorBody",
+            '422': None,
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -570,6 +572,7 @@ class IngestApi:
             '403': "ErrorBody",
             '404': None,
             '410': "ErrorBody",
+            '422': None,
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -1319,6 +1322,7 @@ class IngestApi:
             '403': "ErrorBody",
             '404': None,
             '410': "ErrorBody",
+            '422': None,
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -1397,6 +1401,7 @@ class IngestApi:
             '403': "ErrorBody",
             '404': None,
             '410': "ErrorBody",
+            '422': None,
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -1475,6 +1480,7 @@ class IngestApi:
             '403': "ErrorBody",
             '404': None,
             '410': "ErrorBody",
+            '422': None,
         }
         response_data = self.api_client.call_api(
             *_param,

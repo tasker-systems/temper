@@ -16,6 +16,7 @@
 mod common;
 
 use std::time::{Duration, SystemTime};
+use temper_workflow::types::managed_meta::ManagedMeta;
 
 use temper_cli::actions::show_cache::{self, FreshnessTier, ShowCacheParams};
 use temper_core::types::ingest::{pack_chunks, IngestPayload};
@@ -78,7 +79,10 @@ async fn tier3_rebuilds_full_frontmatter_when_local_file_is_corrupted(pool: sqlx
         // is a closed vocabulary (deny_unknown_fields); the ingest payload's
         // managed_meta JSON must use the canonical `temper-stage` key so it
         // deserializes into ManagedMeta::stage (a mis-named key is rejected).
-        managed_meta: Some(serde_json::json!({"temper-stage": "draft"})),
+        managed_meta: Some(ManagedMeta {
+            stage: Some("draft".into()),
+            ..ManagedMeta::default()
+        }),
         open_meta: Some(serde_json::json!({"tags": ["regression"]})),
         chunks_packed: Some(pack_chunks(&chunk).expect("pack chunks")),
         act: Default::default(),

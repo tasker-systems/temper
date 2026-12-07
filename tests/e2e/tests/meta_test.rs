@@ -327,7 +327,7 @@ async fn meta_patch_authorization_and_errors(pool: sqlx::PgPool) {
         content_hash: Some(format!("{:0>64}", "e")),
         content: "# Errors\n\nResource for error mapping.".to_string(),
         metadata: None,
-        managed_meta: Some(serde_json::json!({})),
+        managed_meta: Some(ManagedMeta::default()),
         open_meta: Some(serde_json::json!({})),
         chunks_packed: Some(
             pack_chunks(&common::chunked(
@@ -446,9 +446,10 @@ async fn get_meta_returns_current_meta_without_touching_chunks(pool: sqlx::PgPoo
     let chunks = common::chunked(body_two_sections, 0.1);
 
     // Property-only managed tier (identity/type travel first-class, not here).
-    let seeded_managed = serde_json::json!({
-        "temper-stage": "backlog",
-    });
+    let seeded_managed = ManagedMeta {
+        stage: Some("backlog".into()),
+        ..ManagedMeta::default()
+    };
     let seeded_open = serde_json::json!({
         "tags": ["get", "meta"],
     });

@@ -16,15 +16,18 @@
 mod common;
 
 use temper_core::types::ingest::{pack_chunks, IngestPayload};
+use temper_workflow::types::managed_meta::ManagedMeta;
 use temper_workflow::types::resource::{ResourceListParams, ResourceSortField, SortOrder};
 
 /// Seed a task via the API client (cloud-only; no vault files). Mirrors
 /// `resource_list_stage_filter_test`'s helper.
 async fn seed_task(client: &temper_client::TemperClient, context: &str, slug: &str, title: &str) {
-    let mut managed = serde_json::Map::new();
-    managed.insert("temper-stage".to_string(), serde_json::json!("backlog"));
-    managed.insert("temper-mode".to_string(), serde_json::json!("build"));
-    managed.insert("temper-effort".to_string(), serde_json::json!("small"));
+    let managed = ManagedMeta {
+        stage: Some("backlog".into()),
+        mode: Some("build".into()),
+        effort: Some("small".into()),
+        ..ManagedMeta::default()
+    };
 
     let payload = IngestPayload {
         idempotency_key: None,
@@ -38,7 +41,7 @@ async fn seed_task(client: &temper_client::TemperClient, context: &str, slug: &s
         content_hash: None,
         content: String::new(),
         metadata: None,
-        managed_meta: Some(serde_json::Value::Object(managed)),
+        managed_meta: Some(managed),
         open_meta: None,
         chunks_packed: Some(pack_chunks(&[]).expect("encode empty chunks")),
         act: Default::default(),

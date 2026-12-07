@@ -644,8 +644,7 @@ pub async fn create_resource(
         origin_uri: input.origin_uri,
         idempotency_key: input.idempotency_key,
         act: input.act,
-    })
-    .map_err(|e| rmcp::ErrorData::internal_error(e.to_string(), None))?;
+    });
 
     let view = client
         .ingest()
@@ -1087,8 +1086,7 @@ pub async fn update_resource(
         goal,
         expect,
         act: input.act,
-    })
-    .map_err(|e| rmcp::ErrorData::internal_error(e.to_string(), None))?;
+    });
 
     // A failed guard is answered as a tool result, never through `across_auth`'s JSON-RPC
     // errors (see `refusals::precondition_failed`).

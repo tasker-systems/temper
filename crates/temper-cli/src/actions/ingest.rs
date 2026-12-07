@@ -309,8 +309,7 @@ async fn begin_segmented_attempt(
     let mut input = p.input.clone();
     input.content = Some(p.seg0_text);
     input.idempotency_key = Some(p.key);
-    let mut payload = temper_workflow::shaping::shape_segmented_begin(input, segmented)
-        .map_err(crate::actions::resource_write::shape_err)?;
+    let mut payload = temper_workflow::shaping::shape_segmented_begin(input, segmented);
     payload.chunks_packed = Some(chunks_packed);
 
     let upload_start = std::time::Instant::now();

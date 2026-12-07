@@ -5,9 +5,9 @@
 //! default that mapping applies. So the same inputs produce the same request, and the same stored
 //! result, whichever door carried them.
 //!
-//! Shaping refuses nothing. The server is the only enforcing copy of the rules a write must
-//! satisfy; a door keeps only its own parse errors (a ref that does not parse, a flag combination
-//! its own syntax forbids). The one failure here is a value that will not serialize.
+//! Shaping refuses nothing, and cannot fail. The server is the only enforcing copy of the rules a
+//! write must satisfy; a door keeps only its own parse errors (a ref that does not parse, a flag
+//! combination its own syntax forbids).
 //!
 //! Embedding is not shaping: a door that embeds (the CLI) fills `content_hash` and
 //! `chunks_packed` from the shaped `content` afterwards, and only when that content is non-empty.
@@ -22,14 +22,6 @@ use temper_core::types::precondition::ResourceExpect;
 use temper_core::types::provenance::ProvenanceSource;
 use temper_core::types::resource::{ResourceAnnotateRequest, ResourceUpdateRequest};
 use uuid::Uuid;
-
-/// The only way shaping fails: an input that will not serialize to its wire form.
-#[derive(Debug, thiserror::Error)]
-pub enum ShapeError {
-    /// `managed_meta` could not be rendered as JSON.
-    #[error("serialize managed_meta: {0}")]
-    ManagedMeta(String),
-}
 
 /// Where a created resource lives: exactly one home.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,13 +93,12 @@ pub struct AnnotateInput {
 }
 
 /// Shape a one-shot create (`POST /api/ingest`).
-pub fn shape_create(input: CreateInput) -> Result<IngestPayload, ShapeError> {
-    let managed_meta = managed_meta_value(input.managed_meta)?;
+pub fn shape_create(input: CreateInput) -> IngestPayload {
     let (context_ref, home_cogmap_id) = match input.home {
         Home::Context(context_ref) => (context_ref, None),
         Home::Cogmap(id) => (String::new(), Some(id)),
     };
-    Ok(IngestPayload {
+    IngestPayload {
         title: input.title,
         origin_uri: input.origin_uri.unwrap_or_default(),
         context_ref,
@@ -118,37 +109,34 @@ pub fn shape_create(input: CreateInput) -> Result<IngestPayload, ShapeError> {
         idempotency_key: Some(input.idempotency_key.unwrap_or_else(Uuid::now_v7)),
         content: input.content.unwrap_or_default(),
         metadata: None,
-        managed_meta,
+        managed_meta: non_empty(input.managed_meta),
         open_meta: input.open_meta,
         chunks_packed: None,
         sources: input.sources,
         act: input.act,
         segmented: None,
-    })
+    }
 }
 
 /// Shape the begin of a segmented create (`POST /api/ingest` with `segmented` set). The input's
 /// `content` is segment 0's text, not the whole body; every other field is shaped exactly as
 /// [`shape_create`] shapes it.
-pub fn shape_segmented_begin(
-    input: CreateInput,
-    segmented: SegmentedBegin,
-) -> Result<IngestPayload, ShapeError> {
-    let mut payload = shape_create(input)?;
+pub fn shape_segmented_begin(input: CreateInput, segmented: SegmentedBegin) -> IngestPayload {
+    let mut payload = shape_create(input);
     payload.segmented = Some(segmented);
-    Ok(payload)
+    payload
 }
 
 /// Shape an update (`PATCH /api/resources/{id}`).
-pub fn shape_update(input: UpdateInput) -> Result<ResourceUpdateRequest, ShapeError> {
+pub fn shape_update(input: UpdateInput) -> ResourceUpdateRequest {
     let (goal, clear_goal) = match input.goal {
         Some(GoalChange::Set(id)) => (Some(id), None),
         Some(GoalChange::Clear) => (None, Some(true)),
         None => (None, None),
     };
-    Ok(ResourceUpdateRequest {
+    ResourceUpdateRequest {
         title: input.title,
-        managed_meta: input.managed_meta.filter(|m| *m != ManagedMeta::default()),
+        managed_meta: non_empty(input.managed_meta),
         open_meta: input.open_meta,
         open_meta_add: input.open_meta_add,
         content: input.content.filter(|c| !c.is_empty()),
@@ -162,7 +150,7 @@ pub fn shape_update(input: UpdateInput) -> Result<ResourceUpdateRequest, ShapeEr
         content_block: input.content_block,
         expect: input.expect,
         act: input.act,
-    })
+    }
 }
 
 /// Shape an annotate (`POST /api/resources/{id}/annotate`).
@@ -174,12 +162,9 @@ pub fn shape_annotate(input: AnnotateInput) -> ResourceAnnotateRequest {
     }
 }
 
-/// A create's managed tier on the wire: absent when there is nothing in it.
-fn managed_meta_value(managed_meta: Option<ManagedMeta>) -> Result<Option<Value>, ShapeError> {
-    managed_meta
-        .filter(|m| *m != ManagedMeta::default())
-        .map(|m| serde_json::to_value(m).map_err(|e| ShapeError::ManagedMeta(e.to_string())))
-        .transpose()
+/// The managed tier on the wire: absent when there is nothing in it.
+fn non_empty(managed_meta: Option<ManagedMeta>) -> Option<ManagedMeta> {
+    managed_meta.filter(|m| *m != ManagedMeta::default())
 }
 
 #[cfg(test)]

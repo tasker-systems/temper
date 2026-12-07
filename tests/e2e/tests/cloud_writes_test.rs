@@ -17,6 +17,7 @@ mod common;
 
 use chrono::{Duration, Utc};
 use temper_client::auth::{Provider, StoredAuth};
+use temper_workflow::types::managed_meta::ManagedMeta;
 
 /// Test setup: recover the server-assigned id of a resource created earlier
 /// in this test (keyed on its title). NOT an addressing path — production
@@ -271,9 +272,10 @@ async fn cloud_update_meta_only_partial_managed_meta(pool: sqlx::PgPool) {
         content_hash: Some(body_hash.clone()),
         content: body_text.to_string(),
         metadata: None,
-        managed_meta: Some(serde_json::json!({
-            "temper-stage": "backlog"
-        })),
+        managed_meta: Some(ManagedMeta {
+            stage: Some("backlog".into()),
+            ..ManagedMeta::default()
+        }),
         open_meta: None,
         chunks_packed: Some(pack_chunks(&common::chunked(body_text, 0.1)).expect("pack chunks")),
         act: Default::default(),
@@ -439,9 +441,10 @@ async fn cloud_update_body_and_meta_in_one_request(pool: sqlx::PgPool) {
         content_hash: Some(initial_hash.clone()),
         content: initial_body.to_string(),
         metadata: None,
-        managed_meta: Some(serde_json::json!({
-            "temper-stage": "backlog"
-        })),
+        managed_meta: Some(ManagedMeta {
+            stage: Some("backlog".into()),
+            ..ManagedMeta::default()
+        }),
         open_meta: None,
         chunks_packed: Some(pack_chunks(&common::chunked(initial_body, 0.1)).expect("pack chunks")),
         act: Default::default(),
@@ -617,9 +620,10 @@ async fn cloud_update_body_only_no_managed_meta(pool: sqlx::PgPool) {
         content_hash: Some(initial_hash.clone()),
         content: initial_body.to_string(),
         metadata: None,
-        managed_meta: Some(serde_json::json!({
-            "temper-stage": "in-progress"
-        })),
+        managed_meta: Some(ManagedMeta {
+            stage: Some("in-progress".into()),
+            ..ManagedMeta::default()
+        }),
         open_meta: None,
         chunks_packed: Some(pack_chunks(&common::chunked(initial_body, 0.1)).expect("pack chunks")),
         act: Default::default(),
@@ -778,9 +782,10 @@ async fn cloud_update_body_at_empty_file_errors_and_does_not_mutate(pool: sqlx::
         content_hash: Some(initial_hash.clone()),
         content: initial_body.to_string(),
         metadata: None,
-        managed_meta: Some(serde_json::json!({
-            "temper-stage": "backlog"
-        })),
+        managed_meta: Some(ManagedMeta {
+            stage: Some("backlog".into()),
+            ..ManagedMeta::default()
+        }),
         open_meta: None,
         chunks_packed: Some(pack_chunks(&common::chunked(initial_body, 0.1)).expect("pack chunks")),
         act: Default::default(),
@@ -1099,7 +1104,7 @@ async fn cloud_list_returns_remote_only_resources(pool: sqlx::PgPool) {
             // dedup → both distinct rows persist.
             content: String::new(),
             metadata: None,
-            managed_meta: Some(serde_json::json!({})),
+            managed_meta: Some(ManagedMeta::default()),
             open_meta: None,
             chunks_packed: Some(pack_chunks(&[]).expect("encode empty chunks")),
             act: Default::default(),
@@ -1608,7 +1613,7 @@ async fn cloud_show_edges_resolves_without_manifest(pool: sqlx::PgPool) {
             content_hash: None,
             content: String::new(),
             metadata: None,
-            managed_meta: Some(serde_json::json!({})),
+            managed_meta: Some(ManagedMeta::default()),
             open_meta: None,
             chunks_packed: Some(pack_chunks(&[]).expect("encode empty chunks")),
             act: Default::default(),
@@ -1701,7 +1706,7 @@ async fn decorated_and_stale_ref_resolve_via_show(pool: sqlx::PgPool) {
             content_hash: None,
             content: String::new(),
             metadata: None,
-            managed_meta: Some(serde_json::json!({})),
+            managed_meta: Some(ManagedMeta::default()),
             open_meta: None,
             chunks_packed: Some(pack_chunks(&[]).expect("encode empty chunks")),
             act: Default::default(),

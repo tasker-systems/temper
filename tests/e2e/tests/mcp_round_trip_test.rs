@@ -166,9 +166,11 @@ async fn mcp_create_resource_schema_validation_surfaces_structured_error(pool: s
         content_hash: Some(format!("sha256:{}", sha2_hex("validation test content"))),
         content: "validation test content".to_string(),
         metadata: None,
-        managed_meta: Some(
-            serde_json::json!({"temper-stage": "not-a-real-stage", "temper-mode": "build"}),
-        ),
+        managed_meta: Some(ManagedMeta {
+            stage: Some("not-a-real-stage".into()),
+            mode: Some("build".into()),
+            ..ManagedMeta::default()
+        }),
         open_meta: None,
         chunks_packed: Some(empty_chunks),
         act: Default::default(),
@@ -490,7 +492,7 @@ async fn mcp_update_resource_meta_preserves_chunks_and_body_hash(pool: sqlx::PgP
         content_hash: Some(format!("sha256:{}", sha2_hex(content))),
         content: content.to_string(),
         metadata: None,
-        managed_meta: Some(serde_json::json!({})),
+        managed_meta: Some(ManagedMeta::default()),
         open_meta: Some(serde_json::json!({"tags": ["mcp", "parity"]})),
         chunks_packed: Some(packed),
         act: Default::default(),
@@ -623,11 +625,12 @@ async fn mcp_update_resource_meta_merges_partial_managed_meta(pool: sqlx::PgPool
         content_hash: Some(format!("sha256:{}", sha2_hex(&content))),
         content,
         metadata: None,
-        managed_meta: Some(serde_json::json!({
-            "temper-stage": "in-progress",
-            "temper-mode": "build",
-            "temper-effort": "large",
-        })),
+        managed_meta: Some(ManagedMeta {
+            stage: Some("in-progress".into()),
+            mode: Some("build".into()),
+            effort: Some("large".into()),
+            ..ManagedMeta::default()
+        }),
         open_meta: None,
         chunks_packed: Some(packed),
         act: Default::default(),
@@ -731,10 +734,11 @@ async fn mcp_update_resource_meta_rejects_schema_invalid_field(pool: sqlx::PgPoo
         content_hash: Some(format!("sha256:{}", sha2_hex(&content))),
         content,
         metadata: None,
-        managed_meta: Some(serde_json::json!({
-            "temper-stage": "backlog",
-            "temper-mode": "build",
-        })),
+        managed_meta: Some(ManagedMeta {
+            stage: Some("backlog".into()),
+            mode: Some("build".into()),
+            ..ManagedMeta::default()
+        }),
         open_meta: None,
         chunks_packed: Some(packed),
         act: Default::default(),
@@ -836,7 +840,7 @@ async fn mcp_get_resource_routes_through_selector_legacy(pool: sqlx::PgPool) {
         metadata: None,
         // No `temper-stage`: this row is a `research` (asserted below) and a research does not
         // carry a task's stage. The stage was never asserted here — it was filler.
-        managed_meta: Some(serde_json::json!({})),
+        managed_meta: Some(ManagedMeta::default()),
         open_meta: Some(serde_json::json!({"tags": ["selector", "route"]})),
         chunks_packed: Some(packed),
         act: Default::default(),
@@ -948,9 +952,12 @@ async fn mcp_list_resources_routes_through_selector_legacy(pool: sqlx::PgPool) {
         // The two kinds are the point of this loop, so the FILLER is conditioned rather than
         // the doc type changed: a research does not carry a task's stage.
         let managed = if doc_type_name == "task" {
-            serde_json::json!({"temper-stage": "in-progress"})
+            ManagedMeta {
+                stage: Some("in-progress".into()),
+                ..ManagedMeta::default()
+            }
         } else {
-            serde_json::json!({})
+            ManagedMeta::default()
         };
         let payload = temper_core::types::ingest::IngestPayload {
             idempotency_key: None,

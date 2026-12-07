@@ -19,6 +19,7 @@ mod common;
 
 use temper_core::types::facet_requests::EdgeFacetSetRequest;
 use temper_core::types::ingest::{pack_chunks, IngestPayload};
+use temper_workflow::types::managed_meta::ManagedMeta;
 use temper_workflow::types::resource::ResourceUpdateRequest;
 use uuid::Uuid;
 
@@ -31,13 +32,13 @@ async fn seed(
     slug: &str,
     goal: Option<Uuid>,
 ) -> Uuid {
-    let mut managed = serde_json::Map::new();
+    let mut managed = ManagedMeta::default();
     // Filler so the managed tier is non-empty. Conditioned on the kind: these are TASK
     // fields and this helper seeds goals too, and the applicability gate refuses a state
     // its kind does not carry.
     if doc_type == "task" {
-        managed.insert("temper-mode".to_string(), serde_json::json!("build"));
-        managed.insert("temper-effort".to_string(), serde_json::json!("small"));
+        managed.mode = Some("build".into());
+        managed.effort = Some("small".into());
     }
 
     let payload = IngestPayload {
@@ -52,7 +53,7 @@ async fn seed(
         content_hash: None,
         content: String::new(),
         metadata: None,
-        managed_meta: Some(serde_json::Value::Object(managed)),
+        managed_meta: Some(managed),
         open_meta: None,
         chunks_packed: Some(pack_chunks(&[]).expect("encode empty chunks")),
         act: Default::default(),

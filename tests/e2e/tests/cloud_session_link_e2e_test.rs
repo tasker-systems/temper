@@ -20,6 +20,7 @@ mod common;
 
 use temper_core::types::graph::{EdgeKind, Polarity};
 use temper_core::types::ingest::{pack_chunks, IngestPayload};
+use temper_workflow::types::managed_meta::ManagedMeta;
 
 /// Shared env-var builder for cloud-mode CLI lib invocations. Mirrors the
 /// helper in `cloud_writes_test.rs`.
@@ -50,12 +51,13 @@ async fn seed_task(client: &temper_client::TemperClient, context: &str, slug: &s
         content_hash: None,
         content: String::new(),
         metadata: None,
-        managed_meta: Some(serde_json::json!({
-            "temper-stage": "backlog",
-            "temper-mode": "build",
-            "temper-effort": "small",
-            "temper-seq": 10,
-        })),
+        managed_meta: Some(ManagedMeta {
+            stage: Some("backlog".into()),
+            mode: Some("build".into()),
+            effort: Some("small".into()),
+            seq: Some(10),
+            ..ManagedMeta::default()
+        }),
         open_meta: None,
         chunks_packed: Some(pack_chunks(&[]).expect("encode empty chunks")),
         act: Default::default(),

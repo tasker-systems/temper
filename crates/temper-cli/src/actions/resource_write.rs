@@ -40,17 +40,11 @@ pub fn connect() -> Result<(Runtime, Arc<TemperClient>)> {
     Ok((runtime, Arc::new(client)))
 }
 
-/// A shaping failure, in the CLI's error vocabulary.
-#[cfg(feature = "embed")]
-pub(crate) fn shape_err(e: temper_workflow::shaping::ShapeError) -> TemperError {
-    TemperError::Project(e.to_string())
-}
-
 /// Create a resource through `POST /api/ingest`.
 pub async fn create(client: &TemperClient, input: CreateInput) -> Result<ResourceView> {
     #[cfg(feature = "embed")]
     {
-        let mut payload = temper_workflow::shaping::shape_create(input).map_err(shape_err)?;
+        let mut payload = temper_workflow::shaping::shape_create(input);
         if !payload.content.is_empty() {
             let chunks = crate::actions::ingest::compute_body_chunks(&payload.content)?;
             payload.content_hash = Some(chunks.content_hash);
@@ -77,7 +71,7 @@ pub async fn update(
 ) -> Result<ResourceView> {
     #[cfg(feature = "embed")]
     {
-        let mut req = temper_workflow::shaping::shape_update(input).map_err(shape_err)?;
+        let mut req = temper_workflow::shaping::shape_update(input);
         if let Some(content) = req.content.as_deref() {
             let chunks = crate::actions::ingest::compute_body_chunks(content)?;
             req.content_hash = Some(chunks.content_hash);
