@@ -30,7 +30,7 @@
 //! observe traces are exactly the calls enforce would refuse under the same traffic. The mode is
 //! required as soon as any budget is set: a budget with no stated mode refuses to boot.
 //!
-//! A counter statement that fails is answered by the mode too ([`counter_failed`]): `observe`
+//! A counter statement that fails is answered by the mode too (`counter_failed`): `observe`
 //! admits the call and records a `rate_limit.counter_error` event, since a mode that refuses
 //! nothing cannot refuse on a broken counter either; `enforce` answers with the error, so an
 //! enforced budget never admits a call it could not count.
@@ -822,7 +822,7 @@ pub async fn check_principal(
 /// races (two concurrent callers near the edge may both pass); that is
 /// accepted by spec and must stay *stated* in the operator-facing reasoning: a limit is
 /// pressure control, not a ledger. In `observe` the guard traces and admits, and a count that
-/// fails admits too ([`counter_failed`]).
+/// fails admits too (`counter_failed`).
 pub async fn guard_join_request(
     pool: &PgPool,
     profile_id: uuid::Uuid,
@@ -877,7 +877,7 @@ pub async fn guard_join_request(
 /// anonymous-but-secret-bearing, so the route is the only controlled input). Config
 /// `None` ⇒ pass-through with no database touch: default off means *absent*, not
 /// "checks something and always says yes". In `observe` a call past the window is traced and
-/// admitted, and so is a call whose count fails ([`counter_failed`]).
+/// admitted, and so is a call whose count fails (`counter_failed`).
 ///
 /// Mounted *inside* the signature gate at every site (the signature layer is applied
 /// after this one, so it runs first on the request): an unsigned caller must never be
