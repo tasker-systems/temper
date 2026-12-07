@@ -557,3 +557,33 @@ async fn a_failed_counter_admits_in_observe_and_fails_closed_in_enforce(pool: sq
         }
     }
 }
+
+/// **Observe witness (the two older doors).** In observe, the reconcile layer and the join-request
+/// guard admit every call past their windows: the call enforce refuses (the third in a window of
+/// two) reaches the route, and the third request files. Fails if either door refuses in observe.
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn observe_admits_past_the_window_on_the_two_older_doors(pool: sqlx::PgPool) {
+    let app = limited_reconcile_app_in(pool.clone(), RateLimitMode::Observe);
+    for call in 0..4 {
+        let (status, retry, body) = post_reconcile(app.clone()).await;
+        assert_eq!(status, StatusCode::OK, "reconcile call {call} in observe: {body}");
+        assert!(retry.is_none(), "an admitted call carries no Retry-After");
+    }
+
+    seed_gating_team(&pool).await;
+    let profile = denied_profile(&pool, "rl-observe@test.example.com").await;
+    let rate = Some((BITES, RateLimitMode::Observe));
+    request_then_withdraw(&pool, profile, rate).await;
+    request_then_withdraw(&pool, profile, rate).await;
+    access_service::create_join_request(&pool, &person(&pool, profile).await, request(), rate)
+        .await
+        .expect("observe files the request enforce would refuse");
+    let rows: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM kb_join_requests WHERE requesting_profile_id = $1",
+    )
+    .bind(profile)
+    .fetch_one(&pool)
+    .await
+    .expect("count rows");
+    assert_eq!(rows, 3, "the third request filed");
+}
