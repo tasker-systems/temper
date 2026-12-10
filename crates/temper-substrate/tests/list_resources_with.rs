@@ -652,3 +652,137 @@ async fn a_time_range_narrows_beneath_the_page_and_the_limit_still_holds(pool: P
     assert_eq!(produced, 2, "the limit holds");
     assert_eq!(total, Some(5), "the total counts the narrowed set");
 }
+
+// ── The anchor is checked once per statement (`20261206000020`) ─────────────────────────────────
+
+/// One run of the compiled statement for `c` as `principal`, in one transaction that counts
+/// function calls and plans every SQL-function statement generically, answering the returned
+/// `rows` stage's ids and how many times `context_readable_by_profile` ran during it.
+///
+/// **Why the plan mode is forced.** A SQL function's statement is planned with its arguments as
+/// parameters. PostgreSQL 17 always plans it generically; 18 may choose a custom plan, which folds
+/// `p_anchor_id IS NULL OR (…)` and hides a per-row call. Forcing the generic plan asks the
+/// question every server version can answer.
+async fn run_counting_anchor_checks(
+    pool: &PgPool,
+    principal: ProfileId,
+    c: &Composition,
+) -> (BTreeSet<Uuid>, i64) {
+    use sqlx::Row;
+    use temper_substrate::readback::query_plan::QueryBind;
+    let v = validate(
+        c,
+        &mut temper_core::types::artifact_ask::ShapeContext::empty().session(),
+    )
+    .expect("the plan is valid");
+    let q = compile(&v, principal).expect("the plan compiles");
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SET LOCAL track_functions = 'all'")
+        .execute(&mut *tx)
+        .await
+        .expect("count function calls in this transaction");
+    sqlx::query("SET LOCAL plan_cache_mode = force_generic_plan")
+        .execute(&mut *tx)
+        .await
+        .expect("plan every SQL-function statement generically");
+    let before = anchor_checks_so_far(&mut tx).await;
+    let mut query = sqlx::query(&q.sql);
+    for bind in &q.binds {
+        query = match bind {
+            QueryBind::Profile(p) => query.bind(p.uuid()),
+            QueryBind::Uuids(ids) => query.bind(ids.clone()),
+            QueryBind::Text(t) => query.bind(t.clone()),
+            QueryBind::Int(i) => query.bind(*i),
+            QueryBind::Texts(t) => query.bind(t.clone()),
+            QueryBind::Id(u) => query.bind(*u),
+            QueryBind::Json(j) => query.bind(j.clone()),
+            QueryBind::Timestamp(t) => query.bind(*t),
+            QueryBind::Embedding(_) => panic!("the plan binds no vector"),
+        };
+    }
+    let ids = query
+        .fetch_all(&mut *tx)
+        .await
+        .expect("the statement runs")
+        .into_iter()
+        .filter(|row| {
+            row.get::<String, _>("row_class") == "hit" && row.get::<String, _>("stage") == "rows"
+        })
+        .map(|row| row.get::<Uuid, _>("id"))
+        .collect();
+    let calls = anchor_checks_so_far(&mut tx).await - before;
+    tx.rollback().await.unwrap();
+    (ids, calls)
+}
+
+/// The calls of `context_readable_by_profile` this backend has not yet flushed. The counter can
+/// carry an earlier transaction's calls on a reused connection, so a run is measured as a
+/// difference.
+async fn anchor_checks_so_far(conn: &mut sqlx::PgConnection) -> i64 {
+    sqlx::query_scalar(
+        "SELECT coalesce(sum(calls), 0)::bigint FROM pg_stat_xact_user_functions \
+          WHERE funcname::text = 'context_readable_by_profile'",
+    )
+    .fetch_one(conn)
+    .await
+    .unwrap()
+}
+
+/// **A context-scoped list decides the anchor's readability once, however much the caller can
+/// see**, and a caller who cannot read the anchor still gets nothing.
+///
+/// FAILS IF the selection core evaluates `anchor_readable_by_profile` per row: the owner sees the
+/// home's rows and another context's, so a per-row check runs `context_readable_by_profile` once
+/// for each of them, not once.
+#[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
+async fn a_context_scoped_list_checks_its_anchor_once_not_per_visible_row(pool: PgPool) {
+    let w = world(&pool).await;
+    let mut home_rows = BTreeSet::new();
+    for i in 0..3 {
+        home_rows.insert(resource(&pool, &w, &format!("home-{i}"), &[]).await);
+    }
+    let elsewhere = World {
+        owner: w.owner,
+        emitter: w.emitter,
+        home: AnchorRef::context(ContextId::from(
+            common::insert_context(
+                &pool,
+                "kb_profiles",
+                w.owner.uuid(),
+                "elsewhere",
+                "elsewhere",
+            )
+            .await
+            .unwrap(),
+        )),
+    };
+    for i in 0..3 {
+        resource(&pool, &elsewhere, &format!("elsewhere-{i}"), &[]).await;
+    }
+    let visible: i64 = sqlx::query_scalar("SELECT count(*) FROM resources_visible_to($1)")
+        .bind(w.owner.uuid())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(
+        visible > home_rows.len() as i64,
+        "the owner sees more than the home, so a per-row check would run more than once"
+    );
+
+    let plan = list_plan(anchored(&w), None, &[], None);
+    let (got, calls) = run_counting_anchor_checks(&pool, w.owner, &plan).await;
+    assert_eq!(got, home_rows, "the anchor scopes the list to its home");
+    assert_eq!(
+        calls, 1,
+        "the anchor's readability is decided once per statement, not once per visible row \
+         ({visible} visible)"
+    );
+
+    let stranger = ProfileId::from(common::create_profile(&pool, "stranger@example.test").await);
+    let (got, calls) = run_counting_anchor_checks(&pool, stranger, &plan).await;
+    assert!(
+        got.is_empty(),
+        "a caller who cannot read the anchor gets nothing"
+    );
+    assert_eq!(calls, 1, "the stranger's anchor check also runs once");
+}

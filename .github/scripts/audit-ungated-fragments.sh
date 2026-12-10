@@ -703,6 +703,12 @@ sql_relations_current() {
 #   `resources_visible_to(p_principal)` once, as their narrower forms do. The emitter's
 #   `CoreCall::Selection` and `CoreCall::List` arms still write `VISIBLE_IDS` first and
 #   `PRINCIPAL_BIND` as the reader; the ranges follow `properties`.
+# Reviewed 2026-12-06, migration 20261206000020: it REDEFINES the 14-argument
+#   `__temper_ungated_find_resources_with` at a byte-identical signature. The verdict is unchanged:
+#   `p_visible_ids` is still the first argument and the only resource gate. The one conjunct that
+#   moves is the stage anchor check, now an uncorrelated scalar subquery over the same
+#   `anchor_readable_by_profile(p_anchor_reader, …)`, COALESCEd to false, beside the same home match.
+#   No emitter or Rust call shape changed.
 read -r -d '' SQL_FILES_BASELINE <<'EOF' || true
 20260808000030_composable_find_family.sql
 20260810000010_anchor_readability_both_kinds.sql
@@ -726,6 +732,7 @@ read -r -d '' SQL_FILES_BASELINE <<'EOF' || true
 20261119000010_follow_from_home_gate.sql
 20261128000010_list_resources_with.sql
 20261203000040_selection_time_ranges.sql
+20261206000020_find_resources_with_anchor_checked_once.sql
 EOF
 
 # ── THE RELATION WATCH — derived from what the cores READ, not what names them ──

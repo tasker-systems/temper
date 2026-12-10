@@ -19,33 +19,22 @@
 #     ignored here — cargo audit does not fail the build on them by default, so
 #     they stay visible as advisories without gating.
 #
-# Last reconciled 2026-11-28 (cargo audit 0.23.0, advisory DB 3eebb903 of
-# 2026-11-28): with no ignores, cargo audit reports exactly the four ids below.
-# RUSTSEC-2026-0204 (crossbeam-epoch) was removed then, when the lock moved to
-# crossbeam-epoch 0.9.21, the fixed version. Reconciled before that on 2026-11-13.
-# RUSTSEC-2026-0538 (quinn-udp) is not among them: quinn-udp is now 0.5.16, the
-# fixed version. Reconciled on 2026-11-09, when RUSTSEC-2026-0462 (rmcp) went
-# the same way at rmcp 3.9.0, and before that on 2026-10-31, when zip (0367/0368/0369, lock
-# now zip 9.0.5), lopdf (0187, now 0.45.0), quinn-proto (0185, now 0.11.19) and
-# webpki-roots (0381 — the advisory lists the 0.26.11 shim as unaffected) were
-# removed as matching nothing.
+# Last reconciled 2026-12-07 (cargo audit 0.22.0, advisory DB 3fb8d8a3 of
+# 2026-12-07): with no ignores, cargo audit reports exactly the two ids below.
 
 [advisories]
 ignore = [
-    # ── UNFIXABLE, and NOT LINKED — a lockfile artifact ──────────────────────
-    # rsa: Marvin timing side-channel, with no released fix in any `rsa` version.
-    # Crucially it is NOT actually compiled into temper: `rsa` is a dependency of
-    # `sqlx-mysql` ONLY, and we enable sqlx's `postgres` backend and no other, so
-    # `cargo tree -i rsa` reports it unreachable. It survives in Cargo.lock
-    # because Cargo records the full resolution graph (mysql included) and
-    # `cargo audit` scans the lock rather than the feature-resolved build graph.
-    # A sqlx version bump does NOT drop it (it is sqlx-mysql's optional dep,
-    # present whenever sqlx resolves its mysql backend). So: no real exposure, no
-    # available fix, no clean way to evict it from the lock — the textbook case
-    # for a permanent, documented ignore. This is the standing "we can't control
-    # it", and the ignore is exactly what keeps the gate from blocking on it.
+    # ── FIX-PENDING, and NOT LINKED — a lockfile artifact ────────────────────
+    # rsa 0.9.10 (RUSTSEC-2023-0071, Marvin timing side channel; fixed in >=0.10.0).
+    # Not compiled into temper: it is a dependency of `sqlx-mysql` only, and we enable sqlx's
+    # `postgres` backend and no other, so `cargo tree -i rsa --workspace --all-features
+    # --target all` reports nothing. It survives in Cargo.lock because Cargo records sqlx's full
+    # resolution graph and `cargo audit` scans the lock. The patched `rsa` arrives only with
+    # sqlx 0.9 (its `sqlx-mysql` requires rsa 0.10), and sqlx 0.9 declares rust-version 1.94
+    # while the workspace and Vercel build on 1.92. Delete this line when sqlx moves to 0.9.
     "RUSTSEC-2023-0071",
 
+    # ── UNFIXABLE, and NOT LINKED — a lockfile artifact ──────────────────────
     # libsqlite3-sys 0.30.1 (RUSTSEC-2026-0459, the C SQLite CVE it bundles; fixed in >=0.39.0).
     # Not compiled into temper: it is a dependency of `sqlx-sqlite` only, and we enable sqlx's
     # `postgres` backend and no other, so `cargo tree -i libsqlite3-sys --workspace --all-features
@@ -55,21 +44,4 @@ ignore = [
     # so no released sqlx reaches 0.39.0. No real exposure, and the fix is unreachable from any
     # released sqlx: a standing ignore, until a sqlx release admits libsqlite3-sys >=0.39.0.
     "RUSTSEC-2026-0459",
-
-    # ── FIX-PENDING — a patched version exists; adopting it is a tracked bump ─
-    # Reachability below is read from Cargo.lock and each crate's declared
-    # features, not from a `cargo tree -i` run.
-    #
-    # quick-xml 0.39.4 → >=0.41.0 (quadratic duplicate-attr check) — crosses a
-    # 0.x-major, may need a direct-dep edit. CLI ONLY, never in a deployed
-    # binary: its single dependent is plist ← syntect ← toon-format, whose
-    # default `cli` feature temper-cli enables. NOT CALLED: temper-cli uses only
-    # `toon_format::encode_default` / `decode_default`, and toon-format's source
-    # never calls syntect, so syntect's plist theme loading (the only XML parse)
-    # never runs.
-    "RUSTSEC-2026-0194",
-    # quick-xml 0.39.4 → >=0.41.0 (unbounded namespace-decl allocation in
-    # `NsReader`, DoS). Same crate and path as RUSTSEC-2026-0194: CLI only, not
-    # called.
-    "RUSTSEC-2026-0195",
 ]
