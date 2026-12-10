@@ -4,10 +4,12 @@
  */
 
 export {
+  Ambient,
   BearerToken,
   ClientCredentials,
   type ClientCredentialsOptions,
   type Credentials,
+  isAmbient,
   TokenMintError,
   type TokenResult,
 } from "./credentials.js";

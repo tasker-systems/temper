@@ -1,4 +1,4 @@
-import type { Credentials } from "./credentials.js";
+import { type Ambient, type Credentials, isAmbient } from "./credentials.js";
 
 /**
  * `openapi-fetch`'s `ClientOptions["fetch"]` — a `Request` in, a `Response` out. NOT the
@@ -25,7 +25,8 @@ export type FetchLike = (input: Request) => Promise<Response>;
 const SURFACE = "sdk";
 
 export interface AuthedFetchOptions {
-  credentials: Credentials;
+  /** A strategy holding a token, or `Ambient` when an egress proxy attaches the credential. */
+  credentials: Credentials | Ambient;
   /** The fetch to wrap. Default: global `fetch`. */
   fetch?: FetchLike;
 }
@@ -33,6 +34,18 @@ export interface AuthedFetchOptions {
 function authorize(request: Request, token: string): Request {
   const headers = new Headers(request.headers);
   headers.set("authorization", `Bearer ${token}`);
+  headers.set("x-temper-surface", SURFACE);
+  return new Request(request, { headers });
+}
+
+/**
+ * The ambient request: the surface marker and no Authorization header. One the caller supplied is
+ * stripped, not forwarded: whatever the proxy attaches is the identity, and a header sent from here
+ * would claim one this process does not hold.
+ */
+function unauthorized(request: Request): Request {
+  const headers = new Headers(request.headers);
+  headers.delete("authorization");
   headers.set("x-temper-surface", SURFACE);
   return new Request(request, { headers });
 }
@@ -61,6 +74,12 @@ function authorize(request: Request, token: string): Request {
 export function createAuthedFetch(opts: AuthedFetchOptions): FetchLike {
   const { credentials } = opts;
   const inner: FetchLike = opts.fetch ?? ((input) => fetch(input));
+
+  if (isAmbient(credentials)) {
+    // One request, its answer as-is: the credential was attached in transit by something this
+    // process cannot ask for another, so a 401 is the server's word on it.
+    return (input: Request): Promise<Response> => inner(unauthorized(input));
+  }
 
   return async (input: Request): Promise<Response> => {
     // Clone BEFORE the send. Sending consumes the body, and a retry built from the consumed

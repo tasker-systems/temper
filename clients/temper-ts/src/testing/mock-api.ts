@@ -13,6 +13,13 @@ export interface MockApi {
   url: string;
   /** Every bearer token presented, in order. */
   bearers: string[];
+  /**
+   * Every raw `Authorization` header, in order, or `undefined` where a request carried none.
+   * `bearers` cannot tell those apart: an absent header and an empty `Bearer ` both record as `""`,
+   * so this is what an ambient request (no header at all) is asserted against. Index-aligned with
+   * `bearers`.
+   */
+  authorizations: (string | undefined)[];
   /** Every `X-Temper-Surface` presented, in order — the attribution header. */
   surfaces: string[];
   /**
@@ -32,12 +39,14 @@ export interface MockApiOptions {
 
 export async function startMockApi(opts: MockApiOptions = {}): Promise<MockApi> {
   const bearers: string[] = [];
+  const authorizations: (string | undefined)[] = [];
   const surfaces: string[] = [];
   const bodies: string[] = [];
   const rejectFirst = opts.rejectFirst ?? 0;
   let seen = 0;
 
   const server: Server = createServer((req, res) => {
+    authorizations.push(req.headers.authorization);
     const header = req.headers.authorization ?? "";
     bearers.push(header.replace(/^Bearer /, ""));
     surfaces.push((req.headers["x-temper-surface"] as string | undefined) ?? "");
@@ -70,6 +79,7 @@ export async function startMockApi(opts: MockApiOptions = {}): Promise<MockApi> 
   return {
     url: `http://127.0.0.1:${port}/api/steward/dispatch`,
     bearers,
+    authorizations,
     surfaces,
     bodies,
     close: () =>
