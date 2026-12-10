@@ -2609,36 +2609,13 @@ version = "0.2.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f00b5dbd620d61dfdcb6007c9c1f6054ebd75319f163d886a9055cec1155073d"
 dependencies = [
- "jiff-static 0.2.24",
+ "jiff-static",
  "jiff-tzdb-platform",
  "log",
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "jiff"
-version = "1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "379ed44bd4e16d3926160e2b3a78b79ca0952ef5c037f124f554842ba272ef92"
-dependencies = [
- "jiff-core",
- "jiff-static 1.1.0",
- "log",
- "portable-atomic",
- "portable-atomic-util",
- "serde_core",
-]
-
-[[package]]
-name = "jiff-core"
-version = "1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0df46fc314b4f458aee614afcd8676ed6cb3637413aa359d47d2646cbc038b79"
-dependencies = [
- "log",
 ]
 
 [[package]]
@@ -2650,18 +2627,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.117",
-]
-
-[[package]]
-name = "jiff-static"
-version = "1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "27b729c549d3efb5855b3c80b0ee8ee1850d56330a127382fe2760965741c1f3"
-dependencies = [
- "jiff-core",
- "proc-macro2",
- "quote",
- "syn 3.0.10",
 ]
 
 [[package]]
@@ -4563,9 +4528,9 @@ dependencies = [
 
 [[package]]
 name = "rmcp"
-version = "3.12.1"
+version = "3.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cd5a841e76c67fd1268613d8117baaf6b021019b07bc152b2dca77865865fc2d"
+checksum = "391f153431ab68664d946513ea0cb3edbca78eaf99c5a983036cacab6220d85b"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -4576,7 +4541,6 @@ dependencies = [
  "http-body",
  "http-body-util",
  "indexmap",
- "jiff 1.1.0",
  "libc",
  "pastey 0.2.1",
  "percent-encoding",
@@ -4602,9 +4566,9 @@ dependencies = [
 
 [[package]]
 name = "rmcp-macros"
-version = "3.12.1"
+version = "3.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "770b1a7541a18229dcd4a79c60ef01b0ac44b6559cc93bb1b379df1eaf6cffa4"
+checksum = "3598e3f36f4af2b5219b133baf7d97a2197039225adc3d4acf3dd8805b5a2aef"
 dependencies = [
  "darling 0.24.1",
  "proc-macro2",
@@ -5100,7 +5064,7 @@ version = "0.17.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2ecfbb7645777e68567ddfc81a07d57071c36246ff57cd52613224e34ed82e65"
 dependencies = [
- "jiff 0.2.24",
+ "jiff",
  "sigstore-types",
  "thiserror 2.0.21",
 ]
@@ -5116,7 +5080,7 @@ dependencies = [
  "curve25519-dalek",
  "der 0.7.10",
  "futures-io",
- "jiff 0.2.24",
+ "jiff",
  "rustls-pki-types",
  "sigstore-types",
  "spki 0.7.3",
@@ -5143,7 +5107,7 @@ checksum = "662380aad93d9e4b1571c4ea263ad9d50e9509ff342a10d1672dd560af32ee6d"
 dependencies = [
  "base64 0.23.1",
  "hex",
- "jiff 0.2.24",
+ "jiff",
  "serde",
  "serde_json",
  "sigstore-merkle",
@@ -5158,7 +5122,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2be7d164a8d5137fce8915e76d2b5d67d1db0e2308ad4555f0a9921bc5479b67"
 dependencies = [
  "directories",
- "jiff 0.2.24",
+ "jiff",
  "serde",
  "serde_json",
  "sigstore-crypto",
@@ -5178,7 +5142,7 @@ dependencies = [
  "const-oid 0.9.6",
  "der 0.7.10",
  "hex",
- "jiff 0.2.24",
+ "jiff",
  "rustls-pki-types",
  "rustls-webpki",
  "sigstore-crypto",
@@ -5196,7 +5160,7 @@ checksum = "55fcdb90054c5ab76f4122d72406127780dbb595adab417382efb7721ebf5990"
 dependencies = [
  "glob",
  "hex",
- "jiff 0.2.24",
+ "jiff",
  "reqwest 0.13.2",
  "serde",
  "serde_json",
@@ -5216,7 +5180,7 @@ checksum = "4b7f9226a4d3c1c187ccdc874536a0e581e009427837659519148f57869bb9be"
 dependencies = [
  "base64 0.23.1",
  "hex",
- "jiff 0.2.24",
+ "jiff",
  "pem",
  "serde",
  "serde_json",
@@ -5233,7 +5197,7 @@ dependencies = [
  "const-oid 0.9.6",
  "futures-io",
  "hex",
- "jiff 0.2.24",
+ "jiff",
  "rustls-pki-types",
  "rustls-webpki",
  "serde",
@@ -7298,7 +7262,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.48.0",
 ]
 
 [[package]]
