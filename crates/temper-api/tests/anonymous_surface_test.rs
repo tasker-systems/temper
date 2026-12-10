@@ -526,11 +526,15 @@ async fn allow_rides_only_a_405(pool: PgPool) {
     )
     .await;
     assert_eq!(admitted.status, 405, "{admitted:?}");
-    assert_eq!(
-        admitted.header("allow"),
-        Some("GET,HEAD,POST"),
-        "{admitted:?}"
-    );
+    // The set of mounted methods, not their order: the order follows the order the route table
+    // merges the path's groups, which says nothing about the answer.
+    let mut allow: Vec<&str> = admitted
+        .header("allow")
+        .expect("a 405 carries Allow")
+        .split(',')
+        .collect();
+    allow.sort_unstable();
+    assert_eq!(allow, ["GET", "HEAD", "POST"], "{admitted:?}");
     assert_eq!(admitted.body, "", "the 405 has no body: {admitted:?}");
 }
 

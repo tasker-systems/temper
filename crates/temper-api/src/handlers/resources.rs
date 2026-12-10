@@ -49,6 +49,7 @@ use temper_workflow::types::resource::{ContentResponse, DeleteResponse};
         (status = 200, description = "Paginated list of visible resources with facets and paging state", body = ResourceListResponse),
         (status = 400, description = "Unknown section name", body = ErrorBody),
         (status = 401, description = "Unauthorized", body = ErrorBody),
+        (status = 429, description = "Too many list requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited)", body = ErrorBody),
     )
 )]
 pub async fn list(
@@ -436,6 +437,7 @@ pub async fn create(
         (status = 404, description = "Not found; also the answer to a caller who cannot read the resource for any well-formed `expect` or `If-Match`, matching or not. A malformed one (`If-Match: *`, unparseable, disagreeing with `expect.body`, or a malformed `expect.body`) is the 400 above, decided from the request alone", body = ErrorBody),
         (status = 410, description = "The resource was erased (code RESOURCE_ERASED); answered only to a caller who held standing on it, everyone else gets 403", body = ErrorBody),
         (status = 412, description = "An `expect` or `If-Match` did not hold (code PRECONDITION_FAILED); nothing was written, and `error.precondition` lists each failed expectation with what is there now (a `body` entry's `current` is the current body's token)", body = ErrorBody),
+        (status = 429, description = "Too many resource write requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited)", body = ErrorBody),
     )
 )]
 pub async fn update(

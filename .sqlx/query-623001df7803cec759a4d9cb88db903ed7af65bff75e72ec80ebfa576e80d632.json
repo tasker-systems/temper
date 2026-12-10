@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        WITH prior AS (\n            SELECT tat FROM kb_principal_rate_counters WHERE profile_id = $1 AND door = $2\n        ), admitted AS (\n            INSERT INTO kb_principal_rate_counters AS c (profile_id, door, tat)\n            VALUES ($1, $2, now() + make_interval(secs => $3))\n            ON CONFLICT (profile_id, door) DO UPDATE\n                SET tat = GREATEST(c.tat, now()) + make_interval(secs => $3)\n                WHERE GREATEST(c.tat, now()) + make_interval(secs => $3)\n                      <= now() + make_interval(secs => $4)\n            RETURNING tat\n        )\n        SELECT EXISTS (SELECT 1 FROM admitted) AS \"admitted!\",\n               GREATEST(1, ceil(extract(epoch FROM\n                   COALESCE((SELECT tat FROM prior), now())\n                   + make_interval(secs => $3) - make_interval(secs => $4) - now())))::bigint\n                   AS \"retry_after_secs!\"\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "admitted!",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 1,
+        "name": "retry_after_secs!",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Float8",
+        "Float8"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "623001df7803cec759a4d9cb88db903ed7af65bff75e72ec80ebfa576e80d632"
+}

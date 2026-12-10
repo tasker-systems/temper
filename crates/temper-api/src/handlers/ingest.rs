@@ -31,6 +31,7 @@ use temper_services::commands::{BodyUpdate, CreateResource, UpdateResource};
         (status = 404, description = "Context not found; or a one-shot idempotent replay names a resource that has since been deleted (or erased, to a caller who never held it)"),
         (status = 410, description = "An idempotent replay names a resource that has since been erased (code RESOURCE_ERASED); answered only to a caller who held standing on it, everyone else gets 404 (one-shot) or 403 (segmented)", body = ErrorBody),
         (status = 422, description = "The body is JSON but not the expected shape, e.g. an unknown or mistyped `managed_meta` key: `managed_meta` is the closed `temper-*` vocabulary, and caller-defined keys belong in `open_meta` (a plain-text rejection, not an ErrorBody)"),
+        (status = 429, description = "Too many ingest requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited)", body = ErrorBody),
     )
 )]
 pub async fn create(
@@ -144,6 +145,7 @@ pub async fn create(
         (status = 404, description = "Resource not found"),
         (status = 410, description = "The resource was erased (code RESOURCE_ERASED); answered only to a caller who held standing on it, everyone else gets 403", body = ErrorBody),
         (status = 422, description = "The body is JSON but not the expected shape, e.g. an unknown or mistyped `managed_meta` key: `managed_meta` is the closed `temper-*` vocabulary, and caller-defined keys belong in `open_meta` (a plain-text rejection, not an ErrorBody)"),
+        (status = 429, description = "Too many ingest requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited)", body = ErrorBody),
     )
 )]
 pub async fn update(

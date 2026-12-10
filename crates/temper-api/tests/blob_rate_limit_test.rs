@@ -4,7 +4,7 @@
 //! (`create_app`), so the mount at the route table is what is under test, not a hand-built
 //! router.
 //!
-//! The budget's two clauses: a configured door refuses the call past the window with the seam's
+//! The budget's two clauses: a configured door refuses the call past its budget with the seam's
 //! refusal shape, and the same door unconfigured neither refuses nor counts. The keying clauses:
 //! one budget per principal, shared across the five write doors, and never spent by a caller a
 //! gate refused or by a blob read. Counters live in `kb_principal_rate_counters`, which no other
@@ -20,7 +20,7 @@ use uuid::Uuid;
 use common::fixtures;
 use common::{generate_test_jwt, setup_test_app_with_state, TestApp};
 use temper_services::config::{BlobConfig, BlobCredentialMode};
-use temper_services::rate_limit::{RateLimitConfig, WindowLimit};
+use temper_services::rate_limit::{Budget, RateLimitConfig, RateLimitMode};
 use temper_substrate::blob_store::InMemoryBlobStore;
 
 /// A test-sized `BlobConfig`, as `blob_handler_test` builds it.
@@ -38,25 +38,26 @@ fn blob_cfg() -> BlobConfig {
 
 /// The app with a fake provider, the blob config, and the given blob-write budget (`None`: the
 /// shipped default, nothing configured).
-async fn app_with_budget(pool: PgPool, budget: Option<WindowLimit>) -> TestApp {
+async fn app_with_budget(pool: PgPool, budget: Option<Budget>) -> TestApp {
     setup_test_app_with_state(pool, move |state| {
         state.blob_store = Some(Arc::new(InMemoryBlobStore::default()));
         let mut config = (*state.config).clone();
         config.blob = Some(blob_cfg());
         config.rate_limit = budget.map(|limit| RateLimitConfig {
-            reconcile: None,
-            create_request: None,
             blob_write: Some(limit),
+            ..RateLimitConfig::with_mode(RateLimitMode::Enforce)
         });
         state.config = Arc::new(config);
     })
     .await
 }
 
-fn budget(max: i64) -> Option<WindowLimit> {
-    Some(WindowLimit {
+/// `max` calls per hour, all of them available at once from idle (`burst = max`).
+fn budget(max: i64) -> Option<Budget> {
+    Some(Budget {
         max,
         window_secs: 3600,
+        burst: max,
     })
 }
 
@@ -130,8 +131,8 @@ fn write_doors() -> Vec<(reqwest::Method, String)> {
 }
 
 /// **Limit-bites witness.** With a budget of two, the third commit inside the window is refused
-/// with the seam's refusal: `429`, code `TOO_MANY_REQUESTS`, and a `Retry-After` naming the rest
-/// of the window. Fails while the doors carry no budget: the third commit succeeds.
+/// with the seam's refusal: `429`, code `TOO_MANY_REQUESTS`, and a `Retry-After` naming when the
+/// next call would be admitted. Fails while the doors carry no budget: the third commit succeeds.
 #[sqlx::test(migrator = "temper_api::MIGRATOR")]
 async fn a_configured_blob_door_refuses_past_the_budget(pool: PgPool) {
     let app = app_with_budget(pool, budget(2)).await;
@@ -162,7 +163,7 @@ async fn a_configured_blob_door_refuses_past_the_budget(pool: PgPool) {
         .expect("Retry-After is seconds");
     assert!(
         retry > 0 && retry <= 3600,
-        "the rest of the window, got {retry}"
+        "within one emission interval, got {retry}"
     );
     let body: serde_json::Value = resp.json().await.expect("json body");
     assert_eq!(body["error"]["code"], "TOO_MANY_REQUESTS", "body {body}");
@@ -412,14 +413,14 @@ async fn an_unapproved_caller_spends_no_budget(pool: PgPool) {
     );
 }
 
-/// **Retry-After witness: a refusal never invites an immediate retry.** A budget already spent in
-/// a window about 1.5 s from its end is refused with the remaining time rounded up: `1` or `2`,
-/// depending on how long the request takes, and never `0`.
+/// **Retry-After witness: a refusal never invites an immediate retry.** A door that reopens about
+/// 1.5 s from now (one call per hour, its theoretical arrival time 1.5 s ahead) is refused with the
+/// remaining time rounded up: `1` or `2`, depending on how long the request takes, and never `0`.
 #[sqlx::test(migrator = "temper_api::MIGRATOR")]
-async fn a_refusal_near_the_end_of_the_window_never_says_retry_after_zero(pool: PgPool) {
+async fn a_refusal_just_before_the_door_reopens_never_says_retry_after_zero(pool: PgPool) {
     let app = app_with_budget(pool, budget(1)).await;
     let (profile, ctx, token) = principal_with_id(&app.pool).await;
-    seed_counter(&app.pool, profile, "3598.5 seconds", 1).await;
+    seed_tat(&app.pool, profile, "1.5 seconds").await;
 
     let resp = commit(&app, &token, ctx, vec![1]).await;
     assert_eq!(resp.status().as_u16(), 429, "the budget is already spent");
@@ -436,28 +437,28 @@ async fn a_refusal_near_the_end_of_the_window_never_says_retry_after_zero(pool: 
     );
 }
 
-/// **Window-reset witness.** A budget spent in a window that has since expired is not a refusal:
-/// the next call is admitted and starts a new window as its first call.
+/// **Idle witness.** A door whose theoretical arrival time has passed is idle: the next call is
+/// admitted and moves it one emission interval (an hour, at one call per hour) past now.
 #[sqlx::test(migrator = "temper_api::MIGRATOR")]
-async fn an_expired_window_resets_the_budget(pool: PgPool) {
+async fn an_idle_door_admits_and_advances_one_interval(pool: PgPool) {
     let app = app_with_budget(pool, budget(1)).await;
     let (profile, ctx, token) = principal_with_id(&app.pool).await;
-    seed_counter(&app.pool, profile, "7200 seconds", 99).await;
+    seed_tat(&app.pool, profile, "-7200 seconds").await;
 
     let resp = commit(&app, &token, ctx, vec![1]).await;
-    assert_eq!(
-        resp.status().as_u16(),
-        200,
-        "an expired window spends nothing"
-    );
-    let count: i64 = sqlx::query_scalar(
-        "SELECT call_count FROM kb_principal_rate_counters WHERE profile_id = $1",
+    assert_eq!(resp.status().as_u16(), 200, "an idle door admits");
+    let ahead: f64 = sqlx::query_scalar(
+        "SELECT extract(epoch FROM tat - now())::float8 FROM kb_principal_rate_counters \
+          WHERE profile_id = $1",
     )
     .bind(profile)
     .fetch_one(&app.pool)
     .await
     .expect("the counter row");
-    assert_eq!(count, 1, "the admitted call is the new window's first");
+    assert!(
+        (3590.0..=3600.0).contains(&ahead),
+        "one interval past the call, got {ahead}"
+    );
 }
 
 /// **Concurrency witness.** The count is one atomic statement per call, so parallel calls cannot
@@ -499,15 +500,14 @@ async fn principal_with_id(pool: &PgPool) -> (Uuid, Uuid, String) {
     )
 }
 
-/// Seed `profile`'s blob-write counter with `count` calls in a window that began `age` ago.
-async fn seed_counter(pool: &PgPool, profile: Uuid, age: &str, count: i64) {
+/// Seed `profile`'s blob-write door with its theoretical arrival time `offset` from now.
+async fn seed_tat(pool: &PgPool, profile: Uuid, offset: &str) {
     sqlx::query(
-        "INSERT INTO kb_principal_rate_counters (profile_id, door, window_started_at, call_count) \
-         VALUES ($1, 'blob_write', now() - $2::interval, $3)",
+        "INSERT INTO kb_principal_rate_counters (profile_id, door, tat) \
+         VALUES ($1, 'blob_write', now() + $2::interval)",
     )
     .bind(profile)
-    .bind(age)
-    .bind(count)
+    .bind(offset)
     .execute(pool)
     .await
     .expect("seed the counter");

@@ -60,7 +60,7 @@ pub async fn create_request(
         &state.pool,
         &auth.0,
         params,
-        state.config.rate_limit.and_then(|r| r.create_request),
+        state.config.rate_limit.and_then(|r| r.join_request()),
     )
     .await?;
     Ok((StatusCode::CREATED, Json(request)))

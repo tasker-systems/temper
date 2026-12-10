@@ -36,13 +36,13 @@ pub(super) fn shape_declare_routes() -> OpenApiRouter<AppState> {
 
 pub(super) fn gated_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
-        .routes(routes!(
-            handlers::resources::list,
-            handlers::resources::create
-        ))
+        // List, the resource PATCH and the meta PUT spend per-principal budgets, so they mount
+        // through `list_routes` and `resource_write_routes` (`routes::budgeted`) on these same
+        // paths; the routers merge by method. Create, the single read, delete and the meta read
+        // stay here, unbudgeted.
+        .routes(routes!(handlers::resources::create))
         .routes(routes!(
             handlers::resources::get,
-            handlers::resources::update,
             handlers::resources::delete
         ))
         .routes(routes!(handlers::resources::get_content))
@@ -113,18 +113,9 @@ pub(super) fn gated_routes() -> OpenApiRouter<AppState> {
             handlers::facets::list_edge_facets,
             handlers::facets::retract_edge_facet
         ))
-        .routes(routes!(handlers::graph::cogmap_neighborhood_slice))
-        .routes(routes!(handlers::graph::region_composition))
-        .routes(routes!(handlers::graph::context_panorama))
-        .routes(routes!(handlers::graph::context_composition))
-        .routes(routes!(handlers::graph::entry))
-        .routes(routes!(handlers::graph::traverse))
-        .routes(routes!(handlers::graph::atlas_home))
-        .routes(routes!(handlers::graph::cogmap_panorama))
-        .routes(routes!(
-            handlers::meta::get_meta,
-            handlers::meta::update_meta
-        ))
+        // The graph reads, the event trail among them, spend the per-principal graph budget:
+        // `graph_routes` (`routes::budgeted`).
+        .routes(routes!(handlers::meta::get_meta))
         .routes(routes!(
             handlers::resources::grant,
             handlers::resources::revoke
@@ -178,8 +169,8 @@ pub(super) fn gated_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::teams::set_public_within_policy))
         // System admin only: the handler mints `SystemAdmin` before anything else.
         .routes(routes!(handlers::teams::set_auto_join))
-        .routes(routes!(handlers::ingest::create))
-        .routes(routes!(handlers::ingest::update))
+        // `POST /api/ingest` and `PUT /api/ingest/{id}` spend the per-principal ingest budget:
+        // `ingest_routes` (`routes::budgeted`). The segmented doors below are unbudgeted.
         .routes(routes!(
             handlers::segments::list_blocks_handler,
             handlers::segments::append_block_handler
@@ -220,15 +211,14 @@ pub(super) fn gated_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::auditor::complete))
         .routes(routes!(handlers::events::cursor))
         .routes(routes!(handlers::events::changes))
-        .routes(routes!(handlers::events::element_trail))
         // The vocabularies each kind of work carries. Caller-independent answers over the
         // embedded schemas — still on the gated surface, because caller-independence is a
         // property of the answer and not a reason to publish it.
         .routes(routes!(handlers::schema::list_doc_types))
         .routes(routes!(handlers::schema::describe_doc_type))
         .routes(routes!(handlers::schema::describe_open_meta))
-        .routes(routes!(handlers::search::search))
-        .merge(super::query::query_routes())
+        // Search and query spend per-principal budgets: `search_routes` (`routes::budgeted`) and
+        // `query_routes` (`routes::query`).
         // The admin ledger's read surface. Not in the admin group despite its path:
         // `list_by_actor` is self-gating (an actor reads their own acts) and `list_by_subject`
         // dispatches per act family, so a non-admin can be answered. Authorization is in

@@ -2058,7 +2058,7 @@ pub struct CreateJoinRequestParams {
 /// (D12); the old open-mode rejection is gone — under D11 a request is legitimate in any mode.
 ///
 /// `request_rate` is the rate-limit seam's per-principal bound on this door
-/// (`crate::rate_limit`); `None` is the shipped default-off posture and skips the guard
+/// (`crate::rate_limit`), with the mode it runs in; `None` is the shipped default-off posture and skips the guard
 /// entirely. The guard is *the requirement in the service signature* — a caller cannot
 /// reach the standing write or the INSERT without stating whether the door is limited —
 /// the same enclosure posture the admin acts use for authorization. Keyed on the
@@ -2074,7 +2074,10 @@ pub async fn create_join_request(
     pool: &PgPool,
     requester: &HumanPrincipal,
     params: CreateJoinRequestParams,
-    request_rate: Option<crate::rate_limit::WindowLimit>,
+    request_rate: Option<(
+        crate::rate_limit::WindowLimit,
+        crate::rate_limit::RateLimitMode,
+    )>,
 ) -> ApiResult<JoinRequest> {
     let profile_id = requester.profile_id();
     // Pressure before standing: the guard reads a windowed COUNT over this table's own

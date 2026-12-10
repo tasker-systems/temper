@@ -23,6 +23,7 @@ use temper_services::state::AppState;
         ),
         (status = 400, description = "Invalid request", body = ErrorBody),
         (status = 401, description = "Unauthorized", body = ErrorBody),
+        (status = 429, description = "Too many search requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited)", body = ErrorBody),
     )
 )]
 // The `x-temper-search-diagnostics` response header is GONE. It carried `SearchDiagnostics`

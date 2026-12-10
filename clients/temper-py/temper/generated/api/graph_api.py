@@ -98,6 +98,7 @@ class GraphApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "AtlasHome",
+            '429': "ErrorBody",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -164,6 +165,7 @@ class GraphApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "AtlasHome",
+            '429': "ErrorBody",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -230,6 +232,7 @@ class GraphApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "AtlasHome",
+            '429': "ErrorBody",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -366,6 +369,7 @@ class GraphApi:
             '200': "AtlasSubgraph",
             '400': None,
             '404': None,
+            '429': "ErrorBody",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -442,6 +446,7 @@ class GraphApi:
             '200': "AtlasSubgraph",
             '400': None,
             '404': None,
+            '429': "ErrorBody",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -518,6 +523,7 @@ class GraphApi:
             '200': "AtlasSubgraph",
             '400': None,
             '404': None,
+            '429': "ErrorBody",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -672,6 +678,7 @@ class GraphApi:
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "TerritoryOverview",
             '404': None,
+            '429': "ErrorBody",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -747,6 +754,7 @@ class GraphApi:
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "TerritoryOverview",
             '404': None,
+            '429': "ErrorBody",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -822,6 +830,7 @@ class GraphApi:
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "TerritoryOverview",
             '404': None,
+            '429': "ErrorBody",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -983,6 +992,7 @@ class GraphApi:
             '400': "ErrorBody",
             '401': "ErrorBody",
             '404': "ErrorBody",
+            '429': "ErrorBody",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -1076,6 +1086,7 @@ class GraphApi:
             '400': "ErrorBody",
             '401': "ErrorBody",
             '404': "ErrorBody",
+            '429': "ErrorBody",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -1169,6 +1180,7 @@ class GraphApi:
             '400': "ErrorBody",
             '401': "ErrorBody",
             '404': "ErrorBody",
+            '429': "ErrorBody",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -1344,6 +1356,7 @@ class GraphApi:
             '400': "ErrorBody",
             '401': "ErrorBody",
             '404': "ErrorBody",
+            '429': "ErrorBody",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -1429,6 +1442,7 @@ class GraphApi:
             '400': "ErrorBody",
             '401': "ErrorBody",
             '404': "ErrorBody",
+            '429': "ErrorBody",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -1514,6 +1528,7 @@ class GraphApi:
             '400': "ErrorBody",
             '401': "ErrorBody",
             '404': "ErrorBody",
+            '429': "ErrorBody",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -1671,6 +1686,7 @@ class GraphApi:
             '200': "AtlasEntry",
             '400': "ErrorBody",
             '401': "ErrorBody",
+            '429': "ErrorBody",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -1748,6 +1764,7 @@ class GraphApi:
             '200': "AtlasEntry",
             '400': "ErrorBody",
             '401': "ErrorBody",
+            '429': "ErrorBody",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -1825,6 +1842,7 @@ class GraphApi:
             '200': "AtlasEntry",
             '400': "ErrorBody",
             '401': "ErrorBody",
+            '429': "ErrorBody",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -1971,6 +1989,7 @@ class GraphApi:
             '200': "AtlasSubgraph",
             '400': None,
             '404': None,
+            '429': "ErrorBody",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -2047,6 +2066,7 @@ class GraphApi:
             '200': "AtlasSubgraph",
             '400': None,
             '404': None,
+            '429': "ErrorBody",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -2123,6 +2143,7 @@ class GraphApi:
             '200': "AtlasSubgraph",
             '400': None,
             '404': None,
+            '429': "ErrorBody",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -2270,6 +2291,7 @@ class GraphApi:
             '200': "AtlasSubgraph",
             '400': "ErrorBody",
             '401': "ErrorBody",
+            '429': "ErrorBody",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -2347,6 +2369,7 @@ class GraphApi:
             '200': "AtlasSubgraph",
             '400': "ErrorBody",
             '401': "ErrorBody",
+            '429': "ErrorBody",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -2424,6 +2447,7 @@ class GraphApi:
             '200': "AtlasSubgraph",
             '400': "ErrorBody",
             '401': "ErrorBody",
+            '429': "ErrorBody",
         }
         response_data = self.api_client.call_api(
             *_param,

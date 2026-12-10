@@ -1,0 +1,48 @@
+title    = "Six expensive doors take an optional per-principal budget, every budget counts by GCRA, and RATE_LIMIT_MODE chooses observe or enforce"
+pr       = "self"
+classes  = ["additive", "behavioral", "spec-correction"]
+surfaces = ["http", "mcp", "erasure-policy"]
+status   = "signal-only"
+body = '''
+Six doors gain a per-principal request budget, each off until the operator sets it:
+search (POST /api/search), query (POST /api/query), ingest (POST /api/ingest, PUT
+/api/ingest/{id}), graph (every /api/graph/* route and POST /api/cogmaps/{id}/graph/slice),
+list (GET /api/resources) and resource write (PUT /api/resources/{id}/meta, PATCH
+/api/resources/{id}). Each reads RATE_LIMIT_<DOOR>_MAX and _WINDOW_SECS plus an optional _BURST.
+The blob-write budget moves from a fixed window to the same GCRA: MAX per WINDOW_SECS sustained,
+BURST (default MAX) at once from idle, and a refused call no longer moves the door's state. A
+BURST whose tolerance (BURST × WINDOW_SECS / MAX) passes 1,000 years refuses to boot.
+
+Behavioral: RATE_LIMIT_MODE (observe | enforce) is now required once any per-principal budget is
+set; a budget with no mode refuses to boot. Observe counts and adds a rate_limit.would_refuse
+span event per call it would refuse, refusing nothing; enforce answers 429 TOO_MANY_REQUESTS with
+Retry-After. When a counter statement fails, observe admits the call and adds a
+rate_limit.counter_error span event naming the door and the error; enforce answers with the error.
+A deployment that sets only RATE_LIMIT_RECONCILE_* or RATE_LIMIT_CREATE_REQUEST_*
+and no mode boots unchanged and enforces as before. A conditional write refused 412 or 503
+spends the resource-write budget. At boot one rate_limit.configured span event reports the
+parsed mode and numbers.
+
+Shape: the budgeted operations each gain a documented 429 response in openapi.json (additive);
+the TS and Python SDKs regenerate. kb_principal_rate_counters gains a tat column
+(additive, migration 20261210000010); its window_started_at and call_count are no longer written
+and gain defaults (now() and 0), so the previous release's code counts on from a row this release
+inserted, during the deploy or after a rollback. A later migration drops those two columns once no
+deployed code writes them. The
+erasure estate's reason for the table now names the GCRA timestamp.
+
+Who observes: only deployments that set a budget. Unset, which is the default, every door behaves
+as before and no counter is written. Through MCP, a relayed tool call spends the caller's budget on
+the API door it reaches. Witnesses in crates/temper-api/tests/principal_budgets_test.rs,
+rate_limit_observe_span_test.rs and blob_rate_limit_test.rs, and the parse in
+temper-services rate_limit's unit tests.
+
+Why spec-correction too (ruling 35, decision 01a21d95-1e3d-70bb-a01f-c3b2d3e9e658): the shape
+movement the declared-class gate charges here is not this PR's. It is #1480's oneOf→anyOf
+correction of RefusalReason (entry `open-enums-publish-any-of`), which the release-relative reading
+re-charges on every operation this PR touches that reaches RefusalReason through ErrorBody
+(COMPAT-1's residue: an earlier declared break can be re-charged). This PR's own change stays
+additive + behavioral: one documented 429 response per budgeted operation.
+
+Release relevance: signal-only.
+'''

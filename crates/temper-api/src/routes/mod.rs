@@ -15,6 +15,7 @@
 mod admin;
 mod auth_only;
 mod blob_doors;
+mod budgeted;
 mod embed_internal;
 mod fallback;
 mod gated;
@@ -44,10 +45,12 @@ use auth_only::{auth_only_routes, auth_only_status_routes};
 use blob_doors::{
     blob_commit_body_limit, blob_commit_routes, blob_segment_routes, blob_write_routes,
 };
+use budgeted::{graph_routes, ingest_routes, list_routes, resource_write_routes, search_routes};
 use embed_internal::embed_internal_routes;
 use gated::{gated_routes, shape_declare_routes};
 use internal::{internal_routes, slack_link_internal_routes, slack_mint_internal_routes};
 use public::public_routes;
+use query::query_routes;
 use slack_link_public::slack_link_public_routes;
 use temper_services::rate_limit::PrincipalDoor;
 use temper_services::state::AppState;
@@ -235,7 +238,7 @@ fn route_table() -> Vec<Group> {
         // bearer. (The pre-table comment called this position INNERMOST — a mis-statement
         // of axum's ordering, corrected here with the source cited in the module doc.)
         // The inherited 25 MB ceiling is the OUTER layer so the doors that chose their
-        // own limits (the blob rows below, `/api/query` inside the group) stay inner
+        // own limits (the blob, query and shape-declare rows below) stay inner
         // and win on their routes — the network door's ruling 3, design §D4.
         Group { key: "gated_routes", tier: Tier::Gated, build: Documented(gated_routes), body_limit: None, serves: Serves::AppOnly, preconditions: Preconditions::Refused, anonymous: Anonymous::Refused, rate_limit: None },
         // The system-admin surface: the gated stack with the machine refusal, its own row so
@@ -258,6 +261,17 @@ fn route_table() -> Vec<Group> {
         // and its inherited ceiling, and the same blob-write budget as the two rows above. Their
         // paths are shared with blob reads in `gated_routes`; the routers merge by method.
         Group { key: "blob_write_routes", tier: Tier::Gated, build: Documented(blob_write_routes), body_limit: None, serves: Serves::AppOnly, preconditions: Preconditions::Refused, anonymous: Anonymous::Refused, rate_limit: Some(PrincipalDoor::BlobWrite) },
+        // The budgeted doors (`routes::budgeted`, `routes::query`): the gated tier, each group's
+        // per-principal budget, and nothing else of their own but the query door's body limit, INNER
+        // to the tier stack so its 25 MiB wins on its route. List, the resource PATCH and the meta
+        // PUT share their paths with unbudgeted methods in `gated_routes`; the routers merge by
+        // method, so those methods spend nothing.
+        Group { key: "search_routes", tier: Tier::Gated, build: Documented(search_routes), body_limit: None, serves: Serves::AppOnly, preconditions: Preconditions::Refused, anonymous: Anonymous::Refused, rate_limit: Some(PrincipalDoor::Search) },
+        Group { key: "query_routes", tier: Tier::Gated, build: Documented(query_routes), body_limit: Some(BodyLimit::Fixed(QUERY_MAX_BODY_BYTES)), serves: Serves::AppOnly, preconditions: Preconditions::Refused, anonymous: Anonymous::Refused, rate_limit: Some(PrincipalDoor::Query) },
+        Group { key: "ingest_routes", tier: Tier::Gated, build: Documented(ingest_routes), body_limit: None, serves: Serves::AppOnly, preconditions: Preconditions::Refused, anonymous: Anonymous::Refused, rate_limit: Some(PrincipalDoor::Ingest) },
+        Group { key: "graph_routes", tier: Tier::Gated, build: Documented(graph_routes), body_limit: None, serves: Serves::AppOnly, preconditions: Preconditions::Refused, anonymous: Anonymous::Refused, rate_limit: Some(PrincipalDoor::Graph) },
+        Group { key: "list_routes", tier: Tier::Gated, build: Documented(list_routes), body_limit: None, serves: Serves::AppOnly, preconditions: Preconditions::Refused, anonymous: Anonymous::Refused, rate_limit: Some(PrincipalDoor::List) },
+        Group { key: "resource_write_routes", tier: Tier::Gated, build: Documented(resource_write_routes), body_limit: None, serves: Serves::AppOnly, preconditions: Preconditions::Refused, anonymous: Anonymous::Refused, rate_limit: Some(PrincipalDoor::ResourceWrite) },
         // The shape declare POSTs, at the gated tier with their own body limit INNER to the tier
         // stack, so a schema-sized 512 KiB wins over the inherited 25 MiB on these two routes.
         // They share their paths with the list GETs in `gated_routes`; the routers merge by method.
@@ -311,7 +325,7 @@ fn mount_group(group: &Group, state: &AppState) -> Router<AppState> {
     // tier, so only a caller every gate admitted spends it. `route_layer` keeps the router-level
     // fallback (an unmatched path's 404) out of the budget, but in axum it still wraps each path's
     // method router whole, its 405 fallback included. Where a budgeted path is shared with a read
-    // group, the merge keeps the later-merged router's fallback, and the blob rows come after
+    // group, the merge keeps the later-merged router's fallback, and the budgeted rows come after
     // `gated_routes`, so an admitted caller's unmounted method on that path spends one call and
     // past the budget is answered 429. That costs only the caller's own budget.
     let router = match group.rate_limit {

@@ -88,7 +88,8 @@ pub async fn changes(
     security(("bearer_auth" = [])),
     responses(
         (status = 200, description = "Event trail", body = EventTrail),
-        (status = 400, description = "Unknown element kind")
+        (status = 400, description = "Unknown element kind"),
+        (status = 429, description = "Too many graph requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited)", body = ErrorBody),
     )
 )]
 pub async fn element_trail(

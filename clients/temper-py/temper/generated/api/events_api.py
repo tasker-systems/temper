@@ -719,6 +719,7 @@ class EventsApi:
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "EventTrail",
             '400': None,
+            '429': "ErrorBody",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -794,6 +795,7 @@ class EventsApi:
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "EventTrail",
             '400': None,
+            '429': "ErrorBody",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -869,6 +871,7 @@ class EventsApi:
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "EventTrail",
             '400': None,
+            '429': "ErrorBody",
         }
         response_data = self.api_client.call_api(
             *_param,
