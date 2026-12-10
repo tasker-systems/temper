@@ -1,0 +1,76 @@
+"""An ambient credential: held outside the process and attached in transit.
+
+The behaviour pinned here is the CLI's `TEMPER_AUTH=ambient` mode, reached by the caller
+passing `Ambient()` where a credential would go: no Authorization header ever leaves
+the process, a 401 is the server's answer and is surfaced untouched, and there is no
+token anywhere to load, refresh or store.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+import temper
+from temper import Ambient, BearerToken, Client, Credentials, Unauthorized
+from temper.generated.api.profile_api import ProfileApi
+from tests.fixtures import profile_with_entitlements
+
+PROFILE = profile_with_entitlements()
+
+
+@pytest.fixture
+def configured(server):
+    temper.configure(base_url=server.url)
+    return server
+
+
+# `GET /api/profile` is declared `security: [bearer_auth]`, so it is an operation whose
+# Authorization header the generated core would emit if a token were bound.
+def profile(api):
+    return ProfileApi(api).get_profile()
+
+
+def test_an_ambient_request_carries_no_authorization_header(configured):
+    configured.respond_json(PROFILE)
+
+    result = Client(Ambient()).call(profile, idempotent=True)
+
+    assert result.slug == "j-cole-taylor"
+    sent = configured.requests[-1]
+    assert "authorization" not in sent.headers
+    assert sent.headers["x-temper-surface"] == "sdk"
+
+
+def test_an_outer_token_does_not_leak_into_an_ambient_call(configured):
+    # The token lives in a ContextVar. An ambient call that merely skipped binding one
+    # would send whatever an enclosing `with_token` had bound.
+    configured.respond_json(PROFILE)
+
+    with temper.with_token("outer"):
+        Client(Ambient()).call(profile, idempotent=True)
+        # ...and the enclosing scope gets its token back afterwards.
+        assert temper.current_token() == "outer"
+
+    assert "authorization" not in configured.requests[-1].headers
+
+
+def test_an_ambient_401_is_the_servers_answer_untouched(configured):
+    configured.always(status=401, body='{"error":{"message":"the proxy attached nothing"}}')
+
+    with pytest.raises(Unauthorized) as excinfo:
+        Client(Ambient()).call(profile, idempotent=True)
+
+    assert str(excinfo.value) == "the proxy attached nothing"
+    assert len(configured.requests) == 1
+
+
+def test_ambient_is_not_a_credential():
+    # Only Ambient may mean "no token". If it satisfied the Credentials protocol, a
+    # caller could pass it anywhere a token is expected and get a None where a string
+    # was promised.
+    assert not isinstance(Ambient(), Credentials)
+    assert isinstance(BearerToken("tok"), Credentials)
+
+
+def test_ambient_holds_nothing_to_print():
+    assert repr(Ambient()) == "Ambient()"

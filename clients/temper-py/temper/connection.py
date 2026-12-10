@@ -199,6 +199,22 @@ def with_token(token: str) -> Iterator[None]:
         _TOKEN.reset(reset)
 
 
+@contextmanager
+def _without_token() -> Iterator[None]:
+    """Bind NO token for the duration of the block — an `Ambient` call.
+
+    Binds `None` rather than leaving the context alone. The token is read from the
+    current context, so a call that merely skipped binding would send whatever an
+    enclosing `with_token` had bound: an identity the caller did not choose for it.
+    Private, because `Ambient` is the one way to say "no token"; `Client` reaches it.
+    """
+    reset = _TOKEN.set(None)
+    try:
+        yield
+    finally:
+        _TOKEN.reset(reset)
+
+
 class Connection:
     """The process-global `ApiClient`, plus the settings that built it.
 

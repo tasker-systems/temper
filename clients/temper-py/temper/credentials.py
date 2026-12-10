@@ -1,4 +1,4 @@
-"""Two credential strategies behind one interface.
+"""Two credential strategies behind one interface, and one value that is not a credential.
 
 Precedence is not discovered from the environment — it is the caller's explicit
 choice. That avoids, structurally, the drift the steward's `temper-auth.ts` header
@@ -84,6 +84,28 @@ class BearerToken:
             "BearerToken cannot refresh; mint a new token upstream",
             status=401,
         )
+
+
+class Ambient:
+    """No credential in this process: an egress proxy attaches one in transit.
+
+    For a host whose proxy adds the `Authorization` header to requests bound for the
+    API host, so no token is ever in the process. Pass it to `Client` where a credential
+    would go. Every request then leaves with no `Authorization` header, a 401 is the
+    server's answer and comes back untouched (there is nothing here to refresh), and
+    nothing is read from or written to any credential store. Identity comes from the
+    server: `Client.whoami()`. This is the CLI's `TEMPER_AUTH=ambient`; this package
+    does not read that variable, because choosing a credential is the caller's job.
+
+    Deliberately NOT a `Credentials`. That protocol promises a token string, and
+    "no token" is a statement only this value may make: a strategy whose `token()`
+    could return nothing would turn a failed mint into an unauthenticated request.
+    """
+
+    __slots__ = ()
+
+    def __repr__(self) -> str:
+        return "Ambient()"
 
 
 class ClientCredentials:

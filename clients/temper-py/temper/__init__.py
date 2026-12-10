@@ -32,7 +32,7 @@ from temper.connection import (
     reset_connection,
     with_token,
 )
-from temper.credentials import BearerToken, ClientCredentials, Credentials
+from temper.credentials import Ambient, BearerToken, ClientCredentials, Credentials
 from temper.errors import (
     BadRequest,
     Conflict,
@@ -66,6 +66,7 @@ __all__ = [
     "MAX_READ_ATTEMPTS",
     "SURFACE",
     "Act",
+    "Ambient",
     "BadRequest",
     "BearerToken",
     "Client",

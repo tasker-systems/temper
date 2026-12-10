@@ -19,12 +19,13 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from typing import Any, TypeVar
 
 import urllib3.exceptions
 
 from temper import connection as _connection
-from temper.credentials import Credentials
+from temper.credentials import Ambient, Credentials
 from temper.errors import TemperError, TransientError, Unauthorized, map_error
 from temper.generated.api.profile_api import ProfileApi
 from temper.generated.api.search_api import SearchApi
@@ -48,7 +49,7 @@ def default_backoff(attempt: int) -> None:
 class Client:
     def __init__(
         self,
-        credentials: Credentials,
+        credentials: Credentials | Ambient,
         *,
         backoff: Callable[[int], None] = default_backoff,
     ) -> None:
@@ -80,7 +81,7 @@ class Client:
         while True:
             attempt += 1
             try:
-                with _connection.with_token(self._credentials.token()):
+                with self._bind_credential():
                     return fn(api)
             except (ApiException, urllib3.exceptions.HTTPError) as caught:
                 # Bound outside the `except` so the retry/repair decisions below read as
@@ -120,8 +121,17 @@ class Client:
 
     # -- internals -----------------------------------------------------------
 
+    def _bind_credential(self) -> AbstractContextManager[None]:
+        if isinstance(self._credentials, Ambient):
+            return _connection._without_token()
+        return _connection.with_token(self._credentials.token())
+
     def _repair_credentials(self, error: TemperError, reminted: bool) -> bool:
         if not isinstance(error, Unauthorized) or reminted:
+            return False
+        if isinstance(self._credentials, Ambient):
+            # The credential was attached in transit, by something this process cannot
+            # ask for another. The 401 is the server's answer about it.
             return False
         if not self._credentials.can_refresh:
             # The gem reaches the same outcome by letting BearerToken#refresh! raise
