@@ -25,7 +25,7 @@ parsed mode and numbers.
 
 Shape: the budgeted operations each gain a documented 429 response in openapi.json (additive);
 the TS and Python SDKs regenerate. kb_principal_rate_counters gains a tat column
-(additive, migration 20261206000010); its window_started_at and call_count are no longer written
+(additive, migration 20261210000010); its window_started_at and call_count are no longer written
 and gain defaults (now() and 0), so the previous release's code counts on from a row this release
 inserted, during the deploy or after a rollback. A later migration drops those two columns once no
 deployed code writes them. The

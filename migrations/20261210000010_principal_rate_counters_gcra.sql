@@ -49,7 +49,7 @@ COMMENT ON COLUMN kb_principal_rate_counters.call_count IS
   'migration.';
 
 SELECT declare_migration(
-    20261206000010,
+    20261210000010,
     'additive',
     'GCRA for the per-principal rate-limit doors. kb_principal_rate_counters gains tat timestamptz '
     'NOT NULL DEFAULT ''-infinity'' (an idle door, so existing rows and rows the previous release '
