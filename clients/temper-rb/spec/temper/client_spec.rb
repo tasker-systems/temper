@@ -137,4 +137,92 @@ RSpec.describe Temper::Client do
     expect { c.whoami }.to raise_error(Temper::ServerError)
     expect(attempts).to eq([1, 2])
   end
+
+  # An ambient credential is held outside the process: an egress proxy attaches it in
+  # transit. The gem's side of that is to send no Authorization header at all -- not an
+  # empty one -- and to hand a 401 back as the server's answer.
+  describe 'with an Ambient credential' do
+    let(:ambient) { Temper::Credentials::Ambient.new }
+
+    def without_authorization = ->(req) { !req.headers.key?('Authorization') }
+
+    it 'sends no Authorization header, not even an empty Bearer' do
+      stub_request(:get, 'https://api.test/api/profile')
+        .with(headers: { 'X-Temper-Surface' => 'sdk' }, &without_authorization)
+        .to_return(json(profile_body))
+
+      client(credentials: ambient).whoami
+      expect(a_request(:get, 'https://api.test/api/profile')).to have_been_made.once
+    end
+
+    it 'does not leak an enclosing with_token into the call' do
+      stub_request(:get, 'https://api.test/api/profile')
+        .with(&without_authorization)
+        .to_return(json(profile_body))
+
+      Temper.with_token('outer') do
+        client(credentials: ambient).whoami
+        expect(Temper.current_token).to eq('outer')
+      end
+    end
+
+    it "surfaces a 401 as the server's answer, after one request" do
+      stub_request(:get, 'https://api.test/api/profile').to_return(
+        status: 401, body: JSON.generate(error: { message: 'the proxy attached nothing' })
+      )
+
+      expect { client(credentials: ambient).whoami }
+        .to raise_error(Temper::Unauthorized, 'the proxy attached nothing')
+      expect(a_request(:get, 'https://api.test/api/profile')).to have_been_made.once
+    end
+
+    it 'is not a credential: it has no token to hand over' do
+      expect(ambient).not_to respond_to(:token)
+      expect(ambient).not_to respond_to(:refresh!)
+    end
+
+    # The cross-language contract: tests/contracts/ambient-request.json.
+    it 'matches the shared ambient wire contract' do
+      contract = JSON.parse(File.read(File.expand_path('../../../../tests/contracts/ambient-request.json',
+                                                       __dir__)))
+      stub_request(:get, 'https://api.test/api/profile').to_return(
+        status: 401, body: JSON.generate(error: { message: 'no credential attached' })
+      )
+
+      expect { client(credentials: ambient).whoami }.to raise_error(Temper::Unauthorized)
+
+      expect(
+        a_request(:get, 'https://api.test/api/profile').with do |req|
+          sent = req.headers.transform_keys(&:downcase)
+          contract.fetch('absent_request_headers').none? { |name| sent.key?(name) } &&
+            contract.fetch('required_request_headers').all? { |name, value| sent[name] == value }
+        end
+      ).to have_been_made.times(contract.fetch('on_401').fetch('requests_sent'))
+    end
+  end
+
+  # A strategy that cannot mint gets the server's 401 back untouched, as temper-py and
+  # temper-ts do. Asking it to refresh would replace temper's answer -- the body a human is
+  # trying to read -- with a message about the client's own plumbing.
+  describe 'a credential that cannot refresh' do
+    it "gets the server's own 401 back from a BearerToken" do
+      stub_request(:get, 'https://api.test/api/profile').to_return(
+        status: 401, body: JSON.generate(error: { message: 'the servers own words' })
+      )
+
+      expect { client.whoami }.to raise_error(Temper::Unauthorized, 'the servers own words')
+      expect(a_request(:get, 'https://api.test/api/profile')).to have_been_made.once
+    end
+
+    it 'is never asked to refresh' do
+      cannot = Class.new do
+        def token = 'tok-1'
+        def can_refresh? = false
+        def refresh! = raise('refresh! must not be called on a credential that cannot refresh')
+      end.new
+      stub_request(:get, 'https://api.test/api/profile').to_return(status: 401, body: '{}')
+
+      expect { client(credentials: cannot).whoami }.to raise_error(Temper::Unauthorized)
+    end
+  end
 end

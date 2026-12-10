@@ -81,6 +81,23 @@ Temper's own authorization server mints with its server-side `AS_AUDIENCE` and
 ignores a request-supplied one, so the SDK leaves `audience` off the wire entirely
 rather than sending an empty string.
 
+## Behind an egress proxy
+
+On a host whose egress proxy attaches the credential to requests bound for the API
+host, there is no token in the process to hand over. Pass
+`Temper::Credentials::Ambient` instead:
+
+```ruby
+client = Temper::Client.new(credentials: Temper::Credentials::Ambient.new)
+client.whoami   # identity comes from the server
+```
+
+Every request then leaves with no `Authorization` header, even inside an enclosing
+`Temper.with_token`. A 401 is the server's answer about what the proxy attached, so it
+comes back as `Temper::Unauthorized` untouched, with no refresh and no retry, and
+nothing reads or writes a credential store. This is the CLI's `TEMPER_AUTH=ambient`;
+the gem does not read that variable, so selecting `Ambient` is the caller's choice.
+
 ## Correlation across the enqueue boundary
 
 The Puma request writes as the signed-in user; the Sidekiq job it enqueues writes

@@ -15,6 +15,7 @@ RSpec.describe Temper::Credentials do
     end
 
     it 'cannot refresh and says so' do
+      expect(described_class.new('abc').can_refresh?).to be(false)
       expect { described_class.new('abc').refresh! }.to raise_error(Temper::Unauthorized)
     end
   end
@@ -50,6 +51,11 @@ RSpec.describe Temper::Credentials do
         true
       end).to have_been_made.once
       form
+    end
+
+    it 'can refresh: it mints' do
+      creds = described_class.new(token_url: token_url, client_id: 'c', client_secret: 's')
+      expect(creds.can_refresh?).to be(true)
     end
 
     it 'mints a token on first use, form-encoded, with the M2M fields' do

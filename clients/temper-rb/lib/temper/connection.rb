@@ -12,6 +12,25 @@ module Temper
   TOKEN_KEY = :temper_access_token
   private_constant :TOKEN_KEY
 
+  # The generated Configuration, minus one thing: with no token bound, no
+  # Authorization header.
+  #
+  # The generated #auth_settings always answers bearer_auth, with
+  # "Bearer #{access_token_with_refresh}" as its value, so a nil token still puts an
+  # `Authorization: Bearer` header on the wire. An Ambient credential binds nil because
+  # an egress proxy attaches the real one, and a header this process sent would claim
+  # an identity it does not hold. The generated ApiClient skips an auth name its
+  # configuration does not answer (`next unless auth_setting`), so dropping the entry
+  # is all it takes -- and the generated files stay as the generator wrote them.
+  class TokenScopedConfiguration < Generated::Configuration
+    def auth_settings
+      settings = super
+      return settings unless access_token_with_refresh.nil?
+
+      settings.except('bearer_auth')
+    end
+  end
+
   class << self
     # One ApiClient per process => one Faraday connection => one
     # net-http-persistent per-thread pool.
@@ -58,7 +77,7 @@ module Temper
     end
 
     def build_generated_config
-      Generated::Configuration.new.tap do |c|
+      TokenScopedConfiguration.new.tap do |c|
         apply_endpoint(c, base_uri)
         c.access_token_getter = -> { Temper.current_token }
         configure_faraday(c)

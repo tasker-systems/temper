@@ -54,15 +54,19 @@ module Temper
     #   idempotent: false => a write. NEVER auto-retried.
     #
     # A 401 is repaired once, for reads and writes alike: re-authenticating is not
-    # re-submitting. BearerToken#refresh! raises, so a bearer caller makes exactly
-    # one request and the Unauthorized propagates out of refresh! itself.
+    # re-submitting. A credential that cannot refresh (BearerToken, Ambient) gets the
+    # server's 401 back untouched after exactly one request.
+    #
+    # An Ambient credential binds no token -- nil, not "leave whatever is there", so an
+    # enclosing Temper.with_token cannot leak into the call -- and the connection then
+    # sends no Authorization header at all.
     def call(idempotent: false, &block)
       attempt = 0
       reminted = false
 
       begin
         attempt += 1
-        Temper.with_token(@credentials.token) { block.call(Temper.api_client) }
+        Temper.with_token(bound_token) { block.call(Temper.api_client) }
       rescue Generated::ApiError => e
         error = ErrorMapper.call(e)
 
@@ -80,13 +84,27 @@ module Temper
 
     private
 
-    # BearerToken#refresh! raises Unauthorized, so a bearer caller never reaches
-    # the retry -- the raise propagates straight out of refresh!.
+    def ambient? = @credentials.is_a?(Credentials::Ambient)
+
+    def bound_token = ambient? ? nil : @credentials.token
+
+    # Asking a credential that cannot mint to refresh would replace temper's real 401 --
+    # the body a human is trying to read -- with a message about the client's own
+    # plumbing. temper-py and temper-ts ask first for the same reason. A caller's own
+    # strategy that predates #can_refresh? keeps the old behaviour: it is asked.
     def repair_credentials?(error, reminted)
       return false unless error.is_a?(Unauthorized) && !reminted
+      return false unless can_refresh?
 
       @credentials.refresh!
       true
+    end
+
+    def can_refresh?
+      return false if ambient?
+      return true unless @credentials.respond_to?(:can_refresh?)
+
+      @credentials.can_refresh?
     end
 
     def retryable_read?(error, idempotent, attempt)

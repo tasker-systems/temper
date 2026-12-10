@@ -5,8 +5,9 @@ require 'json'
 require 'uri'
 
 module Temper
-  # Two strategies behind one interface. Precedence is not discovered from the
-  # environment -- it is the caller's explicit choice. That avoids, structurally,
+  # Two strategies behind one interface, and Ambient, which is not a credential at all.
+  # Precedence is not discovered from the environment -- it is the caller's explicit
+  # choice. That avoids, structurally,
   # the drift the steward's temper-auth.ts header documents: its schedules went
   # Connect-first while its MCP connection went M2M-first, so on the Auth0-fronted
   # prod instance the schedules' REST calls silently failed while MCP worked.
@@ -22,9 +23,30 @@ module Temper
 
       attr_reader :token
 
+      # Client asks before it spends its one 401 repair, so a BearerToken caller gets the
+      # server's 401 -- the body a human is trying to read -- rather than this class's.
+      def can_refresh? = false
+
       def refresh!
         raise Unauthorized.new('BearerToken cannot refresh; mint a new token upstream', status: 401)
       end
+    end
+
+    # No credential in this process: an egress proxy attaches one in transit.
+    #
+    # For a host whose proxy adds the Authorization header to requests bound for the API
+    # host, so no token is ever in the process. Pass it to Temper::Client as
+    # `credentials:`. Every request then leaves with no Authorization header, a 401 is the
+    # server's answer and comes back untouched (there is nothing here to refresh), and
+    # nothing reads or writes a credential store. Identity comes from the server:
+    # Client#whoami. This is the CLI's TEMPER_AUTH=ambient; the gem does not read that
+    # variable, because choosing a credential is the caller's job.
+    #
+    # Deliberately has no #token or #refresh!. Those promise a token string, and "no
+    # token" is a statement only this class may make: a strategy whose #token could
+    # return nil would turn a failed mint into an unauthenticated request.
+    class Ambient
+      def inspect = '#<Temper::Credentials::Ambient>'
     end
 
     # A client_credentials machine principal -- a Sidekiq worker.
@@ -80,6 +102,8 @@ module Temper
           @token
         end
       end
+
+      def can_refresh? = true
 
       def refresh!
         @mutex.synchronize { mint! }
