@@ -4,7 +4,9 @@ module Temper
   # Client#graph: the generated GraphApi's operations, each made through Client#call, so
   # a graph read carries the client's credential exactly as every other surface's does
   # -- the bearer bound, a ClientCredentials mint repaired once on a 401, no
-  # Authorization header under Ambient, 5xx retried, and errors mapped to the gem's.
+  # Authorization header under Ambient, and errors mapped to the gem's. A read is made up
+  # to 3 times (2 retries) on a 5xx, a transport failure or a 429, and each attempt the
+  # server admits spends the principal's graph budget.
   #
   # Each method keeps the generated name and signature, and forwards its arguments
   # untouched. The lists are explicit rather than reflected off GraphApi: a regenerated
