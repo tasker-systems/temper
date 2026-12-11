@@ -196,3 +196,41 @@ describe("createAuthedFetch", () => {
     expect(seen).toEqual([api.url]);
   });
 });
+
+/**
+ * Only `Ambient` may mean "no token". A strategy whose `token()` resolves to anything but a
+ * non-empty string failed to authenticate; sending the request anyway puts "Bearer", "Bearer
+ * undefined" or "Bearer null" on the wire, which behind an egress proxy is one rewrite away from
+ * running as the proxy's identity.
+ */
+describe("createAuthedFetch with a strategy that produces no token", () => {
+  // No default for `refreshed`: a default parameter would turn an explicit undefined into "fresh".
+  function strategy(first: unknown, refreshed: unknown): Credentials {
+    return {
+      canRefresh: true,
+      token: async () => first as string,
+      tokenResult: async () => ({ token: first as string, expiresAt: Number.POSITIVE_INFINITY }),
+      refresh: async () => ({ token: refreshed as string, expiresAt: Number.POSITIVE_INFINITY }),
+    };
+  }
+
+  for (const bad of ["", undefined, null, 42]) {
+    it(`refuses ${JSON.stringify(bad) ?? "undefined"} from token(), before any request`, async () => {
+      api = await startMockApi();
+      const authed = createAuthedFetch({ credentials: strategy(bad, "fresh") });
+
+      await expect(authed(new Request(api.url))).rejects.toThrow(/non-empty string/);
+      expect(api.authorizations).toEqual([]);
+    });
+  }
+
+  for (const bad of ["", undefined, null]) {
+    it(`refuses ${JSON.stringify(bad) ?? "undefined"} from refresh(), after the one 401`, async () => {
+      api = await startMockApi({ rejectFirst: 1 });
+      const authed = createAuthedFetch({ credentials: strategy("tok", bad) });
+
+      await expect(authed(new Request(api.url))).rejects.toThrow(/non-empty string/);
+      expect(api.authorizations).toEqual(["Bearer tok"]);
+    });
+  }
+});

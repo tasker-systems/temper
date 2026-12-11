@@ -153,8 +153,10 @@ describe("createTemperClient with an Ambient credential", () => {
   it("cannot be impersonated by a Credentials that carries Ambient's kind", () => {
     // Not an object literal, so no excess-property check stands in for the rule: the
     // `kind?: never` on Credentials is what refuses it.
-    const lookalike = {
-      kind: "ambient" as const,
+    // Built from the interface itself, so the only thing wrong with it is the kind: a lookalike
+    // missing some other member would satisfy the @ts-expect-error below for the wrong reason.
+    const lookalike: Omit<Credentials, "kind"> & { kind: "ambient" } = {
+      kind: "ambient",
       canRefresh: false,
       token: async () => "t",
       tokenResult: async () => ({ token: "t", expiresAt: Number.POSITIVE_INFINITY }),

@@ -31,6 +31,21 @@ export interface AuthedFetchOptions {
   fetch?: FetchLike;
 }
 
+/**
+ * The token a strategy handed over, or a refusal before any request leaves. Only `Ambient` may mean
+ * "no token": a strategy that resolves to "", undefined or null has failed to authenticate, and
+ * sending the request anyway puts "Bearer", "Bearer undefined" or "Bearer null" on the wire. The
+ * `Credentials` type promises a string; a plain-object strategy can break that promise at run time.
+ */
+function requireToken(token: unknown, from: string): string {
+  if (typeof token !== "string" || token === "") {
+    throw new TypeError(
+      `credentials.${from} must resolve to a non-empty string, got ${token === "" ? '""' : typeof token === "object" ? String(token) : typeof token}; only Ambient sends a request without a token`,
+    );
+  }
+  return token;
+}
+
 function authorize(request: Request, token: string): Request {
   const headers = new Headers(request.headers);
   headers.set("authorization", `Bearer ${token}`);
@@ -87,7 +102,7 @@ export function createAuthedFetch(opts: AuthedFetchOptions): FetchLike {
     // recovery exists to save.
     const pristine = input.clone();
 
-    const used = await credentials.token();
+    const used = requireToken(await credentials.token(), "token()");
     const response = await inner(authorize(input, used));
     if (response.status !== 401 || !credentials.canRefresh) {
       return response;
@@ -98,7 +113,10 @@ export function createAuthedFetch(opts: AuthedFetchOptions): FetchLike {
     void response.body?.cancel();
 
     const current = await credentials.tokenResult();
-    const token = current.token !== used ? current.token : (await credentials.refresh()).token;
+    const token =
+      current.token !== used
+        ? requireToken(current.token, "tokenResult()")
+        : requireToken((await credentials.refresh()).token, "refresh()");
     return inner(authorize(pristine, token));
   };
 }
