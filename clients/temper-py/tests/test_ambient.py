@@ -64,6 +64,30 @@ def test_an_ambient_401_is_the_servers_answer_untouched(configured):
     assert len(configured.requests) == 1
 
 
+@pytest.mark.parametrize("name", ["Authorization", "authorization"])
+def test_an_ambient_call_strips_an_authorization_header_the_caller_supplied(configured, name):
+    # The shared fixture's rule: a request that leaves carrying its own Authorization
+    # header is not ambient. Header names are case-insensitive on the wire.
+    configured.respond_json(PROFILE)
+
+    Client(Ambient()).call(
+        lambda api: ProfileApi(api).get_profile(_headers={name: "Bearer smuggled"}),
+        idempotent=True,
+    )
+
+    assert "authorization" not in configured.requests[-1].headers
+
+
+def test_temper_auth_in_the_environment_does_not_change_a_bearer_client(configured, monkeypatch):
+    # The package never reads TEMPER_AUTH: choosing a credential is the caller's job.
+    monkeypatch.setenv("TEMPER_AUTH", "ambient")
+    configured.respond_json(PROFILE)
+
+    Client(BearerToken("tok")).call(profile, idempotent=True)
+
+    assert configured.requests[-1].headers["authorization"] == "Bearer tok"
+
+
 def test_ambient_is_not_a_credential():
     # Only Ambient may mean "no token". If it satisfied the Credentials protocol, a
     # caller could pass it anywhere a token is expected and get a None where a string

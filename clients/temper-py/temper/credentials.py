@@ -19,7 +19,7 @@ import json
 import threading
 import time
 from collections.abc import Callable
-from typing import Protocol, runtime_checkable
+from typing import Protocol, final, runtime_checkable
 
 import urllib3
 
@@ -86,6 +86,7 @@ class BearerToken:
         )
 
 
+@final
 class Ambient:
     """No credential in this process: an egress proxy attaches one in transit.
 

@@ -46,8 +46,23 @@ from typing import Any
 from temper._validate import require_endpoint, require_opaque
 from temper.generated.api_client import ApiClient
 from temper.generated.configuration import Configuration as GeneratedConfiguration
+from temper.generated.rest import RESTResponse
 
-_TOKEN: ContextVar[str | None] = ContextVar("temper_access_token", default=None)
+
+class _AmbientBinding:
+    """What an `Ambient` call binds in the token slot: "no token, on purpose".
+
+    Not `None`, which is also what an unbound slot holds. Only `Ambient` may mean "no
+    token", so it gets a value nothing else can produce; the connection strips a
+    caller-supplied Authorization header only under it.
+    """
+
+    __slots__ = ()
+
+
+_AMBIENT = _AmbientBinding()
+
+_TOKEN: ContextVar[str | _AmbientBinding | None] = ContextVar("temper_access_token", default=None)
 
 #: The attribution marker, sent on every request. It names the KIND of surface,
 #: never the client's language — the gem sends this same `sdk`
@@ -165,7 +180,7 @@ class TokenScopedConfiguration(GeneratedConfiguration):
 
     @property
     def access_token(self) -> str | None:
-        return _TOKEN.get()
+        return current_token()
 
     @access_token.setter
     def access_token(self, value: str | None) -> None:
@@ -179,8 +194,9 @@ class TokenScopedConfiguration(GeneratedConfiguration):
 
 
 def current_token() -> str | None:
-    """The token the current context will authenticate with, if any."""
-    return _TOKEN.get()
+    """The token the current context will authenticate with, if any; None under `Ambient`."""
+    token = _TOKEN.get()
+    return token if isinstance(token, str) else None
 
 
 @contextmanager
@@ -203,16 +219,44 @@ def with_token(token: str) -> Iterator[None]:
 def _without_token() -> Iterator[None]:
     """Bind NO token for the duration of the block — an `Ambient` call.
 
-    Binds `None` rather than leaving the context alone. The token is read from the
-    current context, so a call that merely skipped binding would send whatever an
-    enclosing `with_token` had bound: an identity the caller did not choose for it.
+    Binds the ambient marker rather than leaving the context alone. The token is read
+    from the current context, so a call that merely skipped binding would send whatever
+    an enclosing `with_token` had bound: an identity the caller did not choose for it.
     Private, because `Ambient` is the one way to say "no token"; `Client` reaches it.
     """
-    reset = _TOKEN.set(None)
+    reset = _TOKEN.set(_AMBIENT)
     try:
         yield
     finally:
         _TOKEN.reset(reset)
+
+
+class _ScopedApiClient(ApiClient):
+    """The generated `ApiClient`, minus a caller's Authorization header on an `Ambient` call.
+
+    A request that leaves carrying its own Authorization header is not ambient: it
+    claims an identity in place of the one the egress proxy attaches. `call_api` is the
+    last hand-off before urllib3, after `_headers` and the auth settings have been
+    merged, so a header supplied under any spelling is dropped here. The generated
+    files stay as the generator wrote them.
+    """
+
+    def call_api(
+        self,
+        method: str,
+        url: str,
+        header_params: dict[str, Any] | None = None,
+        body: Any = None,
+        post_params: Any = None,
+        _request_timeout: Any = None,
+    ) -> RESTResponse:
+        if header_params and _TOKEN.get() is _AMBIENT:
+            header_params = {
+                name: value
+                for name, value in header_params.items()
+                if name.lower() != "authorization"
+            }
+        return super().call_api(method, url, header_params, body, post_params, _request_timeout)
 
 
 class Connection:
@@ -283,7 +327,7 @@ class Connection:
             retries=False,
             **self._configuration_kwargs,
         )
-        client = ApiClient(configuration)
+        client = _ScopedApiClient(configuration)
         client.default_headers["X-Temper-Surface"] = SURFACE
         if self.device_id:
             client.default_headers["X-Temper-Device-Id"] = self.device_id
