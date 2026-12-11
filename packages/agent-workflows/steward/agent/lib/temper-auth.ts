@@ -126,35 +126,106 @@ function credentials(names: CredentialEnv = STEWARD_CREDENTIALS): Credentials {
   return built;
 }
 
+/**
+ * Every strategy [`build`] selects, wrapped so no consumer of [`credentials`] — `fetchAs`,
+ * [`temperToken`], the eve `getToken`s — can be handed a token that is not a non-empty string.
+ */
 function build(names: CredentialEnv): Credentials {
+  const { strategy, source } = select(names);
+  return refusingUnusableTokens(strategy, source);
+}
+
+/** The strategy this principal's env selects, and the name of its source for a refusal. */
+function select(names: CredentialEnv): { strategy: Credentials; source: string } {
   const clientId = process.env[names.clientId];
   if (clientId) {
-    return new ClientCredentials({
-      tokenUrl: requireEnv(names.tokenUrl),
-      clientId,
-      clientSecret: requireEnv(names.clientSecret),
-      audience: process.env[names.audience] || undefined,
-    });
-  }
-
-  const connector = names.connector ? process.env[names.connector] : undefined;
-  if (connector) {
     return {
-      // Connect can hand out a fresh app token on demand, so a 401 IS worth one retry here.
-      canRefresh: true,
-      token: () => getToken(connector, { subject: { type: "app" } }),
-      tokenResult: async () => ({
-        token: await getToken(connector, { subject: { type: "app" } }),
-        expiresAt: Number.POSITIVE_INFINITY,
-      }),
-      refresh: async () => ({
-        token: await getToken(connector, { subject: { type: "app" } }),
-        expiresAt: Number.POSITIVE_INFINITY,
+      source: `${names.clientId} (client-credentials mint)`,
+      strategy: new ClientCredentials({
+        tokenUrl: requireEnv(names.tokenUrl),
+        clientId,
+        clientSecret: requireEnv(names.clientSecret),
+        audience: process.env[names.audience] || undefined,
       }),
     };
   }
 
-  return new BearerToken(requireEnv(names.staticToken));
+  const connector = names.connector ? process.env[names.connector] : undefined;
+  if (names.connector && connector) {
+    return {
+      source: connectSource(names.connector),
+      strategy: {
+        // Connect can hand out a fresh app token on demand, so a 401 IS worth one retry here.
+        canRefresh: true,
+        token: () => getToken(connector, { subject: { type: "app" } }),
+        tokenResult: async () => ({
+          token: await getToken(connector, { subject: { type: "app" } }),
+          expiresAt: Number.POSITIVE_INFINITY,
+        }),
+        refresh: async () => ({
+          token: await getToken(connector, { subject: { type: "app" } }),
+          expiresAt: Number.POSITIVE_INFINITY,
+        }),
+      },
+    };
+  }
+
+  return { source: names.staticToken, strategy: new BearerToken(requireEnv(names.staticToken)) };
+}
+
+/**
+ * How a refusal names a Vercel Connect source: the env variable that selected it, never the
+ * connector it holds. Shared with the MCP connection's own Connect branch.
+ */
+export function connectSource(envName: string): string {
+  return `${envName} (Vercel Connect app token)`;
+}
+
+/**
+ * The token a source handed over, or a refusal before any request leaves. A source that resolves
+ * to "", undefined or null has failed to authenticate, and sending the request anyway puts
+ * "Bearer", "Bearer undefined" or "Bearer null" on the wire. `Credentials` promises a string, but
+ * nothing checks that at run time: Vercel Connect's `getToken` checks that its token is a string
+ * and not that it is non-empty, and the Connect strategy here is a plain object.
+ *
+ * The same refusal temper-ts's `createAuthedFetch` makes: a TypeError naming the source and the
+ * shape of what came back, never the value, which may be a secret or stringify to one.
+ */
+export function requireToken(token: unknown, source: string): string {
+  if (typeof token !== "string" || token === "") {
+    const shape =
+      token === "" ? "an empty string" : token === null ? "null" : Array.isArray(token) ? "an array" : typeof token;
+    throw new TypeError(
+      `token source ${source} must resolve to a non-empty string, got ${shape}; no request is sent without a token`,
+    );
+  }
+  return token;
+}
+
+/** [`requireToken`] over an eve-shaped `getToken`, for a connection's `auth`. */
+export function requiringToken<I, R extends { token: string }>(
+  getTokenFn: (input: I) => Promise<R>,
+  source: string,
+): (input: I) => Promise<R> {
+  return async (input) => {
+    const result = await getTokenFn(input);
+    requireToken(result.token, source);
+    return result;
+  };
+}
+
+function refusingUnusableTokens(inner: Credentials, source: string): Credentials {
+  const checked = async (pending: Promise<TokenResult>): Promise<TokenResult> => {
+    const result = await pending;
+    requireToken(result.token, source);
+    return result;
+  };
+  return {
+    canRefresh: inner.canRefresh,
+    token: async () => requireToken(await inner.token(), source),
+    tokenResult: () => checked(inner.tokenResult()),
+    refresh: () => checked(inner.refresh()),
+  };
 }
 
 /**

@@ -1,0 +1,18 @@
+title    = "The steward and the auditor refuse a token source that yields no usable token, before any request"
+pr       = "self"
+classes  = ["behavioral"]
+surfaces = ["internal"]
+status   = "signal-only"
+body = '''
+Before, one case reached the wire: an empty Vercel Connect token (`TEMPER_CONNECT_CONNECTOR`), which
+Connect checks to be a string but not to be non-empty, went out as `Authorization: Bearer` on the
+schedules' REST fetches and on the steward's MCP connection. Now an empty token is refused before any
+request, by fetch or through an eve MCP connection, with a TypeError naming the source's env variable
+and the shape that came back, never the value. The same check refuses undefined, null and other
+non-strings. That part is hardening: no source could produce one, because Connect's response reader
+throws on a non-string token, `requireEnv` refuses an unset or empty `TEMPER_TOKEN` /
+`TEMPER_AUDITOR_TOKEN`, and the M2M mint refuses an empty `access_token`. Who observes: an operator
+reading a failed tick or session on a Connect deployment, which now names the source instead of
+reaching temper and coming back 401. Credential selection, env names and deploy config are unchanged.
+Release relevance: none beyond the agent's own deploy.
+'''
