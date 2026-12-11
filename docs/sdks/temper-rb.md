@@ -41,7 +41,7 @@ user's call.
 > **A token never escapes its call.** `Temper.with_token` restores the previous value on the way
 > out — including when the block raises — and a **thread spawned inside a token scope sees no
 > token at all**. Do not hand a `Temper::Client` to a thread and expect its credential to travel.
-> `Temper.with_token` refuses `nil` and the empty string: neither is a token, and only
+> `Temper.with_token` refuses anything but a non-empty String: nothing else is a token, and only
 > [`Ambient`](#behind-an-egress-proxy--no-token-in-the-process) sends a request without one.
 
 ## The two callers
@@ -111,8 +111,8 @@ spelling. A 401 is the server's answer about what the proxy attached, so it come
 store. This is the CLI's `TEMPER_AUTH=ambient`; the gem does not read that variable.
 
 `Ambient` is not a credential: it has no `#token` and no `#refresh!`. It is the only way to send a
-request without a token. A strategy whose `#token` returns `nil` raises `ArgumentError`, and a
-`ClientCredentials` mint that answers without a usable `access_token` raises
+request without a token. A strategy whose `#token` returns anything but a non-empty String raises
+`ArgumentError`, and a `ClientCredentials` mint that answers without a usable `access_token` raises
 `Temper::Unauthorized`, both before any request reaches the API.
 
 ## The two mint paths

@@ -98,8 +98,8 @@ comes back as `Temper::Unauthorized` untouched, with no refresh and no retry, an
 nothing reads or writes a credential store. This is the CLI's `TEMPER_AUTH=ambient`;
 the gem does not read that variable, so selecting `Ambient` is the caller's choice.
 
-`Ambient` is the only way to send no token. `Temper.with_token` refuses `nil` and the
-empty string, a strategy whose `#token` returns `nil` raises `ArgumentError`, and a
+`Ambient` is the only way to send no token. `Temper.with_token` refuses anything but a
+non-empty String, a strategy whose `#token` returns one raises `ArgumentError`, and a
 `ClientCredentials` mint that answers without an `access_token` raises
 `Temper::Unauthorized`, each before a request is made.
 

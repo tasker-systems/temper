@@ -347,8 +347,8 @@ The SDKs support ambient auth as well. A caller passes temper-py's `Ambient()`, 
 `Temper::Credentials::Ambient` or temper-ts's `Ambient` where a credential would go. Requests
 then carry no `Authorization` header, one the caller supplied included, and a 401 comes back
 unrepaired. Only that value means "no token": a credential that produces none is refused before
-any request. The SDKs do not read
-`TEMPER_AUTH`, so choosing ambient mode is the caller's decision.
+the request it would have authenticated is sent. The SDKs' own code reads no environment variable,
+`TEMPER_AUTH` included, so choosing ambient mode is the caller's decision.
 
 Such a session needs no `temper init` either. Set `TEMPER_VAULT` to a directory for the local
 projection, and commands that resolve a vault read the absent `~/.config/temper/config.toml` as

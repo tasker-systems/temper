@@ -126,7 +126,8 @@ Every request then leaves with no `Authorization` header; one passed in `headers
 with no refresh and no retry, and nothing reads or writes a credential store. `createAuthedFetch`
 takes `Ambient` the same way. This is the CLI's `TEMPER_AUTH=ambient`; this package does not read
 that variable, so selecting `Ambient` is the caller's choice. `Ambient` is not a `Credentials`:
-only it can mean "no token".
+only it can mean "no token". A strategy whose `token()`, or whose refreshed token, is anything but a
+non-empty string is refused with a `TypeError` before the request it would have authenticated.
 
 ## The `temper-ts/schema` export, and the temper-ui exit
 
