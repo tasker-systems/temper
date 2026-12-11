@@ -2,7 +2,7 @@ import { connect } from "@vercel/connect/eve";
 import { defineMcpClientConnection } from "eve/connections";
 import { never } from "eve/tools/approval";
 
-import { mintM2mToken, requireEndpointEnv, requireEnv } from "../lib/temper-auth.js";
+import { connectSource, mintM2mToken, requireEndpointEnv, requireEnv, requiringToken } from "../lib/temper-auth.js";
 import { makeTraceparent, otlpExportConfigured } from "../lib/trace.js";
 import { STEWARD_TOOLS } from "../lib/tool-allowlists.js";
 
@@ -35,6 +35,18 @@ import { STEWARD_TOOLS } from "../lib/tool-allowlists.js";
  * `mintM2mToken` + `requireEnv` are shared with the code schedules (`../lib/temper-auth`) so the
  * connection and the schedules can never drift on how they authenticate.
  */
+/**
+ * Vercel Connect's eve adapter, with its `getToken` refusing a token that is not a non-empty
+ * string. eve writes `Bearer ${token}` from whatever `getToken` resolves, and Connect checks only
+ * that the token is a string, so an empty one would otherwise reach temper-mcp as a bare `Bearer`.
+ * The other two branches are already checked: `mintM2mToken` goes through `temper-auth`'s
+ * credentials, and `requireEnv` refuses an empty `TEMPER_TOKEN`.
+ */
+function connectAuth(connector: string) {
+  const auth = connect({ connector, principalType: "app" });
+  return { ...auth, getToken: requiringToken(auth.getToken, connectSource("TEMPER_CONNECT_CONNECTOR")) };
+}
+
 export default defineMcpClientConnection({
   url: requireEndpointEnv("TEMPER_MCP_URL"),
   description:
@@ -42,7 +54,7 @@ export default defineMcpClientConnection({
   auth: process.env.TEMPER_M2M_CLIENT_ID
     ? { getToken: mintM2mToken }
     : process.env.TEMPER_CONNECT_CONNECTOR
-      ? connect({ connector: process.env.TEMPER_CONNECT_CONNECTOR, principalType: "app" })
+      ? connectAuth(process.env.TEMPER_CONNECT_CONNECTOR)
       : { getToken: async () => ({ token: requireEnv("TEMPER_TOKEN") }) },
   // Trace propagation. When OTLP export is configured, `agent/instrumentation/otel.ts` enables
   // undici auto-instrumentation, which injects a per-request `traceparent` naming a real
