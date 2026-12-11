@@ -1,7 +1,7 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createTemperClient } from "../src/client.js";
-import { ClientCredentials, TokenMintError } from "../src/credentials.js";
+import { Ambient, BearerToken, ClientCredentials, type Credentials, TokenMintError } from "../src/credentials.js";
 import { type MockApi, type MockIssuer, startMockApi } from "../src/testing/index.js";
 import { CLIENT_ID, machineCredentials, startTemperAs } from "./support.js";
 
@@ -103,5 +103,82 @@ describe("createTemperClient", () => {
     await expect(client.GET("/api/health")).rejects.toBeInstanceOf(TokenMintError);
     // Never sent: the mint fails before a request exists.
     expect(api.bearers).toEqual([]);
+  });
+});
+
+// An ambient credential is held outside the process: an egress proxy attaches it in transit. The
+// client's side of that is to send no Authorization header at all, and to hand a 401 back as the
+// server's answer.
+describe("createTemperClient with an Ambient credential", () => {
+  it("sends no authorization header, and still marks the surface", async () => {
+    api = await startMockApi();
+    const client = createTemperClient({ baseUrl: new URL(api.url).origin, credentials: new Ambient() });
+
+    const { response } = await client.GET("/api/profile");
+
+    expect(response.status).toBe(200);
+    expect(api.authorizations).toEqual([undefined]);
+    expect(api.surfaces).toEqual(["sdk"]);
+  });
+
+  it("strips an authorization header the caller supplied", async () => {
+    // Whatever the proxy attaches is the identity. A header sent from here would claim one this
+    // process does not hold.
+    api = await startMockApi();
+    const client = createTemperClient({ baseUrl: new URL(api.url).origin, credentials: new Ambient() });
+
+    await client.GET("/api/profile", { headers: { authorization: "Bearer smuggled" } });
+
+    expect(api.authorizations).toEqual([undefined]);
+  });
+
+  it("hands a 401 back as the server's answer, after one request", async () => {
+    api = await startMockApi({ rejectFirst: 1 });
+    const client = createTemperClient({ baseUrl: new URL(api.url).origin, credentials: new Ambient() });
+
+    const { response, error } = await client.GET("/api/profile");
+
+    expect(response.status).toBe(401);
+    // The server's body, as the server sent it: nothing here rewrote the answer.
+    expect(error).toEqual({ error: "unauthorized" });
+    expect(api.authorizations).toEqual([undefined]);
+  });
+
+  it("is not a credential: it has no token to hand over", () => {
+    // @ts-expect-error -- only Ambient may mean "no token"; it must not satisfy Credentials.
+    const asCredentials: Credentials = new Ambient();
+    expect("token" in asCredentials).toBe(false);
+  });
+
+  it("cannot be impersonated by a Credentials that carries Ambient's kind", () => {
+    // Not an object literal, so no excess-property check stands in for the rule: the
+    // `kind?: never` on Credentials is what refuses it.
+    // Built from the interface itself, so the only thing wrong with it is the kind: a lookalike
+    // missing some other member would satisfy the @ts-expect-error below for the wrong reason.
+    const lookalike: Omit<Credentials, "kind"> & { kind: "ambient" } = {
+      kind: "ambient",
+      canRefresh: false,
+      token: async () => "t",
+      tokenResult: async () => ({ token: "t", expiresAt: Number.POSITIVE_INFINITY }),
+      refresh: async () => ({ token: "t", expiresAt: Number.POSITIVE_INFINITY }),
+    };
+    // @ts-expect-error -- a Credentials must not carry Ambient's kind.
+    const asCredentials: Credentials = lookalike;
+    expect(asCredentials.canRefresh).toBe(false);
+  });
+
+  it("ignores TEMPER_AUTH=ambient in the environment: a BearerToken still sends its bearer", async () => {
+    // The package never reads TEMPER_AUTH: choosing a credential is the caller's job.
+    vi.stubEnv("TEMPER_AUTH", "ambient");
+    try {
+      api = await startMockApi();
+      const client = createTemperClient({ baseUrl: new URL(api.url).origin, credentials: new BearerToken("tok") });
+
+      await client.GET("/api/profile");
+
+      expect(api.authorizations).toEqual(["Bearer tok"]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

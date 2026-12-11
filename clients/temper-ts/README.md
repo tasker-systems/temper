@@ -109,6 +109,26 @@ To attach only the auth/attribution layer to your own `fetch`-based code (withou
 client), use `createAuthedFetch({ credentials })` directly — it returns a `(Request) => Promise<Response>`
 that sets the bearer token and `X-Temper-Surface` header and re-mints once on a 401.
 
+### Behind an egress proxy
+
+On a host whose egress proxy attaches the credential to requests bound for the API host, there is
+no token in the process to hand over. Pass `Ambient` instead:
+
+```typescript
+import { Ambient, createTemperClient } from "temper-ts";
+
+const client = createTemperClient({ baseUrl: "https://your-instance.example.com", credentials: new Ambient() });
+const { data: me } = await client.GET("/api/profile"); // identity comes from the server
+```
+
+Every request then leaves with no `Authorization` header; one passed in `headers` is stripped. A
+401 is the server's answer about what the proxy attached, so it comes back in `response` untouched,
+with no refresh and no retry, and nothing reads or writes a credential store. `createAuthedFetch`
+takes `Ambient` the same way. This is the CLI's `TEMPER_AUTH=ambient`; this package does not read
+that variable, so selecting `Ambient` is the caller's choice. `Ambient` is not a `Credentials`:
+only it can mean "no token". A strategy whose `token()`, or whose refreshed token, is anything but a
+non-empty string is refused with a `TypeError` before the request it would have authenticated.
+
 ## The `temper-ts/schema` export, and the temper-ui exit
 
 ```typescript

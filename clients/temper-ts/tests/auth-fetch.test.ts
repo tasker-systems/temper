@@ -196,3 +196,68 @@ describe("createAuthedFetch", () => {
     expect(seen).toEqual([api.url]);
   });
 });
+
+/**
+ * Only `Ambient` may mean "no token". A strategy whose `token()` resolves to anything but a
+ * non-empty string failed to authenticate; sending the request anyway puts "Bearer", "Bearer
+ * undefined" or "Bearer null" on the wire, which behind an egress proxy is one rewrite away from
+ * running as the proxy's identity.
+ */
+describe("createAuthedFetch with a strategy that produces no token", () => {
+  // No defaults: a default parameter would turn an explicit undefined into a usable token.
+  function strategy(first: unknown, refreshed: unknown, current: unknown = undefined, hasCurrent = false): Credentials {
+    return {
+      canRefresh: true,
+      token: async () => first as string,
+      tokenResult: async () => ({
+        token: (hasCurrent ? current : first) as string,
+        expiresAt: Number.POSITIVE_INFINITY,
+      }),
+      refresh: async () => ({ token: refreshed as string, expiresAt: Number.POSITIVE_INFINITY }),
+    };
+  }
+
+  for (const bad of ["", undefined, null, 42]) {
+    it(`refuses ${JSON.stringify(bad) ?? "undefined"} from token(), before any request`, async () => {
+      api = await startMockApi();
+      const authed = createAuthedFetch({ credentials: strategy(bad, "fresh") });
+
+      await expect(authed(new Request(api.url))).rejects.toThrow(/non-empty string/);
+      expect(api.authorizations).toEqual([]);
+    });
+  }
+
+  for (const bad of ["", undefined, null]) {
+    it(`refuses ${JSON.stringify(bad) ?? "undefined"} from refresh(), after the one 401`, async () => {
+      api = await startMockApi({ rejectFirst: 1 });
+      const authed = createAuthedFetch({ credentials: strategy("tok", bad) });
+
+      await expect(authed(new Request(api.url))).rejects.toThrow(/non-empty string/);
+      expect(api.authorizations).toEqual(["Bearer tok"]);
+    });
+  }
+
+  // After a 401, a cached token that differs from the one sent is used for the retry without a
+  // mint. That path has its own check, and this is its witness.
+  for (const bad of ["", undefined]) {
+    it(`refuses ${JSON.stringify(bad) ?? "undefined"} from tokenResult(), after the one 401`, async () => {
+      api = await startMockApi({ rejectFirst: 1 });
+      const authed = createAuthedFetch({ credentials: strategy("tok", "fresh", bad, true) });
+
+      await expect(authed(new Request(api.url))).rejects.toThrow(/non-empty string/);
+      expect(api.authorizations).toEqual(["Bearer tok"]);
+    });
+  }
+
+  it("names the shape of a refused token, never its value", async () => {
+    api = await startMockApi();
+    const leaky = { toString: () => "leaked-secret" };
+    const authed = createAuthedFetch({ credentials: strategy(leaky, "fresh") });
+
+    const refusal = await authed(new Request(api.url)).catch((error: unknown) => error);
+
+    expect(refusal).toBeInstanceOf(TypeError);
+    expect(String((refusal as TypeError).message)).not.toContain("leaked-secret");
+    expect(String((refusal as TypeError).message)).toContain("object");
+  });
+});

@@ -39,6 +39,11 @@ RSpec.describe 'README' do
       expect(readme).to include('Temper::Credentials::ClientCredentials')
     end
 
+    it 'names the ambient credential for a host behind an egress proxy' do
+      expect(readme).to include('Temper::Credentials::Ambient')
+      expect(readme).to include('TEMPER_AUTH=ambient')
+    end
+
     it 'documents the four TEMPER_M2M_* variables by their real names' do
       %w[TEMPER_M2M_TOKEN_URL TEMPER_M2M_CLIENT_ID TEMPER_M2M_CLIENT_SECRET TEMPER_M2M_AUDIENCE]
         .each { |var| expect(readme).to include(var) }

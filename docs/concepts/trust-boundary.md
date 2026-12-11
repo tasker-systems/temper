@@ -343,6 +343,13 @@ The validation is unchanged: whatever the proxy attaches passes the same two gat
 both `TEMPER_AUTH=ambient` and `TEMPER_TOKEN` is refused as a configuration error, and so is
 any other `TEMPER_AUTH` value.
 
+The SDKs support ambient auth as well. A caller passes temper-py's `Ambient()`, temper-rb's
+`Temper::Credentials::Ambient` or temper-ts's `Ambient` where a credential would go. Requests
+then carry no `Authorization` header, one the caller supplied included, and a 401 comes back
+unrepaired. Only that value means "no token": a credential that produces none is refused before
+the request it would have authenticated is sent. The SDKs' own code reads no environment variable,
+`TEMPER_AUTH` included, so choosing ambient mode is the caller's decision.
+
 Such a session needs no `temper init` either. Set `TEMPER_VAULT` to a directory for the local
 projection, and commands that resolve a vault read the absent `~/.config/temper/config.toml` as
 defaults. Without a named vault, the config file is still required.

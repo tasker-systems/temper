@@ -137,4 +137,178 @@ RSpec.describe Temper::Client do
     expect { c.whoami }.to raise_error(Temper::ServerError)
     expect(attempts).to eq([1, 2])
   end
+
+  # An ambient credential is held outside the process: an egress proxy attaches it in
+  # transit. The gem's side of that is to send no Authorization header at all -- not an
+  # empty one -- and to hand a 401 back as the server's answer.
+  describe 'with an Ambient credential' do
+    let(:ambient) { Temper::Credentials::Ambient.new }
+
+    def without_authorization = ->(req) { !req.headers.key?('Authorization') }
+
+    it 'sends no Authorization header, not even an empty Bearer' do
+      stub_request(:get, 'https://api.test/api/profile')
+        .with(headers: { 'X-Temper-Surface' => 'sdk' }, &without_authorization)
+        .to_return(json(profile_body))
+
+      client(credentials: ambient).whoami
+      expect(a_request(:get, 'https://api.test/api/profile')).to have_been_made.once
+    end
+
+    it 'does not leak an enclosing with_token into the call' do
+      stub_request(:get, 'https://api.test/api/profile')
+        .with(&without_authorization)
+        .to_return(json(profile_body))
+
+      Temper.with_token('outer') do
+        client(credentials: ambient).whoami
+        expect(Temper.current_token).to eq('outer')
+      end
+    end
+
+    it "surfaces a 401 as the server's answer, after one request" do
+      stub_request(:get, 'https://api.test/api/profile').to_return(
+        status: 401, body: JSON.generate(error: { message: 'the proxy attached nothing' })
+      )
+
+      expect { client(credentials: ambient).whoami }
+        .to raise_error(Temper::Unauthorized, 'the proxy attached nothing')
+      expect(a_request(:get, 'https://api.test/api/profile')).to have_been_made.once
+    end
+
+    # The fixture's rule: a request that leaves carrying its own Authorization header is
+    # not ambient. Header names are case-insensitive on the wire, so both spellings go.
+    it 'strips an Authorization header the caller supplied, in any case' do
+      stub_request(:get, 'https://api.test/api/profile')
+        .with(&without_authorization)
+        .to_return(json(profile_body))
+
+      %w[Authorization authorization].each do |name|
+        client(credentials: ambient).call(idempotent: true) do |api|
+          Temper::Generated::ProfileApi.new(api).get_profile(header_params: { name => 'Bearer smuggled' })
+        end
+      end
+      expect(a_request(:get, 'https://api.test/api/profile')).to have_been_made.twice
+    end
+
+    # The marker is how the connection knows the call is Ambient; it is not a token, and
+    # nothing reading the slot through the public API may see it as one.
+    it 'reports no token inside the call' do
+      stub_request(:get, 'https://api.test/api/profile').to_return(json(profile_body))
+      seen = :unread
+
+      client(credentials: ambient).call(idempotent: true) do |api|
+        seen = Temper.current_token
+        Temper::Generated::ProfileApi.new(api).get_profile
+      end
+      expect(seen).to be_nil
+    end
+
+    it 'is not a credential: it has no token to hand over' do
+      expect(ambient).not_to respond_to(:token)
+      expect(ambient).not_to respond_to(:refresh!)
+    end
+
+    # The cross-language contract: tests/contracts/ambient-request.json.
+    it 'matches the shared ambient wire contract' do
+      contract = JSON.parse(File.read(File.expand_path('../../../../tests/contracts/ambient-request.json',
+                                                       __dir__)))
+      stub_request(:get, 'https://api.test/api/profile').to_return(
+        status: 401, body: JSON.generate(error: { message: 'no credential attached' })
+      )
+
+      expect { client(credentials: ambient).whoami }.to raise_error(Temper::Unauthorized)
+
+      expect(
+        a_request(:get, 'https://api.test/api/profile').with do |req|
+          sent = req.headers.transform_keys(&:downcase)
+          contract.fetch('absent_request_headers').none? { |name| sent.key?(name) } &&
+            contract.fetch('required_request_headers').all? { |name, value| sent[name] == value }
+        end
+      ).to have_been_made.times(contract.fetch('on_401').fetch('requests_sent'))
+    end
+  end
+
+  # Only Ambient may mean "no token". Anything else that arrives without one failed to
+  # authenticate, and behind an egress proxy a request that left with no header would
+  # run as the proxy's identity.
+  describe 'a missing token from anything but Ambient' do
+    it 'refuses a strategy whose #token returns nil, before any request' do
+      nil_token = Class.new do
+        def token = nil
+        def refresh! = nil
+      end.new
+      stub_request(:get, 'https://api.test/api/profile').to_return(json(profile_body))
+
+      expect { client(credentials: nil_token).whoami }.to raise_error(ArgumentError, /token/)
+      expect(a_request(:get, 'https://api.test/api/profile')).not_to have_been_made
+    end
+
+    it 'refuses a mint that answers a null access_token, before any request' do
+      stub_request(:post, 'https://auth.test/token')
+        .to_return(json('{"access_token":null,"expires_in":3600}'))
+      stub_request(:get, 'https://api.test/api/profile').to_return(json(profile_body))
+
+      expect { client(credentials: m2m_credentials).whoami }
+        .to raise_error(Temper::Unauthorized, /access_token/)
+      expect(a_request(:get, 'https://api.test/api/profile')).not_to have_been_made
+    end
+  end
+
+  # The gem never reads TEMPER_AUTH: choosing a credential is the caller's job.
+  it 'ignores TEMPER_AUTH=ambient in the environment: a BearerToken still sends its bearer' do
+    previous = ENV.fetch('TEMPER_AUTH', nil)
+    ENV['TEMPER_AUTH'] = 'ambient'
+    stub_request(:get, 'https://api.test/api/profile')
+      .with(headers: { 'Authorization' => 'Bearer tok-1' })
+      .to_return(json(profile_body))
+
+    client.whoami
+    expect(a_request(:get, 'https://api.test/api/profile')).to have_been_made.once
+  ensure
+    ENV['TEMPER_AUTH'] = previous
+  end
+
+  # A strategy that cannot mint gets the server's 401 back untouched, as temper-py and
+  # temper-ts do. Asking it to refresh would replace temper's answer -- the body a human is
+  # trying to read -- with a message about the client's own plumbing.
+  describe 'a credential that cannot refresh' do
+    it "gets the server's own 401 back from a BearerToken" do
+      stub_request(:get, 'https://api.test/api/profile').to_return(
+        status: 401, body: JSON.generate(error: { message: 'the servers own words' })
+      )
+
+      expect { client.whoami }.to raise_error(Temper::Unauthorized, 'the servers own words')
+      expect(a_request(:get, 'https://api.test/api/profile')).to have_been_made.once
+    end
+
+    it 'is never asked to refresh' do
+      cannot = Class.new do
+        def token = 'tok-1'
+        def can_refresh? = false
+        def refresh! = raise('refresh! must not be called on a credential that cannot refresh')
+      end.new
+      stub_request(:get, 'https://api.test/api/profile').to_return(status: 401, body: '{}')
+
+      expect { client(credentials: cannot).whoami }.to raise_error(Temper::Unauthorized)
+    end
+
+    # A caller's own strategy written before #can_refresh? existed keeps the old contract:
+    # it is asked.
+    it 'still asks a strategy with no #can_refresh? to refresh, once' do
+      older = Class.new do
+        attr_reader :refreshes
+
+        def initialize = @refreshes = 0
+        def token = "tok-#{@refreshes}"
+        def refresh! = @refreshes += 1
+      end.new
+      stub_request(:get, 'https://api.test/api/profile')
+        .to_return({ status: 401, body: '{}' }, json(profile_body))
+
+      client(credentials: older).whoami
+      expect(older.refreshes).to eq(1)
+      expect(a_request(:get, 'https://api.test/api/profile')).to have_been_made.twice
+    end
+  end
 end

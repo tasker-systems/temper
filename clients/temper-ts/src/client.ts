@@ -1,14 +1,15 @@
 import createClient, { type Client, defaultPathSerializer } from "openapi-fetch";
 
 import { createAuthedFetch, type FetchLike } from "./auth-fetch.js";
-import type { Credentials } from "./credentials.js";
+import type { Ambient, Credentials } from "./credentials.js";
 import { requireEndpoint } from "./validate.js";
 import type { paths } from "./generated/schema.js";
 
 export interface TemperClientOptions {
   /** The instance origin — e.g. `https://temperkb.io`. No trailing path. */
   baseUrl: string;
-  credentials: Credentials;
+  /** A strategy holding a token, or `Ambient` when an egress proxy attaches the credential. */
+  credentials: Credentials | Ambient;
   /** The fetch to wrap — compose here to keep a caller-specific retry. Default: global `fetch`. */
   fetch?: FetchLike;
   /**

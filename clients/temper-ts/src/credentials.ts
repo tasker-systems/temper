@@ -1,5 +1,5 @@
 /**
- * Two strategies behind one interface. Precedence is the CALLER's explicit choice, never discovered
+ * Two strategies behind one interface, and `Ambient`, which is not a credential at all. Precedence is the CALLER's explicit choice, never discovered
  * from the environment — that is how the steward's schedules went Connect-first while its MCP
  * connection went M2M-first, so on the Auth0-fronted instance the schedules' REST calls silently
  * failed while MCP worked.
@@ -39,6 +39,11 @@ export interface Credentials {
    * its Vercel Connect strategy as a plain object, which no `instanceof` check would ever see.
    */
   readonly canRefresh: boolean;
+  /**
+   * Never present. `isAmbient` recognises `Ambient` by its `kind`, so a strategy carrying
+   * `kind: "ambient"` would be read as "no token" — and only `Ambient` may say that.
+   */
+  readonly kind?: never;
   token(): Promise<string>;
   tokenResult(): Promise<TokenResult>;
   refresh(): Promise<TokenResult>;
@@ -52,6 +57,31 @@ export class TokenMintError extends Error {
     this.name = "TokenMintError";
     this.status = status;
   }
+}
+
+/**
+ * No credential in this process: an egress proxy attaches one in transit.
+ *
+ * For a host whose proxy adds the Authorization header to requests bound for the API host, so no
+ * token is ever in the process. Pass it as `credentials` to `createTemperClient` or
+ * `createAuthedFetch`. Every request then leaves with no Authorization header (one the caller
+ * supplied is stripped), a 401 is the server's answer and comes back untouched (there is nothing
+ * here to refresh), and nothing reads or writes a credential store. Identity comes from the server:
+ * `GET /api/profile`. This is the CLI's `TEMPER_AUTH=ambient`; this package does not read that
+ * variable, because choosing a credential is the caller's job.
+ *
+ * Deliberately NOT a `Credentials`. That interface promises a token string, and "no token" is a
+ * statement only this value may make: a strategy whose `token()` could resolve to nothing would
+ * turn a failed mint into an unauthenticated request. Recognised by its `kind` rather than by
+ * `instanceof`, so a second copy of this package in one bundle still recognises it.
+ */
+export class Ambient {
+  readonly kind = "ambient" as const;
+}
+
+/** Whether `credentials` is the ambient marker rather than a strategy holding a token. */
+export function isAmbient(credentials: Credentials | Ambient): credentials is Ambient {
+  return (credentials as Partial<Ambient>).kind === "ambient";
 }
 
 /** A token the caller already holds — a request serving a signed-in human. No I/O, no refresh. */

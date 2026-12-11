@@ -44,8 +44,8 @@ client.resources.create(
   act: Temper::Act.new(confidence: :probable, reasoning: 'summarised the incident'))
 ```
 
-A `BearerToken` does no I/O and **cannot refresh** — `refresh!` raises. A user's
-token is not the app's to re-mint.
+A `BearerToken` does no I/O and **cannot refresh**: `can_refresh?` is false, so a 401
+is the server's, after one request. A user's token is not the app's to re-mint.
 
 `Temper::Act` refuses to be built with `reasoning`, `rationale`, `persona`, or
 `model` unless you also give `confidence` — the server would reject it with a
@@ -80,6 +80,29 @@ The token request is form-encoded on both (RFC 6749 §4). Only the config differ
 Temper's own authorization server mints with its server-side `AS_AUDIENCE` and
 ignores a request-supplied one, so the SDK leaves `audience` off the wire entirely
 rather than sending an empty string.
+
+## Behind an egress proxy
+
+On a host whose egress proxy attaches the credential to requests bound for the API
+host, there is no token in the process to hand over. Pass
+`Temper::Credentials::Ambient` instead:
+
+```ruby
+client = Temper::Client.new(credentials: Temper::Credentials::Ambient.new)
+client.whoami   # identity comes from the server
+```
+
+Every request then leaves with no `Authorization` header, even inside an enclosing
+`Temper.with_token`, and one passed in `header_params` is stripped in any spelling. A 401 is the server's answer about what the proxy attached, so it
+comes back as `Temper::Unauthorized` untouched, with no refresh and no retry, and
+nothing reads or writes a credential store. This is the CLI's `TEMPER_AUTH=ambient`;
+the gem does not read that variable, so selecting `Ambient` is the caller's choice.
+
+`Ambient` is the only way to send no token. `Temper.with_token` refuses anything but a
+non-empty String: nothing else is a token. A strategy whose `#token` returns anything but
+a non-empty String raises `ArgumentError`, and a `ClientCredentials` mint that answers
+without a usable `access_token` raises `Temper::Unauthorized`, both before any request
+reaches the API.
 
 ## Correlation across the enqueue boundary
 

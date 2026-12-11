@@ -1,0 +1,36 @@
+{
+  "$comment": [
+    "The wire contract for an ambient request: one whose credential is held outside the process and",
+    "attached in transit, by an egress proxy that adds the Authorization header for the API host.",
+    "The CLI selects it with TEMPER_AUTH=ambient (crates/temper-client, AmbientAuth); each SDK takes",
+    "it as an Ambient value passed where a credential would go. No SDK reads TEMPER_AUTH: choosing",
+    "a credential is the caller's job.",
+    "",
+    "A request that leaves the process carrying its own Authorization header is not ambient. The",
+    "proxy would either overwrite it or forward it, and either way the process has claimed an",
+    "identity it does not hold. So the header must be ABSENT, not empty: 'Bearer ' with nothing",
+    "after it is still a header.",
+    "",
+    "Consumed by:",
+    "  - clients/temper-py/tests/test_contract.py",
+    "  - clients/temper-rb/spec/temper/client_spec.rb",
+    "  - clients/temper-ts/tests/contract.test.ts",
+    "",
+    "Adding a client means pinning it against this file too."
+  ],
+
+  "absent_request_headers": ["authorization"],
+
+  "required_request_headers": {
+    "x-temper-surface": "sdk"
+  },
+
+  "on_401": {
+    "requests_sent": 1,
+    "$why": [
+      "The credential is not this process's to repair. A 401 is the server's answer about whatever",
+      "the proxy attached, so it comes back as-is: no refresh, no retry, and the server's own error",
+      "body is the one the caller sees."
+    ]
+  }
+}

@@ -75,3 +75,46 @@ def test_carries_the_credential_in_the_form_body_not_a_basic_header(minted, cont
     assert "client_secret_post" in contract["credential_transport"]
     assert minted.form()["client_secret"] == "sec"
     assert "authorization" not in minted.headers
+
+
+# -- the ambient request: tests/contracts/ambient-request.json -----------------------
+
+AMBIENT_CONTRACT_PATH = _REPO_ROOT / "tests" / "contracts" / "ambient-request.json"
+
+
+@pytest.fixture(scope="module")
+def ambient_contract() -> dict[str, Any]:
+    parsed: dict[str, Any] = json.loads(AMBIENT_CONTRACT_PATH.read_text())
+    return parsed
+
+
+def _profile(api: Any) -> Any:
+    from temper.generated.api.profile_api import ProfileApi
+
+    return ProfileApi(api).get_profile()
+
+
+def test_an_ambient_request_matches_the_shared_contract(server, ambient_contract):
+    from temper import Ambient, Client, configure
+    from tests.fixtures import profile_with_entitlements
+
+    configure(base_url=server.url)
+    server.respond_json(profile_with_entitlements())
+    Client(Ambient()).call(_profile, idempotent=True)
+
+    sent = server.requests[-1]
+    for name in ambient_contract["absent_request_headers"]:
+        assert name not in sent.headers, f"{name} must be absent on an ambient request"
+    for name, value in ambient_contract["required_request_headers"].items():
+        assert sent.headers[name] == value
+
+
+def test_an_ambient_401_matches_the_shared_contract(server, ambient_contract):
+    from temper import Ambient, Client, Unauthorized, configure
+
+    configure(base_url=server.url)
+    server.always(status=401, body='{"error":{"message":"no credential attached"}}')
+    with pytest.raises(Unauthorized):
+        Client(Ambient()).call(_profile, idempotent=True)
+
+    assert len(server.requests) == ambient_contract["on_401"]["requests_sent"]

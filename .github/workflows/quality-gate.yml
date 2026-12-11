@@ -479,6 +479,19 @@ jobs:
       - name: Guard test — audit-credential-debug
         run: bash .github/scripts/test-audit-credential-debug.sh
 
+      # The SDKs take their credential from the caller, never from the environment: a variable
+      # set for another process must not turn a BearerToken client into one that sends no
+      # Authorization header. Each library's call-time test cannot see a read at module load or
+      # configure time; this reads the source. It lives in this job, not rust-gate, because
+      # detect-ci-scope.sh marks clients/temper-* Rust-inert: rust-gate is skipped on exactly
+      # the clients-only change this guards. It runs BEFORE its harness so a real read is
+      # reported as itself, not as a failing test case.
+      - name: Security tripwire — SDK source never reads the environment
+        run: bash .github/scripts/audit-sdk-env-reads.sh
+
+      - name: Guard test — audit-sdk-env-reads (one bite per clause)
+        run: bash .github/scripts/test-audit-sdk-env-reads.sh
+
       # Fifty-one probes. The bite adds `jsonschema::validator_for` under crates/*/src (with a
       # valid manifest, so a concurrent workspace load survives) and asserts the output NAMES the
       # file; twenty-four spellings (free functions, options, bundlers, Registry and

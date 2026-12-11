@@ -223,6 +223,22 @@ usable `access_token`, `token_type` or `expires_in` as a credential failure rath
 than letting a `KeyError` out of `token()`. A mint that fails drops the cached token
 first, so a caller never goes on presenting one the server has already rejected.
 
+### Behind an egress proxy
+
+On a host whose egress proxy attaches the credential to requests bound for the API
+host, there is no token in the process to hand over. Pass `Ambient()` instead:
+
+```python
+client = temper.Client(temper.Ambient())
+client.whoami()  # identity comes from the server
+```
+
+Every request then leaves with no `Authorization` header, even inside an enclosing
+`with_token`, and one passed in `_headers` is stripped in any spelling. A 401 is the server's answer about what the proxy attached, so it comes
+back as `Unauthorized` untouched, with no refresh and no retry, and nothing reads or
+writes a credential store. This is the CLI's `TEMPER_AUTH=ambient`; this package does
+not read that variable, so selecting `Ambient` is the caller's choice.
+
 ## Development
 
 ```bash

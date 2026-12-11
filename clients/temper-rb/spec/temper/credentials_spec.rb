@@ -15,6 +15,7 @@ RSpec.describe Temper::Credentials do
     end
 
     it 'cannot refresh and says so' do
+      expect(described_class.new('abc').can_refresh?).to be(false)
       expect { described_class.new('abc').refresh! }.to raise_error(Temper::Unauthorized)
     end
   end
@@ -50,6 +51,11 @@ RSpec.describe Temper::Credentials do
         true
       end).to have_been_made.once
       form
+    end
+
+    it 'can refresh: it mints' do
+      creds = described_class.new(token_url: token_url, client_id: 'c', client_secret: 's')
+      expect(creds.can_refresh?).to be(true)
     end
 
     it 'mints a token on first use, form-encoded, with the M2M fields' do
@@ -116,6 +122,23 @@ RSpec.describe Temper::Credentials do
 
       now = base + 3600 - 59   # 59s of headroom: inside the 60s skew, must re-mint
       expect(c.token).to eq('tok-2')
+    end
+
+    # A 200 without a usable token is a failed mint. Handing back nil would let the next
+    # request leave without the caller's identity.
+    it 'refuses a mint that answers a null, non-String or empty access_token' do
+      [nil, 42, ''].each do |bad|
+        stub_mint(bad)
+        expect { creds.token }.to raise_error(Temper::Unauthorized, /access_token/)
+      end
+    end
+
+    it 'refuses a mint whose body is not a JSON object' do
+      ['null', '[]', '"tok"'].each do |body|
+        stub_request(:post, token_url)
+          .to_return(status: 200, body: body, headers: { 'Content-Type' => 'application/json' })
+        expect { creds.token }.to raise_error(Temper::Unauthorized, /access_token/)
+      end
     end
 
     it 'raises Unauthorized when the mint is rejected' do
