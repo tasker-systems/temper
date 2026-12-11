@@ -120,10 +120,16 @@ RSpec.describe 'Temper connection' do
 
   # A nil token is not a statement that there is no credential -- only Ambient makes
   # that one. Binding it would send a request without the caller's identity on it.
-  it 'refuses to bind a nil or empty token, and leaves an enclosing token in place' do
+  #
+  # The outer-token assertion guards the shape of the refusal, not the binding: a check
+  # written inside a method whose ensure restores a `previous` captured AFTER the check
+  # would restore nil and clear the enclosing token. Refusing before #bind is entered
+  # is what keeps it.
+  it 'refuses to bind anything but a non-empty String, and the refusal keeps an enclosing token' do
     Temper.with_token('outer') do
-      expect { Temper.with_token(nil) { nil } }.to raise_error(ArgumentError, /token/)
-      expect { Temper.with_token('') { nil } }.to raise_error(ArgumentError, /token/)
+      [nil, '', :tok, 42].each do |bad|
+        expect { Temper.with_token(bad) { nil } }.to raise_error(ArgumentError, /token/)
+      end
       expect(Temper.current_token).to eq('outer')
     end
   end

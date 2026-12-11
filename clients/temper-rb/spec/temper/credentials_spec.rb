@@ -133,6 +133,14 @@ RSpec.describe Temper::Credentials do
       end
     end
 
+    it 'refuses a mint whose body is not a JSON object' do
+      ['null', '[]', '"tok"'].each do |body|
+        stub_request(:post, token_url)
+          .to_return(status: 200, body: body, headers: { 'Content-Type' => 'application/json' })
+        expect { creds.token }.to raise_error(Temper::Unauthorized, /access_token/)
+      end
+    end
+
     it 'raises Unauthorized when the mint is rejected' do
       stub_request(:post, token_url).to_return(status: 401, body: 'bad client')
       expect { creds.token }.to raise_error(Temper::Unauthorized, /401/)

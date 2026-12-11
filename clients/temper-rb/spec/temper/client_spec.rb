@@ -191,6 +191,19 @@ RSpec.describe Temper::Client do
       expect(a_request(:get, 'https://api.test/api/profile')).to have_been_made.twice
     end
 
+    # The marker is how the connection knows the call is Ambient; it is not a token, and
+    # nothing reading the slot through the public API may see it as one.
+    it 'reports no token inside the call' do
+      stub_request(:get, 'https://api.test/api/profile').to_return(json(profile_body))
+      seen = :unread
+
+      client(credentials: ambient).call(idempotent: true) do |api|
+        seen = Temper.current_token
+        Temper::Generated::ProfileApi.new(api).get_profile
+      end
+      expect(seen).to be_nil
+    end
+
     it 'is not a credential: it has no token to hand over' do
       expect(ambient).not_to respond_to(:token)
       expect(ambient).not_to respond_to(:refresh!)

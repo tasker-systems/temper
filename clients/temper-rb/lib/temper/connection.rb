@@ -37,6 +37,11 @@ module Temper
   # not answer (`next unless auth_setting`), so dropping the entry is all it takes -- and
   # the generated files stay as the generator wrote them. Anything else, an unbound slot
   # included, keeps the header the generated code always sent.
+  #
+  # This is the second layer. AmbientRequest below deletes any Authorization header on
+  # the way out under the same binding, a caller-supplied one included, so it would catch
+  # this header too; dropping it here keeps the request ApiClient builds honest on its own,
+  # and keeps either layer from being the only thing standing.
   class TokenScopedConfiguration < Generated::Configuration
     def auth_settings
       settings = super
