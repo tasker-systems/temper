@@ -140,6 +140,13 @@ jobs:
       - name: Security tripwire — credential types deriving Debug
         run: bash .github/scripts/audit-credential-debug.sh
 
+      # The SDKs take their credential from the caller, never from the environment: a variable
+      # set for another process must not turn a BearerToken client into one that sends no
+      # Authorization header. Each library's call-time test cannot see a read at module load or
+      # configure time; this reads the source.
+      - name: Security tripwire — SDK source never reads the environment
+        run: bash .github/scripts/audit-sdk-env-reads.sh
+
       # A shape's schema is written by any author of its home, and `jsonschema` under its default
       # options fetches a `$ref` (http(s) or file:). Every compile goes through
       # `shape_schema::compile`, which refuses every URI; this pins the set of other entry points
@@ -478,6 +485,9 @@ jobs:
 
       - name: Guard test — audit-credential-debug
         run: bash .github/scripts/test-audit-credential-debug.sh
+
+      - name: Guard test — audit-sdk-env-reads (module-load and configure-time reads)
+        run: bash .github/scripts/test-audit-sdk-env-reads.sh
 
       # Fifty-one probes. The bite adds `jsonschema::validator_for` under crates/*/src (with a
       # valid manifest, so a concurrent workspace load survives) and asserts the output NAMES the
