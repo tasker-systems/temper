@@ -88,6 +88,26 @@ def test_temper_auth_in_the_environment_does_not_change_a_bearer_client(configur
     assert configured.requests[-1].headers["authorization"] == "Bearer tok"
 
 
+def test_a_call_with_nothing_bound_keeps_a_caller_supplied_authorization(configured):
+    # Only the Ambient marker strips. An unbound context holds None, and a generated API
+    # reached outside Client.call with nothing bound sends the header its caller passed.
+    configured.respond_json(PROFILE)
+
+    ProfileApi(temper.api_client()).get_profile(_headers={"Authorization": "Bearer x"})
+
+    assert configured.requests[-1].headers["authorization"] == "Bearer x"
+
+
+def test_ambient_cannot_be_subclassed():
+    # A static witness. mypy runs over tests/ in strict mode, which reports an unused
+    # ignore, so this one becomes an error the day Ambient stops being @final: a subclass
+    # could then carry a token() and pass for a credential where Ambient is checked.
+    class Lookalike(Ambient):  # type: ignore[misc]
+        pass
+
+    assert Lookalike.__mro__[1] is Ambient
+
+
 def test_ambient_is_not_a_credential():
     # Only Ambient may mean "no token". If it satisfied the Credentials protocol, a
     # caller could pass it anywhere a token is expected and get a None where a string
