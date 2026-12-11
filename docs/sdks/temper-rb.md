@@ -258,7 +258,7 @@ classified transient would spin forever and a 503 classified permanent would be 
 
 | Call | On a `TransientError` | On a `PermanentError` |
 |---|---|---|
-| **Idempotent read** (`show`, `list`, `search`, `whoami`) | retried, **3 attempts**, backoff 200ms then 400ms | raised on the first attempt |
+| **Idempotent read** (`show`, `list`, `search`, `whoami`, every `graph` operation) | retried, **3 attempts**, backoff 200ms then 400ms | raised on the first attempt |
 | **Write** (`create`, `update`, `delete`, `assert_relationship`, `set_facet`) | **never auto-retried** — raised | raised |
 
 > **Writes are never auto-retried, even on a 503.** The SDK classifies; it does not decide to
