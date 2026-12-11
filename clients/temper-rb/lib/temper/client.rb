@@ -45,7 +45,7 @@ module Temper
     end
 
     def graph
-      Generated::GraphApi.new(Temper.api_client)
+      @graph ||= Graph.new(self)
     end
 
     # The one seam every surface module goes through.
