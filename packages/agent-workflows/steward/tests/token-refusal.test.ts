@@ -96,6 +96,17 @@ describe("temperFetch refuses a Connect token that is not a non-empty string", (
     expect(api.bearers).toEqual(["connect-token-1"]);
   });
 
+  // FAILS IF: tokenResult() hands an unusable token to its caller. mintM2mToken reads it whatever
+  // strategy the env selects, so it is reachable under Connect too.
+  it("mintM2mToken refuses too", async () => {
+    process.env.TEMPER_CONNECT_CONNECTOR = "steward-connector";
+    connectGetToken.mockResolvedValue("");
+
+    const { mintM2mToken } = await import("../agent/lib/temper-auth.js");
+
+    await expect(mintM2mToken()).rejects.toThrow(/TEMPER_CONNECT_CONNECTOR .*got an empty string/);
+  });
+
   // FAILS IF: temperToken, the schedules' imperative token, hands an unusable token to its caller.
   it("temperToken refuses too", async () => {
     process.env.TEMPER_CONNECT_CONNECTOR = "steward-connector";
