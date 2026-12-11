@@ -9,41 +9,50 @@ module Temper
   # server admits spends the principal's graph budget.
   #
   # Each method keeps the generated name and signature, and forwards its arguments
-  # untouched. The lists are explicit rather than reflected off GraphApi: a regenerated
+  # untouched. The table is explicit rather than reflected off GraphApi: a regenerated
   # operation must be classified a read or a write before it is reachable, because a read
   # retries and a write must not. spec/temper/client_graph_spec.rb fails until it is.
   class Graph
-    # Every graph operation reads today. cogmap_neighborhood_slice is a POST only to carry
-    # its seed set; it writes nothing, so it retries as search does.
-    READS = %i[
-      atlas_home
-      cogmap_neighborhood_slice
-      cogmap_panorama
-      context_composition
-      context_panorama
-      entry
-      region_composition
-      traverse
-    ].freeze
+    # Every graph operation, and whether it reads or writes. A read is retried and a write is
+    # not, so this table is the one place each operation is classified. Every graph
+    # operation reads today. cogmap_neighborhood_slice is a POST only to carry its seed set;
+    # it writes nothing, so it retries as search does.
+    OPERATIONS = {
+      atlas_home: :read,
+      cogmap_neighborhood_slice: :read,
+      cogmap_panorama: :read,
+      context_composition: :read,
+      context_panorama: :read,
+      entry: :read,
+      region_composition: :read,
+      traverse: :read
+    }.freeze
 
-    # Operations that change something. Made once, never retried, as Client#call makes
-    # any write.
-    WRITES = %i[].freeze
+    READS = OPERATIONS.select { |_, kind| kind == :read }.keys.freeze
+    # Made once, never retried, as Client#call makes any write. None today.
+    WRITES = OPERATIONS.select { |_, kind| kind == :write }.keys.freeze
+
+    IDEMPOTENT = { read: true, write: false }.freeze
+    private_constant :IDEMPOTENT
 
     def initialize(client)
       @client = client
     end
 
-    def self.route(operation, idempotent:)
-      [operation, :"#{operation}_with_http_info"].each do |name|
-        define_method(name) do |*args|
-          @client.call(idempotent: idempotent) { |api| Generated::GraphApi.new(api).public_send(name, *args) }
+    # Defines both forms of each operation in the table, through Client#call with the
+    # idempotency its kind gives. A kind that is neither :read nor :write raises KeyError.
+    def self.route(operations)
+      operations.each do |operation, kind|
+        idempotent = IDEMPOTENT.fetch(kind)
+        [operation, :"#{operation}_with_http_info"].each do |name|
+          define_method(name) do |*args|
+            @client.call(idempotent: idempotent) { |api| Generated::GraphApi.new(api).public_send(name, *args) }
+          end
         end
       end
     end
     private_class_method :route
 
-    READS.each { |operation| route(operation, idempotent: true) }
-    WRITES.each { |operation| route(operation, idempotent: false) }
+    route(OPERATIONS)
   end
 end

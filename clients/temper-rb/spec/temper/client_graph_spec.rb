@@ -159,27 +159,35 @@ RSpec.describe Temper::Client, '#graph' do
   end
 
   # Every operation the generated GraphApi has is reachable through #graph, classified a
-  # read or a write, never both. A regenerated GraphApi that gains an operation fails here
+  # read or a write in one table. A regenerated GraphApi that gains an operation fails here
   # until that operation is classified.
   it 'answers every GraphApi operation, each classified a read or a write' do
     operations = Temper::Generated::GraphApi.public_instance_methods(false) - %i[api_client api_client=]
-    reads = Temper::Graph::READS
-    writes = Temper::Graph::WRITES
+    table = Temper::Graph::OPERATIONS
 
     expect(operations).not_to be_empty
     operations.each { |name| expect(client.graph).to respond_to(name) }
-    expect(reads & writes).to be_empty
-    expect((reads + writes).sort).to eq(operations.reject { |n| n.end_with?('_with_http_info') }.sort)
+    expect(table.keys.sort).to eq(operations.reject { |n| n.end_with?('_with_http_info') }.sort)
+    expect(table.values - %i[read write]).to be_empty
+    expect(Temper::Graph::READS).to eq(table.select { |_, kind| kind == :read }.keys)
+    expect(Temper::Graph::WRITES).to eq(table.select { |_, kind| kind == :write }.keys)
   end
 
-  # The other half of the classification: an operation routed as a write is made once,
-  # never retried, as Client#call makes any write.
-  it 'never retries an operation routed as a write, in either form' do
-    stub_request(:get, entry_url).to_return(status: 503, body: 'down')
-    as_write = Class.new(Temper::Graph) { route(:entry, idempotent: false) }.new(client)
+  # The table's flag is what Client#call gets: a read is made up to 3 times on a 503, a
+  # write once, in either form. WRITES is empty today, so a subclass routes entry each way
+  # through the same path the real table takes.
+  { read: 3, write: 1 }.each do |kind, attempts|
+    it "makes an operation the table calls a #{kind} #{attempts} time(s) on a 503, in either form" do
+      stub_request(:get, entry_url).to_return(status: 503, body: 'down')
+      routed = Class.new(Temper::Graph) { route(entry: kind) }.new(client)
 
-    expect { as_write.entry }.to raise_error(Temper::ServerError)
-    expect { as_write.entry_with_http_info }.to raise_error(Temper::ServerError)
-    expect(a_request(:get, entry_url)).to have_been_made.twice
+      expect { routed.entry }.to raise_error(Temper::ServerError)
+      expect { routed.entry_with_http_info }.to raise_error(Temper::ServerError)
+      expect(a_request(:get, entry_url)).to have_been_made.times(attempts * 2)
+    end
+  end
+
+  it 'refuses a table entry that is neither a read nor a write' do
+    expect { Class.new(Temper::Graph) { route(entry: :maybe) } }.to raise_error(KeyError)
   end
 end
