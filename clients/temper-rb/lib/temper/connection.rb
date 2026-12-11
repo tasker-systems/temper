@@ -23,11 +23,15 @@ module Temper
     MARKER = Object.new.freeze
 
     def self.bound? = Thread.current[TOKEN_KEY].equal?(MARKER)
+
+    # Neither a token nor the marker: nothing said who this request is for.
+    def self.unbound? = Thread.current[TOKEN_KEY].nil?
   end
   private_constant :AmbientBinding
 
-  # The generated Configuration, minus one thing: under the Ambient binding, no
-  # Authorization header.
+  # The generated Configuration, with two changes to how an operation that needs
+  # bearer_auth is authenticated: under the Ambient binding it sends no Authorization
+  # header, and with nothing bound it is refused before it is sent.
   #
   # The generated #auth_settings always answers bearer_auth, with
   # "Bearer #{access_token_with_refresh}" as its value, so an absent token still puts an
@@ -35,15 +39,27 @@ module Temper
   # proxy attaches the real one, and a header this process sent would claim an identity
   # it does not hold. The generated ApiClient skips an auth name its configuration does
   # not answer (`next unless auth_setting`), so dropping the entry is all it takes -- and
-  # the generated files stay as the generator wrote them. Anything else, an unbound slot
-  # included, keeps the header the generated code always sent.
+  # the generated files stay as the generator wrote them.
+  #
+  # An unbound slot is the generated API reached outside Client#call and outside
+  # Temper.with_token. The generated code would send "Bearer " with an empty token, and
+  # sending no header instead would treat it as Ambient, which only Ambient may mean. So
+  # it raises ArgumentError -- the class with_token and a token-less strategy already
+  # raise -- before the request is built: the caller left out an argument the request
+  # needs, the server has not answered, and a Temper::Error would claim it had. The
+  # generated ApiClient asks for auth_settings only for an operation that names an auth
+  # scheme, so health_check, which names none, still sends.
   #
   # This is the second layer. AmbientRequest below deletes any Authorization header on
   # the way out under the same binding, a caller-supplied one included, so it would catch
   # this header too; dropping it here keeps the request ApiClient builds honest on its own,
   # and keeps either layer from being the only thing standing.
   class TokenScopedConfiguration < Generated::Configuration
+    NO_TOKEN_BOUND = 'no token bound: use Temper::Client, or wrap the call in Temper.with_token'
+
     def auth_settings
+      raise ArgumentError, NO_TOKEN_BOUND if AmbientBinding.unbound?
+
       settings = super
       return settings unless AmbientBinding.bound?
 
@@ -61,6 +77,33 @@ module Temper
     end
   end
   private_constant :AmbientRequest
+
+  # With nothing bound, no request leaves without an Authorization header unless the API
+  # declares its operation unauthenticated. TokenScopedConfiguration refuses a bearer
+  # operation when the generated ApiClient asks it for auth_settings; this catches the
+  # request that never asks -- one made with debug_auth_names: [] -- on the way out, so an
+  # unbound call is never sent headerless as if it were Ambient. A request carrying its
+  # own header names who it is for, and goes. The raise happens before the adapter runs.
+  class UnboundRequest < Faraday::Middleware
+    # [method, path] for each operation openapi.json declares without bearer security.
+    # spec/temper/connection_spec.rb fails when the contract and this list disagree.
+    UNAUTHENTICATED = [%w[GET /api/health]].freeze
+
+    def initialize(app, options = {})
+      super
+      base_path = options.fetch(:base_path, '')
+      @unauthenticated = UNAUTHENTICATED.map { |method, path| [method, "#{base_path}#{path}"] }
+    end
+
+    def on_request(env)
+      return unless AmbientBinding.unbound?
+      return if env.request_headers.key?('Authorization')
+      return if @unauthenticated.include?([env.method.to_s.upcase, env.url.path])
+
+      raise ArgumentError, TokenScopedConfiguration::NO_TOKEN_BOUND
+    end
+  end
+  private_constant :UnboundRequest
 
   class << self
     # One ApiClient per process => one Faraday connection => one
@@ -167,6 +210,7 @@ module Temper
       generated_config.configure_faraday_connection do |conn|
         conn.request :gzip
         conn.use AmbientRequest
+        conn.use UnboundRequest, base_path: generated_config.base_path
         conn.adapter :net_http_persistent, pool_size: 5
       end
     end

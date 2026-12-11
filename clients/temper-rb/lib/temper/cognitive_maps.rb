@@ -8,8 +8,8 @@ module Temper
   # ReconcileEntry.chunks_packed is a required, PRE-EMBEDDED String, carried
   # verbatim with no server-side ONNX fallback, so a Ruby client cannot physically
   # reach it without a 768-dim BGE embedder. It is a CLI operator's job, not a
-  # Rails request's. Reach Generated::CognitiveMapsApi#reconcile directly if you
-  # hand-pack chunks.
+  # Rails request's. If you hand-pack chunks, reach Generated::CognitiveMapsApi#reconcile
+  # inside client.call { |api| ... }, which binds the client's credential.
   class CognitiveMaps
     DEFAULT_POLARITY = 'forward'
 

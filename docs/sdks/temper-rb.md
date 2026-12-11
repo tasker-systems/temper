@@ -44,6 +44,17 @@ user's call.
 > `Temper.with_token` refuses anything but a non-empty String: nothing else is a token, and only
 > [`Ambient`](#behind-an-egress-proxy--no-token-in-the-process) sends a request without one.
 
+The generated API classes are reachable too, for an operation `Temper::Client` does not wrap. Make
+the call inside `client.call { |api| Temper::Generated::SomeApi.new(api).some_operation }`, which
+binds the client's credential and gives you its refresh, retry and error mapping, or inside
+`Temper.with_token`. With nothing bound, a request on `Temper.api_client` raises `ArgumentError`
+(`no token bound: use Temper::Client, or wrap the call in Temper.with_token`) before anything is
+sent, unless it carries its own `Authorization` header or its operation needs no auth, which today
+is only `HealthApi#health_check`. So on `Temper.api_client` the gem never sends an empty bearer, and
+never sends a request without the header for anything but `Ambient` and that one operation. Pass
+`Temper.api_client` explicitly: `Temper::Generated::SomeApi.new` with no argument uses the
+generator's own `ApiClient.default`, which the gem never configures.
+
 ## The two callers
 
 Which credential you construct is determined by **who is acting**, and it is your explicit choice —
@@ -258,7 +269,7 @@ classified transient would spin forever and a 503 classified permanent would be 
 
 | Call | On a `TransientError` | On a `PermanentError` |
 |---|---|---|
-| **Idempotent read** (`show`, `list`, `search`, `whoami`) | retried, **3 attempts**, backoff 200ms then 400ms | raised on the first attempt |
+| **Idempotent read** (`show`, `list`, `search`, `whoami`, every `graph` operation) | retried, **3 attempts**, backoff 200ms then 400ms | raised on the first attempt |
 | **Write** (`create`, `update`, `delete`, `assert_relationship`, `set_facet`) | **never auto-retried** — raised | raised |
 
 > **Writes are never auto-retried, even on a 503.** The SDK classifies; it does not decide to

@@ -134,16 +134,80 @@ RSpec.describe 'Temper connection' do
     end
   end
 
-  # Ambient's private binding is the only thing that drops the header. A generated API
-  # reached outside Client#call with nothing bound sends what it always sent.
-  it 'leaves a generated API called with no token bound sending its Authorization header' do
-    stub_request(:get, 'https://api.test/api/profile').to_return(status: 401, body: '{}')
+  # A generated API reached outside Client#call with nothing bound -- neither a token nor
+  # Ambient's marker -- is refused before it is sent. Not sent with an empty bearer, and
+  # never sent with no header: an unbound slot is not Ambient, and behind an egress proxy a
+  # headerless request would run as the proxy's identity.
+  describe 'a generated API called with nothing bound' do
+    let(:any_request) { a_request(:any, %r{\Ahttps://api\.test/}) }
 
-    expect { Temper::Generated::ProfileApi.new(Temper.api_client).get_profile }
-      .to raise_error(Temper::Generated::ApiError)
-    expect(
-      a_request(:get, 'https://api.test/api/profile').with { |req| req.headers.key?('Authorization') }
-    ).to have_been_made.once
+    before { stub_request(:any, %r{\Ahttps://api\.test/}).to_return(status: 200, body: '') }
+
+    it 'refuses a bearer operation before any request leaves' do
+      expect { Temper::Generated::ProfileApi.new(Temper.api_client).get_profile }
+        .to raise_error(ArgumentError, /no token bound.*Temper::Client.*Temper\.with_token/)
+      expect { Temper::Generated::GraphApi.new(Temper.api_client).entry }
+        .to raise_error(ArgumentError, /no token bound/)
+      expect(any_request).not_to have_been_made
+    end
+
+    # debug_auth_names: [] keeps the generated ApiClient from asking auth_settings at all, so
+    # the request would leave with no header. Only Ambient may send a bearer operation
+    # without one.
+    it 'refuses a request with no Authorization header even when auth_settings is never asked' do
+      expect { Temper::Generated::ProfileApi.new(Temper.api_client).get_profile(debug_auth_names: []) }
+        .to raise_error(ArgumentError, /no token bound/)
+      expect(any_request).not_to have_been_made
+    end
+
+    it "sends a caller's own Authorization header: that request names who it is for" do
+      own = { 'Authorization' => 'Bearer own' }
+      Temper::Generated::ProfileApi.new(Temper.api_client).get_profile(debug_auth_names: [], header_params: own)
+
+      expect(a_request(:get, 'https://api.test/api/profile').with(headers: { 'Authorization' => 'Bearer own' }))
+        .to have_been_made.once
+    end
+
+    # The operations an unbound request may reach with no header are exactly those the
+    # contract declares without bearer security. A new public endpoint fails here until
+    # someone decides it belongs on the list.
+    it 'lets through, unbound, exactly the operations openapi.json declares without bearer security' do
+      contract = JSON.parse(File.read(CONTRACT_PATH))
+      open = contract.fetch('paths').flat_map do |path, operations|
+        operations.filter_map do |method, operation|
+          next unless operation.is_a?(Hash)
+
+          security = operation.fetch('security', contract.fetch('security', []))
+          [method.upcase, path] unless security.any? { |scheme| scheme.key?('bearer_auth') }
+        end
+      end
+
+      expect(open).not_to be_empty
+      expect(Temper.const_get(:UnboundRequest)::UNAUTHENTICATED).to match_array(open)
+    end
+
+    it 'still sends an operation that needs no auth, with no Authorization header' do
+      Temper::Generated::HealthApi.new(Temper.api_client).health_check
+
+      expect(
+        a_request(:get, 'https://api.test/api/health').with { |req| !req.headers.key?('Authorization') }
+      ).to have_been_made.once
+    end
+
+    it 'still sends health_check under a base_url with a path prefix' do
+      Temper.reset_connection!
+      Temper.configure { |c| c.base_url = 'https://api.test/prefix' }
+
+      Temper::Generated::HealthApi.new(Temper.api_client).health_check
+      expect(a_request(:get, 'https://api.test/prefix/api/health')).to have_been_made.once
+    end
+
+    it 'sends the bearer once a token is bound' do
+      Temper.with_token('tok-1') { Temper::Generated::ProfileApi.new(Temper.api_client).get_profile }
+
+      expect(a_request(:get, 'https://api.test/api/profile').with(headers: { 'Authorization' => 'Bearer tok-1' }))
+        .to have_been_made.once
+    end
   end
 
   it 'never touches the generated singletons' do
