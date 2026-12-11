@@ -41,6 +41,8 @@ user's call.
 > **A token never escapes its call.** `Temper.with_token` restores the previous value on the way
 > out — including when the block raises — and a **thread spawned inside a token scope sees no
 > token at all**. Do not hand a `Temper::Client` to a thread and expect its credential to travel.
+> `Temper.with_token` refuses `nil` and the empty string: neither is a token, and only
+> [`Ambient`](#behind-an-egress-proxy--no-token-in-the-process) sends a request without one.
 
 ## The two callers
 
@@ -53,7 +55,7 @@ the gem never sniffs the environment to decide.
 | **Class** | `Temper::Credentials::BearerToken` | `Temper::Credentials::ClientCredentials` |
 | **Where the token comes from** | the user's session — you already hold it | the SDK mints it, `client_credentials` grant |
 | **I/O at construction** | none | none; the first mint is lazy, on first use |
-| **Can it refresh?** | **no** — `refresh!` raises `Unauthorized` | yes — mints, caches, re-mints |
+| **Can it refresh?** | **no** — `can_refresh?` is false, so a 401 is the server's | yes — mints, caches, re-mints |
 | **Writes land as** | the user's profile | the machine's agent profile |
 
 ### A Puma request — a token the caller already holds
@@ -69,9 +71,10 @@ client.resources.create(
   act: Temper::Act.new(confidence: :probable, reasoning: 'summarised the incident'))
 ```
 
-A `BearerToken` does no I/O and **cannot refresh** — `refresh!` raises `Unauthorized` rather than
-attempting a mint. That is deliberate, not an omission: a user's token is not the application's to
-re-mint. On a 401 the exception propagates on the first request, with no retry.
+A `BearerToken` does no I/O and **cannot refresh** — `can_refresh?` answers `false`, so the client
+never asks it to mint. That is deliberate, not an omission: a user's token is not the application's
+to re-mint. On a 401 the server's `Unauthorized` propagates on the first request, its message and
+details intact, with no retry.
 
 ### A Sidekiq worker — a machine principal
 
@@ -90,6 +93,27 @@ secret and discovers it on its first write is strictly worse than one that refus
 
 `audience` is the one exception: it is optional, because it is Auth0's, not the protocol's. Absent
 is a supported configuration; **present-and-empty is still a caller bug** and raises.
+
+### Behind an egress proxy — no token in the process
+
+On a host whose egress proxy attaches the credential to requests bound for the API host, there is
+no token to hand over. Pass `Temper::Credentials::Ambient` where a credential would go:
+
+```ruby
+client = Temper::Client.new(credentials: Temper::Credentials::Ambient.new)
+client.whoami   # identity comes from the server
+```
+
+Every request leaves with no `Authorization` header: none is bound, an enclosing
+`Temper.with_token` does not leak in, and one passed in `header_params` is stripped, in any
+spelling. A 401 is the server's answer about what the proxy attached, so it comes back as
+`Temper::Unauthorized` untouched, after one request, and nothing reads or writes a credential
+store. This is the CLI's `TEMPER_AUTH=ambient`; the gem does not read that variable.
+
+`Ambient` is not a credential: it has no `#token` and no `#refresh!`. It is the only way to send a
+request without a token. A strategy whose `#token` returns `nil` raises `ArgumentError`, and a
+`ClientCredentials` mint that answers without a usable `access_token` raises
+`Temper::Unauthorized`, both before any request reaches the API.
 
 ## The two mint paths
 
@@ -160,8 +184,14 @@ class PostmortemJob
 end
 ```
 
-A `BearerToken` takes no part in any of this: `refresh!` raises, so the repair path terminates
-immediately and the `Unauthorized` propagates out of `refresh!` itself. One request, one exception.
+A `BearerToken` takes no part in any of this: it answers `can_refresh?` with `false`, so the client
+never calls `refresh!` and the server's own 401 propagates as `Temper::Unauthorized`, message and
+details intact. One request, one exception.
+
+The client asks `can_refresh?` before it spends the repair. A strategy of your own that does not
+define `can_refresh?` is still asked to `refresh!`, as before. A `BearerToken` subclass that
+overrides `refresh!` inherits `can_refresh? == false`, so it must also override `can_refresh?` to
+be asked.
 
 ## Attribution across the enqueue boundary
 

@@ -234,7 +234,7 @@ client.whoami()  # identity comes from the server
 ```
 
 Every request then leaves with no `Authorization` header, even inside an enclosing
-`with_token`. A 401 is the server's answer about what the proxy attached, so it comes
+`with_token`, and one passed in `_headers` is stripped in any spelling. A 401 is the server's answer about what the proxy attached, so it comes
 back as `Unauthorized` untouched, with no refresh and no retry, and nothing reads or
 writes a credential store. This is the CLI's `TEMPER_AUTH=ambient`; this package does
 not read that variable, so selecting `Ambient` is the caller's choice.

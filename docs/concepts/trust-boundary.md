@@ -342,9 +342,12 @@ it is from `GET /api/profile`.
 The validation is unchanged: whatever the proxy attaches passes the same two gates. Setting
 both `TEMPER_AUTH=ambient` and `TEMPER_TOKEN` is refused as a configuration error, and so is
 any other `TEMPER_AUTH` value.
+
 The SDKs support ambient auth as well. A caller passes temper-py's `Ambient()`, temper-rb's
 `Temper::Credentials::Ambient` or temper-ts's `Ambient` where a credential would go. Requests
-then carry no `Authorization` header and a 401 comes back unrepaired. The SDKs do not read
+then carry no `Authorization` header, one the caller supplied included, and a 401 comes back
+unrepaired. Only that value means "no token": a credential that produces none is refused before
+any request. The SDKs do not read
 `TEMPER_AUTH`, so choosing ambient mode is the caller's decision.
 
 Such a session needs no `temper init` either. Set `TEMPER_VAULT` to a directory for the local

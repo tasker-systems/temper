@@ -44,8 +44,8 @@ client.resources.create(
   act: Temper::Act.new(confidence: :probable, reasoning: 'summarised the incident'))
 ```
 
-A `BearerToken` does no I/O and **cannot refresh** — `refresh!` raises. A user's
-token is not the app's to re-mint.
+A `BearerToken` does no I/O and **cannot refresh**: `can_refresh?` is false, so a 401
+is the server's, after one request. A user's token is not the app's to re-mint.
 
 `Temper::Act` refuses to be built with `reasoning`, `rationale`, `persona`, or
 `model` unless you also give `confidence` — the server would reject it with a
@@ -93,10 +93,15 @@ client.whoami   # identity comes from the server
 ```
 
 Every request then leaves with no `Authorization` header, even inside an enclosing
-`Temper.with_token`. A 401 is the server's answer about what the proxy attached, so it
+`Temper.with_token`, and one passed in `header_params` is stripped in any spelling. A 401 is the server's answer about what the proxy attached, so it
 comes back as `Temper::Unauthorized` untouched, with no refresh and no retry, and
 nothing reads or writes a credential store. This is the CLI's `TEMPER_AUTH=ambient`;
 the gem does not read that variable, so selecting `Ambient` is the caller's choice.
+
+`Ambient` is the only way to send no token. `Temper.with_token` refuses `nil` and the
+empty string, a strategy whose `#token` returns `nil` raises `ArgumentError`, and a
+`ClientCredentials` mint that answers without an `access_token` raises
+`Temper::Unauthorized`, each before a request is made.
 
 ## Correlation across the enqueue boundary
 
