@@ -1,0 +1,17 @@
+title    = "The steward and the auditor refuse a token source that yields no usable token, before any request"
+pr       = "self"
+classes  = ["behavioral"]
+surfaces = ["internal"]
+status   = "signal-only"
+body = '''
+Before, a token source that resolved to an empty string, undefined or null sent the request anyway,
+as `Authorization: Bearer`, `Bearer undefined` or `Bearer null`. The live case was Vercel Connect
+(`TEMPER_CONNECT_CONNECTOR`), whose token is checked to be a string and not to be non-empty, on both
+the schedules' REST fetches and the steward's MCP connection. Now every token the steward or the
+auditor sends, by fetch or through an eve MCP connection, is checked first: anything but a non-empty
+string fails with a TypeError naming the source's env variable and the shape that came back, never
+the value. The M2M mint and the static `TEMPER_TOKEN` / `TEMPER_AUDITOR_TOKEN` already refused an
+empty token and behave as before. Who observes: an operator reading a failed tick or session, which
+now names the source instead of reaching temper and coming back 401. Credential selection, env names
+and deploy config are unchanged. Release relevance: none beyond the agent's own deploy.
+'''
