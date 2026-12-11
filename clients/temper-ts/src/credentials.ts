@@ -39,6 +39,11 @@ export interface Credentials {
    * its Vercel Connect strategy as a plain object, which no `instanceof` check would ever see.
    */
   readonly canRefresh: boolean;
+  /**
+   * Never present. `isAmbient` recognises `Ambient` by its `kind`, so a strategy carrying
+   * `kind: "ambient"` would be read as "no token" — and only `Ambient` may say that.
+   */
+  readonly kind?: never;
   token(): Promise<string>;
   tokenResult(): Promise<TokenResult>;
   refresh(): Promise<TokenResult>;

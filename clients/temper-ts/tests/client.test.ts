@@ -1,7 +1,7 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createTemperClient } from "../src/client.js";
-import { Ambient, ClientCredentials, type Credentials, TokenMintError } from "../src/credentials.js";
+import { Ambient, BearerToken, ClientCredentials, type Credentials, TokenMintError } from "../src/credentials.js";
 import { type MockApi, type MockIssuer, startMockApi } from "../src/testing/index.js";
 import { CLIENT_ID, machineCredentials, startTemperAs } from "./support.js";
 
@@ -136,9 +136,11 @@ describe("createTemperClient with an Ambient credential", () => {
     api = await startMockApi({ rejectFirst: 1 });
     const client = createTemperClient({ baseUrl: new URL(api.url).origin, credentials: new Ambient() });
 
-    const { response } = await client.GET("/api/profile");
+    const { response, error } = await client.GET("/api/profile");
 
     expect(response.status).toBe(401);
+    // The server's body, as the server sent it: nothing here rewrote the answer.
+    expect(error).toEqual({ error: "unauthorized" });
     expect(api.authorizations).toEqual([undefined]);
   });
 
@@ -146,5 +148,35 @@ describe("createTemperClient with an Ambient credential", () => {
     // @ts-expect-error -- only Ambient may mean "no token"; it must not satisfy Credentials.
     const asCredentials: Credentials = new Ambient();
     expect("token" in asCredentials).toBe(false);
+  });
+
+  it("cannot be impersonated by a Credentials that carries Ambient's kind", () => {
+    // Not an object literal, so no excess-property check stands in for the rule: the
+    // `kind?: never` on Credentials is what refuses it.
+    const lookalike = {
+      kind: "ambient" as const,
+      canRefresh: false,
+      token: async () => "t",
+      tokenResult: async () => ({ token: "t", expiresAt: Number.POSITIVE_INFINITY }),
+      refresh: async () => ({ token: "t", expiresAt: Number.POSITIVE_INFINITY }),
+    };
+    // @ts-expect-error -- a Credentials must not carry Ambient's kind.
+    const asCredentials: Credentials = lookalike;
+    expect(asCredentials.canRefresh).toBe(false);
+  });
+
+  it("ignores TEMPER_AUTH=ambient in the environment: a BearerToken still sends its bearer", async () => {
+    // The package never reads TEMPER_AUTH: choosing a credential is the caller's job.
+    vi.stubEnv("TEMPER_AUTH", "ambient");
+    try {
+      api = await startMockApi();
+      const client = createTemperClient({ baseUrl: new URL(api.url).origin, credentials: new BearerToken("tok") });
+
+      await client.GET("/api/profile");
+
+      expect(api.authorizations).toEqual(["Bearer tok"]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
