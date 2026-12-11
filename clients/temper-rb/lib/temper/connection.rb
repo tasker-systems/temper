@@ -88,9 +88,9 @@ module Temper
       token.equal?(AmbientBinding::MARKER) ? nil : token
     end
 
-    # Refuses nil and the empty string, as temper-py's with_token does: neither is a
-    # token, and binding one would send a request without the caller's identity on it.
-    # "No token" is Ambient's to say.
+    # Refuses anything but a non-empty String, as temper-py's with_token does: nothing
+    # else is a token, and binding it would send a request without the caller's identity
+    # on it. "No token" is Ambient's to say.
     def with_token(token, &)
       raise ArgumentError, 'token must be a non-empty String' unless token.is_a?(String) && !token.empty?
 

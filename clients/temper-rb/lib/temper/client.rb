@@ -61,7 +61,8 @@ module Temper
     # binding, not "leave whatever is there", so an enclosing Temper.with_token cannot
     # leak into the call -- and the connection then sends no Authorization header at
     # all, a caller-supplied one included. Any other credential must produce a token: a
-    # nil from #token raises before a request is made.
+    # #token that returns anything but a non-empty String raises ArgumentError before a
+    # request is made.
     def call(idempotent: false, &block)
       attempt = 0
       reminted = false
