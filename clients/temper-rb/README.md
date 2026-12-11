@@ -104,8 +104,10 @@ a non-empty String raises `ArgumentError`, and a `ClientCredentials` mint that a
 without a usable `access_token` raises `Temper::Unauthorized`, both before any request
 reaches the API. A generated API class called on `Temper.api_client` with no token bound
 raises `ArgumentError` (`no token bound: use Temper::Client, or wrap the call in
-Temper.with_token`) before it is sent, for every operation but `health_check`, which needs
-no auth.
+Temper.with_token`) before it is sent, unless the request carries its own `Authorization`
+header or is `health_check`, which needs no auth. This holds on `Temper.api_client` only:
+a generated class built with no argument uses the generator's own `ApiClient.default`,
+which the gem never configures.
 
 ## Correlation across the enqueue boundary
 

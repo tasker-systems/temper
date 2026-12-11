@@ -47,10 +47,13 @@ user's call.
 The generated API classes are reachable too, for an operation `Temper::Client` does not wrap. Make
 the call inside `client.call { |api| Temper::Generated::SomeApi.new(api).some_operation }`, which
 binds the client's credential and gives you its refresh, retry and error mapping, or inside
-`Temper.with_token`. With nothing bound, an operation that needs a bearer raises `ArgumentError`
+`Temper.with_token`. With nothing bound, a request on `Temper.api_client` raises `ArgumentError`
 (`no token bound: use Temper::Client, or wrap the call in Temper.with_token`) before anything is
-sent: the gem never sends an empty bearer, and never drops the header for anything but `Ambient`.
-`HealthApi#health_check`, the one operation that needs no auth, sends either way.
+sent, unless it carries its own `Authorization` header or its operation needs no auth, which today
+is only `HealthApi#health_check`. So on `Temper.api_client` the gem never sends an empty bearer, and
+never sends a request without the header for anything but `Ambient` and that one operation. Pass
+`Temper.api_client` explicitly: `Temper::Generated::SomeApi.new` with no argument uses the
+generator's own `ApiClient.default`, which the gem never configures.
 
 ## The two callers
 

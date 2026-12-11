@@ -151,12 +151,55 @@ RSpec.describe 'Temper connection' do
       expect(any_request).not_to have_been_made
     end
 
+    # debug_auth_names: [] keeps the generated ApiClient from asking auth_settings at all, so
+    # the request would leave with no header. Only Ambient may send a bearer operation
+    # without one.
+    it 'refuses a request with no Authorization header even when auth_settings is never asked' do
+      expect { Temper::Generated::ProfileApi.new(Temper.api_client).get_profile(debug_auth_names: []) }
+        .to raise_error(ArgumentError, /no token bound/)
+      expect(any_request).not_to have_been_made
+    end
+
+    it "sends a caller's own Authorization header: that request names who it is for" do
+      own = { 'Authorization' => 'Bearer own' }
+      Temper::Generated::ProfileApi.new(Temper.api_client).get_profile(debug_auth_names: [], header_params: own)
+
+      expect(a_request(:get, 'https://api.test/api/profile').with(headers: { 'Authorization' => 'Bearer own' }))
+        .to have_been_made.once
+    end
+
+    # The operations an unbound request may reach with no header are exactly those the
+    # contract declares without bearer security. A new public endpoint fails here until
+    # someone decides it belongs on the list.
+    it 'lets through, unbound, exactly the operations openapi.json declares without bearer security' do
+      contract = JSON.parse(File.read(CONTRACT_PATH))
+      open = contract.fetch('paths').flat_map do |path, operations|
+        operations.filter_map do |method, operation|
+          next unless operation.is_a?(Hash)
+
+          security = operation.fetch('security', contract.fetch('security', []))
+          [method.upcase, path] unless security.any? { |scheme| scheme.key?('bearer_auth') }
+        end
+      end
+
+      expect(open).not_to be_empty
+      expect(Temper.const_get(:UnboundRequest)::UNAUTHENTICATED).to match_array(open)
+    end
+
     it 'still sends an operation that needs no auth, with no Authorization header' do
       Temper::Generated::HealthApi.new(Temper.api_client).health_check
 
       expect(
         a_request(:get, 'https://api.test/api/health').with { |req| !req.headers.key?('Authorization') }
       ).to have_been_made.once
+    end
+
+    it 'still sends health_check under a base_url with a path prefix' do
+      Temper.reset_connection!
+      Temper.configure { |c| c.base_url = 'https://api.test/prefix' }
+
+      Temper::Generated::HealthApi.new(Temper.api_client).health_check
+      expect(a_request(:get, 'https://api.test/prefix/api/health')).to have_been_made.once
     end
 
     it 'sends the bearer once a token is bound' do

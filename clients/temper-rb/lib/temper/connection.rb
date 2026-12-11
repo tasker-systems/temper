@@ -78,6 +78,33 @@ module Temper
   end
   private_constant :AmbientRequest
 
+  # With nothing bound, no request leaves without an Authorization header unless the API
+  # declares its operation unauthenticated. TokenScopedConfiguration refuses a bearer
+  # operation when the generated ApiClient asks it for auth_settings; this catches the
+  # request that never asks -- one made with debug_auth_names: [] -- on the way out, so an
+  # unbound call is never sent headerless as if it were Ambient. A request carrying its
+  # own header names who it is for, and goes. The raise happens before the adapter runs.
+  class UnboundRequest < Faraday::Middleware
+    # [method, path] for each operation openapi.json declares without bearer security.
+    # spec/temper/connection_spec.rb fails when the contract and this list disagree.
+    UNAUTHENTICATED = [%w[GET /api/health]].freeze
+
+    def initialize(app, options = {})
+      super
+      base_path = options.fetch(:base_path, '')
+      @unauthenticated = UNAUTHENTICATED.map { |method, path| [method, "#{base_path}#{path}"] }
+    end
+
+    def on_request(env)
+      return unless AmbientBinding.unbound?
+      return if env.request_headers.key?('Authorization')
+      return if @unauthenticated.include?([env.method.to_s.upcase, env.url.path])
+
+      raise ArgumentError, TokenScopedConfiguration::NO_TOKEN_BOUND
+    end
+  end
+  private_constant :UnboundRequest
+
   class << self
     # One ApiClient per process => one Faraday connection => one
     # net-http-persistent per-thread pool.
@@ -183,6 +210,7 @@ module Temper
       generated_config.configure_faraday_connection do |conn|
         conn.request :gzip
         conn.use AmbientRequest
+        conn.use UnboundRequest, base_path: generated_config.base_path
         conn.adapter :net_http_persistent, pool_size: 5
       end
     end
