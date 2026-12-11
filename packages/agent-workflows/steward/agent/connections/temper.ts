@@ -7,6 +7,18 @@ import { makeTraceparent, otlpExportConfigured } from "../lib/trace.js";
 import { STEWARD_TOOLS } from "../lib/tool-allowlists.js";
 
 /**
+ * Vercel Connect's eve adapter, with its `getToken` refusing a token that is not a non-empty
+ * string. eve writes `Bearer ${token}` from whatever `getToken` resolves, and Connect checks only
+ * that the token is a string, so an empty one would otherwise reach temper-mcp as a bare `Bearer`.
+ * The other two branches are already checked: `mintM2mToken` goes through `temper-auth`'s
+ * credentials, and `requireEnv` refuses an empty `TEMPER_TOKEN`.
+ */
+function connectAuth(connector: string) {
+  const auth = connect({ connector, principalType: "app" });
+  return { ...auth, getToken: requiringToken(auth.getToken, connectSource("TEMPER_CONNECT_CONNECTOR")) };
+}
+
+/**
  * The steward's sole seam to temper-mcp.
  *
  * - **URL is env-driven, never hardcoded** (`TEMPER_MCP_URL`) so one agent
@@ -35,18 +47,6 @@ import { STEWARD_TOOLS } from "../lib/tool-allowlists.js";
  * `mintM2mToken` + `requireEnv` are shared with the code schedules (`../lib/temper-auth`) so the
  * connection and the schedules can never drift on how they authenticate.
  */
-/**
- * Vercel Connect's eve adapter, with its `getToken` refusing a token that is not a non-empty
- * string. eve writes `Bearer ${token}` from whatever `getToken` resolves, and Connect checks only
- * that the token is a string, so an empty one would otherwise reach temper-mcp as a bare `Bearer`.
- * The other two branches are already checked: `mintM2mToken` goes through `temper-auth`'s
- * credentials, and `requireEnv` refuses an empty `TEMPER_TOKEN`.
- */
-function connectAuth(connector: string) {
-  const auth = connect({ connector, principalType: "app" });
-  return { ...auth, getToken: requiringToken(auth.getToken, connectSource("TEMPER_CONNECT_CONNECTOR")) };
-}
-
 export default defineMcpClientConnection({
   url: requireEndpointEnv("TEMPER_MCP_URL"),
   description:
