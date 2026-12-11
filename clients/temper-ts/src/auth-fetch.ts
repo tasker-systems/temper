@@ -39,8 +39,11 @@ export interface AuthedFetchOptions {
  */
 function requireToken(token: unknown, from: string): string {
   if (typeof token !== "string" || token === "") {
+    // The shape, never the value: whatever came back may be a secret, or stringify to one.
+    const shape =
+      token === "" ? "an empty string" : token === null ? "null" : Array.isArray(token) ? "an array" : typeof token;
     throw new TypeError(
-      `credentials.${from} must resolve to a non-empty string, got ${token === "" ? '""' : typeof token === "object" ? String(token) : typeof token}; only Ambient sends a request without a token`,
+      `credentials.${from} must resolve to a non-empty string, got ${shape}; only Ambient sends a request without a token`,
     );
   }
   return token;

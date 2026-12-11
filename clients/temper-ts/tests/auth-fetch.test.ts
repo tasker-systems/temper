@@ -204,12 +204,15 @@ describe("createAuthedFetch", () => {
  * running as the proxy's identity.
  */
 describe("createAuthedFetch with a strategy that produces no token", () => {
-  // No default for `refreshed`: a default parameter would turn an explicit undefined into "fresh".
-  function strategy(first: unknown, refreshed: unknown): Credentials {
+  // No defaults: a default parameter would turn an explicit undefined into a usable token.
+  function strategy(first: unknown, refreshed: unknown, current: unknown = undefined, hasCurrent = false): Credentials {
     return {
       canRefresh: true,
       token: async () => first as string,
-      tokenResult: async () => ({ token: first as string, expiresAt: Number.POSITIVE_INFINITY }),
+      tokenResult: async () => ({
+        token: (hasCurrent ? current : first) as string,
+        expiresAt: Number.POSITIVE_INFINITY,
+      }),
       refresh: async () => ({ token: refreshed as string, expiresAt: Number.POSITIVE_INFINITY }),
     };
   }
@@ -233,4 +236,28 @@ describe("createAuthedFetch with a strategy that produces no token", () => {
       expect(api.authorizations).toEqual(["Bearer tok"]);
     });
   }
+
+  // After a 401, a cached token that differs from the one sent is used for the retry without a
+  // mint. That path has its own check, and this is its witness.
+  for (const bad of ["", undefined]) {
+    it(`refuses ${JSON.stringify(bad) ?? "undefined"} from tokenResult(), after the one 401`, async () => {
+      api = await startMockApi({ rejectFirst: 1 });
+      const authed = createAuthedFetch({ credentials: strategy("tok", "fresh", bad, true) });
+
+      await expect(authed(new Request(api.url))).rejects.toThrow(/non-empty string/);
+      expect(api.authorizations).toEqual(["Bearer tok"]);
+    });
+  }
+
+  it("names the shape of a refused token, never its value", async () => {
+    api = await startMockApi();
+    const leaky = { toString: () => "leaked-secret" };
+    const authed = createAuthedFetch({ credentials: strategy(leaky, "fresh") });
+
+    const refusal = await authed(new Request(api.url)).catch((error: unknown) => error);
+
+    expect(refusal).toBeInstanceOf(TypeError);
+    expect(String((refusal as TypeError).message)).not.toContain("leaked-secret");
+    expect(String((refusal as TypeError).message)).toContain("object");
+  });
 });
