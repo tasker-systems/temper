@@ -123,11 +123,21 @@ module Temper
 
       # Caller holds @mutex.
       def mint!
-        body = JSON.parse(post_token_request.body)
-        @token = body.fetch('access_token')
+        response = post_token_request
+        body = JSON.parse(response.body)
+        @token = require_access_token(body, response.status)
         # Absolute, not relative: a duration cannot survive being cached.
         @expires_at = @clock.call.to_f + body.fetch('expires_in').to_i
         @token
+      end
+
+      # A 200 without a usable token is a failed mint, not a token: handed on, a nil would
+      # send the next request without the caller's identity on it.
+      def require_access_token(body, status)
+        token = body.is_a?(Hash) ? body['access_token'] : nil
+        return token if token.is_a?(String) && !token.empty?
+
+        raise Unauthorized.new("token mint response carried no access_token (#{status})", status: status)
       end
 
       def post_token_request

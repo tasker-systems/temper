@@ -118,6 +118,28 @@ RSpec.describe 'Temper connection' do
     expect(Temper.current_token).to be_nil
   end
 
+  # A nil token is not a statement that there is no credential -- only Ambient makes
+  # that one. Binding it would send a request without the caller's identity on it.
+  it 'refuses to bind a nil or empty token, and leaves an enclosing token in place' do
+    Temper.with_token('outer') do
+      expect { Temper.with_token(nil) { nil } }.to raise_error(ArgumentError, /token/)
+      expect { Temper.with_token('') { nil } }.to raise_error(ArgumentError, /token/)
+      expect(Temper.current_token).to eq('outer')
+    end
+  end
+
+  # Ambient's private binding is the only thing that drops the header. A generated API
+  # reached outside Client#call with nothing bound sends what it always sent.
+  it 'leaves a generated API called with no token bound sending its Authorization header' do
+    stub_request(:get, 'https://api.test/api/profile').to_return(status: 401, body: '{}')
+
+    expect { Temper::Generated::ProfileApi.new(Temper.api_client).get_profile }
+      .to raise_error(Temper::Generated::ApiError)
+    expect(
+      a_request(:get, 'https://api.test/api/profile').with { |req| req.headers.key?('Authorization') }
+    ).to have_been_made.once
+  end
+
   it 'never touches the generated singletons' do
     Temper.api_client
     expect(Temper::Generated::Configuration.default.access_token).to be_nil

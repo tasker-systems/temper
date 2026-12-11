@@ -124,6 +124,15 @@ RSpec.describe Temper::Credentials do
       expect(c.token).to eq('tok-2')
     end
 
+    # A 200 without a usable token is a failed mint. Handing back nil would let the next
+    # request leave without the caller's identity.
+    it 'refuses a mint that answers a null, non-String or empty access_token' do
+      [nil, 42, ''].each do |bad|
+        stub_mint(bad)
+        expect { creds.token }.to raise_error(Temper::Unauthorized, /access_token/)
+      end
+    end
+
     it 'raises Unauthorized when the mint is rejected' do
       stub_request(:post, token_url).to_return(status: 401, body: 'bad client')
       expect { creds.token }.to raise_error(Temper::Unauthorized, /401/)

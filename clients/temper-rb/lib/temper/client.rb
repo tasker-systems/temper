@@ -57,16 +57,18 @@ module Temper
     # re-submitting. A credential that cannot refresh (BearerToken, Ambient) gets the
     # server's 401 back untouched after exactly one request.
     #
-    # An Ambient credential binds no token -- nil, not "leave whatever is there", so an
-    # enclosing Temper.with_token cannot leak into the call -- and the connection then
-    # sends no Authorization header at all.
+    # An Ambient credential binds the gem's private "no token, on purpose" marker -- a
+    # binding, not "leave whatever is there", so an enclosing Temper.with_token cannot
+    # leak into the call -- and the connection then sends no Authorization header at
+    # all, a caller-supplied one included. Any other credential must produce a token: a
+    # nil from #token raises before a request is made.
     def call(idempotent: false, &block)
       attempt = 0
       reminted = false
 
       begin
         attempt += 1
-        Temper.with_token(bound_token) { block.call(Temper.api_client) }
+        with_credential { block.call(Temper.api_client) }
       rescue Generated::ApiError => e
         error = ErrorMapper.call(e)
 
@@ -86,7 +88,11 @@ module Temper
 
     def ambient? = @credentials.is_a?(Credentials::Ambient)
 
-    def bound_token = ambient? ? nil : @credentials.token
+    def with_credential(&)
+      return Temper.send(:with_ambient_binding, &) if ambient?
+
+      Temper.with_token(@credentials.token, &)
+    end
 
     # Asking a credential that cannot mint to refresh would replace temper's real 401 --
     # the body a human is trying to read -- with a message about the client's own

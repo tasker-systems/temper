@@ -12,24 +12,50 @@ module Temper
   TOKEN_KEY = :temper_access_token
   private_constant :TOKEN_KEY
 
-  # The generated Configuration, minus one thing: with no token bound, no
+  # What an Ambient call binds in the token slot: "no token, on purpose".
+  #
+  # Not nil. A nil in the slot is what a strategy whose #token returned nothing, a mint
+  # that answered a null access_token, or a call with nothing bound at all would leave
+  # there, and behind an egress proxy each of those would run as the proxy's identity if
+  # nil meant "send no header". Only Ambient may mean that, so it gets a value nothing
+  # else can produce: a private object, bound through a private path.
+  module AmbientBinding
+    MARKER = Object.new.freeze
+
+    def self.bound? = Thread.current[TOKEN_KEY].equal?(MARKER)
+  end
+  private_constant :AmbientBinding
+
+  # The generated Configuration, minus one thing: under the Ambient binding, no
   # Authorization header.
   #
   # The generated #auth_settings always answers bearer_auth, with
-  # "Bearer #{access_token_with_refresh}" as its value, so a nil token still puts an
-  # `Authorization: Bearer` header on the wire. An Ambient credential binds nil because
-  # an egress proxy attaches the real one, and a header this process sent would claim
-  # an identity it does not hold. The generated ApiClient skips an auth name its
-  # configuration does not answer (`next unless auth_setting`), so dropping the entry
-  # is all it takes -- and the generated files stay as the generator wrote them.
+  # "Bearer #{access_token_with_refresh}" as its value, so an absent token still puts an
+  # `Authorization: Bearer` header on the wire. An Ambient call must send none: an egress
+  # proxy attaches the real one, and a header this process sent would claim an identity
+  # it does not hold. The generated ApiClient skips an auth name its configuration does
+  # not answer (`next unless auth_setting`), so dropping the entry is all it takes -- and
+  # the generated files stay as the generator wrote them. Anything else, an unbound slot
+  # included, keeps the header the generated code always sent.
   class TokenScopedConfiguration < Generated::Configuration
     def auth_settings
       settings = super
-      return settings unless access_token_with_refresh.nil?
+      return settings unless AmbientBinding.bound?
 
       settings.except('bearer_auth')
     end
   end
+
+  # Under the Ambient binding, no Authorization header leaves the process, including one
+  # the caller passed in header_params. A request carrying its own is not ambient: it
+  # claims an identity in place of the one the proxy attaches. Faraday's header hash is
+  # case-insensitive, so one delete covers every spelling.
+  class AmbientRequest < Faraday::Middleware
+    def on_request(env)
+      env.request_headers.delete('Authorization') if AmbientBinding.bound?
+    end
+  end
+  private_constant :AmbientRequest
 
   class << self
     # One ApiClient per process => one Faraday connection => one
@@ -50,19 +76,35 @@ module Temper
       nil
     end
 
+    # The token the current fiber will authenticate with; nil when none is bound, and
+    # under an Ambient call.
     def current_token
-      Thread.current[TOKEN_KEY]
+      token = Thread.current[TOKEN_KEY]
+      token.equal?(AmbientBinding::MARKER) ? nil : token
     end
 
-    def with_token(token)
+    # Refuses nil and the empty string, as temper-py's with_token does: neither is a
+    # token, and binding one would send a request without the caller's identity on it.
+    # "No token" is Ambient's to say.
+    def with_token(token, &)
+      raise ArgumentError, 'token must be a non-empty String' unless token.is_a?(String) && !token.empty?
+
+      bind(token, &)
+    end
+
+    private
+
+    # Client's path for an Ambient call. Private, so the marker cannot be bound from
+    # outside the gem.
+    def with_ambient_binding(&) = bind(AmbientBinding::MARKER, &)
+
+    def bind(value)
       previous = Thread.current[TOKEN_KEY]
-      Thread.current[TOKEN_KEY] = token
+      Thread.current[TOKEN_KEY] = value
       yield
     ensure
       Thread.current[TOKEN_KEY] = previous
     end
-
-    private
 
     def connection_mutex
       @connection_mutex ||= Mutex.new
@@ -119,6 +161,7 @@ module Temper
     def configure_faraday(generated_config)
       generated_config.configure_faraday_connection do |conn|
         conn.request :gzip
+        conn.use AmbientRequest
         conn.adapter :net_http_persistent, pool_size: 5
       end
     end
