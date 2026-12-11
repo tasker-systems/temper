@@ -141,7 +141,7 @@ RSpec.describe Temper::Client, '#graph' do
     end
 
     it 'names every operation the seam routes' do
-      expect(self.class.minimal_args.keys.sort).to eq(Temper::Graph::READS.sort)
+      expect(self.class.minimal_args.keys.sort).to eq((Temper::Graph::READS + Temper::Graph::WRITES).sort)
     end
 
     minimal_args.each do |operation, args|
@@ -158,14 +158,28 @@ RSpec.describe Temper::Client, '#graph' do
     end
   end
 
-  # Every operation the generated GraphApi has is reachable through #graph, and each one
-  # is a read. A regenerated GraphApi that gains an operation fails here until that
-  # operation is classified.
-  it 'answers every GraphApi operation, each declared a read' do
+  # Every operation the generated GraphApi has is reachable through #graph, classified a
+  # read or a write, never both. A regenerated GraphApi that gains an operation fails here
+  # until that operation is classified.
+  it 'answers every GraphApi operation, each classified a read or a write' do
     operations = Temper::Generated::GraphApi.public_instance_methods(false) - %i[api_client api_client=]
+    reads = Temper::Graph::READS
+    writes = Temper::Graph::WRITES
 
     expect(operations).not_to be_empty
     operations.each { |name| expect(client.graph).to respond_to(name) }
-    expect(Temper::Graph::READS.sort).to eq(operations.reject { |n| n.end_with?('_with_http_info') }.sort)
+    expect(reads & writes).to be_empty
+    expect((reads + writes).sort).to eq(operations.reject { |n| n.end_with?('_with_http_info') }.sort)
+  end
+
+  # The other half of the classification: an operation routed as a write is made once,
+  # never retried, as Client#call makes any write.
+  it 'never retries an operation routed as a write, in either form' do
+    stub_request(:get, entry_url).to_return(status: 503, body: 'down')
+    as_write = Class.new(Temper::Graph) { route(:entry, idempotent: false) }.new(client)
+
+    expect { as_write.entry }.to raise_error(Temper::ServerError)
+    expect { as_write.entry_with_http_info }.to raise_error(Temper::ServerError)
+    expect(a_request(:get, entry_url)).to have_been_made.twice
   end
 end
