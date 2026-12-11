@@ -93,6 +93,71 @@ RSpec.describe Temper::Client, '#graph' do
     expect(status).to eq(200)
   end
 
+  # The graph seam forwards its arguments untouched: positional ones, and the opts Hash the
+  # generated method reads its query, header and body parameters from.
+  describe 'argument pass-through' do
+    let(:id) { '019f4912-3f20-7fd3-814f-13a5ddbe3cd7' }
+
+    def empty_ok = { status: 200, body: '' }
+
+    it 'sends the positional argument and the opts query parameters' do
+      stub_request(:get, 'https://api.test/api/graph/traverse')
+        .with(query: { from: id, depth: '2' }, headers: { 'Authorization' => 'Bearer tok-1' })
+        .to_return(empty_ok)
+
+      client.graph.traverse(id, depth: 2)
+      expect(a_request(:get, 'https://api.test/api/graph/traverse').with(query: { from: id, depth: '2' }))
+        .to have_been_made.once
+    end
+
+    it 'sends the request body and a header passed in opts' do
+      url = "https://api.test/api/cogmaps/#{id}/graph/slice"
+      body = { depth: 1, seeds: [id] }
+      stub_request(:post, url)
+        .with(body: body, headers: { 'Authorization' => 'Bearer tok-1', 'X-Probe' => '1' })
+        .to_return(empty_ok)
+
+      request = Temper::Generated::SliceRequest.new(body)
+      client.graph.cogmap_neighborhood_slice(id, request, header_params: { 'X-Probe' => '1' })
+      expect(a_request(:post, url).with(body: body, headers: { 'X-Probe' => '1' })).to have_been_made.once
+    end
+  end
+
+  # Each operation, in both its forms, carries the bearer: no form of any operation reaches
+  # the connection except through Client#call.
+  describe 'every operation, in both forms' do
+    def self.minimal_args
+      id = '019f4912-3f20-7fd3-814f-13a5ddbe3cd7'
+      {
+        atlas_home: [],
+        cogmap_neighborhood_slice: [id, Temper::Generated::SliceRequest.new(depth: 1, seeds: [id])],
+        cogmap_panorama: [id],
+        context_composition: ['ctx'],
+        context_panorama: ['ctx'],
+        entry: [],
+        region_composition: ['r1'],
+        traverse: [id]
+      }
+    end
+
+    it 'names every operation the seam routes' do
+      expect(self.class.minimal_args.keys.sort).to eq(Temper::Graph::READS.sort)
+    end
+
+    minimal_args.each do |operation, args|
+      [operation, :"#{operation}_with_http_info"].each do |name|
+        it "sends the bearer from #{name}" do
+          stub_request(:any, %r{\Ahttps://api\.test/})
+            .with(headers: { 'Authorization' => 'Bearer tok-1' })
+            .to_return(status: 200, body: '')
+
+          client.graph.public_send(name, *args)
+          expect(a_request(:any, %r{\Ahttps://api\.test/})).to have_been_made.once
+        end
+      end
+    end
+  end
+
   # Every operation the generated GraphApi has is reachable through #graph, and each one
   # is a read. A regenerated GraphApi that gains an operation fails here until that
   # operation is classified.
