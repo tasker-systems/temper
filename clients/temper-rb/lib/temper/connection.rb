@@ -23,11 +23,15 @@ module Temper
     MARKER = Object.new.freeze
 
     def self.bound? = Thread.current[TOKEN_KEY].equal?(MARKER)
+
+    # Neither a token nor the marker: nothing said who this request is for.
+    def self.unbound? = Thread.current[TOKEN_KEY].nil?
   end
   private_constant :AmbientBinding
 
-  # The generated Configuration, minus one thing: under the Ambient binding, no
-  # Authorization header.
+  # The generated Configuration, with two changes to how an operation that needs
+  # bearer_auth is authenticated: under the Ambient binding it sends no Authorization
+  # header, and with nothing bound it is refused before it is sent.
   #
   # The generated #auth_settings always answers bearer_auth, with
   # "Bearer #{access_token_with_refresh}" as its value, so an absent token still puts an
@@ -35,15 +39,27 @@ module Temper
   # proxy attaches the real one, and a header this process sent would claim an identity
   # it does not hold. The generated ApiClient skips an auth name its configuration does
   # not answer (`next unless auth_setting`), so dropping the entry is all it takes -- and
-  # the generated files stay as the generator wrote them. Anything else, an unbound slot
-  # included, keeps the header the generated code always sent.
+  # the generated files stay as the generator wrote them.
+  #
+  # An unbound slot is the generated API reached outside Client#call and outside
+  # Temper.with_token. The generated code would send "Bearer " with an empty token, and
+  # sending no header instead would treat it as Ambient, which only Ambient may mean. So
+  # it raises ArgumentError -- the class with_token and a token-less strategy already
+  # raise -- before the request is built: the caller left out an argument the request
+  # needs, the server has not answered, and a Temper::Error would claim it had. The
+  # generated ApiClient asks for auth_settings only for an operation that names an auth
+  # scheme, so health_check, which names none, still sends.
   #
   # This is the second layer. AmbientRequest below deletes any Authorization header on
   # the way out under the same binding, a caller-supplied one included, so it would catch
   # this header too; dropping it here keeps the request ApiClient builds honest on its own,
   # and keeps either layer from being the only thing standing.
   class TokenScopedConfiguration < Generated::Configuration
+    NO_TOKEN_BOUND = 'no token bound: use Temper::Client, or wrap the call in Temper.with_token'
+
     def auth_settings
+      raise ArgumentError, NO_TOKEN_BOUND if AmbientBinding.unbound?
+
       settings = super
       return settings unless AmbientBinding.bound?
 
