@@ -44,6 +44,14 @@ user's call.
 > `Temper.with_token` refuses anything but a non-empty String: nothing else is a token, and only
 > [`Ambient`](#behind-an-egress-proxy--no-token-in-the-process) sends a request without one.
 
+The generated API classes are reachable too, for an operation `Temper::Client` does not wrap. Make
+the call inside `client.call { |api| Temper::Generated::SomeApi.new(api).some_operation }`, which
+binds the client's credential and gives you its refresh, retry and error mapping, or inside
+`Temper.with_token`. With nothing bound, an operation that needs a bearer raises `ArgumentError`
+(`no token bound: use Temper::Client, or wrap the call in Temper.with_token`) before anything is
+sent: the gem never sends an empty bearer, and never drops the header for anything but `Ambient`.
+`HealthApi#health_check`, the one operation that needs no auth, sends either way.
+
 ## The two callers
 
 Which credential you construct is determined by **who is acting**, and it is your explicit choice —

@@ -102,7 +102,10 @@ the gem does not read that variable, so selecting `Ambient` is the caller's choi
 non-empty String: nothing else is a token. A strategy whose `#token` returns anything but
 a non-empty String raises `ArgumentError`, and a `ClientCredentials` mint that answers
 without a usable `access_token` raises `Temper::Unauthorized`, both before any request
-reaches the API.
+reaches the API. A generated API class called on `Temper.api_client` with no token bound
+raises `ArgumentError` (`no token bound: use Temper::Client, or wrap the call in
+Temper.with_token`) before it is sent, for every operation but `health_check`, which needs
+no auth.
 
 ## Correlation across the enqueue boundary
 
@@ -314,7 +317,8 @@ pre-embedded desired-state manifest: its `chunks_packed` is a required,
 client-computed 768-dimension BGE embedding, carried verbatim with no server-side
 fallback. Ruby has no embedder, so that path is physically out of reach. It is a
 CLI operator's job, not a Rails request's. If you truly need it, reach
-`Temper::Generated::CognitiveMapsApi#reconcile` and pack the chunks yourself.
+`Temper::Generated::CognitiveMapsApi#reconcile` inside `client.call { |api| ... }`, which
+binds the client's credential, and pack the chunks yourself.
 
 ## Versioning
 
