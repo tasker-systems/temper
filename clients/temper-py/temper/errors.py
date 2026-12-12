@@ -282,7 +282,8 @@ def _retry_after_seconds(raw: str, now: float) -> int | None:
     `MAX_RETRY_AFTER_SECONDS`. Guessing a duration from such a value would not be honest.
     """
     # RFC 9110's optional whitespace is spaces and tabs; str.strip() would also take Unicode
-    # whitespace, which the other SDKs do not.
+    # whitespace, which the other SDKs do not. strip(" \t") scans from each end, so a long run of
+    # blanks costs linear time; a regex anchored at the end could backtrack quadratically.
     value = raw.strip(" \t")
     if _DELAY_SECONDS.fullmatch(value):
         # int() refuses more than 4300 digits, leading zeros counted, so it converts the digits

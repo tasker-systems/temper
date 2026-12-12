@@ -148,6 +148,12 @@ RSpec.describe Temper::ErrorMapper do
       expect(wait((+"7\xFF").force_encoding(Encoding::UTF_8))).to be_nil
     end
 
+    it 'trims a long run of tabs in linear time' do
+      run = "\t" * 100_000
+      expect(wait("#{run}x")).to be_nil
+      expect(wait("#{run}7#{run}")).to eq(7)
+    end
+
     it 'trims only spaces and tabs around the value' do
       expect(wait(" \t7\t ")).to eq(7)
       ["\u00a07", "\x1c7", "\u00857", "7\x00"].each { |raw| expect(wait(raw)).to be_nil, raw.inspect }

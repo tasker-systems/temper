@@ -26,7 +26,9 @@ module Temper
       /\A#{DAY} #{MONTH} (?<day> \d|\d{2}) #{CLOCK} (?<year>\d{4})\z/
     ].freeze
     DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31].freeze
-    private_constant :MONTHS, :MONTH, :DAY, :LONG_DAY, :CLOCK, :FORMS, :DAYS_IN_MONTH
+    # Space and horizontal tab, as bytes.
+    BLANKS = [0x20, 0x09].freeze
+    private_constant :BLANKS, :MONTHS, :MONTH, :DAY, :LONG_DAY, :CLOCK, :FORMS, :DAYS_IN_MONTH
 
     module_function
 
@@ -34,12 +36,23 @@ module Temper
       # A header whose bytes are not valid in its encoding names no wait; matching it would raise.
       return nil unless raw.valid_encoding?
 
-      # RFC 9110's optional whitespace is spaces and tabs; String#strip would also take a NUL.
-      value = raw.sub(/\A[ \t]+/, '').sub(/[ \t]+\z/, '')
+      value = trim(raw)
       return delay_seconds(value) if value.match?(/\A\d+\z/)
 
       at = http_date(value)
       at && [(at - now).ceil, 0].max
+    end
+
+    # RFC 9110's optional whitespace, spaces and tabs, off both ends; String#strip would also take
+    # a NUL. A scan by byte from each end, so a long run of blanks costs linear time: a trailing
+    # /[ \t]+\z/ backtracks quadratically on a run followed by anything else, on a Ruby without
+    # regex memoization (before 3.2). Neither byte occurs inside a multi-byte UTF-8 character.
+    def trim(raw)
+      first = 0
+      first += 1 while first < raw.bytesize && BLANKS.include?(raw.getbyte(first))
+      last = raw.bytesize
+      last -= 1 while last > first && BLANKS.include?(raw.getbyte(last - 1))
+      raw.byteslice(first, last - first)
     end
 
     # The length check spares Integer() an arbitrarily long string.

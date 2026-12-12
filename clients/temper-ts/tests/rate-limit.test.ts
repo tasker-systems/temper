@@ -50,6 +50,11 @@ function httpDates(at: Date): Record<string, string> {
   };
 }
 
+/** A 429 whose Retry-After reads back exactly as given, untouched by Headers' own trimming. */
+function rawRetryAfter(raw: string): Response {
+  return { status: 429, headers: { get: (name: string) => (name === "Retry-After" ? raw : null) } } as unknown as Response;
+}
+
 function wait(raw: string): number | undefined {
   return retryAfter(refusal({ "Retry-After": raw }));
 }
@@ -104,12 +109,20 @@ describe("retryAfter", () => {
     expect(wait(`${"0".repeat(4300)}7`)).toBe(7);
   });
 
-  // A header cannot carry a NUL here (undici refuses it), so "7\x00" is py's and rb's case only.
+  // A Headers object already strips spaces and tabs from both ends of a value, so these hand
+  // retryAfter a stand-in that returns the raw value, as a caller's own fetch may. A header cannot
+  // carry a NUL (undici refuses it), so "7\x00" is py's and rb's case only.
   it("trims only spaces and tabs around the value", () => {
-    expect(wait(" \t7\t ")).toBe(7);
+    expect(retryAfter(rawRetryAfter(" \t7\t "))).toBe(7);
     for (const raw of ["\u00a07", "\x1c7", "\x857"]) {
-      expect(wait(raw), JSON.stringify(raw)).toBeUndefined();
+      expect(retryAfter(rawRetryAfter(raw)), JSON.stringify(raw)).toBeUndefined();
     }
+  });
+
+  it("trims a long run of tabs in linear time", () => {
+    const run = "\t".repeat(100_000);
+    expect(retryAfter(rawRetryAfter(`${run}x`))).toBeUndefined();
+    expect(retryAfter(rawRetryAfter(`${run}7${run}`))).toBe(7);
   });
 
   it("is undefined on any status but 429", () => {

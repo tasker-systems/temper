@@ -38,17 +38,35 @@ export function retryAfter(response: Response): number | undefined {
   if (response.status !== 429) {
     return undefined;
   }
-  // RFC 9110's optional whitespace is spaces and tabs; trim() would also take Unicode whitespace.
-  const value = response.headers.get("Retry-After")?.replace(/^[ \t]+|[ \t]+$/g, "");
-  if (value === undefined) {
+  const header = response.headers.get("Retry-After");
+  if (header === null) {
     return undefined;
   }
+  const value = trimSpacesAndTabs(header);
   if (/^\d+$/.test(value)) {
     const seconds = Number(value);
     return Number.isSafeInteger(seconds) && seconds <= MAX_RETRY_AFTER_SECONDS ? seconds : undefined;
   }
   const at = httpDate(value);
   return at === undefined ? undefined : Math.max(Math.ceil((at - Date.now()) / 1000), 0);
+}
+
+/**
+ * RFC 9110's optional whitespace, spaces and tabs, off both ends; `trim()` would also take Unicode
+ * whitespace. A scan from each end, so a long run of blanks costs linear time, where a trailing
+ * `/[ \t]+$/` can backtrack quadratically on a run followed by anything else.
+ */
+function trimSpacesAndTabs(value: string): string {
+  const blank = (c: string | undefined) => c === " " || c === "\t";
+  let start = 0;
+  let end = value.length;
+  while (start < end && blank(value[start])) {
+    start += 1;
+  }
+  while (end > start && blank(value[end - 1])) {
+    end -= 1;
+  }
+  return value.slice(start, end);
 }
 
 /** An HTTP-date as epoch milliseconds: IMF-fixdate, RFC 850 or asctime, and a real calendar date. */

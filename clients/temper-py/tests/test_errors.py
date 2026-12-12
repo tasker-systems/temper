@@ -216,6 +216,12 @@ def test_a_429_retry_after_is_trimmed_of_spaces_and_tabs_only():
         assert _wait(raw) is None, repr(raw)
 
 
+def test_a_429_retry_after_trims_a_long_run_of_tabs_in_linear_time():
+    run = "\t" * 100_000
+    assert _wait(run + "x") is None
+    assert _wait(run + "7" + run) == 7
+
+
 def test_a_429_with_an_unparseable_retry_after_is_still_rate_limited():
     error = map_error(api_error(429, envelope(), headers={"Retry-After": "in a bit"}))
     assert isinstance(error, RateLimited)
