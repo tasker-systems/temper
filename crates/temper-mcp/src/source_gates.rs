@@ -9,8 +9,9 @@
 //! so it was replaced before merge.)
 //!
 //! - [`every_tool_method_relays_or_is_allowlisted_pure`] — ruling (a), 2026-10-02.
-//! - [`every_relayed_send_crosses_across_auth`] — a tool that relays answers a refusal the way
-//!   every other does (the post-edge sentences and the rate-limit answer), never by its own catch-all.
+//! - [`every_relayed_send_crosses_across_auth`] — best-effort: a tool that relays answers a refusal
+//!   the way every other does (the post-edge sentences and the rate-limit answer), not by its own
+//!   catch-all, in the shapes the gate can see.
 //! - [`no_tool_module_binds_to_the_database_or_a_service`] — the `teardown-completes` witness.
 //! - [`no_module_in_the_tool_layer_holds_a_pool_or_server_state`] and
 //!   [`the_tool_layer_manifest_names_no_database_or_services_crate`] — least privilege: the crate
@@ -1023,9 +1024,11 @@ fn every_dependency_package(cargo: &toml::Value) -> BTreeSet<String> {
 /// `TemperClient` parameter, or a local bound from either (transitively: a response read from a
 /// send, a stream taken from that response). A helper handed the client (`resolve_team(&client,
 /// ..).await`) is not a send here; the helper's own sends are counted in the helper. A send crosses
-/// `across_auth` when the `.await` heads the receiver chain of `.across_auth(..)` (other calls, such
-/// as `.map(..)`, may sit between them), or when it is the scrutinee of a `let <name> = match … ;` whose `<name>` is later the receiver of
-/// `.across_auth(..)` (the conditional writes pre-match their `412` that way).
+/// `across_auth` when the `.await` heads the receiver chain of `.across_auth(..)` (only `.map(..)`
+/// and `.inspect(..)` may sit between them), or when it is the scrutinee of a
+/// `let <name> = match … ;` whose `<name>` is later the receiver of `.across_auth(..)` (the
+/// conditional writes pre-match their `412` that way). A macro that names the client counts as one
+/// send that does not cross, since syn cannot see into its body.
 fn sends_bypassing_across_auth(f: &syn::ItemFn) -> usize {
     fn is_temper_client(ty: &syn::Type) -> bool {
         match ty {
@@ -1060,6 +1063,7 @@ fn sends_bypassing_across_auth(f: &syn::ItemFn) -> usize {
         answered: BTreeSet<*const syn::ExprAwait>,
         matched_into: Vec<(String, *const syn::ExprAwait)>,
         crossed_names: BTreeSet<String>,
+        macro_idents: Vec<BTreeSet<String>>,
     }
     impl<'a> Visit<'a> for V {
         fn visit_local(&mut self, local: &'a syn::Local) {
@@ -1078,7 +1082,9 @@ fn sends_bypassing_across_auth(f: &syn::ItemFn) -> usize {
         fn visit_expr_method_call(&mut self, m: &'a syn::ExprMethodCall) {
             if m.method == "across_auth" {
                 // Down the receiver chain to the nearest `.await` (`.await.map(..).across_auth(..)`
-                // crosses too), or to the local the chain starts from.
+                // crosses too), or to the local the chain starts from. Only calls that cannot touch
+                // the error may sit between: a `.map_err(..)` there would hand `across_auth` an
+                // error the call site has already rewritten.
                 let mut link = unparen(&m.receiver);
                 loop {
                     match link {
@@ -1086,7 +1092,11 @@ fn sends_bypassing_across_auth(f: &syn::ItemFn) -> usize {
                             self.answered.insert(a as *const _);
                             break;
                         }
-                        syn::Expr::MethodCall(inner) => link = unparen(&inner.receiver),
+                        syn::Expr::MethodCall(inner)
+                            if ERROR_PRESERVING.contains(&inner.method.to_string().as_str()) =>
+                        {
+                            link = unparen(&inner.receiver);
+                        }
                         other => {
                             if let Some(name) = root_ident(other) {
                                 self.crossed_names.insert(name);
@@ -1102,7 +1112,25 @@ fn sends_bypassing_across_auth(f: &syn::ItemFn) -> usize {
             self.awaited.push((a as *const _, (*a.base).clone()));
             syn::visit::visit_expr_await(self, a);
         }
+        fn visit_macro(&mut self, mac: &'a syn::Macro) {
+            fn idents(tokens: proc_macro2::TokenStream, out: &mut BTreeSet<String>) {
+                for tree in tokens {
+                    match tree {
+                        proc_macro2::TokenTree::Ident(i) => {
+                            out.insert(i.to_string());
+                        }
+                        proc_macro2::TokenTree::Group(g) => idents(g.stream(), out),
+                        _ => {}
+                    }
+                }
+            }
+            let mut seen = BTreeSet::new();
+            idents(mac.tokens.clone(), &mut seen);
+            self.macro_idents.push(seen);
+        }
     }
+    /// The calls that may sit between a send's `.await` and its `.across_auth(..)`.
+    const ERROR_PRESERVING: &[&str] = &["map", "inspect"];
 
     let mut v = V::default();
     for input in &f.sig.inputs {
@@ -1132,7 +1160,8 @@ fn sends_bypassing_across_auth(f: &syn::ItemFn) -> usize {
             break;
         }
     }
-    v.awaited
+    let awaited_bypassing = v
+        .awaited
         .iter()
         .filter(|(ptr, base)| {
             reaches(&v.relayed, base)
@@ -1142,7 +1171,40 @@ fn sends_bypassing_across_auth(f: &syn::ItemFn) -> usize {
                     .iter()
                     .any(|(name, p)| p == ptr && v.crossed_names.contains(name))
         })
-        .count()
+        .count();
+    // syn does not parse a macro's body, so a send inside one (`tokio::join!(c.x())`) cannot be
+    // followed: a macro that names the client itself counts as one. The client is a
+    // `TemperClient` parameter or a local bound, with no `.await` on the way, from
+    // `relay_client(..)` or from the client (`client.resources()`); a response read from it is
+    // not the client, and naming one in `format!` sends nothing.
+    let mut clients: BTreeSet<String> = f
+        .sig
+        .inputs
+        .iter()
+        .filter_map(|input| match input {
+            syn::FnArg::Typed(t) if is_temper_client(&t.ty) => bound_name(&t.pat),
+            _ => None,
+        })
+        .collect();
+    loop {
+        let before = clients.len();
+        for (name, init) in &v.bound_inits {
+            if reaches(&clients, init)
+                && !chain_any(init, &|link| matches!(link, syn::Expr::Await(_)))
+            {
+                clients.insert(name.clone());
+            }
+        }
+        if clients.len() == before {
+            break;
+        }
+    }
+    let macros_naming_the_relay = v
+        .macro_idents
+        .iter()
+        .filter(|ids| ids.contains("relay_client") || ids.iter().any(|i| clients.contains(i)))
+        .count();
+    awaited_bypassing + macros_naming_the_relay
 }
 
 /// Every production function of the relay layer, `src/tools/*.rs` and the resources protocol
@@ -1167,12 +1229,26 @@ fn relay_layer_functions() -> Vec<(String, String, syn::ItemFn)> {
     out
 }
 
-/// **Every relayed send crosses `across_auth`**, the one mapping that answers the post-edge
-/// refusals and a `429` the same way for every tool, ahead of the call site's own voice. A send
-/// that maps its `ClientError` itself would answer a rate limit with its own catch-all (an
-/// internal error, as every tool but one did before the shared answer). FAILS IF a function in the
-/// relay layer awaits a relayed send whose result does not cross `across_auth` and is not on
+/// **Relayed sends cross `across_auth`**, the one mapping that answers the post-edge refusals and
+/// a `429` the same way for every tool, ahead of the call site's own voice. A send that maps its
+/// `ClientError` itself answers a rate limit with its own catch-all, an internal error. Crossing
+/// is a convention; this gate is a best-effort check of it over the shapes
+/// [`sends_bypassing_across_auth`] reads. FAILS IF a function in the relay layer holds a relayed
+/// send in one of those shapes whose result does not cross `across_auth` and is not on
 /// [`ACROSS_AUTH_EXCEPTIONS`] with that many sends, or an exception no longer matches its function.
+///
+/// What it cannot see, and so passes:
+/// - a send built inside a closure, a combinator or a wrapper call (`get(1).await` for a closure
+///   returning the future, `try_join_all(ids.iter().map(|id| c.get(id)))`, `stream::iter(..).then(..)`,
+///   `wrap(c.x()).await`);
+/// - a macro that names a sub-client or a response rather than the client (`tokio::join!(rc.list(..))`
+///   after `let rc = client.resources()` is caught; the same over a client field is not);
+/// - a client reached other than through a `TemperClient` parameter or a plain `let` from
+///   `relay_client(..)`: an `Arc<TemperClient>` or type-aliased parameter, a sub-client
+///   parameter, a struct field, a tuple binding, `Arc::new(svc.relay_client(..)?)`;
+/// - a pre-match that catches `Err` wholesale before the named local crosses `across_auth`;
+/// - methods in `impl` blocks, nested modules, and modules outside `src/tools/` and
+///   `src/resources.rs`.
 #[test]
 fn every_relayed_send_crosses_across_auth() {
     let mut offenders = Vec::new();
@@ -1255,6 +1331,11 @@ fn the_relay_send_detector_tells_a_send_from_a_build() {
         "async fn f(c: &temper_client::TemperClient) { if let Ok(d) = c.x().await { d } }",
         "async fn f() { let c = svc.relay_client(parts)?; match c.x().await { Ok(v) => v, Err(e) => e } }",
         "async fn f() { let c = svc.relay_client(parts)?; let r = c.x().await.across_auth(g)?; let mut s = r.stream(); s.next().await; }",
+        // an error rewritten before it reaches `across_auth`
+        "async fn f(c: &TemperClient) { c.x().await.map_err(h).across_auth(g)?; }",
+        // a send inside a macro, which syn cannot see into
+        "async fn f(c: &TemperClient) { let (a,) = tokio::join!(c.x()); a.across_auth(g)?; }",
+        "async fn f() { let c = svc.relay_client(parts)?; let rc = c.resources(); let (a,) = tokio::join!(rc.list(p)); a.map_err(h)?; }",
     ];
     for src in crossing {
         assert_eq!(sends_bypassing_across_auth(&item(src)), 0, "crosses: {src}");
