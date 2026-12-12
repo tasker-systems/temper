@@ -1,0 +1,37 @@
+title    = "Every MCP tool answers an API 429 as the caller's rate limit, carrying the wait"
+pr       = "self"
+classes  = ["additive", "behavioral", "spec-correction"]
+surfaces = ["mcp", "http", "clients"]
+status   = "signal-only"
+body = '''
+Behavioral (mcp): when the API refuses a relayed call 429 TOO_MANY_REQUESTS, every MCP tool and
+the resources protocol answer a JSON-RPC invalid_params error (-32602), the kind the tools give
+the caller's other refusals. Its message names the rate limit and the wait in whole seconds
+("Retry after 7s."), and its data is {"code": "TOO_MANY_REQUESTS", "retry_after_secs": <n>}, the
+wait the API's Retry-After named, rounded up. The relay does not re-send. The answer is given by
+the one mapping every relayed call crosses, so no tool's own mapping can turn a 429 into an
+internal error. The tools that relay a budgeted door are search; run_query; create_resource and
+ingest_begin (ingest); element_trail (graph); list_resources and resources/list (list);
+update_resource and update_resource_meta (resource write); and blob_manage commit (blob write).
+blob_manage's answer moves from invalid_request (-32600) to invalid_params, with the same message
+and data as every other tool.
+
+Shape (http, clients): the documented 429 on the five blob write operations now reads "Too many
+blob write requests: this principal's budget is spent", as the other budgeted operations do, and
+the 429 on POST /api/access/requests reads "Too many access requests from this principal
+recently". Description only; the TS SDK's schema.ts regenerates.
+
+Who observes: only a deployment with RATE_LIMIT_MODE=enforce and a budget set, and on it an agent
+past its budget. Under observe, or with no budget, nothing is refused. Witnesses in
+crates/temper-mcp/tests/rate_limited_answer_test.rs (one per budget an MCP tool reaches) and
+temper-mcp's service unit tests.
+
+Why spec-correction too (ruling 35, decision 01a21d95-1e3d-70bb-a01f-c3b2d3e9e658): the shape
+movement the declared-class gate charges on the six operations whose 429 description this changes
+is not this PR's. It is #1480's oneOf→anyOf correction of RefusalReason (entry
+`open-enums-publish-any-of`), which the release-relative reading re-charges on every operation a
+PR touches that reaches RefusalReason through ErrorBody. This PR's own change to those operations
+is the 429 description alone.
+
+Release relevance: signal-only.
+'''

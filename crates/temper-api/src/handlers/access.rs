@@ -41,7 +41,7 @@ use temper_services::state::AppState;
         (status = 201, description = "Join request created", body = JoinRequest),
         (status = 400, description = "The request is not legal from the caller's standing", body = ErrorBody),
         (status = 409, description = "A request is already pending, or access is already granted", body = ErrorBody),
-        (status = 429, description = "Too many requests in the current window (rate limit configured by the operator; default unlimited)", body = ErrorBody),
+        (status = 429, description = "Too many access requests from this principal recently (rate limit configured by the operator; default unlimited)", body = ErrorBody),
         (status = 401, description = "Unauthorized", body = ErrorBody),
     )
 )]
