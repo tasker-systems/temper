@@ -148,7 +148,8 @@ else bad "a divergence (exit 4) is not reported as a failed apply, and omits the
 
 # ── 6c. An UNSAFE REPLAY POSTURE (exit 5) is not reported as a failed apply ─────────────────────
 # The schema applied and the database carries a replay-target marker or a temper.replaying
-# default; the ledger query would return nothing for it, so it must not be printed.
+# default, or the runner's session sets it on; the ledger query would return nothing for it, so
+# it must not be printed.
 reset_saw
 out="$(run_build DATABASE_URL=postgres://x STUB_RC=5)"; rc=$?
 if [ "$rc" -eq 5 ] \

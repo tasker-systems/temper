@@ -275,7 +275,7 @@ until something deploys again.
 ### Upgrading from v0.6.5: what its migrations cost a serving target
 
 A target on v0.6.5 applies every migration since it in one runner pass while its previous
-deployment serves. Most apply in moments. These are the ones an operator plans for.
+deployment serves. Most apply in moments.
 
 A target older than v0.6.5 also applies whichever of these earlier migrations it has not yet
 applied. Each runs inside its own transaction, not concurrently, and waits for its locks with no
@@ -289,18 +289,18 @@ bound:
   it holds `ACCESS EXCLUSIVE` on the table through a `CHECK` validated over every row and two
   index builds. Reads of the ledger wait as well as appends.
 
-For the migrations since v0.6.5:
+Of the migrations since v0.6.5, these are the ones an operator plans for:
 
-- **Some migrations stall the ledger for their whole apply.** A lock, once granted, is held to the
-  migration's commit, and `lock_timeout` bounds only the wait for it, never the work after.
-  `20261201000010_erasure_records_schema` holds `ACCESS EXCLUSIVE` on `kb_event_types` from its
-  first statement, so every event append, and every read that resolves an event type, waits
-  through its DDL; it also holds a lock on `kb_profiles` that conflicts with every profile write,
-  so those wait too. `20261202000020_edge_erasure_authority`
-  builds an index on `kb_events`, and `20261202000030_person_erasure_folds_estate_homed_edges` one
-  on `kb_properties`; each build runs inside its migration, not concurrently, and holds `SHARE` on
-  its table for a full scan, so appends or property writes queue behind it. The larger the
-  ledger, the longer. Apply such an upgrade at low traffic.
+- **Some migrations stall writes, and some ledger reads, for their whole apply.** A lock, once
+  granted, is held to the migration's commit, and `lock_timeout` bounds only the wait for it, never
+  the work after. `20261201000010_erasure_records_schema` holds `ACCESS EXCLUSIVE` on
+  `kb_event_types` from its first statement, so every event append, and every read that resolves an
+  event type, waits through its DDL; it also holds a lock on `kb_profiles` that conflicts with every
+  profile write, so those wait too. `20261202000020_edge_erasure_authority` builds an index on
+  `kb_events`, and `20261202000030_person_erasure_folds_estate_homed_edges` one on `kb_properties`;
+  each build runs inside its migration, not concurrently, and holds `SHARE` on its table for a full
+  scan, so appends or property writes queue behind it. The larger the ledger, the longer. Apply such
+  an upgrade at low traffic.
 - **Some migrations write data.** `20261201000030_erasure_record_projectors` records every
   resource erasure the ledger already holds, and for each erased resource that still owes a
   completion pass it appends an `erasure_declared` event under the system actor. It aborts the

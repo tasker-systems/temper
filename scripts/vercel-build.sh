@@ -185,7 +185,8 @@ elif [ "$rc" -eq 5 ]; then
   # temper.replaying default, or a runner session that carries the setting on (replay_posture(),
   # 20261203000010). The runner applied what it could; nothing failed, so the ledger has nothing
   # to say.
-  echo "BUILD FAILED: this database is marked as a replay target or defaults temper.replaying." >&2
+  echo "BUILD FAILED: this database is marked as a replay target or defaults temper.replaying, or" >&2
+  echo "this build's session sets it." >&2
   echo "" >&2
   echo "What this run applied stays applied. The runner's output above names each reason. A deployed" >&2
   echo "database carries neither a marker nor a default, and no deployed path writes either, so find" >&2

@@ -199,9 +199,10 @@ else bad "the target host and database are printed, the password is not" "exit=$
 
 # ── 2c. A pooled endpoint warns but is not refused ──────────────────────────────────────
 # The sqlx migrator takes a session-level advisory lock and Neon's pooled endpoint is
-# PgBouncer in transaction mode (DEPLOYING.md § "Cutover command — what to actually run", its
-# first trap). It is a warning and not a refusal on purpose: the test is the literal `-pooler.` substring Neon puts in the hostname, and a
-# substring is not a good enough reason to block a cutover.
+# PgBouncer in transaction mode (DEPLOYING.md § "Cutover command — what to actually run",
+# its first trap). It is a warning and not a refusal on purpose: the test is the literal
+# `-pooler.` substring Neon puts in the hostname, and a substring is not a good enough
+# reason to block a cutover.
 make_repo; push_repo; reset_saw
 SAVED_DB_URL="$CUT_DB_URL"
 CUT_DB_URL="postgresql://cutover_user:s3cr3t-never-print-me@ep-fixture-9999-pooler.c-5.us-east-1.aws.neon.tech:5432/neondb?sslmode=require"

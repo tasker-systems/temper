@@ -16,12 +16,13 @@ first and deletes the row once its walk succeeds.
 Shape: in 20261203000010, a new table, kb_replay_target; its write trigger,
 kb_replay_target_requires_an_empty_ledger, and the trigger's function; and three functions,
 _replay_mode, _replay_target_mark and replay_posture. 20261203000020 re-issues eight guard
-functions, and 20261203000030 four edge-erasure guards, with signatures unchanged. Outside
-replay every guard behaves exactly as before. temper-migrate gains exit 5 when replay_posture()
-names a reason (the marker; any default for the setting on the database or on a role, whatever
-its value, off included; or its own session carrying it on), and the exit wins over a halt's 3.
-vercel-build.sh reports it as such; the API logs the same reasons at startup and serves on. Who observes: no deployment is expected
-to, since a deployed database carries neither. Witnesses in
+functions, and 20261203000030 four edge-erasure guards, with signatures unchanged. Outside replay
+every guard behaves exactly as before. temper-migrate gains exit 5 when replay_posture() names a
+reason (the marker; any default for the setting on the database or on a role, whatever its value,
+off included; or its own session carrying it on), and the exit wins over a halt's 3. vercel-build.sh
+reports it as such; the API logs the same reasons at startup and serves on. Who observes: no
+deployment is expected to, since a deployed database carries neither the marker nor a default, and a
+deploy's runner session does not set it on. Witnesses in
 crates/temper-services/tests/replay_mode_guard_test.rs,
 crates/temper-migrate/tests/replay_posture_test.rs and
 crates/temper-substrate/tests/replay_roundtrip.rs. Release relevance: signal-only.

@@ -47,7 +47,7 @@
 #   it: `sqlx::migrate!` emits an `include_str!` per file — `sqlx-macros-core-0.8.6`'s
 #   `migrate` module says so in a comment, *"this tells the compiler to watch this path for
 #   changes"* — so rustc records every migration as a dependency, and this repo's own
-#   `target/release/deps/temper_migrate-*.d` lists every one of them twice.
+#   `target/release/deps/temper_migrate-*.d` lists every one of them.
 #
 #   What escapes is **adding a new file**. The macro watches only the paths it read, never
 #   the directory, so a set that gained a migration since the last build runs silently
