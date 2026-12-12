@@ -357,10 +357,26 @@ describe("redirect census", () => {
       });
     });
 
-    it("does not mark a line truncated at exactly the caps", async () => {
-      const { redirectCensusFields, CENSUS_CLIENT_ID_CAP, CENSUS_PATH_CAP } = await import(
+    it("caps a custom scheme's host and marks the line truncated", async () => {
+      const { redirectCensusFields, CENSUS_HOST_CAP } = await import(
         "../../src/oauth/auth0-proxy.js"
       );
+      const label = "h".repeat(CENSUS_HOST_CAP + 50);
+      const fields = redirectCensusFields("c", `com.example.app://${label}/cb`);
+      const full = `com.example.app://${label}`;
+      expect(fields).toEqual({
+        client_id: "c",
+        loopback: false,
+        host: full.slice(0, CENSUS_HOST_CAP),
+        scheme: "com.example.app",
+        path: "/cb",
+        truncated: true,
+      });
+    });
+
+    it("does not mark a line truncated at exactly the caps", async () => {
+      const { redirectCensusFields, CENSUS_CLIENT_ID_CAP, CENSUS_HOST_CAP, CENSUS_PATH_CAP } =
+        await import("../../src/oauth/auth0-proxy.js");
       const path = `/${"p".repeat(CENSUS_PATH_CAP - 1)}`;
       const fields = redirectCensusFields(
         "c".repeat(CENSUS_CLIENT_ID_CAP),
@@ -368,6 +384,11 @@ describe("redirect census", () => {
       );
       expect(fields).not.toHaveProperty("truncated");
       expect(fields).toMatchObject({ client_id: "c".repeat(CENSUS_CLIENT_ID_CAP), path });
+
+      const host = `com.example.app://${"h".repeat(CENSUS_HOST_CAP - "com.example.app://".length)}`;
+      const hostFields = redirectCensusFields("c", `${host}/cb`);
+      expect(hostFields).not.toHaveProperty("truncated");
+      expect(hostFields).toMatchObject({ host });
     });
   });
 

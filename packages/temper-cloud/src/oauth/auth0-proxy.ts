@@ -264,6 +264,9 @@ export const CENSUS_CLIENT_ID_CAP = 128;
 /** The most characters of a redirect_uri's path a census line carries. */
 export const CENSUS_PATH_CAP = 256;
 
+/** The most characters of a redirect_uri's logged host a census line carries. */
+export const CENSUS_HOST_CAP = 256;
+
 /**
  * What a census line says about one redirect_uri.
  *
@@ -286,10 +289,11 @@ export type RedirectCensusShape =
  * The fields both census lines share: the redirect_uri's shape and the requested client_id.
  *
  * The code drops every value it can: the query, the fragment, userinfo, the loopback port and
- * every other request parameter. `client_id` and `path` are what the caller sent, capped at
- * `CENSUS_CLIENT_ID_CAP` and `CENSUS_PATH_CAP` characters with `truncated: true` when either is
- * cut. They are caller-chosen text, not identifiers this code vouches for: a client that puts a
- * secret in its redirect path has that secret logged, up to the cap.
+ * every other request parameter. `client_id`, `host` and `path` are what the caller sent,
+ * capped at `CENSUS_CLIENT_ID_CAP`, `CENSUS_HOST_CAP` and `CENSUS_PATH_CAP` characters with
+ * `truncated: true` when any is cut. They are caller-chosen text, not identifiers this code
+ * vouches for: a client that puts a secret in its redirect path or a custom scheme's host has
+ * that secret logged, up to the cap.
  */
 export type RedirectCensusFields = RedirectCensusShape & {
   client_id: string | null;
@@ -351,9 +355,18 @@ export function redirectCensusFields(
   const [client_id, clientIdCut] =
     clientId === null ? [null, false] : capped(clientId, CENSUS_CLIENT_ID_CAP);
   const shape = redirectCensusShape(redirectUri);
-  const pathCut = "path" in shape && shape.path.length > CENSUS_PATH_CAP;
-  if ("path" in shape) shape.path = capped(shape.path, CENSUS_PATH_CAP)[0];
-  return { client_id, ...shape, ...(clientIdCut || pathCut ? { truncated: true as const } : {}) };
+  let cut = clientIdCut;
+  if ("path" in shape) {
+    const [path, pathCut] = capped(shape.path, CENSUS_PATH_CAP);
+    shape.path = path;
+    cut ||= pathCut;
+  }
+  if ("host" in shape && shape.host !== null) {
+    const [host, hostCut] = capped(shape.host, CENSUS_HOST_CAP);
+    shape.host = host;
+    cut ||= hostCut;
+  }
+  return { client_id, ...shape, ...(cut ? { truncated: true as const } : {}) };
 }
 
 function redirectCensusShape(raw: string | null): RedirectCensusShape {
