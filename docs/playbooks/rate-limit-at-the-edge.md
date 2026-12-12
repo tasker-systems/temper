@@ -21,8 +21,10 @@ Plan for three layers, because per-IP limits alone cannot separate people:
 
 1. **A per-IP backstop at the edge**: high and coarse, sized so a whole office behind one NAT
    address does not trip it.
-2. **Per-identity limits**: fairness between users, keyed on the token or principal, so many
-   people behind one address do not share a budget. This playbook covers only the edge.
+2. **Per-identity limits**: fairness between users, keyed on the verified principal, so many
+   people behind one address do not share a budget. Temper ships these as optional per-principal
+   budgets, configured in the API's environment: see
+   [Per-principal budgets](https://github.com/tasker-systems/temper/blob/main/DEPLOYING.md#per-principal-budgets-rate-limits). This playbook covers the edge.
 3. **Capacity headroom**: enough database that layers 1 and 2 can be generous.
 
 ## Prerequisites
@@ -192,7 +194,9 @@ step 3's top statements.
 These path rules do not see heavy reads made through MCP: a search an agent makes arrives as a
 request to `/mcp`, and its relay hop to `/api/search` carries the marker. An agent's rate is
 bounded by its model's turn time, so in practice it stays well under the backstop, but the
-limit that would bind it is a per-identity one, not anything at the edge.
+limit that would bind it is a per-principal budget, not anything at the edge: the relay hop
+spends the calling principal's budget on the API door it reaches (see
+[Per-principal budgets](https://github.com/tasker-systems/temper/blob/main/DEPLOYING.md#per-principal-budgets-rate-limits)).
 
 ## 6. Create the rules in log mode
 
