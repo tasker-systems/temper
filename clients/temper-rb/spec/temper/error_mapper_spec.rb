@@ -144,6 +144,10 @@ RSpec.describe Temper::ErrorMapper do
       expect(wait("#{'0' * 4300}7")).to eq(7)
     end
 
+    it 'names no wait for a value whose bytes are not valid in its encoding' do
+      expect(wait((+"7\xFF").force_encoding(Encoding::UTF_8))).to be_nil
+    end
+
     it 'trims only spaces and tabs around the value' do
       expect(wait(" \t7\t ")).to eq(7)
       ["\u00a07", "\x1c7", "\u00857", "7\x00"].each { |raw| expect(wait(raw)).to be_nil, raw.inspect }

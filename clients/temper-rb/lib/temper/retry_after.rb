@@ -31,6 +31,9 @@ module Temper
     module_function
 
     def seconds(raw, now)
+      # A header whose bytes are not valid in its encoding names no wait; matching it would raise.
+      return nil unless raw.valid_encoding?
+
       # RFC 9110's optional whitespace is spaces and tabs; String#strip would also take a NUL.
       value = raw.sub(/\A[ \t]+/, '').sub(/[ \t]+\z/, '')
       return delay_seconds(value) if value.match?(/\A\d+\z/)
