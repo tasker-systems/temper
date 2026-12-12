@@ -56,13 +56,13 @@ runs:
       run: echo "CARGO_PROFILE_DEV_DEBUG=${LEVEL}" >> "$GITHUB_ENV"
 
     - name: Setup Rust build cache
-      uses: Swatinem/rust-cache@v2
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         prefix-key: ${{ inputs.cache-prefix }}
 
     # One install-action call, not one per tool: it resolves prebuilt binaries, so this is seconds
     # rather than the minutes a `cargo install` would cost.
     - name: Install cargo tools
-      uses: taiki-e/install-action@v2
+      uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
       with:
         tool: ${{ inputs.tools }}

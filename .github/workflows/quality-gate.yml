@@ -39,7 +39,7 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Rust (rustfmt only — nothing here builds)
         uses: ./.github/actions/rust-toolchain
@@ -50,7 +50,7 @@ jobs:
       # supply-chain review (`cargo install` resolved and compiled it unpinned on every run);
       # cargo-machete follows for that reason and for this gate's own: `cargo install` compiles.
       - name: Install cargo-machete, cargo-audit and cargo-deny
-        uses: taiki-e/install-action@v2.90.17
+        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: cargo-machete,cargo-audit,cargo-deny
 
@@ -291,7 +291,7 @@ jobs:
       # --unshallow` aborts in pack-objects on the runner's git (2.56.1, a BUG() while repacking
       # local links), so the history is taken whole at checkout instead.
       - name: Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           filter: blob:none
@@ -914,7 +914,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Python and git versions
         run: python3 --version && git --version
@@ -937,7 +937,7 @@ jobs:
       RUFF_VERSION: 0.16.5
     steps:
       - name: Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install ruff (exact version)
         run: pipx install "ruff==${RUFF_VERSION}"
