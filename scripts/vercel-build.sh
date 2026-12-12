@@ -60,10 +60,10 @@
 #   here for the first time, and this step's cost drops again.
 #
 # WHY THE UNPOOLED URL
-#   sqlx's Migrator takes a Postgres advisory lock for exclusive access
-#   (sqlx-core-0.8.6/src/migrate/migrator.rs:53,146). An advisory lock is session state,
-#   and Neon's pooled endpoint is PgBouncer in transaction mode, which does not keep a
-#   session pinned to a client. DATABASE_URL_UNPOOLED is the direct connection.
+#   sqlx's Migrator takes a Postgres advisory lock for exclusive access (sqlx-core-0.8.6's
+#   `Migrator` locks before it applies and unlocks after). An advisory lock is session state,
+#   and Neon's pooled endpoint is PgBouncer in transaction mode, which does not keep a session
+#   pinned to a client. DATABASE_URL_UNPOOLED is the direct connection.
 #
 # WHY THE HALT FAILS THE BUILD
 #   `[decided — 2026-07-31, Pete]` The spec deliberately left this to step 4. Failing
@@ -182,16 +182,19 @@ elif [ "$rc" -eq 4 ]; then
   echo "The runner's output above names the version and the likely cause." >&2
 elif [ "$rc" -eq 5 ]; then
   # Exit 5 is the runner refusing a database that carries a replay-target marker or a
-  # temper.replaying default (replay_posture(), 20261203000010). The runner applied what it
-  # could; the database itself is what is wrong, so the ledger has nothing to say.
+  # temper.replaying default, or a runner session that carries the setting on (replay_posture(),
+  # 20261203000010). The runner applied what it could; nothing failed, so the ledger has nothing
+  # to say.
   echo "BUILD FAILED: this database is marked as a replay target or defaults temper.replaying." >&2
   echo "" >&2
-  echo "What this run applied stays applied. The runner's output above names each reason; a deployed" >&2
-  echo "database must carry neither, so find what set it before deploying again." >&2
+  echo "What this run applied stays applied. The runner's output above names each reason. A deployed" >&2
+  echo "database carries neither a marker nor a default, and no deployed path writes either, so find" >&2
+  echo "what set it before deploying again. A session reason comes from the build's own environment" >&2
+  echo "(PGOPTIONS, say): unset temper.replaying there." >&2
 else
   echo "BUILD FAILED: the migration runner exited ${rc}." >&2
   echo "This is an apply that FAILED — it was neither refused (3), a disagreement about" >&2
-  echo "history (4), nor an unsafe replay posture (5), so a migration ran and broke. The ledger" >&2
+  echo "history (4), nor an unsafe replay posture (5), so a migration ran and failed. The ledger" >&2
   echo "recorded it:" >&2
   echo "  SELECT * FROM migration_current WHERE state <> 'success' ORDER BY version;" >&2
   echo "" >&2
