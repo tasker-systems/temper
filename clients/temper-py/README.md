@@ -69,6 +69,10 @@ client.call(fn, idempotent=True)  # a safe method: 5xx and transport failures re
 client.call(fn)  # a write: NEVER auto-retried
 ```
 
+A 429 is never re-sent, read or write: sent again inside the server's `Retry-After`, it meets the
+same refusal. `call()` raises it as `RateLimited` after the one request, and the caller decides
+when to try again (see [Errors](#errors)).
+
 A 401 is repaired once either way — re-authenticating is not re-submitting. A
 `BearerToken` cannot mint, so its 401 comes back untouched rather than being replaced
 by a message about the client's own plumbing.
@@ -152,6 +156,13 @@ the resource other than it expected; nothing was written. `failed` lists each ex
 not hold, with `tier`, `key`, `expected` and `current` (`None`: absent now), and `precondition`
 returns the whole payload as a generated model. Re-read and decide rather than retry. A claim
 whose `current` equals the value you wrote is your own earlier attempt having landed, not a loss.
+
+`RateLimited` (429) is raised after one request and never re-sent by the SDK, read or write.
+`retry_after` is the wait the answer's `Retry-After` named, in whole seconds: delay-seconds as sent,
+or an HTTP-date counted down from now (a part-second rounds up, a date already past is `0`). It is
+`None` when the answer named no wait, which a 429 from in front of the API (an edge limit, a proxy)
+may do. Send the request again no sooner than `retry_after` seconds from now. `code` is
+`"TOO_MANY_REQUESTS"` when the refusal is temper's own per-principal budget.
 
 `SystemAccessRequired.refusal` returns the typed refusal the server sent (`Denied`,
 `Revoked`, `IllegalTransition`, …) so a worker can tell "never granted" from "granted

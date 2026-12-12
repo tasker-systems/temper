@@ -1,3 +1,6 @@
+from datetime import UTC, datetime, timedelta
+from email.utils import format_datetime
+
 import pytest
 import urllib3.exceptions
 
@@ -135,6 +138,29 @@ def test_a_429_carries_retry_after():
     error = map_error(api_error(429, envelope(), headers={"Retry-After": "30"}))
     assert isinstance(error, RateLimited)
     assert error.retry_after == 30
+
+
+def test_a_429_reads_an_http_date_retry_after_as_the_seconds_until_it():
+    soon = format_datetime(datetime.now(UTC) + timedelta(seconds=90), usegmt=True)
+    error = map_error(api_error(429, envelope(), headers={"Retry-After": soon}))
+    assert isinstance(error, RateLimited)
+    assert error.retry_after is not None
+    assert 88 <= error.retry_after <= 90
+
+    past = format_datetime(datetime.now(UTC) - timedelta(seconds=90), usegmt=True)
+    error = map_error(api_error(429, envelope(), headers={"Retry-After": past}))
+    assert isinstance(error, RateLimited)
+    assert error.retry_after == 0
+
+
+def test_a_429_whose_retry_after_is_not_delta_seconds_or_a_date_names_no_wait():
+    for raw in ("-1", "1.5", "soon", ""):
+        error = map_error(api_error(429, envelope(), headers={"Retry-After": raw}))
+        assert isinstance(error, RateLimited)
+        assert error.retry_after is None, raw
+    error = map_error(api_error(429, envelope()))
+    assert isinstance(error, RateLimited)
+    assert error.retry_after is None
 
 
 def test_a_429_with_an_unparseable_retry_after_is_still_rate_limited():

@@ -21,6 +21,9 @@ would silently catch the other. The tree is a port, not a transliteration.
 from __future__ import annotations
 
 import json
+import math
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import Any
 
 import urllib3.exceptions
@@ -53,6 +56,20 @@ class TransientError(TemperError):
 
 
 class RateLimited(TransientError):
+    """A 429: a rate limit refused the request. `Client.call` never re-sends one, read or write.
+
+    `retry_after` is the wait the answer's `Retry-After` named, in whole seconds: delay-seconds as
+    sent, or an HTTP-date counted down from now (a part-second rounds up, a date already past is
+    `0`). `None` means the answer named no wait: no header, or one that is neither form. Send the
+    request again no sooner than `retry_after` seconds from now. `code` is `"TOO_MANY_REQUESTS"`
+    when the refusal is temper's own per-principal budget; a 429 from in front of the API (an edge
+    limit, a proxy) may carry no envelope and no `Retry-After`, so `code` and `retry_after` are
+    `None`.
+
+    Transient: the same request can succeed once the wait has passed, so a job that lets it escape
+    is retried by its own queue.
+    """
+
     def __init__(
         self,
         message: str | None = None,
@@ -229,17 +246,28 @@ def _retry_after(exc: ApiException) -> int | None:
     raw = headers.get("Retry-After") or headers.get("retry-after")
     if raw is None:
         return None
+    return _retry_after_seconds(str(raw), datetime.now(UTC))
+
+
+def _retry_after_seconds(raw: str, now: datetime) -> int | None:
+    """The wait one `Retry-After` value names, in whole seconds, or `None` when it names none.
+
+    RFC 9110 allows delay-seconds (what temper's server sends) or an HTTP-date, which an
+    intermediary may send and which counts down from `now`. A part-second rounds up, so the wait is
+    never shorter than the one named, and a date already past is `0`. Anything else (a negative or
+    fractional number, prose) names no wait: guessing a duration from it would not be honest.
+    """
+    value = raw.strip()
+    if value.isascii() and value.isdigit():
+        return int(value)
     try:
-        seconds = int(raw)
-    except (TypeError, ValueError):
-        # RFC 9110 also allows an HTTP-date here, and a proxy in the path may send
-        # anything at all. `None` says "no usable hint", which is honest; guessing a
-        # duration from an unparseable header is not.
+        at = parsedate_to_datetime(value)
+    except (TypeError, ValueError, IndexError):
         return None
-    # Clamped, because this value's whole purpose is to be passed to a sleep, and a
-    # clock-skewed intermediary answering a negative delay should not turn a 429 into
-    # a ValueError several frames away from here.
-    return max(seconds, 0)
+    if at.tzinfo is None:
+        # `-0000` parses to a naive datetime; an HTTP-date is always GMT.
+        at = at.replace(tzinfo=UTC)
+    return max(math.ceil((at - now).total_seconds()), 0)
 
 
 def map_error(exc: BaseException) -> TemperError:
