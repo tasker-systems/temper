@@ -1016,8 +1016,9 @@ impl<T> AcrossAuth<T> for Result<T, ClientError> {
     }
 }
 
-/// The code a rate-limit answer carries in its `data`: the HTTP door's `error.code` for its own
-/// `429`.
+/// The code every rate-limit answer carries in its `data`, whoever sent the `429`: the string
+/// temper's own refusal carries as `error.code`. `data.budget_refusal` tells temper's budget
+/// refusal (`true`) from a limit in front of the API (`false`).
 pub const RATE_LIMITED_CODE: &str = temper_core::error::TOO_MANY_REQUESTS_CODE;
 
 /// Answer a `429` this call met: a rate limit refused the caller, so it is a refusal of the
@@ -1036,8 +1037,9 @@ pub const RATE_LIMITED_CODE: &str = temper_core::error::TOO_MANY_REQUESTS_CODE;
 ///   rounded up and at least one (the server's own floor). The client's fallback for a missing
 ///   header is not a wait the answer named, so it is never reported as one.
 ///
-/// `data` carries [`RATE_LIMITED_CODE`] and, when a wait was named, `retry_after_secs`, so an
-/// agent can wait without parsing English. The relay never re-sends a `429` itself; when to try
+/// `data` carries [`RATE_LIMITED_CODE`], `budget_refusal` (whether the `429` was temper's own
+/// budget refusal) and, when a wait was named, `retry_after_secs`, so an agent can tell its own
+/// budget from a limit in front of the API, and wait, without parsing English. The relay never re-sends a `429` itself; when to try
 /// again is the caller's call.
 ///
 /// `None` for every other error.
@@ -1055,7 +1057,10 @@ pub fn map_rate_limited(refusal: &ClientError) -> Option<rmcp::ErrorData> {
     } else {
         "Refused by a rate limit (HTTP 429).".to_string()
     };
-    let mut data = serde_json::json!({ "code": RATE_LIMITED_CODE });
+    let mut data = serde_json::json!({
+        "code": RATE_LIMITED_CODE,
+        "budget_refusal": budget_refusal,
+    });
     if *retry_after_named {
         let secs = retry_after
             .as_secs()

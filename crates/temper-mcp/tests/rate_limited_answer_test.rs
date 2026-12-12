@@ -127,8 +127,9 @@ fn input<T: serde::de::DeserializeOwned>(value: Value) -> T {
     serde_json::from_value(value).expect("the tool input deserializes")
 }
 
-/// The one answer every budgeted tool gives an enforced `429`. FAILS IF the refusal is an
-/// internal error, drops the wait, speaks of a window, or loses its structured `data`.
+/// The one answer every budgeted tool gives temper's own enforced `429`. FAILS IF the refusal is
+/// an internal error, drops the wait, speaks of a window, does not name the caller's budget, or
+/// loses its structured `data` (`budget_refusal: true` among it).
 fn assert_rate_limited<T: std::fmt::Debug>(tool: &str, answer: Result<T, rmcp::ErrorData>) {
     let err = answer.expect_err(&format!("{tool}: a 429 must refuse"));
     assert_eq!(err.code, ErrorCode::INVALID_PARAMS, "{tool}: {err:?}");
@@ -147,8 +148,14 @@ fn assert_rate_limited<T: std::fmt::Debug>(tool: &str, answer: Result<T, rmcp::E
         "{tool}: a GCRA budget has no window: {}",
         err.message
     );
+    assert!(
+        err.message.contains("budget"),
+        "{tool}: temper's own refusal names the caller's budget: {}",
+        err.message
+    );
     let data = err.data.expect("the refusal carries data");
     assert_eq!(data["code"], "TOO_MANY_REQUESTS", "{tool}: {data}");
+    assert_eq!(data["budget_refusal"], true, "{tool}: {data}");
     assert_eq!(data["retry_after_secs"], RETRY_AFTER_SECS, "{tool}: {data}");
 }
 
@@ -331,7 +338,8 @@ async fn search_refused_with(refusal: Refusal) -> rmcp::ErrorData {
 }
 
 /// **A `429` temper did not send names no budget, and a wait no `Retry-After` named is not
-/// reported.** FAILS IF an edge or proxy `429` is described as the caller's budget, or the client's
+/// reported.** FAILS IF an edge or proxy `429` is described as the caller's budget (in the message,
+/// or `data.budget_refusal` true), or the client's
 /// missing-header fallback is presented as a wait the answer named (in the message or in
 /// `data.retry_after_secs`).
 #[tokio::test]
@@ -343,6 +351,7 @@ async fn a_429_from_in_front_of_the_api_names_no_budget_and_no_unnamed_wait() {
     assert!(!err.message.contains("Retry after"), "{}", err.message);
     let data = err.data.expect("the refusal carries data");
     assert_eq!(data["code"], "TOO_MANY_REQUESTS", "{data}");
+    assert_eq!(data["budget_refusal"], false, "{data}");
     assert!(data.get("retry_after_secs").is_none(), "{data}");
 
     let err = search_refused_with(Refusal::Edge {
@@ -351,7 +360,9 @@ async fn a_429_from_in_front_of_the_api_names_no_budget_and_no_unnamed_wait() {
     .await;
     assert!(!err.message.contains("budget"), "{}", err.message);
     assert!(err.message.contains("Retry after 5s"), "{}", err.message);
-    assert_eq!(err.data.expect("data")["retry_after_secs"], 5);
+    let data = err.data.expect("data");
+    assert_eq!(data["retry_after_secs"], 5, "{data}");
+    assert_eq!(data["budget_refusal"], false, "{data}");
 }
 
 /// **A `Retry-After: 0` reports a wait of at least one second**, the server's own floor. FAILS IF
