@@ -249,6 +249,29 @@ async fn the_list_doors_answer_a_429_as_a_rate_limit() {
     let answer = temper_mcp::resources::list_resources(&client, None).await;
     assert_rate_limited("resources/list", answer);
     assert_first_request(&seen, "GET", "/api/resources", "");
+
+    // So does `resources/read` on a context's resources.
+    let seen: Seen = Arc::new(Mutex::new(Vec::new()));
+    let client = temper_client::TemperClient::in_process_with_token(
+        refusing_router(
+            seen.clone(),
+            Refusal::Temper {
+                retry_after: RETRY_AFTER_SECS,
+            },
+        ),
+        Surface::Mcp,
+        "tok".to_owned(),
+        Arc::new(temper_client::auth::MemoryTokenStore::empty()),
+    )
+    .expect("in-process client builds");
+    let uri = format!("temper://contexts/{}/resources", Uuid::now_v7());
+    let answer = temper_mcp::resources::read_resource(
+        &client,
+        rmcp::model::ReadResourceRequestParams::new(uri),
+    )
+    .await;
+    assert_rate_limited("resources/read (context)", answer);
+    assert_first_request(&seen, "GET", "/api/resources", "");
 }
 
 #[tokio::test]
