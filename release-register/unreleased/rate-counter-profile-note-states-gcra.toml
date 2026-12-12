@@ -1,0 +1,17 @@
+title    = "The personal-data manifest describes kb_principal_rate_counters by the GCRA state it holds"
+pr       = "self"
+classes  = ["additive"]
+surfaces = ["erasure-policy"]
+status   = "signal-only"
+body = '''
+`policy/erasure/personal-data.toml` notes `kb_principal_rate_counters.profile_id` as keying the
+door's GCRA state (one timestamp) per (profile, door), beside two retired window columns, as
+estate.toml's grain for the table already says. After erasure the rows stay keyed on the
+pseudonym.
+
+Description only: the column's class stays `reference` with a `pseudonym` ceiling, so what
+erasure does to the table is unchanged, and no code, schema or wire shape moves. `additive` is
+declared because an erasure-policy entry needs a class, following
+`invitation-token-manifest-note`; nothing grew. Who observes: readers of the manifest. Release
+relevance: signal-only.
+'''
