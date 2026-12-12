@@ -110,6 +110,28 @@ To attach only the auth/attribution layer to your own `fetch`-based code (withou
 client), use `createAuthedFetch({ credentials })` directly — it returns a `(Request) => Promise<Response>`
 that sets the bearer token and `X-Temper-Surface` header and re-mints once on a 401.
 
+### A 429 is never re-sent
+
+This package never re-sends a 429, read or write: sent again inside the server's `Retry-After`, a
+request meets the same refusal. The 429 comes back in `error` and `response` like any other status,
+after one request, and `retryAfter(response)` reads the wait its `Retry-After` named:
+
+```typescript
+import { retryAfter } from "@tasker-systems/temper-ts";
+
+const { data, error, response } = await client.POST("/api/search", { body: { query: "retry" } });
+if (response.status === 429) {
+  const wait = retryAfter(response); // seconds, or undefined when the answer named no wait
+  // Send it again no sooner than `wait` seconds from now.
+}
+```
+
+`retryAfter` returns whole seconds: delay-seconds as sent, or an HTTP-date counted down from now (a
+part-second rounds up, a date already past is `0`). It returns `undefined` on any status but 429,
+and on a 429 that named no wait: no header, or one that is neither form, which a 429 from in front of
+the API (an edge limit, a proxy) may send. `error.error.code` is `"TOO_MANY_REQUESTS"` when the
+refusal is temper's own per-principal budget.
+
 ### Behind an egress proxy
 
 On a host whose egress proxy attaches the credential to requests bound for the API host, there is
