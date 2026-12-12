@@ -987,11 +987,13 @@ pub const TERMINAL_EMAIL_RESOLUTION_SENTENCE: &str =
     "Could not resolve an email address for this token. \
      This error is terminal and should not be retried.";
 
-/// Client results cross the post-edge refusal mapping before any call-site mapping:
-/// a deactivated / machine-gate / expired-in-flight / email-resolution / system-
-/// access refusal speaks its own sentence (the §3 arm-for-arm discipline), everything
-/// else falls through unchanged to the call site's own voice. The ONE idiom every
-/// relayed call site uses — both the `tools` module and the protocol module.
+/// Client results cross the post-edge refusal mapping and the rate-limit answer before any
+/// call-site mapping: a deactivated / machine-gate / expired-in-flight / email-resolution /
+/// system-access refusal speaks its own sentence (the §3 arm-for-arm discipline), a `429`
+/// speaks [`map_rate_limited`]'s, and everything else falls through unchanged to the call
+/// site's own voice. The ONE idiom every relayed call site uses — both the `tools` module and
+/// the protocol module — so a tool that relays a budgeted door answers its `429` the same way
+/// as every other, whatever its own mapping says.
 pub(crate) trait AcrossAuth<T> {
     fn across_auth(
         self,
@@ -1004,8 +1006,42 @@ impl<T> AcrossAuth<T> for Result<T, ClientError> {
         self,
         own: impl FnOnce(ClientError) -> rmcp::ErrorData,
     ) -> Result<T, rmcp::ErrorData> {
-        self.map_err(|e| map_post_edge_refusal(&e).unwrap_or_else(|| own(e)))
+        self.map_err(|e| {
+            map_post_edge_refusal(&e)
+                .or_else(|| map_rate_limited(&e))
+                .unwrap_or_else(|| own(e))
+        })
     }
+}
+
+/// The code a rate-limit answer carries in its `data`: the HTTP door's `error.code` for a `429`.
+pub const RATE_LIMITED_CODE: &str = "TOO_MANY_REQUESTS";
+
+/// Answer a `429` the API sent this caller: the caller's own budget on a door is spent, so it is
+/// a refusal of the caller, never an internal fault.
+///
+/// `invalid_params`, the kind the tools give the caller's other refusals (a `403`, `404`,
+/// `409`, `410`). The message names the rate limit and the wait; `data` carries
+/// [`RATE_LIMITED_CODE`] and `retry_after_secs`, the wait the answer's `Retry-After` named
+/// (rounded up to whole seconds), so an agent can wait without parsing English. The relay never
+/// re-sends a `429` itself; when to try again is the caller's call.
+///
+/// `None` for every other error.
+pub fn map_rate_limited(refusal: &ClientError) -> Option<rmcp::ErrorData> {
+    let ClientError::RateLimited { retry_after } = refusal else {
+        return None;
+    };
+    let secs = retry_after.as_secs() + u64::from(retry_after.subsec_nanos() > 0);
+    Some(rmcp::ErrorData::invalid_params(
+        format!(
+            "Refused by a rate limit: this caller's budget for this call is spent. Retry after \
+             {secs}s."
+        ),
+        Some(serde_json::json!({
+            "code": RATE_LIMITED_CODE,
+            "retry_after_secs": secs,
+        })),
+    ))
 }
 
 /// Map a post-edge refusal — Level 1's 401 arms plus Level 2's system-access 403 —
@@ -1426,6 +1462,26 @@ mod tests {
         BLOB_TOOL_NAMES,
     };
     use temper_client::error::ClientError;
+
+    /// **A `429` is answered by `across_auth` itself, so no call site's own mapping can turn it
+    /// into an internal error**, and a wait that is not whole seconds rounds up. FAILS IF the
+    /// rate-limit arm moves out of `across_auth` into the call sites (this `own` answers every
+    /// error `internal_error`, as a new tool's catch-all would), or the wait rounds down.
+    #[test]
+    fn a_429_crosses_across_auth_as_a_rate_limit_whatever_the_call_site_maps() {
+        use super::{AcrossAuth, RATE_LIMITED_CODE};
+        let refused: Result<(), ClientError> = Err(ClientError::RateLimited {
+            retry_after: std::time::Duration::from_millis(1_500),
+        });
+        let err = refused
+            .across_auth(|e| rmcp::ErrorData::internal_error(e.to_string(), None))
+            .expect_err("a 429 refuses");
+        assert_eq!(err.code, rmcp::model::ErrorCode::INVALID_PARAMS, "{err:?}");
+        assert!(err.message.contains("Retry after 2s"), "{}", err.message);
+        let data = err.data.expect("the answer carries data");
+        assert_eq!(data["code"], RATE_LIMITED_CODE);
+        assert_eq!(data["retry_after_secs"], 2);
+    }
 
     fn call(name: &'static str, args: serde_json::Value) -> rmcp::model::CallToolRequestParams {
         let mut p = rmcp::model::CallToolRequestParams::new(name);

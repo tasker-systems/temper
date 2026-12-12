@@ -1,0 +1,255 @@
+//! Every MCP tool that relays a budgeted door answers the door's enforced `429` as the caller's
+//! rate limit, never as an internal error: `invalid_params`, a message naming the rate limit and
+//! the wait, and `data` carrying `code` `TOO_MANY_REQUESTS` and `retry_after_secs`.
+//!
+//! Each tool is driven through its own door against a stand-in API on a loopback listener that
+//! answers every request `429` with `Retry-After: 7`, the body a per-principal budget renders, and
+//! records what it was sent, so the witness also shows the refused request was the budgeted route.
+//! One test per budget (`temper_services::rate_limit::PrincipalDoor`) the MCP tools reach: search,
+//! query, ingest, graph, list, resource write and blob write. (A router is assembled here, outside
+//! `src/`, where `audit-mcp-route-auth.sh` forbids one.)
+
+use std::sync::{Arc, Mutex};
+
+use axum::extract::State;
+use axum::response::{IntoResponse, Response};
+use rmcp::model::ErrorCode;
+use serde_json::{json, Value};
+use temper_mcp::{BlobDoor, IdentitySeam, OutgoingIdentity, RelayConfig, TemperMcpService};
+use temper_workflow::operations::Surface;
+use uuid::Uuid;
+
+const RETRY_AFTER_SECS: u64 = 7;
+
+/// Every request the stand-in was sent, as `METHOD /path`.
+type Seen = Arc<Mutex<Vec<String>>>;
+
+async fn refuse(State(seen): State<Seen>, request: axum::extract::Request) -> Response {
+    seen.lock()
+        .expect("lock")
+        .push(format!("{} {}", request.method(), request.uri().path()));
+    let body = json!({
+        "error": {
+            "code": "TOO_MANY_REQUESTS",
+            "message": "Too many requests: too many search requests: this principal's budget is spent",
+        }
+    });
+    (
+        axum::http::StatusCode::TOO_MANY_REQUESTS,
+        [(
+            axum::http::header::RETRY_AFTER,
+            RETRY_AFTER_SECS.to_string(),
+        )],
+        axum::Json(body),
+    )
+        .into_response()
+}
+
+fn refusing_router(seen: Seen) -> axum::Router {
+    axum::Router::new()
+        .fallback(axum::routing::any(refuse))
+        .with_state(seen)
+}
+
+async fn stand_in() -> (Seen, String) {
+    let seen: Seen = Arc::new(Mutex::new(Vec::new()));
+    let app = refusing_router(seen.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("loopback binds");
+    let addr = listener.local_addr().expect("bound address");
+    tokio::spawn(async move { axum::serve(listener, app).await.expect("stand-in serves") });
+    (seen, format!("http://{addr}"))
+}
+
+struct Bearer;
+
+impl IdentitySeam for Bearer {
+    fn outgoing_identity(&self, _parts: &http::request::Parts) -> Option<OutgoingIdentity> {
+        Some(OutgoingIdentity::new("tok", Surface::CliCloud))
+    }
+}
+
+fn relaying_to(base_url: &str) -> TemperMcpService {
+    TemperMcpService::new(
+        BlobDoor::Open {
+            single_request_max_bytes: 1 << 20,
+        },
+        RelayConfig::new(base_url, std::time::Duration::from_secs(10)),
+        Arc::new(Bearer),
+    )
+}
+
+fn parts() -> http::request::Parts {
+    http::Request::new(()).into_parts().0
+}
+
+fn input<T: serde::de::DeserializeOwned>(value: Value) -> T {
+    serde_json::from_value(value).expect("the tool input deserializes")
+}
+
+/// The one answer every budgeted tool gives an enforced `429`. FAILS IF the refusal is an
+/// internal error, drops the wait, speaks of a window, or loses its structured `data`.
+fn assert_rate_limited<T: std::fmt::Debug>(tool: &str, answer: Result<T, rmcp::ErrorData>) {
+    let err = answer.expect_err(&format!("{tool}: a 429 must refuse"));
+    assert_eq!(err.code, ErrorCode::INVALID_PARAMS, "{tool}: {err:?}");
+    assert!(
+        err.message.contains("rate limit"),
+        "{tool}: the message names the rate limit: {}",
+        err.message
+    );
+    assert!(
+        err.message.contains(&format!("{RETRY_AFTER_SECS}s")),
+        "{tool}: the message carries the wait: {}",
+        err.message
+    );
+    assert!(
+        !err.message.contains("window"),
+        "{tool}: a GCRA budget has no window: {}",
+        err.message
+    );
+    let data = err.data.expect("the refusal carries data");
+    assert_eq!(data["code"], "TOO_MANY_REQUESTS", "{tool}: {data}");
+    assert_eq!(data["retry_after_secs"], RETRY_AFTER_SECS, "{tool}: {data}");
+}
+
+/// The stand-in's first request was the budgeted route, so the `429` the tool answered is the
+/// budgeted door's.
+fn assert_first_request(seen: &Seen, method: &str, path_prefix: &str, path_suffix: &str) {
+    let seen = seen.lock().expect("lock");
+    let first = seen.first().expect("the tool reached the API");
+    let (m, path) = first.split_once(' ').expect("METHOD /path");
+    assert!(
+        m == method && path.starts_with(path_prefix) && path.ends_with(path_suffix),
+        "expected {method} {path_prefix}…{path_suffix}, the stand-in saw {seen:?}"
+    );
+}
+
+#[tokio::test]
+async fn search_answers_a_429_as_a_rate_limit() {
+    let (seen, base) = stand_in().await;
+    let svc = relaying_to(&base);
+    let answer =
+        temper_mcp::tools::search::search(&svc, &parts(), input(json!({ "query": "x" }))).await;
+    assert_rate_limited("search", answer);
+    assert_first_request(&seen, "POST", "/api/search", "");
+}
+
+#[tokio::test]
+async fn run_query_answers_a_429_as_a_rate_limit() {
+    let (seen, base) = stand_in().await;
+    let svc = relaying_to(&base);
+    let answer =
+        temper_mcp::tools::query::run_query(&svc, &parts(), input(json!({ "plan": {} }))).await;
+    assert_rate_limited("run_query", answer);
+    assert_first_request(&seen, "POST", "/api/query", "");
+}
+
+#[tokio::test]
+async fn the_ingest_doors_answer_a_429_as_a_rate_limit() {
+    let create = json!({
+        "context_ref": "@someone/notes",
+        "doc_type_name": "research",
+        "title": "t",
+        "content": "body",
+    });
+
+    let (seen, base) = stand_in().await;
+    let svc = relaying_to(&base);
+    let answer =
+        temper_mcp::tools::resources::create_resource(&svc, &parts(), input(create.clone())).await;
+    assert_rate_limited("create_resource", answer);
+    assert_first_request(&seen, "POST", "/api/ingest", "");
+
+    let (seen, base) = stand_in().await;
+    let svc = relaying_to(&base);
+    let mut begin = create;
+    begin["content_hash"] = json!(temper_core::hash::sha256_hex(b"body"));
+    let answer = temper_mcp::tools::ingest::ingest_begin(&svc, &parts(), input(begin)).await;
+    assert_rate_limited("ingest_begin", answer);
+    assert_first_request(&seen, "POST", "/api/ingest", "");
+}
+
+#[tokio::test]
+async fn element_trail_answers_a_429_as_a_rate_limit() {
+    let (seen, base) = stand_in().await;
+    let svc = relaying_to(&base);
+    let answer = temper_mcp::tools::trail::element_trail(
+        &svc,
+        &parts(),
+        input(json!({ "kind": "node", "element": Uuid::now_v7().to_string() })),
+    )
+    .await;
+    assert_rate_limited("element_trail", answer);
+    assert_first_request(&seen, "GET", "/api/graph/elements/", "/trail");
+}
+
+#[tokio::test]
+async fn the_list_doors_answer_a_429_as_a_rate_limit() {
+    let (seen, base) = stand_in().await;
+    let svc = relaying_to(&base);
+    let answer =
+        temper_mcp::tools::resources::list_resources(&svc, &parts(), input(json!({}))).await;
+    assert_rate_limited("list_resources", answer);
+    assert_first_request(&seen, "GET", "/api/resources", "");
+
+    // The resources protocol's `resources/list` reaches the same door.
+    let seen: Seen = Arc::new(Mutex::new(Vec::new()));
+    let client = temper_client::TemperClient::in_process_with_token(
+        refusing_router(seen.clone()),
+        Surface::Mcp,
+        "tok".to_owned(),
+        Arc::new(temper_client::auth::MemoryTokenStore::empty()),
+    )
+    .expect("in-process client builds");
+    let answer = temper_mcp::resources::list_resources(&client, None).await;
+    assert_rate_limited("resources/list", answer);
+    assert_first_request(&seen, "GET", "/api/resources", "");
+}
+
+#[tokio::test]
+async fn the_resource_write_doors_answer_a_429_as_a_rate_limit() {
+    let id = Uuid::now_v7();
+
+    let (seen, base) = stand_in().await;
+    let svc = relaying_to(&base);
+    let answer = temper_mcp::tools::resources::update_resource(
+        &svc,
+        &parts(),
+        input(json!({ "id": id, "title": "t" })),
+    )
+    .await;
+    assert_rate_limited("update_resource", answer);
+    assert_first_request(&seen, "PATCH", &format!("/api/resources/{id}"), "");
+
+    let (seen, base) = stand_in().await;
+    let svc = relaying_to(&base);
+    let answer = temper_mcp::tools::resources::update_resource_meta(
+        &svc,
+        &parts(),
+        input(json!({ "id": id, "managed_meta": {}, "open_meta": {} })),
+    )
+    .await;
+    assert_rate_limited("update_resource_meta", answer);
+    assert_first_request(&seen, "PUT", &format!("/api/resources/{id}"), "/meta");
+}
+
+#[tokio::test]
+async fn blob_commit_answers_a_429_as_a_rate_limit() {
+    let (seen, base) = stand_in().await;
+    let svc = relaying_to(&base);
+    let answer = temper_mcp::tools::blobs::blob_manage(
+        &svc,
+        &parts(),
+        input(json!({
+            "action": "commit",
+            "home_table": "kb_contexts",
+            "home_id": Uuid::now_v7(),
+            "content_type": "text/plain",
+            "content": "aGVsbG8=",
+        })),
+    )
+    .await;
+    assert_rate_limited("blob_commit", answer);
+    assert_first_request(&seen, "POST", "/api/blobs", "");
+}
