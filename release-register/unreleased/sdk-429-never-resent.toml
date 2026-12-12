@@ -4,32 +4,49 @@ classes  = ["behavioral", "additive"]
 surfaces = ["clients"]
 status   = "signal-only"
 body = '''
-Client-side only: no server, wire shape or route changes. Behavioral (temper-py, temper-rb): an
-idempotent read that meets a 429 is no longer re-sent. Client.call (py) and Client#call (rb), and
-with it every rb Client#graph read, used to send it up to three times, 200 ms and 400 ms apart, into
-the same refusal. Now RateLimited is raised after the one request, read or write. 5xx and transport
-retries are unchanged. RateLimited.retry_after (py) and RateLimited#retry_after (rb) now hold the wait
-the answer's Retry-After named, in whole seconds: delta-seconds as sent, or an HTTP-date counted down
-from now, with a part-second rounded up and a past date read as 0. They hold None or nil when the
-answer named no wait. Before, an HTTP-date read as no wait. A negative value read as 0 in py and as
-itself in rb, and now names no wait in both.
+Client-side only: no server, wire shape or route changes.
 
-Additive (temper-ts): the package never re-sent a 429, and still does not; it comes back in error
-and response after one request. retryAfter(response) is new. It returns the wait the 429's
-Retry-After named, in whole seconds (delta-seconds, or an IMF-fixdate counted down from now). It
-returns undefined on any other status, and on a 429 that named no wait.
+Behavioral (temper-py, temper-rb): an idempotent read that meets a 429 is no longer re-sent.
+Client.call (py) and Client#call (rb) used to send it up to three times, 200 ms and 400 ms apart,
+into the same refusal; so did every rb Client#graph read, which v0.6.6's
+rb-client-graph-binds-the-credential entry states. From this release none is re-sent: RateLimited
+is raised after the one request, read or write. 5xx and transport retries are unchanged.
 
-Who observes: py and rb callers whose idempotent read meets a 429. From temper, that takes
-RATE_LIMIT_MODE=enforce and a per-principal budget set; under observe, or with no budget, temper
-refuses nothing. From in front of the API, any deployment whose edge or proxy limits the caller. A
-caller that relied on the SDK's two re-sends now gets RateLimited at once and decides when to try
-again. A job that lets it escape is retried by its own queue, as before. The temper-rb
-Client#graph entry in this release (rb-client-graph-binds-the-credential) says a graph read is
-re-sent on a 429; with this entry it is not. Witnesses, each failing against the previous client:
-test_a_429_read_is_raised_after_one_send_carrying_its_retry_after and the two 429 Retry-After tests
-in clients/temper-py/tests; the 429 example in clients/temper-rb/spec/temper/client_spec.rb and the
-HTTP-date and not-a-wait examples in error_mapper_spec.rb; and clients/temper-ts/tests/rate-limit.test.ts.
+RateLimited.retry_after (py) and RateLimited#retry_after (rb) now hold the wait the answer's
+Retry-After named, in whole seconds. Delay-seconds are read as sent. An HTTP-date in any of RFC 9110's
+three forms (IMF-fixdate, RFC 850, asctime) counts down from now, with a part-second rounded up and a
+past date read as 0. They hold None or nil when the answer named no wait: no header, a value that is
+neither form, a date that is not a calendar date, or delay-seconds over 2^53 - 1.
+Before, both read only a number, and an HTTP-date as no wait. py read what int() reads, with a
+negative value as 0. rb read what Integer() reads, a negative value or a 0x prefix included, as
+itself. Both returned a number of any size.
 
-Release relevance: signal-only. With client-honours-retry-after, this is the client half that must
-ship before a per-principal budget moves to enforce.
+Additive (temper-ts): retryAfter(response) is new, and reads the wait the same way, with the same
+bound. It returns undefined on any other status and on a 429 that named no wait. temper-ts never
+re-sent a 429, and still does not: the 429 comes back in error and response after one request.
+
+Who observes: a caller that meets a 429.
+- temper: the per-principal doors (search, query, ingest, graph, list, resource write, blob write)
+  refuse only under RATE_LIMIT_MODE=enforce with that door's budget set. Under observe they refuse
+  nothing, and a per-principal budget with no mode refuses to boot. POST /api/access/requests, which
+  the py and rb generated APIs reach, also refuses with 429 TOO_MANY_REQUESTS and a Retry-After. It
+  does so when RATE_LIMIT_CREATE_REQUEST_MAX/_WINDOW_SECS are set under enforce, and also when they
+  are set with no mode and no per-principal budget, the deployment that predates the mode. It is a
+  write, so it was never re-sent; its retry_after reading is what changed.
+- In front of the API: any deployment whose edge or proxy rate-limits the caller.
+
+A py or rb caller that relied on the two re-sends now gets RateLimited at once and decides when to
+try again. A job that lets it escape is retried by its own queue, as before.
+
+Witnesses:
+- temper-py: test_a_429_read_is_raised_after_one_send_carrying_its_retry_after (test_client.py), and
+  the three 429 Retry-After tests in test_errors.py. Each fails against the previous client.
+- temper-rb: the 429 example in spec/temper/client_spec.rb, and the "a 429 Retry-After" examples in
+  spec/temper/error_mapper_spec.rb. Each fails against the previous gem.
+- temper-ts: clients/temper-ts/tests/rate-limit.test.ts witnesses the new retryAfter export, and fails
+  against the previous package only because retryAfter did not exist. Its one-send assertion is a
+  guard on a property that already held, because temper-ts never re-sent a 429.
+
+Release relevance: signal-only. With v0.6.6's client-honours-retry-after for temperkb-client, this
+is the client half that must ship before a per-principal budget moves to enforce.
 '''
