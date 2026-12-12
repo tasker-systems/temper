@@ -277,10 +277,14 @@ classified transient would spin forever and a 503 classified permanent would be 
 
 | Call | On a `TransientError` | On a `PermanentError` |
 |---|---|---|
-| **Idempotent read** (`resources.show`, `.list`, `.edges`, `contexts.show`, `.list`, `search`, `whoami`, every `graph` operation) | retried, **3 attempts**, backoff 200ms then 400ms; a `RateLimited` is raised on the first attempt | raised on the first attempt |
-| **Write** (`resources.create`, `.update`, `.delete`, `contexts.create`, `cognitive_maps.create`, `.author`, `.assert_relationship`, `.set_facet`) | **never auto-retried** — raised | raised |
+| **Idempotent read** (`show`, `list`, `search`, `whoami`, every `graph` operation) | retried, **3 attempts**, backoff 200ms then 400ms; a `RateLimited` is raised on the first attempt | raised on the first attempt |
+| **Write** (`create`, `update`, `delete`, `assert_relationship`, `set_facet`) | **never auto-retried** — raised | raised |
 
-A call you make yourself through `client.call` is a write unless you pass `idempotent: true`.
+The reads are `resources.show`, `resources.list`, `resources.edges`, `contexts.show`,
+`contexts.list`, `search`, `whoami` and every `graph` operation. The writes are
+`resources.create`, `resources.update`, `resources.delete`, `contexts.create` and every
+`cognitive_maps` method: `create`, `author`, `assert_relationship` and `set_facet`. A call you
+make yourself through `client.call` is a write unless you pass `idempotent: true`.
 
 > **Writes are never auto-retried, even on a 503.** The SDK classifies; it does not decide to
 > re-submit. Retrying a write it cannot prove failed is how you get two postmortems. A 401 is the one
