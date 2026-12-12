@@ -181,7 +181,7 @@ The split is load-bearing, not decorative: Sidekiq retries a job whose exception
 escapes, so a 409 classified transient would spin forever and a 503 classified
 permanent would be silently dropped.
 
-Idempotent reads retry three times on 5xx and transport failures. **Writes are
+Idempotent reads are made up to three times on 5xx and transport failures. **Writes are
 never auto-retried.** The SDK classifies; it does not decide to re-submit.
 
 ## Composition bounds raise before the request `[2026-08-28]`
@@ -264,7 +264,7 @@ Auth0 application behind a machine — and it is system-admin only. Rotating an 
 *secret* needs no temper action at all.
 
 See
-[docs/guides/machine-credentials.md](https://github.com/tasker-systems/temper/blob/main/docs/guides/machine-credentials.md)
+[docs/playbooks/standing-up-a-machine-credential.md](https://github.com/tasker-systems/temper/blob/main/docs/playbooks/standing-up-a-machine-credential.md)
 for the operator's side.
 
 Assert it worked at boot rather than discovering it on the first write:
