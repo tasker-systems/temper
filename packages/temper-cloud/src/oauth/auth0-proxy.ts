@@ -238,8 +238,11 @@ export const REDIRECT_CENSUS_EVENT = "oauth.authorize.redirect_census";
 
 /**
  * The event every token census line carries. `proxyToken` emits one only when Auth0 answers an
- * `authorization_code` exchange with 200, which takes a real login through that redirect_uri.
- * Only token lines may seed a redirect_uri allowlist; authorize lines are candidates to read.
+ * `authorization_code` exchange with 200, which takes a real login. Its `redirect_checked`
+ * says whether Auth0 also compared the logged redirect_uri with the one the login used: true
+ * when the proxy forwarded the client's redirect_uri unchanged, false for a loopback one the
+ * proxy replaced with the relay. Only token lines with `redirect_checked: true` may seed a
+ * redirect_uri allowlist; every other census line is a candidate to read.
  */
 export const REDIRECT_CENSUS_TOKEN_EVENT = "oauth.token.redirect_census";
 
@@ -263,11 +266,12 @@ export const CENSUS_PATH_CAP = 256;
  * What a census line says about one redirect_uri.
  *
  * - `unparseable`: absent, or not a URL.
- * - `opaque`: a URL with no path segments to speak of (`mailto:`, `data:`, `urn:`), which
+ * - `opaque`: a URL whose path does not start with `/` (`mailto:`, `data:`, `urn:`), which
  *   keeps its scheme and drops the rest.
  * - `loopback: true`: a loopback redirect_uri the proxy relays; the host form, never the port.
  * - `loopback: false`: the scheme, the host (a port only when it is not the scheme's default
- *   and the host is not a loopback name), and the path.
+ *   and the host is not a loopback name; null for a private-use URI such as
+ *   `com.example.app:/oauth2redirect`, which has none), and the path.
  */
 export type RedirectCensusShape =
   | { unparseable: true }
@@ -304,6 +308,7 @@ export type AuthorizeCensusRecord = { event: typeof REDIRECT_CENSUS_EVENT } & Re
 /** One token census line. */
 export type TokenCensusRecord = {
   event: typeof REDIRECT_CENSUS_TOKEN_EVENT;
+  redirect_checked: boolean;
 } & RedirectCensusFields;
 
 /**
@@ -320,9 +325,31 @@ function isLoopbackHostname(hostname: string): boolean {
   );
 }
 
-/** True for a URL whose remainder after the scheme is not a host and a `/`-rooted path. */
+/**
+ * True for a URL whose path does not start with `/`: what follows the scheme is opaque data
+ * (`mailto:alice@example.com`), not a host and path. A private-use redirect_uri with a path
+ * (`com.example.app:/oauth2redirect`) is not opaque.
+ */
 function isOpaqueUrl(u: URL): boolean {
-  return u.host === "" || !u.pathname.startsWith("/");
+  return !u.pathname.startsWith("/");
+}
+
+/**
+ * The client_id an HTTP Basic `Authorization` header carries: the username part of the
+ * decoded credentials, form-urlencoded per RFC 6749 §2.3.1, or null when the header is absent
+ * or malformed. Only the text before the first `:` is decoded; the password is never returned.
+ */
+export function basicAuthClientId(authorization: string | null): string | null {
+  const match = authorization ? /^Basic +([A-Za-z0-9+/]+={0,2}) *$/i.exec(authorization) : null;
+  if (!match) return null;
+  const credentials = Buffer.from(match[1], "base64").toString("utf8");
+  const colon = credentials.indexOf(":");
+  if (colon <= 0) return null;
+  try {
+    return decodeURIComponent(credentials.slice(0, colon).replace(/\+/g, " "));
+  } catch {
+    return null;
+  }
 }
 
 /** `value` cut to `limit` characters, and whether it was cut. */
@@ -533,8 +560,8 @@ export function handleMcpCallback(req: Request): Response {
  *
  * When Auth0 answers an `authorization_code` exchange with 200, emits one token census line
  * for the client's own redirect_uri while the census window is open (see
- * `REDIRECT_CENSUS_TOKEN_EVENT`). The `client_id` it carries is the one in the form body; a
- * client that authenticates with HTTP Basic logs `client_id: null`.
+ * `REDIRECT_CENSUS_TOKEN_EVENT`). Its `client_id` is the form body's, or else the username of
+ * an HTTP Basic `Authorization` header.
  */
 export async function proxyToken(req: Request): Promise<Response> {
   const auth0Domain = requireEnv("AUTH_ISSUER").replace(/\/+$/, "");
@@ -546,11 +573,14 @@ export async function proxyToken(req: Request): Promise<Response> {
   // The client's own values, read before the loopback rewrite below replaces redirect_uri.
   const clientId = params.get("client_id");
   const clientRedirectUri = params.get("redirect_uri");
+  const authorization = req.headers.get("authorization");
+  let redirectChecked = true;
 
   if (grantType === "authorization_code") {
     const redirectUri = params.get("redirect_uri");
     if (redirectUri && isLoopbackRedirect(redirectUri)) {
       params.set("redirect_uri", relayUri);
+      redirectChecked = false;
     }
   }
 
@@ -562,12 +592,14 @@ export async function proxyToken(req: Request): Promise<Response> {
 
   const respBody = await tokenResp.text();
 
-  // A 200 to an authorization_code exchange took a real login through this redirect_uri,
-  // which makes this the census line that may seed an allowlist.
+  // A 200 to an authorization_code exchange took a real login. Auth0 compared the
+  // redirect_uri only when the proxy forwarded it unchanged; a loopback one reached Auth0 as
+  // the relay, so its logged path is the client's claim.
   if (grantType === "authorization_code" && tokenResp.status === 200) {
     emitCensus(Date.now(), () => ({
       event: REDIRECT_CENSUS_TOKEN_EVENT,
-      ...redirectCensusFields(clientId, clientRedirectUri),
+      redirect_checked: redirectChecked,
+      ...redirectCensusFields(clientId ?? basicAuthClientId(authorization), clientRedirectUri),
     }));
   }
 
