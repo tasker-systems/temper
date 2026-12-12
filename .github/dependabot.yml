@@ -7,10 +7,10 @@
 #
 # Three kinds of tree, each for its own reason:
 #
-# - `github-actions`. The release jobs pin actions by full commit SHA, because a moving tag on a
-#   job that holds `attestations: write` or `id-token: write` is a signing oracle waiting to be
-#   repointed. A pin never moves on its own, so without this entry a pinned action silently rots
-#   past its upstream's security fixes.
+# - `github-actions`. Every external action is pinned by full commit SHA (audit-action-pins.sh),
+#   because a moving tag can be repointed upstream, and on a job that holds `attestations: write`
+#   or `id-token: write` that is a signing oracle. A pin never moves on its own, so without this
+#   entry a pinned action silently rots past its upstream's security fixes.
 # - `cargo`. The workspace publishes seven crates and ships the `temper` binary. `cargo audit`
 #   reds the build on a known advisory, but nothing else moved the tree forward.
 # - The JavaScript trees: the root bun workspace (temper-cloud, temper-ui), the two published
@@ -32,13 +32,15 @@ version: 2
 
 updates:
   - package-ecosystem: github-actions
-    # `/` is the required value for this ecosystem — it means "this repository's workflows", not
-    # "the root directory". It covers `.github/workflows/*.yml` plus the composite actions under
-    # `.github/actions/*/action.yml`.
-    directory: "/"
+    # For this ecosystem `/` means `.github/workflows/*.yml` and a root action.yml only; it does
+    # not reach the composite actions under `.github/actions/*/action.yml`, so they are listed
+    # with a glob. Without that entry their SHA pins would never move.
+    directories:
+      - "/"
+      - "/.github/actions/*"
     schedule:
       interval: weekly
-    # One grouped PR for every action, majors included: the SHA pins move together in review.
+    # Every action in one group, majors included: the SHA pins move together in review.
     groups:
       actions:
         patterns:

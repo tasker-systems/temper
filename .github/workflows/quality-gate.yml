@@ -39,10 +39,10 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Rust (rustfmt only — nothing here builds)
-        uses: dtolnay/rust-toolchain@stable
+        uses: ./.github/actions/rust-toolchain
         with:
           components: rustfmt
 
@@ -50,7 +50,7 @@ jobs:
       # supply-chain review (`cargo install` resolved and compiled it unpinned on every run);
       # cargo-machete follows for that reason and for this gate's own: `cargo install` compiles.
       - name: Install cargo-machete, cargo-audit and cargo-deny
-        uses: taiki-e/install-action@v2.90.17
+        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: cargo-machete,cargo-audit,cargo-deny
 
@@ -291,7 +291,7 @@ jobs:
       # --unshallow` aborts in pack-objects on the runner's git (2.56.1, a BUG() while repacking
       # local links), so the history is taken whole at checkout instead.
       - name: Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           filter: blob:none
@@ -862,14 +862,14 @@ jobs:
       - name: Guard test — audit-attest-subject-path
         run: bash .github/scripts/test-audit-attest-subject-path.sh
 
-      # THE GATE ITSELF as well as its harness, both here: it reads only workflow YAML, so it needs
-      # no toolchain and no Rust scope. A job holding id-token/attestations write is a signing
-      # oracle, and a tag- or branch-pinned action in it can be repointed upstream.
-      - name: Security tripwire — privileged jobs pin every action by SHA
-        run: bash .github/scripts/audit-privileged-action-pins.sh
+      # THE GATE ITSELF as well as its harness, both here: it reads only workflow and action YAML,
+      # so it needs no toolchain and no Rust scope. A tag- or branch-pinned action can be repointed
+      # upstream and then runs with whatever its job holds (SC-GHA-1).
+      - name: Security tripwire — every external action is pinned by SHA
+        run: bash .github/scripts/audit-action-pins.sh
 
-      - name: Guard test — audit-privileged-action-pins
-        run: bash .github/scripts/test-audit-privileged-action-pins.sh
+      - name: Guard test — audit-action-pins
+        run: bash .github/scripts/test-audit-action-pins.sh
 
       # Most of what this exercises is the ENUMERATOR the tripwire shells out to, because the
       # tripwire's coverage is exactly that enumerator's coverage. Its turbofish case is a real
@@ -914,7 +914,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Python and git versions
         run: python3 --version && git --version
@@ -937,7 +937,7 @@ jobs:
       RUFF_VERSION: 0.16.5
     steps:
       - name: Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install ruff (exact version)
         run: pipx install "ruff==${RUFF_VERSION}"
