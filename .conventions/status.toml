@@ -79,8 +79,8 @@ SC-ADV-2 = "convention: each ignore and its reachability statement is reviewed b
 SC-DENY-1 = "gated: .github/workflows/quality-gate.yml#rust-gate"
 SC-DENY-2 = "gated: .github/workflows/quality-gate.yml#rust-gate"
 SC-DENY-3 = "gated: .github/workflows/quality-gate.yml#rust-gate"
-# audit-privileged-action-pins.sh requires SHA pins in privileged jobs only; 48 of 88 refs elsewhere are tags.
-SC-GHA-1 = "partial: SHA pins are required only in privileged jobs (quality-gate.yml#guard-tests); most other uses: are tag refs"
+# audit-action-pins.sh (and its bite test) refuses any external uses: in a workflow or composite action that is not a SHA with a version trailer, or a docker digest.
+SC-GHA-1 = "gated: .github/workflows/quality-gate.yml#guard-tests"
 SC-GHA-2 = "uncovered: build-cli-binaries.yml has no top-level permissions; release.yml and release-tag.yml grant write at top level"
 # check-release-chain-triggers.sh and its bite test.
 SC-GHA-3 = "gated: .github/workflows/quality-gate.yml#guard-tests"

@@ -83,8 +83,7 @@ jobs:
   # trailer (Dependabot's github-actions lane bumps both). Each holds something a repointed tag
   # could abuse: an OIDC token a registry exchanges for a publish credential, a Sigstore signing
   # grant, `contents: write` over the Release and its `.sha256` files, or the homebrew tap's deploy
-  # key. audit-privileged-action-pins.sh enforces the scope-holding jobs; the deploy-key job is
-  # outside what it can see. The same posture
+  # key. audit-action-pins.sh enforces it here as everywhere else. The same posture
   # build-cli-binaries.yml already takes; `dtolnay/rust-toolchain@stable` is replaced rather than
   # pinned for the reason given there (a branch has no release cadence to bump a pin against).
   # Their checkouts also drop the persisted git credential: none of them pushes.

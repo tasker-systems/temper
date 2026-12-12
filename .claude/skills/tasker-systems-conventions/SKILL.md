@@ -140,7 +140,7 @@ Statuses for **temper**:
 | SC-DENY-1 | gated: .github/workflows/quality-gate.yml#rust-gate |
 | SC-DENY-2 | gated: .github/workflows/quality-gate.yml#rust-gate |
 | SC-DENY-3 | gated: .github/workflows/quality-gate.yml#rust-gate |
-| SC-GHA-1 | partial: SHA pins are required only in privileged jobs (quality-gate.yml#guard-tests); most other uses: are tag refs |
+| SC-GHA-1 | gated: .github/workflows/quality-gate.yml#guard-tests |
 | SC-GHA-2 | uncovered: build-cli-binaries.yml has no top-level permissions; release.yml and release-tag.yml grant write at top level |
 | SC-GHA-3 | gated: .github/workflows/quality-gate.yml#guard-tests |
 | SC-IN-1 | uncovered: mise pins and cools, but CI installs several tools unversioned (taiki-e tool lists, setup-bun) |
