@@ -13,8 +13,8 @@ carries no schema descriptions for it, so its generated tree is unchanged.
 
 Hand-written text in the client packages states the current contract: temper-ts's README imports
 from @tasker-systems/temper-ts (and its /schema and /testing subpaths); the temper-py and
-temper-rb error mappers' comments say a 422 is a plain-text rejection and 500 and 503 are
-declared on no operation; and the temper-rb gemspec names rubygems.org as its push host.
+temper-rb error mappers' comments say which 422s carry the error envelope and that 500 and 503
+are declared on no operation; and the temper-rb gemspec names rubygems.org as its push host.
 
 What the server does is unchanged, and so is every request and answer shape. Only description
 and comment text moved, so a client on either side of the change sees the same behaviour.
