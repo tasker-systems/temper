@@ -1512,7 +1512,7 @@
             }
           },
           "429": {
-            "description": "Too many requests in the current window (rate limit configured by the operator; default unlimited)",
+            "description": "Too many access requests from this principal recently (rate limit configured by the operator; default unlimited)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3634,7 +3634,7 @@
             }
           },
           "429": {
-            "description": "Too many blob write requests in the current window (per-principal budget configured by the operator; default unlimited)",
+            "description": "Too many blob write requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3737,7 +3737,7 @@
             }
           },
           "429": {
-            "description": "Too many blob write requests in the current window (per-principal budget configured by the operator; default unlimited)",
+            "description": "Too many blob write requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3937,7 +3937,7 @@
             }
           },
           "429": {
-            "description": "Too many blob write requests in the current window (per-principal budget configured by the operator; default unlimited)",
+            "description": "Too many blob write requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited)",
             "content": {
               "application/json": {
                 "schema": {
@@ -4059,7 +4059,7 @@
             }
           },
           "429": {
-            "description": "Too many blob write requests in the current window (per-principal budget configured by the operator; default unlimited)",
+            "description": "Too many blob write requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited)",
             "content": {
               "application/json": {
                 "schema": {
@@ -4271,7 +4271,7 @@
             }
           },
           "429": {
-            "description": "Too many blob write requests in the current window (per-principal budget configured by the operator; default unlimited)",
+            "description": "Too many blob write requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited)",
             "content": {
               "application/json": {
                 "schema": {

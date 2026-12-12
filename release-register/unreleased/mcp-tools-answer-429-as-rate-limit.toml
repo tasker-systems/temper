@@ -1,0 +1,60 @@
+title    = "Every MCP tool answers a 429 as a rate limit, naming the budget and the wait only when the answer did"
+pr       = "self"
+classes  = ["behavioral", "additive", "spec-correction"]
+surfaces = ["mcp", "http", "clients"]
+status   = "signal-only"
+body = '''
+Behavioral (mcp): when a relayed call meets a 429, every MCP tool and the resources protocol
+answer a JSON-RPC invalid_params error (-32602), never an internal error. invalid_params is the
+kind the tools give the caller's not-found (404), conflict (409) and gone (410) refusals and some
+tools' bare 403. The message names the rate limit. It says the caller's budget for the call is
+spent only when the 429 carries temper's own TOO_MANY_REQUESTS envelope; a 429 from in front of
+the API (the per-IP edge limit, a proxy) is called a rate limit and no more. data is
+{"code": "TOO_MANY_REQUESTS", "budget_refusal": <bool>} on every 429 answer, whoever sent it:
+budget_refusal is true for temper's own budget refusal and false for a limit in front of the API,
+so an agent can tell them apart without reading the message. "retry_after_secs": <n> and
+"Retry after <n>s." in the message appear only when the answer's Retry-After named a wait (whole
+seconds, rounded up, at least 1). The relay does not re-send. Crossing the one mapping that gives
+this answer is the convention every relayed send in temper-mcp follows; a source gate checks it on
+a best-effort basis, catching the common ways to bypass it (an error mapped without it, a send in
+a macro that names the client) but not every shape (a send built in a closure or combinator, a
+client held in a field, methods in impl blocks).
+
+The tools that reach a budgeted door are search; run_query; create_resource and segmented_ingest
+(action begin) (ingest); element_trail (graph); list_resources, resources/list and resources/read
+on temper://contexts/{ref}/resources (list); update_resource and update_resource_meta (resource
+write); and blob_manage (action commit) (blob write). blob_manage's answer moves from
+invalid_request (-32600) to invalid_params, with the same message and data as every other tool.
+
+Additive (mcp): every 429 answer now carries data (code, budget_refusal, and retry_after_secs when
+a wait was named). At the last release none did: blob_manage's refusal carried no data, and every
+other tool answered an internal error.
+
+temperkb-client: ClientError::RateLimited carries retry_after_named (the wait came from the
+answer's Retry-After, not the 1 s fallback) and budget_refusal (the body is temper's own
+TOO_MANY_REQUESTS refusal). Rust-API break for the release notes (0.x carries no Cargo semver
+promise): `ClientError::RateLimited` gains `retry_after_named` and `budget_refusal`, so a
+downstream crate that constructs it, or destructures it without `..`, needs a change.
+
+Shape (http, clients): the documented 429 on the five blob write operations now reads "Too many
+blob write requests: this principal's budget is spent", as the other budgeted operations do, and
+the 429 on POST /api/access/requests reads "Too many access requests from this principal
+recently". Description only; the TS SDK's schema.ts regenerates.
+
+Who observes: an agent whose call meets a 429. From temper, that takes RATE_LIMIT_MODE=enforce and
+a budget set; under observe, or with no budget, temper refuses nothing. From in front of the API,
+any deployment whose edge or proxy limits the relay. Witnesses in
+crates/temper-mcp/tests/rate_limited_answer_test.rs (one per budget an MCP tool reaches, each
+asserting the budget wording and budget_refusal true; an edge 429 with and without Retry-After,
+asserting budget_refusal false; a Retry-After of 0), temper-mcp's service unit tests and its
+every_relayed_send_crosses_across_auth gate, and temper-client's 429 tests.
+
+Why spec-correction too (ruling 35, decision 01a21d95-1e3d-70bb-a01f-c3b2d3e9e658): the shape
+movement the declared-class gate charges on the six operations whose 429 description this changes
+is not this PR's. It is #1480's oneOf→anyOf correction of RefusalReason (entry
+`open-enums-publish-any-of`), which the release-relative reading re-charges on every operation a
+PR touches that reaches RefusalReason through ErrorBody. This PR's own change to those operations
+is the 429 description alone.
+
+Release relevance: signal-only.
+'''

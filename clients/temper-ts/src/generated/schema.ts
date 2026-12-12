@@ -13916,7 +13916,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Too many requests in the current window (rate limit configured by the operator; default unlimited) */
+            /** @description Too many access requests from this principal recently (rate limit configured by the operator; default unlimited) */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -15384,7 +15384,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Too many blob write requests in the current window (per-principal budget configured by the operator; default unlimited) */
+            /** @description Too many blob write requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited) */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -15456,7 +15456,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Too many blob write requests in the current window (per-principal budget configured by the operator; default unlimited) */
+            /** @description Too many blob write requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited) */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -15584,7 +15584,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Too many blob write requests in the current window (per-principal budget configured by the operator; default unlimited) */
+            /** @description Too many blob write requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited) */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -15663,7 +15663,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Too many blob write requests in the current window (per-principal budget configured by the operator; default unlimited) */
+            /** @description Too many blob write requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited) */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -15796,7 +15796,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description Too many blob write requests in the current window (per-principal budget configured by the operator; default unlimited) */
+            /** @description Too many blob write requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited) */
             429: {
                 headers: {
                     [name: string]: unknown;

@@ -439,9 +439,10 @@ impl IntoResponse for ApiError {
                 StatusCode::BAD_REQUEST,
                 temper_core::error::DATA_ARTIFACT_REFUSAL_CODE,
             ),
-            ApiError::TooManyRequests { .. } => {
-                (StatusCode::TOO_MANY_REQUESTS, "TOO_MANY_REQUESTS")
-            }
+            ApiError::TooManyRequests { .. } => (
+                StatusCode::TOO_MANY_REQUESTS,
+                temper_core::error::TOO_MANY_REQUESTS_CODE,
+            ),
             ApiError::ResourceBusy => (
                 StatusCode::SERVICE_UNAVAILABLE,
                 temper_core::error::RESOURCE_BUSY_CODE,

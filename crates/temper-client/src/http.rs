@@ -1009,6 +1009,7 @@ fn map_status_with_retry_after(
     retry_after: Option<Duration>,
     body: &str,
 ) -> ClientError {
+    let retry_after_named = retry_after.is_some();
     let retry_after = retry_after.unwrap_or(RETRY_AFTER_FALLBACK);
     // Keyed on the CODE alone, ahead of the status arms: the reader picks the status (`400`
     // malformed, `413`, `415`, `422` a wrong type), and every one of them is the same caller fault.
@@ -1169,7 +1170,14 @@ fn map_status_with_retry_after(
                 .unwrap_or_else(|| "content integrity check failed".to_owned());
             ClientError::ContentIntegrity { message }
         }
-        429 => ClientError::RateLimited { retry_after },
+        // Every 429 is a rate limit; the code says whether it is temper's own budget refusal or
+        // one from something in front of the API.
+        429 => ClientError::RateLimited {
+            retry_after,
+            retry_after_named,
+            budget_refusal: parse_error_field(body, "code").as_deref()
+                == Some(temper_core::error::TOO_MANY_REQUESTS_CODE),
+        },
         // Keyed on the CODE: a 503 is otherwise an ordinary server error, which a write never
         // retries; this one applied nothing, which is what lets `may_retry` replay it.
         503 if parse_error_field(body, "code").as_deref()
@@ -1450,15 +1458,39 @@ mod tests {
     const RATE_LIMITED_BODY: &str =
         r#"{"error":{"code":"RATE_LIMITED","message":"too many requests"}}"#;
 
-    /// FAILS IF the `429` arm reads its wait from anywhere but the `Retry-After` header: the
-    /// server's body is the JSON error envelope, never a bare integer.
+    /// FAILS IF the `429` arm reads its wait from anywhere but the `Retry-After` header (the
+    /// server's body is the JSON error envelope, never a bare integer), or does not say the wait
+    /// was named.
     #[test]
     fn test_429_carries_the_retry_after_header() {
         let err = map_response_to_error(status(429), &retry_after_header("3"), RATE_LIMITED_BODY);
         assert!(
-            matches!(err, ClientError::RateLimited { retry_after } if retry_after == Duration::from_secs(3)),
+            matches!(err, ClientError::RateLimited { retry_after, retry_after_named: true, .. } if retry_after == Duration::from_secs(3)),
             "{err:?}"
         );
+    }
+
+    /// FAILS IF temper's own `TOO_MANY_REQUESTS` envelope is not told apart from a `429` with any
+    /// other body (an edge rule's, a proxy's), which must not read as the caller's budget.
+    #[test]
+    fn test_429_says_whether_it_is_temper_s_budget_refusal() {
+        let temper = format!(
+            r#"{{"error":{{"code":"{}","message":"too many search requests"}}}}"#,
+            temper_core::error::TOO_MANY_REQUESTS_CODE
+        );
+        let headers = retry_after_header("3");
+        for (body, expected) in [
+            (temper.as_str(), true),
+            (RATE_LIMITED_BODY, false),
+            ("Too Many Requests", false),
+            ("", false),
+        ] {
+            let err = map_response_to_error(status(429), &headers, body);
+            assert!(
+                matches!(err, ClientError::RateLimited { budget_refusal, .. } if budget_refusal == expected),
+                "{body:?}: {err:?}"
+            );
+        }
     }
 
     /// FAILS IF a body integer is still read as the wait, or the missing-header fallback is 60 s.
@@ -1472,7 +1504,7 @@ mod tests {
         ] {
             let err = map_response_to_error(status(429), &headers, body);
             assert!(
-                matches!(err, ClientError::RateLimited { retry_after } if retry_after == RETRY_AFTER_FALLBACK),
+                matches!(err, ClientError::RateLimited { retry_after, retry_after_named: false, .. } if retry_after == RETRY_AFTER_FALLBACK),
                 "{headers:?} / {body}: {err:?}"
             );
         }
@@ -2079,7 +2111,9 @@ mod tests {
         assert!(!client.may_retry(
             &reqwest::Method::GET,
             &ClientError::RateLimited {
-                retry_after: Duration::from_secs(1)
+                retry_after: Duration::from_secs(1),
+                retry_after_named: true,
+                budget_refusal: true,
             },
             false,
             1

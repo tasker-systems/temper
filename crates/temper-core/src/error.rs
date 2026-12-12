@@ -110,6 +110,13 @@ pub const INGEST_ENDED_CODE: &str = "INGEST_ENDED";
 /// Spelled here for the same reason as [`FORBIDDEN_DETAIL_CODE`].
 pub const RESOURCE_BUSY_CODE: &str = "RESOURCE_BUSY";
 
+/// The wire `code` of temper's own rate-limit refusal: `429`, a `Retry-After`, and this code in
+/// the error envelope. A `429` without it came from something in front of the API (an edge rule,
+/// a proxy), which `temper-client` keeps apart so a caller is not told its own budget is spent.
+///
+/// Spelled here for the same reason as [`FORBIDDEN_DETAIL_CODE`].
+pub const TOO_MANY_REQUESTS_CODE: &str = "TOO_MANY_REQUESTS";
+
 /// The wire `error.code` a write travels under when it carries a precondition header
 /// (`If-Match`, `If-None-Match`, `If-Unmodified-Since`) that its route does not evaluate: a `400`,
 /// with nothing applied.

@@ -177,7 +177,7 @@ async fn a_429_reports_its_retry_after_header_and_is_not_resent() {
         .await
         .expect_err("a 429 propagates");
     assert!(
-        matches!(err, ClientError::RateLimited { retry_after } if retry_after == Duration::from_secs(3)),
+        matches!(err, ClientError::RateLimited { retry_after, .. } if retry_after == Duration::from_secs(3)),
         "{err:?}"
     );
 }
