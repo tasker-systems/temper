@@ -1,0 +1,35 @@
+title    = "temper-py, temper-rb and temper-ts never re-send a 429, and hand the caller the wait its Retry-After named"
+pr       = "self"
+classes  = ["behavioral", "additive"]
+surfaces = ["clients"]
+status   = "signal-only"
+body = '''
+Client-side only: no server, wire shape or route changes. Behavioral (temper-py, temper-rb): an
+idempotent read that meets a 429 is no longer re-sent. Client.call (py) and Client#call (rb), and
+with it every rb Client#graph read, used to send it up to three times, 200 ms and 400 ms apart, into
+the same refusal. Now RateLimited is raised after the one request, read or write. 5xx and transport
+retries are unchanged. RateLimited.retry_after (py) and RateLimited#retry_after (rb) now hold the wait
+the answer's Retry-After named, in whole seconds: delta-seconds as sent, or an HTTP-date counted down
+from now, with a part-second rounded up and a past date read as 0. They hold None or nil when the
+answer named no wait. Before, an HTTP-date read as no wait. A negative value read as 0 in py and as
+itself in rb, and now names no wait in both.
+
+Additive (temper-ts): the package never re-sent a 429, and still does not; it comes back in error
+and response after one request. retryAfter(response) is new. It returns the wait the 429's
+Retry-After named, in whole seconds (delta-seconds, or an IMF-fixdate counted down from now). It
+returns undefined on any other status, and on a 429 that named no wait.
+
+Who observes: py and rb callers whose idempotent read meets a 429. From temper, that takes
+RATE_LIMIT_MODE=enforce and a per-principal budget set; under observe, or with no budget, temper
+refuses nothing. From in front of the API, any deployment whose edge or proxy limits the caller. A
+caller that relied on the SDK's two re-sends now gets RateLimited at once and decides when to try
+again. A job that lets it escape is retried by its own queue, as before. The temper-rb
+Client#graph entry in this release (rb-client-graph-binds-the-credential) says a graph read is
+re-sent on a 429; with this entry it is not. Witnesses, each failing against the previous client:
+test_a_429_read_is_raised_after_one_send_carrying_its_retry_after and the two 429 Retry-After tests
+in clients/temper-py/tests; the 429 example in clients/temper-rb/spec/temper/client_spec.rb and the
+HTTP-date and not-a-wait examples in error_mapper_spec.rb; and clients/temper-ts/tests/rate-limit.test.ts.
+
+Release relevance: signal-only. With client-honours-retry-after, this is the client half that must
+ship before a per-principal budget moves to enforce.
+'''
