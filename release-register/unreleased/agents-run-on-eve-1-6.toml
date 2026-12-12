@@ -1,0 +1,20 @@
+title    = "The steward and mention agents run on eve 1.6.1"
+pr       = 1513
+classes  = ["behavioral"]
+surfaces = ["internal"]
+status   = "signal-only"
+body = '''
+Three dependency group bumps (#1465, #1488 and #1513) move both agents under
+packages/agent-workflows, the steward and the Slack mention agent, from eve 1.0.2 to eve 1.6.1
+(declared ^1.6.1, locked at 1.6.1). The agents' own code does not change with them. eve owns the
+steward's scheduling and the mention agent's Slack routing, and eve 1.6.1's own documentation
+states the behaviour the two agents' entries rely on: each file under agent/schedules/ deploys as a
+Vercel Schedule named eve.<name>, invoked as a private function with no public route, not retried
+when it fails, and started within a short jitter window after its cron time
+(steward-schedules-run-as-vercel-schedules); and a Slack message edit reaches onMessageEdited,
+where returning null drops it (mention-agent-drops-message-edits).
+
+Who observes: the operator of a deployment's agents. Both deploy by git, so the move lands with
+each agent's deploy, not with a release. Release relevance: signal-only; after an agent deploy,
+confirm the three eve.* schedules still run and an edited mention draws no answer.
+'''

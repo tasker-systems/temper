@@ -1,10 +1,11 @@
-title    = "The steward's three schedules run as Vercel Schedules on eve 1.0"
+title    = "The steward's three schedules run as Vercel Schedules on eve 1.x"
 pr       = "self"
 classes  = ["behavioral"]
 surfaces = ["internal"]
 status   = "signal-only"
 body = '''
-The steward agent moves from eve 0.91 to 1.0.2. On Vercel, eve 1.0 deploys each file under
+The steward agent moves from eve 0.91 to 1.x (^1.6.1, locked at 1.6.1). On Vercel, eve 1.x deploys
+each file under
 `agent/schedules/` as a Vercel Schedule (beta) instead of a Vercel Cron Job: `eve.steward`,
 `eve.materialize` and `eve.auditor`. Each runs as a private function with no public route. A failed
 invocation is not retried, so the next tick is the retry, and a run starts within a short jitter

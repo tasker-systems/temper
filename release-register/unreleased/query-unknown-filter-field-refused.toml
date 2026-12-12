@@ -27,8 +27,10 @@ plans unread. The capture is published on no door: no schema, SDK or ts-rs type 
 field has ever been removed from `ResourceFilter`, so no retired name is tolerated
 (`filter::RETIRED_RESOURCE_FILTER_FIELDS` is empty).
 
-Not in the shape pass, so `temper query --check` does not raise it: the field set is the server's,
-and a client older than a server that adds a field must not refuse a plan that server answers.
+It sits in the capability pass, not the shape pass: the field set is the server's, and a client
+older than a server that adds a field must not refuse a plan that server answers. `temper query
+--check` runs the capability pass too (entry query-check-capability-tier), so it reports the key
+as a capability finding, which exits zero unless `--strict` is given.
 
 Who observes: any caller of POST /api/query, the MCP query tool and `temper query` that sends an
 undeclared `resource_filter` key, which now gets 400 PLAN_REFUSED where it got 200 and an
@@ -37,8 +39,9 @@ before this still ignores the key; `narrowed_by` is how a caller confirms a narr
 client built before this parses the new reason as an unknown one (RefusalReason is open).
 
 Why additive + behavioral, not shape-breaking (D-C2): no declared field, type or answer shape
-changed. The shape change is one new value in the open RefusalReason enum (openapi.json, the three
-SDKs, the ts-rs tree, the query JSON-Schema snapshots, the MCP declarations); the behavioral half
+changed. The shape change is one new value in the open RefusalReason enum (openapi.json, temper-ts's
+schema.ts, the ts-rs tree and the query JSON-Schema snapshots; temper-py and temper-rb do not list
+RefusalReason's values, and no MCP declaration names them); the behavioral half
 is a body that used to answer being refused, the class `query-column-predicate-refused` and
 `mcp-refuses-undeclared-tool-arguments` were declared under for the same movement. Witnesses:
 `an_unknown_resource_filter_field_is_refused_by_name`

@@ -19,7 +19,10 @@ span event per call it would refuse, refusing nothing; enforce answers 429 TOO_M
 Retry-After. When a counter statement fails, observe admits the call and adds a
 rate_limit.counter_error span event naming the door and the error; enforce answers with the error.
 A deployment that sets only RATE_LIMIT_RECONCILE_* or RATE_LIMIT_CREATE_REQUEST_*
-and no mode boots unchanged and enforces as before. A conditional write refused 412 or 503
+and no mode boots unchanged and enforces as before. RATE_LIMIT_MODE is one switch for every budget
+the instance holds, those two older doors included: a deployment that enforces the reconcile pair
+or the join-request door and sets RATE_LIMIT_MODE=observe to trial a new budget stops enforcing
+those two as well, for as long as the mode stays observe. A conditional write refused 412 or 503
 spends the resource-write budget. At boot one rate_limit.configured span event reports the
 parsed mode and numbers.
 
