@@ -20,10 +20,11 @@ would silently catch the other. The tree is a port, not a transliteration.
 
 from __future__ import annotations
 
+import calendar
 import json
 import math
-from datetime import UTC, datetime
-from email.utils import parsedate_to_datetime
+import re
+import time
 from typing import Any
 
 import urllib3.exceptions
@@ -59,9 +60,11 @@ class RateLimited(TransientError):
     """A 429: a rate limit refused the request. `Client.call` never re-sends one, read or write.
 
     `retry_after` is the wait the answer's `Retry-After` named, in whole seconds: delay-seconds as
-    sent, or an HTTP-date counted down from now (a part-second rounds up, a date already past is
-    `0`). `None` means the answer named no wait: no header, or one that is neither form. Send the
-    request again no sooner than `retry_after` seconds from now. `code` is `"TOO_MANY_REQUESTS"`
+    sent, or an HTTP-date (IMF-fixdate, RFC 850 or asctime) counted down from now (a part-second
+    rounds up, a date already past is `0`). `None` means the answer named no wait: no header, one
+    that is neither form, or delay-seconds over 2**53 - 1. Send the request again no sooner than
+    `retry_after` seconds from now. The value is the server's, or an intermediary's: a caller that
+    sleeps on it should hold it to a ceiling of its own. `code` is `"TOO_MANY_REQUESTS"`
     when the refusal is temper's own per-principal budget; a 429 from in front of the API (an edge
     limit, a proxy) may carry no envelope and no `Retry-After`, so `code` and `retry_after` are
     `None`.
@@ -246,28 +249,73 @@ def _retry_after(exc: ApiException) -> int | None:
     raw = headers.get("Retry-After") or headers.get("retry-after")
     if raw is None:
         return None
-    return _retry_after_seconds(str(raw), datetime.now(UTC))
+    return _retry_after_seconds(str(raw), time.time())
 
 
-def _retry_after_seconds(raw: str, now: datetime) -> int | None:
+# The largest wait read, in seconds: 2**53 - 1, the largest integer temper-ts can hold exactly. The
+# three SDKs share the bound, and a larger value names no wait in each.
+MAX_RETRY_AFTER_SECONDS = 2**53 - 1
+
+_DELAY_SECONDS = re.compile(r"[0-9]+")
+_MONTH = r"(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)"
+_CLOCK = r"([0-9]{2}):([0-9]{2}):([0-9]{2})"
+_IMF_FIXDATE = re.compile(
+    rf"(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), ([0-9]{{2}}) {_MONTH} ([0-9]{{4}}) {_CLOCK} GMT"
+)
+_RFC850_DATE = re.compile(
+    rf"(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), ([0-9]{{2}})-{_MONTH}-([0-9]{{2}}) {_CLOCK} GMT"
+)
+_ASCTIME_DATE = re.compile(
+    rf"(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) {_MONTH} ( [0-9]|[0-9]{{2}}) {_CLOCK} ([0-9]{{4}})"
+)
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def _retry_after_seconds(raw: str, now: float) -> int | None:
     """The wait one `Retry-After` value names, in whole seconds, or `None` when it names none.
 
-    RFC 9110 allows delay-seconds (what temper's server sends) or an HTTP-date, which an
-    intermediary may send and which counts down from `now`. A part-second rounds up, so the wait is
-    never shorter than the one named, and a date already past is `0`. Anything else (a negative or
-    fractional number, prose) names no wait: guessing a duration from it would not be honest.
+    RFC 9110 allows delay-seconds (what temper's server sends) or an HTTP-date in any of its three
+    forms, which an intermediary may send and which counts down from `now` (epoch seconds). A
+    part-second rounds up, so the wait is never shorter than the one named, and a date already past
+    is `0`. Anything else names no wait: a negative or fractional number, prose, a date that is not
+    an HTTP-date (a numeric offset, another zone) or not a calendar date, and delay-seconds over
+    `MAX_RETRY_AFTER_SECONDS`. Guessing a duration from such a value would not be honest.
     """
     value = raw.strip()
-    if value.isascii() and value.isdigit():
-        return int(value)
-    try:
-        at = parsedate_to_datetime(value)
-    except (TypeError, ValueError, IndexError):
+    if _DELAY_SECONDS.fullmatch(value):
+        # The length check comes first: int() refuses more than 4300 digits with a ValueError.
+        if len(value.lstrip("0")) > len(str(MAX_RETRY_AFTER_SECONDS)):
+            return None
+        seconds = int(value)
+        return seconds if seconds <= MAX_RETRY_AFTER_SECONDS else None
+    at = _http_date(value)
+    if at is None:
         return None
-    if at.tzinfo is None:
-        # `-0000` parses to a naive datetime; an HTTP-date is always GMT.
-        at = at.replace(tzinfo=UTC)
-    return max(math.ceil((at - now).total_seconds()), 0)
+    return max(math.ceil(at - now), 0)
+
+
+def _http_date(value: str) -> int | None:
+    """An HTTP-date as epoch seconds: IMF-fixdate, RFC 850 or asctime, and a real calendar date."""
+    if match := _IMF_FIXDATE.fullmatch(value):
+        day, month, year, hour, minute, second = match.groups()
+        full_year = int(year)
+    elif match := _RFC850_DATE.fullmatch(value):
+        day, month, year, hour, minute, second = match.groups()
+        # A two-digit year below 50 is 20xx, and 19xx otherwise, as Ruby's Time.httpdate reads it.
+        full_year = int(year) + (2000 if int(year) < 50 else 1900)
+    elif match := _ASCTIME_DATE.fullmatch(value):
+        month, day, hour, minute, second, year = match.groups()
+        full_year = int(year)
+    else:
+        return None
+    month_number = _MONTHS.index(month) + 1
+    fields = (full_year, month_number, int(day), int(hour), int(minute), int(second))
+    if full_year < 1 or not 1 <= fields[2] <= calendar.monthrange(full_year, month_number)[1]:
+        return None
+    # A second of 60 is a leap second, which timegm counts as the next minute's first.
+    if fields[3] > 23 or fields[4] > 59 or fields[5] > 60:
+        return None
+    return calendar.timegm(fields)
 
 
 def map_error(exc: BaseException) -> TemperError:

@@ -159,10 +159,12 @@ whose `current` equals the value you wrote is your own earlier attempt having la
 
 `RateLimited` (429) is raised after one request and never re-sent by the SDK, read or write.
 `retry_after` is the wait the answer's `Retry-After` named, in whole seconds: delay-seconds as sent,
-or an HTTP-date counted down from now (a part-second rounds up, a date already past is `0`). It is
-`None` when the answer named no wait, which a 429 from in front of the API (an edge limit, a proxy)
-may do. Send the request again no sooner than `retry_after` seconds from now. `code` is
-`"TOO_MANY_REQUESTS"` when the refusal is temper's own per-principal budget.
+or an HTTP-date (IMF-fixdate, RFC 850 or asctime) counted down from now (a part-second rounds up, a
+date already past is `0`). It is `None` when the answer named no wait: no header, which a 429 from
+in front of the API (an edge limit, a proxy) may send, a value that is neither form, or
+delay-seconds over 2**53 - 1. Send the request again no sooner than `retry_after` seconds from now.
+The value is the server's, or an intermediary's: if you sleep on it, hold it to a ceiling of your
+own. `code` is `"TOO_MANY_REQUESTS"` when the refusal is temper's own per-principal budget.
 
 `SystemAccessRequired.refusal` returns the typed refusal the server sent (`Denied`,
 `Revoked`, `IllegalTransition`, …) so a worker can tell "never granted" from "granted
