@@ -4,12 +4,13 @@ classes  = ["behavioral"]
 surfaces = ["internal"]
 status   = "signal-only"
 body = '''
-The steward agent moves from eve 0.91 to 1.x (^1.6.1, locked at 1.6.1). eve's documentation for
-1.x (docs/schedules.mdx in the published package) says that on Vercel it deploys each file under
-`agent/schedules/` as a Vercel Schedule (beta) instead of a Vercel Cron Job: `eve.steward`,
-`eve.materialize` and `eve.auditor`. Each runs as a private function with no public route. A failed
-invocation is not retried, so the next tick is the retry, and a run starts within a short jitter
-window after its cron time. Cadences, handlers and guards are unchanged. Who observes: an operator
+The steward agent moves from eve 0.91 to 1.x (^1.6.1, locked at 1.6.1), so its three schedules,
+which ran as Vercel Cron Jobs under 0.91, run as Vercel Schedules (beta): `eve.steward`,
+`eve.materialize` and `eve.auditor`. eve's documentation for 1.x (docs/schedules.mdx in the
+published package) says that on Vercel it deploys each file under `agent/schedules/` this way,
+that each runs as a private function with no public route, that a failed invocation is not
+retried, so the next tick is the retry, and that a run starts within a short jitter window after
+its cron time. Cadences, handlers and guards are unchanged. Who observes: an operator
 reading run history, which moves from the Cron Jobs settings to `vercel schedules executions list
 <name>` and Observability logs. Release relevance: the steward deploys by git, so the move lands with
 the merge; confirm the three `eve.*` schedules exist and the old cron jobs are gone after the deploy.
