@@ -693,9 +693,9 @@ Reconcile/deprovisioning of a team never deactivates a principal.
 > Deactivation is enforced by the shared authorization seam, so **both** surfaces — `temper-api`
 > and `temper-mcp` — refuse a deactivated principal, in different shapes. The API answers `401`.
 > MCP still completes `initialize`, because its endpoint checks only that the token is valid, and
-> then fails every tool call that reaches the API with a terminal "account has been deactivated"
-> error relayed from it. `describe_schema` answers from vocabulary built into the server, so it
-> still answers. See [The Trust Boundary](../concepts/trust-boundary.md).
+> then answers every tool call that reaches the API with its own terminal "account has been
+> deactivated" error when the API refuses it. `describe_schema` answers from vocabulary built into
+> the server, so it still answers. See [The Trust Boundary](../concepts/trust-boundary.md).
 
 ## Running it as the applier
 

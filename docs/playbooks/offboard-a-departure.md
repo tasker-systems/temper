@@ -53,7 +53,7 @@ standing change decides what every token it mints can reach. The two acts differ
 
 | | `temper admin access deactivate` | `temper admin access revoke` |
 | --- | --- | --- |
-| **What they can still reach** | No authenticated route. The API refuses every authenticated request with `401`, the self-service routes included, and every MCP tool call that reaches the API fails with a terminal "account has been deactivated" error (`describe_schema` answers from built-in vocabulary and still answers). | The self-service routes, such as their own profile, their invitations, and a review request contesting the revocation. Every route that reads or writes content refuses them. |
+| **What they can still reach** | No authenticated route. The API refuses every authenticated request with `401`, the self-service routes included, and every MCP tool call that reaches the API fails with a terminal "account has been deactivated" error (`describe_schema` reads only vocabulary built into the server, so it still answers). | The self-service routes, such as their own profile, their invitations, and a review request contesting the revocation. Every route that reads or writes content refuses them. |
 | **Legal from** | Every live standing: approved, denied, requested, or revoked. | Approved only. |
 | **Why, on the record** | No free text. The ledger records who acted and the standing it moved from and to. | `--reason`, required, carried on the ledger for whoever reviews a contest. |
 | **Reversed by** | `temper admin access reactivate`, which restores the standing they held before, but not system-admin. | `temper admin access approve`, which does not restore system-admin either. |
@@ -86,8 +86,8 @@ replacement; both need `INTERNAL_RESOLVE_URL`, as the note below says. On an Aut
 deployment the IdP's refresh tokens are untouched, and every token it mints meets the refusal that
 follows. From then on the API refuses every authenticated request they make with `401`, even with
 a validly signed token, and every MCP tool call that reaches the API fails with a terminal
-"account has been deactivated" error. Only `describe_schema`, which answers from vocabulary built
-into the server, still answers.
+"account has been deactivated" error. Of the MCP tools, only `describe_schema`, which reads only
+vocabulary built into the server, still answers.
 
 **It takes no reason.** The ledger entry records who acted and the standing it moved from and to,
 and nothing else. Keep the why (the departure date, who asked) in your own offboarding record.
