@@ -10761,11 +10761,10 @@ export interface components {
          *     ([`IngestState`], [`BodyStorage`]) are DB column values, which these are not. Serde's
          *     rename and [`FromStr`] are two independent mappings, so `section_names_are_kebab_case`
          *     asserts both.
-         *     `[widened — 2026-08-08]` This carried only `Serialize`/`Deserialize` while it was reached
-         *     exclusively through query strings and `parse_accepting`. `/api/query`'s `ReturnSpec.with` is
-         *     the first TYPED field of this enum on a wire contract, and a boundary type that both surfaces
-         *     speak is supposed to carry the generation derives — so it now does. No route references it, so
-         *     `openapi.json` is unmoved.
+         *
+         *     It reaches the wire two ways: as query-string values on `show` and `list`
+         *     (`parse_accepting`), and as the typed `ReturnSpec.with` of `/api/query`, which is how
+         *     `openapi.json` publishes it. A boundary type both surfaces speak carries the generation derives.
          * @enum {string}
          */
         ResourceSection: "body" | "open-meta" | "edges" | "embedding-status" | "byte-blocks";

@@ -187,7 +187,7 @@ class PreconditionFailed(PermanentError):
 
 SYSTEM_ACCESS_REQUIRED = "SYSTEM_ACCESS_REQUIRED"
 
-# 422 is declared on no operation but is what a serde rejection surfaces as.
+# 422 is what a serde rejection surfaces as: a plain-text body, never the envelope.
 # 403, 412 and 429 are absent on purpose: each needs more than the status to classify.
 _STATUS_CLASSES: dict[int, type[TemperError]] = {
     400: BadRequest,
@@ -205,8 +205,8 @@ def _parse_envelope(body: Any) -> tuple[str | None, str | None, Any, Any]:
     Anything else — an HTML 502 from a proxy, an undeclared 500 — degrades to a raw
     body on `details` rather than raising inside the error path.
 
-    422/429/500/503 are declared on NO operation, so those bodies are parsed
-    opportunistically and classified off the raw HTTP status.
+    A 422 body is plain text, and 500/503 are declared on no operation, so every
+    body is parsed opportunistically and classified off the raw HTTP status.
     """
     if body is None or body == "":
         return None, None, None, None

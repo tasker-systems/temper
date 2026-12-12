@@ -21,9 +21,8 @@ Gem::Specification.new do |spec|
   spec.metadata['homepage_uri']          = spec.homepage
   spec.metadata['source_code_uri']       = 'https://github.com/tasker-systems/temper/tree/main/clients/temper-rb'
   spec.metadata['bug_tracker_uri']       = 'https://github.com/tasker-systems/temper/issues'
-  # GitHub Packages RubyGems — the push host this gem may ever be pushed to
-  # (tools/scripts/release/publish-ruby.sh). Publishing to rubygems.org is a
-  # future decision this gemspec does not preclude, but does not point at.
+  # rubygems.org is the one host this gem is pushed to
+  # (tools/scripts/release/publish-ruby.sh).
   spec.metadata['allowed_push_host']     = 'https://rubygems.org'
   spec.metadata['rubygems_mfa_required'] = 'true'
 
