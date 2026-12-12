@@ -277,7 +277,7 @@ classified transient would spin forever and a 503 classified permanent would be 
 
 | Call | On a `TransientError` | On a `PermanentError` |
 |---|---|---|
-| **Idempotent read** (`show`, `list`, `search`, `whoami`, every `graph` operation) | retried, **3 attempts**, backoff 200ms then 400ms | raised on the first attempt |
+| **Idempotent read** (`show`, `list`, `search`, `whoami`, every `graph` operation) | retried, **3 attempts**, backoff 200ms then 400ms; from 0.6.7, a `RateLimited` is raised on the first attempt | raised on the first attempt |
 | **Write** (`create`, `update`, `delete`, `assert_relationship`, `set_facet`) | **never auto-retried** — raised | raised |
 
 The reads are `resources.show`, `resources.list`, `resources.edges`, `contexts.show`,
@@ -285,14 +285,21 @@ The reads are `resources.show`, `resources.list`, `resources.edges`, `contexts.s
 `resources.create`, `resources.update`, `resources.delete`, `contexts.create` and every
 `cognitive_maps` method: `create`, `author`, `assert_relationship` and `set_facet`. A call you
 make yourself through `client.call` is a write unless you pass `idempotent: true`. In 0.6.6 a 429 on
-a read is a `TransientError` like any other, so it is made up to three times. `#retry_after` is
-the header read as a Ruby `Integer()`, unclamped (`-3` stays `-3`), and `nil` for anything that
-is not an integer, an HTTP-date included.
+a read is made up to three times, and `#retry_after` is the header read as a Ruby `Integer()`,
+unclamped (`-3` stays `-3`), and `nil` for anything that is not an integer, an HTTP-date included.
 
 > **Writes are never auto-retried, even on a 503.** The SDK classifies; it does not decide to
 > re-submit. Retrying a write it cannot prove failed is how you get two postmortems. A 401 is the one
 > exception, and it is not a re-submission — re-minting a token and replaying the call is repairing
 > *authentication*, not retrying the operation.
+
+> **From 0.6.7, a 429 is never re-sent, read or write.** Sent again inside the server's `Retry-After`, it meets the
+> same refusal. `RateLimited#retry_after` is the wait that answer named, in whole seconds
+> (delay-seconds as sent, or an HTTP-date in any of RFC 9110's three forms counted down from now, a
+> part-second rounded up), or `nil` when it named none, as a 429 from in front of the API (an edge
+> limit, a proxy) may, or named delay-seconds over 2**53 - 1. Send the request again no sooner than
+> that. The value is the server's, or an intermediary's: if you sleep on it, hold it to a ceiling of
+> your own. `#code` is `"TOO_MANY_REQUESTS"` when the refusal is temper's own per-principal budget.
 
 Two classifications are not derivable from the HTTP status alone:
 

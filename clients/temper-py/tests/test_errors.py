@@ -1,3 +1,6 @@
+from datetime import UTC, datetime, timedelta
+from email.utils import format_datetime
+
 import pytest
 import urllib3.exceptions
 
@@ -135,6 +138,88 @@ def test_a_429_carries_retry_after():
     error = map_error(api_error(429, envelope(), headers={"Retry-After": "30"}))
     assert isinstance(error, RateLimited)
     assert error.retry_after == 30
+
+
+_WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def _http_dates(at: datetime) -> dict[str, str]:
+    """`at` in each of the three HTTP-date forms RFC 9110 has a recipient accept."""
+    weekday, month = _WEEKDAYS[at.weekday()], _MONTHS[at.month - 1]
+    clock = f"{at:%H:%M:%S}"
+    return {
+        "IMF-fixdate": format_datetime(at, usegmt=True),
+        "RFC 850": f"{weekday}, {at.day:02d}-{month}-{at.year % 100:02d} {clock} GMT",
+        "asctime": f"{weekday[:3]} {month} {at.day:2d} {clock} {at.year}",
+    }
+
+
+def _wait(raw: str) -> int | None:
+    error = map_error(api_error(429, envelope(), headers={"Retry-After": raw}))
+    assert isinstance(error, RateLimited)
+    return error.retry_after
+
+
+def test_a_429_reads_each_http_date_form_as_the_seconds_until_it():
+    soon = datetime.now(UTC) + timedelta(seconds=90)
+    for form, raw in _http_dates(soon).items():
+        wait = _wait(raw)
+        assert wait is not None and 88 <= wait <= 90, (form, raw, wait)
+    for form, raw in _http_dates(datetime.now(UTC) - timedelta(seconds=90)).items():
+        assert _wait(raw) == 0, (form, raw)
+    # RFC 9110's own example dates. A two-digit RFC 850 year is read with a fixed pivot, as Ruby's
+    # Time.httpdate reads it: below 50 is 20xx, 50 or more is 19xx. RFC 9110 instead reads a year
+    # more than 50 years ahead as the most recent past year with those digits. asctime pads a
+    # one-digit day with a space.
+    assert _wait("Sunday, 06-Nov-94 08:49:37 GMT") == 0
+    assert _wait("Sun Nov  6 08:49:37 1994") == 0
+
+
+def test_a_429_whose_retry_after_is_not_delta_seconds_or_an_http_date_names_no_wait():
+    for raw in (
+        "-1",
+        "1.5",
+        "soon",
+        "",
+        # Over the bound, and over Python's 4300-digit int() limit.
+        "9007199254740992",
+        "9" * 4301,
+        # Date-shaped, but no date.
+        "Mon, 99 Jan 2030 99:99:99 GMT",
+        "Mon, 31 Feb 2030 00:00:00 GMT",
+        # RFC 5322 dates that are not HTTP-dates.
+        "12 Dec 2030 12:00:10",
+        "Thu, 12 Dec 2030 12:00:10 +0200",
+        "Thu, 12 Dec 2030 12:00:10 XYZ",
+    ):
+        assert _wait(raw) is None, raw
+    error = map_error(api_error(429, envelope()))
+    assert isinstance(error, RateLimited)
+    assert error.retry_after is None
+
+
+def test_a_429_reads_delta_seconds_up_to_the_largest_safe_integer():
+    assert _wait("9007199254740991") == 9007199254740991
+    assert _wait("0007") == 7
+
+
+def test_a_429_reads_delta_seconds_with_any_run_of_leading_zeros():
+    # Past int()'s 4300-digit limit, which counts leading zeros too.
+    assert _wait("0" * 5000) == 0
+    assert _wait("0" * 4300 + "7") == 7
+
+
+def test_a_429_retry_after_is_trimmed_of_spaces_and_tabs_only():
+    assert _wait(" \t7\t ") == 7
+    for raw in ("\u00a07", "\x1c7", "\x857", "7\x00"):
+        assert _wait(raw) is None, repr(raw)
+
+
+def test_a_429_retry_after_trims_a_long_run_of_tabs_in_linear_time():
+    run = "\t" * 100_000
+    assert _wait(run + "x") is None
+    assert _wait(run + "7" + run) == 7
 
 
 def test_a_429_with_an_unparseable_retry_after_is_still_rate_limited():

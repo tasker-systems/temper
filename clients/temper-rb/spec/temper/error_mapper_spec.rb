@@ -97,6 +97,69 @@ RSpec.describe Temper::ErrorMapper do
     expect(described_class.call(api_error(429, 'slow', { 'Retry-After' => 'Wed, 21 Oct' })).retry_after).to be_nil
   end
 
+  describe 'a 429 Retry-After' do
+    def wait(raw)
+      described_class.call(api_error(429, 'slow', { 'Retry-After' => raw })).retry_after
+    end
+
+    # `at` in each of the three HTTP-date forms RFC 9110 has a recipient accept.
+    def http_dates(at)
+      {
+        'IMF-fixdate' => at.httpdate,
+        'RFC 850' => at.strftime("#{Date::DAYNAMES[at.wday]}, %d-#{Date::ABBR_MONTHNAMES[at.month]}-%y %H:%M:%S GMT"),
+        'asctime' => at.asctime
+      }
+    end
+
+    it 'reads each HTTP-date form as the seconds until it, and a past one as zero' do
+      http_dates(Time.now.utc + 90).each { |form, raw| expect(wait(raw)).to be_between(88, 90), "#{form}: #{raw}" }
+      http_dates(Time.now.utc - 90).each { |form, raw| expect(wait(raw)).to eq(0), "#{form}: #{raw}" }
+      # RFC 9110's own example dates. A two-digit RFC 850 year is read with a fixed pivot, as
+      # Time.httpdate reads it: below 50 is 20xx, 50 or more is 19xx. RFC 9110 instead reads a year
+      # more than 50 years ahead as the most recent past year with those digits. asctime pads a
+      # one-digit day with a space.
+      expect(wait('Sunday, 06-Nov-94 08:49:37 GMT')).to eq(0)
+      expect(wait('Sun Nov  6 08:49:37 1994')).to eq(0)
+    end
+
+    it 'names no wait for a value that is neither delta-seconds nor an HTTP-date' do
+      [
+        '-1', '1.5', 'soon', '',
+        # Over the bound.
+        '9007199254740992', '9' * 4301,
+        # Date-shaped, but no date.
+        'Mon, 99 Jan 2030 99:99:99 GMT', 'Mon, 31 Feb 2030 00:00:00 GMT',
+        # RFC 5322 dates that are not HTTP-dates.
+        '12 Dec 2030 12:00:10', 'Thu, 12 Dec 2030 12:00:10 +0200', 'Thu, 12 Dec 2030 12:00:10 XYZ'
+      ].each { |raw| expect(wait(raw)).to be_nil, raw }
+    end
+
+    it 'reads delta-seconds up to the largest safe integer' do
+      expect(wait('9007199254740991')).to eq(9_007_199_254_740_991)
+      expect(wait('0007')).to eq(7)
+    end
+
+    it 'reads delta-seconds with any run of leading zeros' do
+      expect(wait('0' * 5000)).to eq(0)
+      expect(wait("#{'0' * 4300}7")).to eq(7)
+    end
+
+    it 'names no wait for a value whose bytes are not valid in its encoding' do
+      expect(wait((+"7\xFF").force_encoding(Encoding::UTF_8))).to be_nil
+    end
+
+    it 'trims a long run of tabs in linear time' do
+      run = "\t" * 100_000
+      expect(wait("#{run}x")).to be_nil
+      expect(wait("#{run}7#{run}")).to eq(7)
+    end
+
+    it 'trims only spaces and tabs around the value' do
+      expect(wait(" \t7\t ")).to eq(7)
+      ["\u00a07", "\x1c7", "\u00857", "7\x00"].each { |raw| expect(wait(raw)).to be_nil, raw.inspect }
+    end
+  end
+
   # The generated ApiClient rescues Faraday::TimeoutError / ConnectionFailed and
   # re-raises them as ApiError with a NIL code. Without this branch every timeout
   # falls through to a bare Temper::Error and Sidekiq dead-letters it.

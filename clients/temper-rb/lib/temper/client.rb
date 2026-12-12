@@ -53,6 +53,9 @@ module Temper
     #   idempotent: true  => a safe method. 5xx and transport failures retry.
     #   idempotent: false => a write. NEVER auto-retried.
     #
+    # A 429 is never re-sent, read or write: inside the server's Retry-After it meets the same
+    # refusal. It is raised as RateLimited, whose #retry_after holds the wait the answer named.
+    #
     # A 401 is repaired once, for reads and writes alike: re-authenticating is not
     # re-submitting. A credential that cannot refresh (BearerToken, Ambient) gets the
     # server's 401 back untouched after exactly one request.
@@ -115,6 +118,8 @@ module Temper
     end
 
     def retryable_read?(error, idempotent, attempt)
+      return false if error.is_a?(RateLimited)
+
       idempotent && error.is_a?(TransientError) && attempt < MAX_READ_ATTEMPTS
     end
   end

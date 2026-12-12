@@ -17,6 +17,19 @@ module Temper
   # Let these escape: Sidekiq retries a job whose exception escapes.
   class TransientError < Error; end
 
+  # A 429: a rate limit refused the request. Client#call never re-sends one, read or write.
+  #
+  # #retry_after is the wait the answer's Retry-After named, in whole seconds: delay-seconds as
+  # sent, or an HTTP-date (IMF-fixdate, RFC 850 or asctime) counted down from now (a part-second
+  # rounds up, a date already past is 0). nil means the answer named no wait: no header, one that
+  # is neither form, or delay-seconds over 2**53 - 1. Send the request again no sooner than
+  # #retry_after seconds from now. The value is the server's, or an intermediary's: a caller that
+  # sleeps on it should hold it to a ceiling of its own. #code is "TOO_MANY_REQUESTS" when
+  # the refusal is temper's own per-principal budget; a 429 from in front of the API (an edge
+  # limit, a proxy) may carry no envelope and no Retry-After, so #code and #retry_after are nil.
+  #
+  # Transient: the same request can succeed once the wait has passed, so a job that lets it
+  # escape is retried by its own queue.
   class RateLimited < TransientError
     attr_reader :retry_after
 
@@ -175,7 +188,7 @@ module Temper
     def retry_after_of(api_error)
       headers = api_error.response_headers || {}
       raw = headers['Retry-After'] || headers['retry-after']
-      raw && Integer(raw, exception: false)
+      raw && RetryAfter.seconds(raw.to_s, Time.now.to_r)
     end
   end
 end

@@ -114,6 +114,21 @@ RSpec.describe Temper::Client do
     expect(a_request(:get, 'https://api.test/api/profile')).to have_been_made.times(3)
   end
 
+  # Re-sent inside the server's Retry-After, a read meets the same refusal; the caller gets the
+  # wait instead, and decides.
+  it 'raises a 429 on a read after one request, carrying its Retry-After, with no backoff' do
+    stub_request(:get, 'https://api.test/api/profile')
+      .to_return(status: 429,
+                 body: JSON.generate(error: { code: 'TOO_MANY_REQUESTS', message: 'budget spent' }),
+                 headers: { 'Content-Type' => 'application/json', 'Retry-After' => '7' })
+    waits = []
+    c = described_class.new(credentials: bearer, backoff: ->(n) { waits << n })
+
+    expect { c.whoami }.to raise_error(Temper::RateLimited) { |e| expect(e.retry_after).to eq(7) }
+    expect(a_request(:get, 'https://api.test/api/profile')).to have_been_made.once
+    expect(waits).to be_empty
+  end
+
   it 'does not retry a permanent error on a read' do
     stub_request(:get, 'https://api.test/api/profile').to_return(status: 404, body: '{}')
     expect { client.whoami }.to raise_error(Temper::NotFound)

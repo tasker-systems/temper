@@ -28,8 +28,11 @@ contract and how a caller authenticates, which every SDK below inherits.
   environment variable to decide: the `TEMPER_M2M_*` names in these guides are a convention for
   your own configuration. (`temperkb-client` also offers opt-in `from_env` helpers, which the
   `temper` CLI uses.)
-- **What is re-sent for you.** The Python and Ruby clients retry a read on a 5xx, a 429 or a
-  transport failure; TypeScript retries nothing but a 401. None of the three re-sends a write. With client
+- **What is re-sent for you.** The Python and Ruby clients retry a read on a 5xx or a transport
+  failure; TypeScript retries nothing but a 401. None of the three re-sends a write. From 0.6.7 none
+  re-sends a 429 either: Python and Ruby raise it as `RateLimited`, carrying the wait its
+  `Retry-After` named, and TypeScript's `retryAfter(response)` reads that wait. In 0.6.6 Python and
+  Ruby retry a read's 429 like a 5xx. With client
   credentials, all three repair a 401 by minting a new token and replaying the call once, which
   re-authenticates rather than re-submits. `temperkb-client` retries reads the same way, re-sends
   a write only when the server says it applied nothing (`503 RESOURCE_BUSY`) or the write carries

@@ -4,7 +4,15 @@ import threading
 import pytest
 
 import temper
-from temper import BearerToken, Client, NotFound, ServerError, TransportError, Unauthorized
+from temper import (
+    BearerToken,
+    Client,
+    NotFound,
+    RateLimited,
+    ServerError,
+    TransportError,
+    Unauthorized,
+)
 from temper.credentials import ClientCredentials
 from temper.generated.api.profile_api import ProfileApi
 from temper.generated.exceptions import ApiException
@@ -69,6 +77,22 @@ class TestCallSeam:
         with pytest.raises(ServerError):
             Client(BearerToken("tok"), backoff=no_sleep).call(profile)
         assert len(configured.requests) == 1
+
+    def test_a_429_read_is_raised_after_one_send_carrying_its_retry_after(self, configured):
+        # Re-sent inside the server's Retry-After, a read meets the same refusal; the caller gets
+        # the wait instead, and decides.
+        configured.always(
+            status=429,
+            body='{"error":{"code":"TOO_MANY_REQUESTS","message":"budget spent"}}',
+            headers={"Content-Type": "application/json", "Retry-After": "7"},
+        )
+        waits: list[int] = []
+        with pytest.raises(RateLimited) as excinfo:
+            Client(BearerToken("tok"), backoff=waits.append).call(profile, idempotent=True)
+        assert len(configured.requests) == 1
+        assert waits == []
+        assert excinfo.value.retry_after == 7
+        assert excinfo.value.code == "TOO_MANY_REQUESTS"
 
     def test_a_permanent_failure_is_never_retried_even_for_a_read(self, configured):
         configured.always(status=404, body='{"error":{"message":"gone"}}')
