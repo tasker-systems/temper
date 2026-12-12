@@ -17,16 +17,18 @@ What changed: on an instance fronted by an external IdP, the Auth0 proxy writes 
   never checked and never logged. `redirect_checked` is true when the request carried exactly
   one redirect_uri and the proxy forwarded it to Auth0 unchanged, so Auth0 compared it with the
   one the login used. It is false for a loopback redirect_uri, which Auth0 saw only as the
-  relay, and for a request that repeats redirect_uri.
+  relay, for an exchange with no redirect_uri, and for a request that repeats `grant_type`,
+  `client_id`, `redirect_uri` or `code`.
 
 Both lines carry the `client_id` and the redirect_uri's shape. For a loopback redirect_uri the
 shape is the host form (`127.0.0.1`, `localhost` or `[::1]`, never the port) and the path. For any
 other redirect_uri it is the scheme, the host, and the path. A port appears only when it is not
 the scheme's default and the host is not a loopback name: `https://localhost:<port>`,
 `localhost.`, `*.localhost` and `[::ffff:127.0.0.1]` keep the host and drop the port. A
-private-use redirect_uri (RFC 8252, for example `com.example.app:/oauth2redirect`) logs its
-scheme and path with `host: null`. A URI whose path does not start with `/` (`mailto:`, `data:`,
-`urn:`) logs `opaque: true` and its scheme only. An absent or unparseable redirect_uri logs `unparseable: true`.
+private-use redirect_uri (RFC 8252) logs its scheme, host and path: `com.example.app:/cb` has
+`host: null`, and `com.example.app://cb` has the host and an empty path. A URI with no host whose
+path does not start with `/` (`mailto:`, `data:`, `urn:`) logs `opaque: true` and its scheme
+only. An absent or unparseable redirect_uri logs `unparseable: true`.
 
 `client_id` is capped at 128 characters and `path` at 256, with `truncated: true` when either is
 cut. Both are caller-chosen text: a redirect path that carries a secret is logged up to the cap.

@@ -241,8 +241,10 @@ export const REDIRECT_CENSUS_EVENT = "oauth.authorize.redirect_census";
  * `authorization_code` exchange with 200, which takes a real login. Its `redirect_checked`
  * says whether Auth0 also compared the logged redirect_uri with the one the login used: true
  * when the proxy forwarded the client's single redirect_uri unchanged, false for a loopback one
- * the proxy replaced with the relay or for a request that repeats redirect_uri. Only token lines with `redirect_checked: true` may seed a
- * redirect_uri allowlist; every other census line is a candidate to read.
+ * the proxy replaced with the relay, for an exchange with no redirect_uri, and for a request
+ * that repeats `grant_type`, `client_id`, `redirect_uri` or `code`. Only token lines with
+ * `redirect_checked: true` may seed a redirect_uri allowlist; every other census line is a
+ * candidate to read.
  */
 export const REDIRECT_CENSUS_TOKEN_EVENT = "oauth.token.redirect_census";
 
@@ -266,12 +268,13 @@ export const CENSUS_PATH_CAP = 256;
  * What a census line says about one redirect_uri.
  *
  * - `unparseable`: absent, or not a URL.
- * - `opaque`: a URL whose path does not start with `/` (`mailto:`, `data:`, `urn:`), which
- *   keeps its scheme and drops the rest.
+ * - `opaque`: a URL with no host whose path does not start with `/` (`mailto:`, `data:`,
+ *   `urn:`), which keeps its scheme and drops the rest.
  * - `loopback: true`: a loopback redirect_uri the proxy relays; the host form, never the port.
  * - `loopback: false`: the scheme, the host (a port only when it is not the scheme's default
  *   and the host is not a loopback name; null for a private-use URI such as
- *   `com.example.app:/oauth2redirect`, which has none), and the path.
+ *   `com.example.app:/oauth2redirect`, which has none), and the path (empty for a host-only
+ *   URI such as `com.example.app://cb`).
  */
 export type RedirectCensusShape =
   | { unparseable: true }
@@ -326,12 +329,13 @@ function isLoopbackHostname(hostname: string): boolean {
 }
 
 /**
- * True for a URL whose path does not start with `/`: what follows the scheme is opaque data
- * (`mailto:alice@example.com`), not a host and path. A private-use redirect_uri with a path
- * (`com.example.app:/oauth2redirect`) is not opaque.
+ * True for a URL with no host whose path does not start with `/`: what follows the scheme is
+ * opaque data (`mailto:alice@example.com`), not a host and path. A private-use redirect_uri
+ * with a path (`com.example.app:/oauth2redirect`) or a host (`com.example.app://cb`) is not
+ * opaque.
  */
 function isOpaqueUrl(u: URL): boolean {
-  return !u.pathname.startsWith("/");
+  return u.host === "" && !u.pathname.startsWith("/");
 }
 
 /** `value` cut to `limit` characters, and whether it was cut. */
@@ -555,9 +559,13 @@ export async function proxyToken(req: Request): Promise<Response> {
   // The client's own values, read before the loopback rewrite below replaces redirect_uri.
   const clientId = params.get("client_id");
   const clientRedirectUri = params.get("redirect_uri");
-  // Auth0 compares a redirect_uri only when exactly one is sent and forwarded unchanged. With
-  // repeats, the logged first value may not be the one Auth0 read.
-  let redirectChecked = params.getAll("redirect_uri").length === 1;
+  // Auth0 compares a redirect_uri only when exactly one is sent and forwarded unchanged. When a
+  // parameter the line reads or relies on is repeated, the logged first value may not be the
+  // one Auth0 read.
+  const repeated = ["grant_type", "client_id", "redirect_uri", "code"].some(
+    (name) => params.getAll(name).length > 1,
+  );
+  let redirectChecked = !repeated && params.getAll("redirect_uri").length === 1;
 
   if (grantType === "authorization_code") {
     const redirectUri = params.get("redirect_uri");
