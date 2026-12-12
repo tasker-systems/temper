@@ -229,93 +229,177 @@ function isLoopbackRedirect(uri: string): boolean {
   }
 }
 
-/** The event name every redirect census line carries, for grepping the function logs. */
+/**
+ * The event every authorize census line carries. An authorize line records what a caller
+ * asked for, not what happened: `/oauth/authorize` is unauthenticated, so anyone can write a
+ * line pairing any client_id with any redirect_uri. These lines are unverified claims.
+ */
 export const REDIRECT_CENSUS_EVENT = "oauth.authorize.redirect_census";
+
+/**
+ * The event every token census line carries. `proxyToken` emits one only when Auth0 answers an
+ * `authorization_code` exchange with 200, which takes a real login through that redirect_uri.
+ * Only token lines may seed a redirect_uri allowlist; authorize lines are candidates to read.
+ */
+export const REDIRECT_CENSUS_TOKEN_EVENT = "oauth.token.redirect_census";
 
 /**
  * The end of the redirect census window, exclusive: the first instant of 2027-02-01 UTC.
  *
- * The census records which redirect_uri families clients send to `/oauth/authorize` on
- * Auth0-fronted instances, so the Temper AS can allowlist each one before it serves them.
- * It is an observation with a fixed span, not standing telemetry: from this instant on the
- * census emits nothing, so a build nobody revisits stops logging by itself.
+ * The census records which redirect_uri families clients use on Auth0-fronted instances, so
+ * the Temper AS can allowlist each one before it serves them. It is an observation with a
+ * fixed span, not standing telemetry: from this instant on neither line is emitted, so a
+ * build nobody revisits stops logging by itself.
  */
 export const REDIRECT_CENSUS_WINDOW_END_MS = Date.UTC(2027, 1, 1);
 
-/** One census line. Every field is a shape of the request, never a value that identifies a caller. */
-export type RedirectCensusRecord =
-  | { event: string; client_id: string | null; unparseable: true }
-  | { event: string; client_id: string | null; loopback: true; host: string; path: string }
-  | {
-      event: string;
-      client_id: string | null;
-      loopback: false;
-      host: string | null;
-      scheme: string;
-      path: string;
-    };
+/** The most characters of `client_id` a census line carries. */
+export const CENSUS_CLIENT_ID_CAP = 128;
 
-/** True for the hostnames that name this machine, whatever the scheme around them. */
-function isLoopbackHostname(hostname: string): boolean {
-  return hostname === "localhost" || hostname === "[::1]" || /^127\.\d+\.\d+\.\d+$/.test(hostname);
-}
+/** The most characters of a redirect_uri's path a census line carries. */
+export const CENSUS_PATH_CAP = 256;
 
 /**
- * The census record for one authorize request's parameters, or `undefined` once `nowMs`
- * reaches `REDIRECT_CENSUS_WINDOW_END_MS`.
+ * What a census line says about one redirect_uri.
  *
- * It reads `client_id` and `redirect_uri` and nothing else. From the redirect_uri it keeps
- * the host form and the path; the port of a loopback host, the query, the fragment and any
- * userinfo never reach the record. A redirect_uri that is absent or does not parse yields
- * `unparseable: true` and nothing more from it.
+ * - `unparseable`: absent, or not a URL.
+ * - `opaque`: a URL with no path segments to speak of (`mailto:`, `data:`, `urn:`), which
+ *   keeps its scheme and drops the rest.
+ * - `loopback: true`: a loopback redirect_uri the proxy relays; the host form, never the port.
+ * - `loopback: false`: the scheme, the host (a port only when it is not the scheme's default
+ *   and the host is not a loopback name), and the path.
  */
-export function redirectCensusRecord(
-  params: URLSearchParams,
-  nowMs: number,
-): RedirectCensusRecord | undefined {
-  if (nowMs >= REDIRECT_CENSUS_WINDOW_END_MS) return undefined;
+export type RedirectCensusShape =
+  | { unparseable: true }
+  | { opaque: true; scheme: string }
+  | { loopback: true; host: string; path: string }
+  | { loopback: false; host: string | null; scheme: string; path: string };
 
-  const event = REDIRECT_CENSUS_EVENT;
-  const client_id = params.get("client_id");
-  const raw = params.get("redirect_uri");
+/**
+ * The fields both census lines share: the redirect_uri's shape and the requested client_id.
+ *
+ * The code drops every value it can: the query, the fragment, userinfo, the loopback port and
+ * every other request parameter. `client_id` and `path` are what the caller sent, capped at
+ * `CENSUS_CLIENT_ID_CAP` and `CENSUS_PATH_CAP` characters with `truncated: true` when either is
+ * cut. They are caller-chosen text, not identifiers this code vouches for: a client that puts a
+ * secret in its redirect path has that secret logged, up to the cap.
+ */
+export type RedirectCensusFields = RedirectCensusShape & {
+  client_id: string | null;
+  truncated?: true;
+};
 
+/** Why the proxy refused an authorize request. */
+export type AuthorizeRefusal =
+  "invalid_redirect_uri" | "missing_state" | "proxy_secret_unavailable";
+
+/** What the proxy did with an authorize request: sent it on to Auth0, or refused it. */
+export type AuthorizeOutcome =
+  { outcome: "redirected" } | { outcome: "refused"; refusal: AuthorizeRefusal };
+
+/** One authorize census line. */
+export type AuthorizeCensusRecord = { event: typeof REDIRECT_CENSUS_EVENT } & RedirectCensusFields &
+  AuthorizeOutcome;
+
+/** One token census line. */
+export type TokenCensusRecord = {
+  event: typeof REDIRECT_CENSUS_TOKEN_EVENT;
+} & RedirectCensusFields;
+
+/**
+ * True for the hostnames that name this machine, whatever the scheme around them: `localhost`
+ * and its subdomains (with or without a trailing dot), 127.0.0.0/8, `[::1]`, and 127.0.0.0/8
+ * mapped into IPv6 (`[::ffff:127.0.0.1]` normalises to `[::ffff:7f00:1]`).
+ */
+function isLoopbackHostname(hostname: string): boolean {
+  return (
+    /^(?:[^.]+\.)*localhost\.?$/.test(hostname) ||
+    /^127\.\d+\.\d+\.\d+$/.test(hostname) ||
+    hostname === "[::1]" ||
+    /^\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\]$/.test(hostname)
+  );
+}
+
+/** True for a URL whose remainder after the scheme is not a host and a `/`-rooted path. */
+function isOpaqueUrl(u: URL): boolean {
+  return u.host === "" || !u.pathname.startsWith("/");
+}
+
+/** `value` cut to `limit` characters, and whether it was cut. */
+function capped(value: string, limit: number): [string, boolean] {
+  return value.length > limit ? [value.slice(0, limit), true] : [value, false];
+}
+
+/** The census fields for a requested client_id and redirect_uri. Pure: no clock, no I/O. */
+export function redirectCensusFields(
+  clientId: string | null,
+  redirectUri: string | null,
+): RedirectCensusFields {
+  const [client_id, clientIdCut] =
+    clientId === null ? [null, false] : capped(clientId, CENSUS_CLIENT_ID_CAP);
+  const shape = redirectCensusShape(redirectUri);
+  const pathCut = "path" in shape && shape.path.length > CENSUS_PATH_CAP;
+  if ("path" in shape) shape.path = capped(shape.path, CENSUS_PATH_CAP)[0];
+  return { client_id, ...shape, ...(clientIdCut || pathCut ? { truncated: true as const } : {}) };
+}
+
+function redirectCensusShape(raw: string | null): RedirectCensusShape {
   let u: URL | undefined;
   try {
     u = raw === null ? undefined : new URL(raw);
   } catch {
     u = undefined;
   }
-  if (raw === null || u === undefined) return { event, client_id, unparseable: true };
+  if (raw === null || u === undefined) return { unparseable: true };
 
-  if (isLoopbackRedirect(raw)) {
-    return { event, client_id, loopback: true, host: u.hostname, path: u.pathname };
-  }
+  const scheme = u.protocol.replace(/:$/, "");
+  if (isOpaqueUrl(u)) return { opaque: true, scheme };
 
-  // `u.host` carries a port only when it is not the scheme's default. A loopback hostname
-  // under another scheme (`https://localhost:<port>`) still has an ephemeral port, so it
-  // keeps the hostname alone.
+  if (isLoopbackRedirect(raw)) return { loopback: true, host: u.hostname, path: u.pathname };
+
+  // `u.host` carries a port only when it is not the scheme's default. A loopback name under
+  // another scheme or spelling (`https://localhost:<port>`) still has an ephemeral port, so
+  // it keeps the hostname alone.
   const hostPart = isLoopbackHostname(u.hostname) ? u.hostname : u.host;
   return {
-    event,
-    client_id,
     loopback: false,
     host: hostPart ? `${u.protocol}//${hostPart}` : null,
-    scheme: u.protocol.replace(/:$/, ""),
+    scheme,
     path: u.pathname,
   };
 }
 
+/** True while the census window is open at `nowMs`. */
+export function censusWindowOpen(nowMs: number): boolean {
+  return nowMs < REDIRECT_CENSUS_WINDOW_END_MS;
+}
+
 /**
- * Emits the census line for an authorize request. Any failure is swallowed: the census
- * observes the request and never changes its answer.
+ * Emits one census line while the window is open. Building the record happens inside the
+ * guard, and any failure is swallowed: the census observes a request and never changes its
+ * answer.
  */
-function logRedirectCensus(params: URLSearchParams, nowMs: number): void {
+function emitCensus(nowMs: number, build: () => AuthorizeCensusRecord | TokenCensusRecord): void {
   try {
-    const record = redirectCensusRecord(params, nowMs);
-    if (record) console.info(JSON.stringify(record));
+    if (!censusWindowOpen(nowMs)) return;
+    console.info(JSON.stringify(build()));
   } catch {
     // The census is best-effort; the request proceeds whatever happens here.
   }
+}
+
+/** The proxy's answer to an authorize request, and the outcome its census line reports. */
+interface AuthorizeDecision {
+  response: Response;
+  census: AuthorizeOutcome;
+}
+
+function refused(refusal: AuthorizeRefusal, response: Response): AuthorizeDecision {
+  return { response, census: { outcome: "refused", refusal } };
+}
+
+function redirected(location: string): AuthorizeDecision {
+  return { response: redirect(location), census: { outcome: "redirected" } };
 }
 
 /**
@@ -326,21 +410,34 @@ function logRedirectCensus(params: URLSearchParams, nowMs: number): void {
  * URL (e.g. `https://claude.ai/api/mcp/auth_callback`), passes through to Auth0
  * unchanged — those work fine with Auth0's exact-match allowlist.
  *
- * Every request, refused or served, first emits one redirect census line while the
- * census window is open (see `REDIRECT_CENSUS_WINDOW_END_MS`).
+ * Every request the proxy answers, redirected or refused, emits one authorize census line
+ * while the census window is open (see `REDIRECT_CENSUS_WINDOW_END_MS`).
  */
 export async function proxyAuthorize(req: Request): Promise<Response> {
   const url = new URL(req.url);
   const params = url.searchParams;
+  const clientId = params.get("client_id");
+  const redirectUri = params.get("redirect_uri");
 
-  logRedirectCensus(params, Date.now());
+  const { response, census } = decideAuthorize(params);
+  emitCensus(Date.now(), () => ({
+    event: REDIRECT_CENSUS_EVENT,
+    ...redirectCensusFields(clientId, redirectUri),
+    ...census,
+  }));
+  return response;
+}
 
+function decideAuthorize(params: URLSearchParams): AuthorizeDecision {
   const redirectUri = params.get("redirect_uri");
   const state = params.get("state");
 
   if (!redirectUri || !isValidUrl(redirectUri))
-    return badRequest("redirect_uri is required and must be a valid URL");
-  if (!state) return badRequest("state is required");
+    return refused(
+      "invalid_redirect_uri",
+      badRequest("redirect_uri is required and must be a valid URL"),
+    );
+  if (!state) return refused("missing_state", badRequest("state is required"));
 
   const auth0Domain = requireEnv("AUTH_ISSUER").replace(/\/+$/, "");
   const relayUri = `${requireEnv("MCP_BASE_URL")}${RELAY_PATH}`;
@@ -351,7 +448,7 @@ export async function proxyAuthorize(req: Request): Promise<Response> {
     // served, which keeps a missing secret from taking down browser clients that
     // never used the proxy's crypto.
     const key = stateKey();
-    if (!key) return proxySecretUnavailable();
+    if (!key) return refused("proxy_secret_unavailable", proxySecretUnavailable());
 
     // Stash original redirect_uri + state, rewrite redirect_uri to our relay.
     const stashed = encodeStashedState(key, redirectUri, state);
@@ -360,11 +457,11 @@ export async function proxyAuthorize(req: Request): Promise<Response> {
     auth0Params.set("redirect_uri", relayUri);
     auth0Params.set("state", stashed);
 
-    return redirect(`${auth0Domain}/authorize?${auth0Params.toString()}`);
+    return redirected(`${auth0Domain}/authorize?${auth0Params.toString()}`);
   }
 
   // Non-loopback redirect (Claude Desktop's HTTPS callback, etc.) — pass through.
-  return redirect(`${auth0Domain}/authorize?${params.toString()}`);
+  return redirected(`${auth0Domain}/authorize?${params.toString()}`);
 }
 
 /**
@@ -433,6 +530,11 @@ export function handleMcpCallback(req: Request): Response {
  * loopback URL to the relay URL so Auth0 sees the `redirect_uri` it received
  * during `/authorize`. For `refresh_token` and `client_credentials` grants,
  * passes through to Auth0 unchanged (neither carries a `redirect_uri`).
+ *
+ * When Auth0 answers an `authorization_code` exchange with 200, emits one token census line
+ * for the client's own redirect_uri while the census window is open (see
+ * `REDIRECT_CENSUS_TOKEN_EVENT`). The `client_id` it carries is the one in the form body; a
+ * client that authenticates with HTTP Basic logs `client_id: null`.
  */
 export async function proxyToken(req: Request): Promise<Response> {
   const auth0Domain = requireEnv("AUTH_ISSUER").replace(/\/+$/, "");
@@ -441,6 +543,9 @@ export async function proxyToken(req: Request): Promise<Response> {
   const body = await req.text();
   const params = new URLSearchParams(body);
   const grantType = params.get("grant_type");
+  // The client's own values, read before the loopback rewrite below replaces redirect_uri.
+  const clientId = params.get("client_id");
+  const clientRedirectUri = params.get("redirect_uri");
 
   if (grantType === "authorization_code") {
     const redirectUri = params.get("redirect_uri");
@@ -456,6 +561,16 @@ export async function proxyToken(req: Request): Promise<Response> {
   });
 
   const respBody = await tokenResp.text();
+
+  // A 200 to an authorization_code exchange took a real login through this redirect_uri,
+  // which makes this the census line that may seed an allowlist.
+  if (grantType === "authorization_code" && tokenResp.status === 200) {
+    emitCensus(Date.now(), () => ({
+      event: REDIRECT_CENSUS_TOKEN_EVENT,
+      ...redirectCensusFields(clientId, clientRedirectUri),
+    }));
+  }
+
   return new Response(respBody, {
     status: tokenResp.status,
     headers: {

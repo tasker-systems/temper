@@ -1,24 +1,40 @@
-title    = "The Auth0 authorize proxy logs one redirect census line per request until 2027-02-01 UTC"
+title    = "The Auth0 proxy logs redirect census lines at authorize and on a successful code exchange until 2027-02-01 UTC"
 pr       = "self"
 classes  = ["behavioral"]
 surfaces = ["internal"]
 status   = "signal-only"
 body = '''
-What changed: on an instance fronted by an external IdP, `GET /oauth/authorize` (the Auth0 proxy,
-`proxyAuthorize`) emits one `console.info` JSON line per request, with event
-`oauth.authorize.redirect_census`. The line carries the requested `client_id`, whether the
-redirect_uri is a loopback one, its host form (for loopback: `127.0.0.1`, `localhost` or `[::1]`
-with no port; otherwise the scheme and host, with a port only when it is not the default), the
-scheme for a non-loopback redirect_uri, and the pathname. An absent or unparseable redirect_uri
-logs `unparseable: true` and nothing more from it. No query, fragment, loopback port, userinfo,
-state, PKCE value, nonce, login hint, IP or user agent is logged. The census stops by itself at
-`REDIRECT_CENSUS_WINDOW_END_MS` (2027-02-01T00:00:00Z); after that the call is a no-op.
+What changed: on an instance fronted by an external IdP, the Auth0 proxy writes one-line
+`console.info` JSON records about the redirect_uris clients use. There are two events:
 
-Why: the census names the redirect_uri path families that MCP and CLI clients send, so each one can
-be allowlisted before community production moves to the Temper AS.
+- `oauth.authorize.redirect_census`: one line for each `GET /oauth/authorize` request the proxy
+  answers (`proxyAuthorize`), with `outcome` set to `redirected` or `refused`. A refused request
+  also carries `refusal`: `invalid_redirect_uri`, `missing_state` or `proxy_secret_unavailable`.
+- `oauth.token.redirect_census`: one line when Auth0 answers an `authorization_code` exchange at
+  `POST /oauth/token` (`proxyToken`) with 200. It is logged for the client's own redirect_uri,
+  before the loopback rewrite to the relay.
 
-Who observes: the operator reading the deployment's function logs. The authorize response (status,
-redirect target, state handling, error paths) is unchanged, and a failure while logging is
-swallowed. AS-mode instances do not reach the proxy and log nothing. Release relevance:
-signal-only.
+Both lines carry the `client_id` and the redirect_uri's shape. For a loopback redirect_uri the
+shape is the host form (`127.0.0.1`, `localhost` or `[::1]`, never the port) and the path. For any
+other redirect_uri it is the scheme, the host, and the path. A port appears only when it is not
+the scheme's default and the host is not a loopback name: `https://localhost:<port>`,
+`localhost.`, `*.localhost` and `[::ffff:127.0.0.1]` keep the host and drop the port. A URI with no
+host, or one whose path does not start with `/` (`mailto:`, `data:`, `urn:`), logs `opaque: true`
+and its scheme only. An absent or unparseable redirect_uri logs `unparseable: true`.
+
+`client_id` is capped at 128 characters and `path` at 256, with `truncated: true` when either is
+cut. Both are caller-chosen text: a redirect path that carries a secret is logged up to the cap.
+No query, fragment, loopback port, userinfo, state, PKCE value, code, nonce, login hint, IP or
+user agent is logged. Both lines stop at `REDIRECT_CENSUS_WINDOW_END_MS` (2027-02-01T00:00:00Z),
+and after that the census does nothing.
+
+Reading the census: authorize lines are unverified claims. `/oauth/authorize` is unauthenticated,
+so anyone can write a line that pairs any client_id with any redirect_uri. Read them as candidates
+and never apply them as a list. Only token lines show that a real login completed through a
+redirect_uri, so only token lines may seed a redirect_uri allowlist.
+
+Who observes: the operator reading the deployment's function logs. Responses are unchanged: the
+status, headers, body, redirect target and state handling are identical, and a failure while
+logging is swallowed. AS-mode instances do not reach the proxy and log nothing. Release
+relevance: signal-only.
 '''

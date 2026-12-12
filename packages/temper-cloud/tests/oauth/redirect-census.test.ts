@@ -7,7 +7,8 @@ const ENV = {
   MCP_PROXY_SECRET: "a".repeat(48),
 };
 
-const EVENT = "oauth.authorize.redirect_census";
+const AUTHORIZE_EVENT = "oauth.authorize.redirect_census";
+const TOKEN_EVENT = "oauth.token.redirect_census";
 
 /**
  * Values a census line must never carry. Each is distinctive enough that finding it anywhere in
@@ -21,11 +22,15 @@ const SECRETS = {
   code_challenge: "challengemarker",
   nonce: "noncemarker",
   login_hint: "hintmarker@example.com",
+  code: "codemarker",
+  code_verifier: "verifiermarker",
 };
 
-function authorizeRequest(redirectUri: string | null, extra: Record<string, string> = {}): Request {
+const LEAKS = [...Object.values(SECRETS), "census-agent", "203.0.113.7"];
+
+function authorizeRequest(redirectUri: string | null, clientId = "census-client-id"): Request {
   const url = new URL("https://temperkb.io/oauth/authorize");
-  url.searchParams.set("client_id", "census-client-id");
+  url.searchParams.set("client_id", clientId);
   if (redirectUri !== null) url.searchParams.set("redirect_uri", redirectUri);
   url.searchParams.set("response_type", "code");
   url.searchParams.set("state", SECRETS.state);
@@ -33,34 +38,63 @@ function authorizeRequest(redirectUri: string | null, extra: Record<string, stri
   url.searchParams.set("code_challenge_method", "S256");
   url.searchParams.set("nonce", SECRETS.nonce);
   url.searchParams.set("login_hint", SECRETS.login_hint);
-  for (const [k, v] of Object.entries(extra)) url.searchParams.set(k, v);
   return new Request(url.toString(), {
     headers: { "user-agent": "census-agent/1.0", "x-forwarded-for": "203.0.113.7" },
   });
 }
 
-/** The raw census lines `console.info` received, in order. */
-function censusLines(spy: MockInstance): string[] {
-  return spy.mock.calls
-    .map((args) => args[0])
-    .filter((line): line is string => typeof line === "string" && line.includes(EVENT));
+function tokenRequest(fields: Record<string, string>): Request {
+  return new Request("https://temperkb.io/oauth/token", {
+    method: "POST",
+    headers: {
+      "content-type": "application/x-www-form-urlencoded",
+      "user-agent": "census-agent/1.0",
+      "x-forwarded-for": "203.0.113.7",
+    },
+    body: new URLSearchParams(fields).toString(),
+  });
 }
 
-function onlyCensusRecord(spy: MockInstance): { raw: string; record: Record<string, unknown> } {
-  const lines = censusLines(spy);
+function codeExchange(redirectUri: string): Request {
+  return tokenRequest({
+    grant_type: "authorization_code",
+    client_id: "census-client-id",
+    code: SECRETS.code,
+    code_verifier: SECRETS.code_verifier,
+    redirect_uri: redirectUri,
+  });
+}
+
+/** The raw lines `console.info` received for `event`, in order. */
+function censusLines(spy: MockInstance, event = AUTHORIZE_EVENT): string[] {
+  return spy.mock.calls
+    .map((args) => args[0])
+    .filter((line): line is string => typeof line === "string" && line.includes(`"${event}"`));
+}
+
+function onlyCensusRecord(
+  spy: MockInstance,
+  event = AUTHORIZE_EVENT,
+): { raw: string; record: Record<string, unknown> } {
+  const lines = censusLines(spy, event);
   expect(lines).toHaveLength(1);
   return { raw: lines[0], record: JSON.parse(lines[0]) };
 }
 
-function expectNoSecrets(raw: string): void {
-  for (const value of [...Object.values(SECRETS), "census-agent", "203.0.113.7"]) {
-    expect(raw).not.toContain(value);
-  }
+function expectNoLeaks(raw: string, extra: string[] = []): void {
+  for (const value of [...LEAKS, ...extra]) expect(raw).not.toContain(value);
 }
 
-describe("authorize redirect census", () => {
+/** Everything a client sees of a response. */
+async function observable(res: Response) {
+  return { status: res.status, headers: [...res.headers], body: await res.text() };
+}
+
+describe("redirect census", () => {
   const saved: Record<string, string | undefined> = {};
+  const origFetch = globalThis.fetch;
   let info: MockInstance;
+  let auth0Status: number;
 
   beforeEach(() => {
     for (const [k, v] of Object.entries(ENV)) {
@@ -74,9 +108,16 @@ describe("authorize redirect census", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-12-15T12:00:00Z"));
     info = vi.spyOn(console, "info").mockImplementation(() => {});
+    auth0Status = 200;
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ access_token: "accesstokenmarker" }), {
+        status: auth0Status,
+        headers: { "content-type": "application/json" },
+      })) as typeof fetch;
   });
 
   afterEach(() => {
+    globalThis.fetch = origFetch;
     info.mockRestore();
     vi.useRealTimers();
     for (const [k, v] of Object.entries(saved)) {
@@ -85,34 +126,36 @@ describe("authorize redirect census", () => {
     }
   });
 
-  describe("a loopback redirect_uri", () => {
+  describe("the authorize line", () => {
     it.each([
       ["127.0.0.1", "http://127.0.0.1"],
       ["localhost", "http://localhost"],
       ["[::1]", "http://[::1]"],
-    ])("logs the %s host form and the path, with no port and no query", async (host, base) => {
-      const { proxyAuthorize } = await import("../../src/oauth/auth0-proxy.js");
-      const res = await proxyAuthorize(
-        authorizeRequest(
-          `${base}:${SECRETS.port}/mcp/oauth/callback?q=${SECRETS.query}#${SECRETS.fragment}`,
-        ),
-      );
-      expect(res.status).toBe(302);
+    ])(
+      "logs the %s host form and the path of a loopback redirect_uri, with no port and no query",
+      async (host, base) => {
+        const { proxyAuthorize } = await import("../../src/oauth/auth0-proxy.js");
+        const res = await proxyAuthorize(
+          authorizeRequest(
+            `${base}:${SECRETS.port}/mcp/oauth/callback?q=${SECRETS.query}#${SECRETS.fragment}`,
+          ),
+        );
+        expect(res.status).toBe(302);
 
-      const { raw, record } = onlyCensusRecord(info);
-      expect(record).toEqual({
-        event: EVENT,
-        client_id: "census-client-id",
-        loopback: true,
-        host,
-        path: "/mcp/oauth/callback",
-      });
-      expectNoSecrets(raw);
-    });
-  });
+        const { raw, record } = onlyCensusRecord(info);
+        expect(record).toEqual({
+          event: AUTHORIZE_EVENT,
+          client_id: "census-client-id",
+          loopback: true,
+          host,
+          path: "/mcp/oauth/callback",
+          outcome: "redirected",
+        });
+        expectNoLeaks(raw);
+      },
+    );
 
-  describe("a non-loopback redirect_uri", () => {
-    it("logs the origin, scheme and path, and no query", async () => {
+    it("logs the origin, scheme and path of a non-loopback redirect_uri, and no query", async () => {
       const { proxyAuthorize } = await import("../../src/oauth/auth0-proxy.js");
       const res = await proxyAuthorize(
         authorizeRequest(
@@ -123,16 +166,71 @@ describe("authorize redirect census", () => {
 
       const { raw, record } = onlyCensusRecord(info);
       expect(record).toEqual({
-        event: EVENT,
+        event: AUTHORIZE_EVENT,
         client_id: "census-client-id",
         loopback: false,
         host: "https://claude.ai",
         scheme: "https",
         path: "/api/mcp/auth_callback",
+        outcome: "redirected",
       });
-      expectNoSecrets(raw);
+      expectNoLeaks(raw);
     });
 
+    it.each([
+      ["an unparseable redirect_uri", `not a url ${SECRETS.query}`, "invalid_redirect_uri"],
+      ["an absent redirect_uri", null, "invalid_redirect_uri"],
+    ])("reports %s as unparseable and refused", async (_label, redirectUri, refusal) => {
+      const { proxyAuthorize } = await import("../../src/oauth/auth0-proxy.js");
+      const res = await proxyAuthorize(authorizeRequest(redirectUri));
+      expect(res.status).toBe(400);
+
+      const { raw, record } = onlyCensusRecord(info);
+      expect(record).toEqual({
+        event: AUTHORIZE_EVENT,
+        client_id: "census-client-id",
+        unparseable: true,
+        outcome: "refused",
+        refusal,
+      });
+      expectNoLeaks(raw);
+    });
+
+    it("reports a missing state as refused, with the redirect_uri's shape", async () => {
+      const { proxyAuthorize } = await import("../../src/oauth/auth0-proxy.js");
+      const url = new URL("https://temperkb.io/oauth/authorize");
+      url.searchParams.set("client_id", "census-client-id");
+      url.searchParams.set("redirect_uri", "https://claude.ai/api/mcp/auth_callback");
+      const res = await proxyAuthorize(new Request(url.toString()));
+      expect(res.status).toBe(400);
+
+      const { record } = onlyCensusRecord(info);
+      expect(record).toMatchObject({
+        loopback: false,
+        path: "/api/mcp/auth_callback",
+        outcome: "refused",
+        refusal: "missing_state",
+      });
+    });
+
+    it("reports a loopback flow with no proxy secret as refused", async () => {
+      delete process.env.MCP_PROXY_SECRET;
+      const { proxyAuthorize } = await import("../../src/oauth/auth0-proxy.js");
+      const res = await proxyAuthorize(authorizeRequest(`http://127.0.0.1:${SECRETS.port}/cb`));
+      expect(res.status).toBe(503);
+
+      const { raw, record } = onlyCensusRecord(info);
+      expect(record).toMatchObject({
+        loopback: true,
+        host: "127.0.0.1",
+        outcome: "refused",
+        refusal: "proxy_secret_unavailable",
+      });
+      expectNoLeaks(raw);
+    });
+  });
+
+  describe("the census fields", () => {
     it.each([
       [
         "a non-default port",
@@ -142,45 +240,183 @@ describe("authorize redirect census", () => {
       ],
       [
         "a custom scheme",
-        "cursor://anysphere.cursor-retrieval/oauth/callback",
+        "cursor://anysphere.cursor-retrieval/cb",
         "cursor://anysphere.cursor-retrieval",
         "cursor",
       ],
       ["userinfo", "https://someone:pw@app.example.com/cb", "https://app.example.com", "https"],
       [
-        "a loopback host under https",
+        "a loopback name under https",
         `https://localhost:${SECRETS.port}/cb`,
         "https://localhost",
         "https",
       ],
+      [
+        "a fully qualified localhost",
+        `http://localhost.:${SECRETS.port}/cb`,
+        "http://localhost.",
+        "http",
+      ],
+      [
+        "a localhost subdomain",
+        `http://foo.localhost:${SECRETS.port}/cb`,
+        "http://foo.localhost",
+        "http",
+      ],
+      [
+        "an IPv4-mapped loopback",
+        `http://[::ffff:127.0.0.1]:${SECRETS.port}/cb`,
+        "http://[::ffff:7f00:1]",
+        "http",
+      ],
+      ["another 127/8 address", `http://127.0.0.2:${SECRETS.port}/cb`, "http://127.0.0.2", "http"],
     ])("keeps the host form for %s", async (_label, redirectUri, host, scheme) => {
-      const { redirectCensusRecord } = await import("../../src/oauth/auth0-proxy.js");
-      const params = new URLSearchParams({ client_id: "c", redirect_uri: redirectUri });
-      const record = redirectCensusRecord(params, Date.now());
-      expect(record).toMatchObject({ loopback: false, host, scheme });
-      expect(JSON.stringify(record)).not.toContain(SECRETS.port);
-      expect(JSON.stringify(record)).not.toContain("someone");
+      const { redirectCensusFields } = await import("../../src/oauth/auth0-proxy.js");
+      const fields = redirectCensusFields("c", redirectUri);
+      expect(fields).toEqual({ client_id: "c", loopback: false, host, scheme, path: "/cb" });
+      expectNoLeaks(JSON.stringify(fields), ["someone"]);
+    });
+
+    it.each([
+      ["mailto:alice@example.com", "mailto", "alice"],
+      [`data:text/plain,${SECRETS.query}`, "data", "text/plain"],
+      ["urn:ietf:wg:oauth:2.0:oob", "urn", "ietf"],
+      ["com.example.app:alice@example.com", "com.example.app", "alice"],
+      ["javascript:alert(1)", "javascript", "alert"],
+      ["com.example.app:/oauth2redirect", "com.example.app", "oauth2redirect"],
+    ])("logs %s as opaque, keeping only its scheme", async (redirectUri, scheme, remainder) => {
+      const { redirectCensusFields } = await import("../../src/oauth/auth0-proxy.js");
+      const fields = redirectCensusFields("c", redirectUri);
+      expect(fields).toEqual({ client_id: "c", opaque: true, scheme });
+      expectNoLeaks(JSON.stringify(fields), [remainder]);
+    });
+
+    it("caps client_id and path and marks the line truncated", async () => {
+      const { redirectCensusFields, CENSUS_CLIENT_ID_CAP, CENSUS_PATH_CAP } = await import(
+        "../../src/oauth/auth0-proxy.js"
+      );
+      const longPath = `/${"p".repeat(CENSUS_PATH_CAP)}`;
+
+      const clientCut = redirectCensusFields(
+        "c".repeat(CENSUS_CLIENT_ID_CAP + 1),
+        "https://a.example/cb",
+      );
+      expect(clientCut).toEqual({
+        client_id: "c".repeat(CENSUS_CLIENT_ID_CAP),
+        loopback: false,
+        host: "https://a.example",
+        scheme: "https",
+        path: "/cb",
+        truncated: true,
+      });
+
+      const pathCut = redirectCensusFields("c", `http://127.0.0.1:1${longPath}`);
+      expect(pathCut).toEqual({
+        client_id: "c",
+        loopback: true,
+        host: "127.0.0.1",
+        path: longPath.slice(0, CENSUS_PATH_CAP),
+        truncated: true,
+      });
+    });
+
+    it("does not mark a line truncated at exactly the caps", async () => {
+      const { redirectCensusFields, CENSUS_CLIENT_ID_CAP, CENSUS_PATH_CAP } = await import(
+        "../../src/oauth/auth0-proxy.js"
+      );
+      const path = `/${"p".repeat(CENSUS_PATH_CAP - 1)}`;
+      const fields = redirectCensusFields(
+        "c".repeat(CENSUS_CLIENT_ID_CAP),
+        `https://a.example${path}`,
+      );
+      expect(fields).not.toHaveProperty("truncated");
+      expect(fields).toMatchObject({ client_id: "c".repeat(CENSUS_CLIENT_ID_CAP), path });
     });
   });
 
-  describe("an unparseable redirect_uri", () => {
-    it("logs unparseable and nothing else from it, and the request is still refused", async () => {
-      const { proxyAuthorize } = await import("../../src/oauth/auth0-proxy.js");
-      const res = await proxyAuthorize(authorizeRequest(`not a url ${SECRETS.query}`));
-      expect(res.status).toBe(400);
+  describe("the token line", () => {
+    it("logs the client's own loopback redirect_uri when Auth0 answers the code exchange with 200", async () => {
+      const { proxyToken } = await import("../../src/oauth/auth0-proxy.js");
+      const res = await proxyToken(
+        codeExchange(`http://127.0.0.1:${SECRETS.port}/mcp/oauth/callback?q=${SECRETS.query}`),
+      );
+      expect(res.status).toBe(200);
 
-      const { raw, record } = onlyCensusRecord(info);
-      expect(record).toEqual({ event: EVENT, client_id: "census-client-id", unparseable: true });
-      expectNoSecrets(raw);
+      const { raw, record } = onlyCensusRecord(info, TOKEN_EVENT);
+      expect(record).toEqual({
+        event: TOKEN_EVENT,
+        client_id: "census-client-id",
+        loopback: true,
+        host: "127.0.0.1",
+        path: "/mcp/oauth/callback",
+      });
+      expectNoLeaks(raw, ["accesstokenmarker"]);
+      expect(censusLines(info, AUTHORIZE_EVENT)).toHaveLength(0);
     });
 
-    it("logs an absent redirect_uri as unparseable", async () => {
-      const { proxyAuthorize } = await import("../../src/oauth/auth0-proxy.js");
-      const res = await proxyAuthorize(authorizeRequest(null));
-      expect(res.status).toBe(400);
+    it("logs a non-loopback redirect_uri with the same shape and caps", async () => {
+      const { proxyToken, CENSUS_PATH_CAP } = await import("../../src/oauth/auth0-proxy.js");
+      const longPath = `/${"p".repeat(CENSUS_PATH_CAP)}`;
+      await proxyToken(codeExchange(`https://claude.ai${longPath}#${SECRETS.fragment}`));
 
-      const { record } = onlyCensusRecord(info);
-      expect(record).toEqual({ event: EVENT, client_id: "census-client-id", unparseable: true });
+      const { raw, record } = onlyCensusRecord(info, TOKEN_EVENT);
+      expect(record).toEqual({
+        event: TOKEN_EVENT,
+        client_id: "census-client-id",
+        loopback: false,
+        host: "https://claude.ai",
+        scheme: "https",
+        path: longPath.slice(0, CENSUS_PATH_CAP),
+        truncated: true,
+      });
+      expectNoLeaks(raw);
+    });
+
+    it("logs nothing when Auth0 refuses the exchange", async () => {
+      auth0Status = 403;
+      const { proxyToken } = await import("../../src/oauth/auth0-proxy.js");
+      const res = await proxyToken(codeExchange("http://127.0.0.1:1/cb"));
+      expect(res.status).toBe(403);
+      expect(info).not.toHaveBeenCalled();
+    });
+
+    it("logs nothing for a refresh_token grant", async () => {
+      const { proxyToken } = await import("../../src/oauth/auth0-proxy.js");
+      await proxyToken(
+        tokenRequest({ grant_type: "refresh_token", refresh_token: "rt", client_id: "c" }),
+      );
+      expect(info).not.toHaveBeenCalled();
+    });
+
+    it("logs nothing after the window", async () => {
+      const { proxyToken, REDIRECT_CENSUS_WINDOW_END_MS } = await import(
+        "../../src/oauth/auth0-proxy.js"
+      );
+      vi.setSystemTime(REDIRECT_CENSUS_WINDOW_END_MS);
+      const res = await proxyToken(codeExchange("http://127.0.0.1:1/cb"));
+      expect(res.status).toBe(200);
+      expect(info).not.toHaveBeenCalled();
+    });
+
+    it("answers identically with and without the census, and when the log call throws", async () => {
+      const { proxyToken, REDIRECT_CENSUS_WINDOW_END_MS } = await import(
+        "../../src/oauth/auth0-proxy.js"
+      );
+      const on = await observable(await proxyToken(codeExchange("http://127.0.0.1:1/cb")));
+      expect(censusLines(info, TOKEN_EVENT)).toHaveLength(1);
+
+      info.mockImplementation(() => {
+        throw new Error("log sink down");
+      });
+      const thrown = await observable(await proxyToken(codeExchange("http://127.0.0.1:1/cb")));
+
+      vi.setSystemTime(REDIRECT_CENSUS_WINDOW_END_MS);
+      info.mockClear();
+      const off = await observable(await proxyToken(codeExchange("http://127.0.0.1:1/cb")));
+      expect(info).not.toHaveBeenCalled();
+
+      expect(on).toEqual(off);
+      expect(thrown).toEqual(off);
     });
   });
 
@@ -201,7 +437,7 @@ describe("authorize redirect census", () => {
       expect(info).not.toHaveBeenCalled();
     });
 
-    it("emits nothing for any request after the window", async () => {
+    it("emits nothing for any authorize request after the window", async () => {
       const { proxyAuthorize } = await import("../../src/oauth/auth0-proxy.js");
       vi.setSystemTime(new Date("2027-06-01T00:00:00Z"));
       for (const uri of ["https://claude.ai/cb", "http://localhost:1/cb", "not a url", null]) {
@@ -236,20 +472,41 @@ describe("authorize redirect census", () => {
 
     it("is identical with and without the census for a pass-through", async () => {
       const { on, off } = await withAndWithoutCensus("https://claude.ai/api/mcp/auth_callback");
-      expect(on.status).toBe(off.status);
-      expect(on.headers.get("location")).toBe(off.headers.get("location"));
-      expect(await on.text()).toBe(await off.text());
+      expect(await observable(on)).toEqual(await observable(off));
     });
 
-    it("is identical with and without the census for a loopback flow, up to the random state seal", async () => {
+    it("is identical with and without the census for a refusal", async () => {
+      const { on, off } = await withAndWithoutCensus("not a url");
+      expect(on.status).toBe(400);
+      expect(await observable(on)).toEqual(await observable(off));
+    });
+
+    it("is identical with and without the census for a loopback flow, through the relay", async () => {
+      const { handleMcpCallback } = await import("../../src/oauth/auth0-proxy.js");
       const { on, off } = await withAndWithoutCensus(`http://127.0.0.1:${SECRETS.port}/cb`);
-      expect(on.status).toBe(off.status);
-      const strip = (r: Response) => {
+
+      // The state seal is random per call, so compare everything around it, then what it opens to.
+      const withoutState = (r: Response) => {
         const loc = new URL(r.headers.get("location") as string);
+        const stashed = loc.searchParams.get("state") as string;
         loc.searchParams.delete("state");
-        return loc.toString();
+        const headers = [...r.headers].filter(([k]) => k !== "location");
+        return { status: r.status, headers, location: loc.toString(), stashed };
       };
-      expect(strip(on)).toBe(strip(off));
+      const a = withoutState(on);
+      const b = withoutState(off);
+      expect({ ...a, stashed: "" }).toEqual({ ...b, stashed: "" });
+
+      // The relay delivers the client back to the same place with the same state.
+      vi.setSystemTime(new Date("2026-12-15T12:00:00Z"));
+      const relay = (stashed: string) =>
+        handleMcpCallback(
+          new Request(
+            `https://temperkb.io/api/auth/mcp-callback?code=c&state=${encodeURIComponent(stashed)}`,
+          ),
+        ).headers.get("location");
+      expect(relay(a.stashed)).toBe(relay(b.stashed));
+      expect(relay(a.stashed)).toContain(`state=${SECRETS.state}`);
     });
 
     it("is unchanged for every outcome when the log call throws", async () => {
