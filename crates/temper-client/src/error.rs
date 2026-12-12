@@ -210,11 +210,20 @@ pub enum ClientError {
         failure: temper_core::types::precondition::PreconditionFailure,
     },
 
-    /// The server refused the request for rate (HTTP 429). `retry_after` is the wait its
-    /// `Retry-After` header named, or a short fallback when the header was missing. This client
-    /// never re-sends a `429` itself; when to try again is the caller's call.
+    /// The request was refused for rate (HTTP 429). This client never re-sends a `429` itself;
+    /// when to try again is the caller's call.
     #[error("rate limited — retry after {retry_after:?}")]
-    RateLimited { retry_after: Duration },
+    RateLimited {
+        /// The wait the answer's `Retry-After` header named, or a short fallback when it named
+        /// none (`retry_after_named` is then false).
+        retry_after: Duration,
+        /// Whether `retry_after` is the answer's own `Retry-After`, not the fallback.
+        retry_after_named: bool,
+        /// Whether the body is temper's own budget refusal (`error.code`
+        /// [`temper_core::error::TOO_MANY_REQUESTS_CODE`]). A `429` without it came from
+        /// something in front of the API, such as an edge rule or a proxy.
+        budget_refusal: bool,
+    },
 
     /// A write that waited on a row lock past the server's bound and was rolled back having
     /// applied nothing (HTTP 503, code [`temper_core::error::RESOURCE_BUSY_CODE`]). Distinct from

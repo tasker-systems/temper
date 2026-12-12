@@ -618,6 +618,8 @@ mod tests {
         for client in [
             ClientError::RateLimited {
                 retry_after: std::time::Duration::from_secs(5),
+                retry_after_named: true,
+                budget_refusal: true,
             },
             ClientError::Server {
                 status: 400,

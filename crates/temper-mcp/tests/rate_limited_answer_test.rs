@@ -5,6 +5,8 @@
 //! Each tool is driven through its own door against a stand-in API on a loopback listener that
 //! answers every request `429` with `Retry-After: 7`, the body a per-principal budget renders, and
 //! records what it was sent, so the witness also shows the refused request was the budgeted route.
+//! A `429` that is not temper's own (the per-IP edge limit, a proxy) is answered as a rate limit
+//! too, without claiming the caller's budget, and a wait no `Retry-After` named is never reported.
 //! One test per budget (`temper_services::rate_limit::PrincipalDoor`) the MCP tools reach: search,
 //! query, ingest, graph, list, resource write and blob write. (A router is assembled here, outside
 //! `src/`, where `audit-mcp-route-auth.sh` forbids one.)
@@ -24,36 +26,73 @@ const RETRY_AFTER_SECS: u64 = 7;
 /// Every request the stand-in was sent, as `METHOD /path`.
 type Seen = Arc<Mutex<Vec<String>>>;
 
-async fn refuse(State(seen): State<Seen>, request: axum::extract::Request) -> Response {
-    seen.lock()
-        .expect("lock")
-        .push(format!("{} {}", request.method(), request.uri().path()));
-    let body = json!({
-        "error": {
-            "code": "TOO_MANY_REQUESTS",
-            "message": "Too many requests: too many search requests: this principal's budget is spent",
-        }
-    });
-    (
-        axum::http::StatusCode::TOO_MANY_REQUESTS,
-        [(
-            axum::http::header::RETRY_AFTER,
-            RETRY_AFTER_SECS.to_string(),
-        )],
-        axum::Json(body),
-    )
-        .into_response()
+/// What the stand-in answers every request with.
+#[derive(Clone, Copy)]
+enum Refusal {
+    /// Temper's own budget refusal: the `TOO_MANY_REQUESTS` envelope and a `Retry-After`.
+    Temper { retry_after: u64 },
+    /// A `429` from something in front of the API (the per-IP edge limit, a proxy): no temper
+    /// envelope, and a `Retry-After` only when given.
+    Edge { retry_after: Option<u64> },
 }
 
-fn refusing_router(seen: Seen) -> axum::Router {
+#[derive(Clone)]
+struct StandIn {
+    seen: Seen,
+    refusal: Refusal,
+}
+
+async fn refuse(State(stand_in): State<StandIn>, request: axum::extract::Request) -> Response {
+    stand_in.seen.lock().expect("lock").push(format!(
+        "{} {}",
+        request.method(),
+        request.uri().path()
+    ));
+    let status = axum::http::StatusCode::TOO_MANY_REQUESTS;
+    match stand_in.refusal {
+        Refusal::Temper { retry_after } => {
+            let body = json!({
+                "error": {
+                    "code": "TOO_MANY_REQUESTS",
+                    "message": "Too many requests: too many search requests: this principal's budget is spent",
+                }
+            });
+            (
+                status,
+                [(axum::http::header::RETRY_AFTER, retry_after.to_string())],
+                axum::Json(body),
+            )
+                .into_response()
+        }
+        Refusal::Edge { retry_after } => {
+            let mut response = (status, "Too Many Requests").into_response();
+            if let Some(secs) = retry_after {
+                response.headers_mut().insert(
+                    axum::http::header::RETRY_AFTER,
+                    secs.to_string().parse().expect("a header value"),
+                );
+            }
+            response
+        }
+    }
+}
+
+fn refusing_router(seen: Seen, refusal: Refusal) -> axum::Router {
     axum::Router::new()
         .fallback(axum::routing::any(refuse))
-        .with_state(seen)
+        .with_state(StandIn { seen, refusal })
 }
 
 async fn stand_in() -> (Seen, String) {
+    stand_in_refusing(Refusal::Temper {
+        retry_after: RETRY_AFTER_SECS,
+    })
+    .await
+}
+
+async fn stand_in_refusing(refusal: Refusal) -> (Seen, String) {
     let seen: Seen = Arc::new(Mutex::new(Vec::new()));
-    let app = refusing_router(seen.clone());
+    let app = refusing_router(seen.clone(), refusal);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("loopback binds");
@@ -196,7 +235,12 @@ async fn the_list_doors_answer_a_429_as_a_rate_limit() {
     // The resources protocol's `resources/list` reaches the same door.
     let seen: Seen = Arc::new(Mutex::new(Vec::new()));
     let client = temper_client::TemperClient::in_process_with_token(
-        refusing_router(seen.clone()),
+        refusing_router(
+            seen.clone(),
+            Refusal::Temper {
+                retry_after: RETRY_AFTER_SECS,
+            },
+        ),
         Surface::Mcp,
         "tok".to_owned(),
         Arc::new(temper_client::auth::MemoryTokenStore::empty()),
@@ -252,4 +296,46 @@ async fn blob_commit_answers_a_429_as_a_rate_limit() {
     .await;
     assert_rate_limited("blob_commit", answer);
     assert_first_request(&seen, "POST", "/api/blobs", "");
+}
+
+/// Search, called through a stand-in that answers `refusal`.
+async fn search_refused_with(refusal: Refusal) -> rmcp::ErrorData {
+    let (_, base) = stand_in_refusing(refusal).await;
+    let svc = relaying_to(&base);
+    temper_mcp::tools::search::search(&svc, &parts(), input(json!({ "query": "x" })))
+        .await
+        .expect_err("a 429 refuses")
+}
+
+/// **A `429` temper did not send names no budget, and a wait no `Retry-After` named is not
+/// reported.** FAILS IF an edge or proxy `429` is described as the caller's budget, or the client's
+/// missing-header fallback is presented as a wait the answer named (in the message or in
+/// `data.retry_after_secs`).
+#[tokio::test]
+async fn a_429_from_in_front_of_the_api_names_no_budget_and_no_unnamed_wait() {
+    let err = search_refused_with(Refusal::Edge { retry_after: None }).await;
+    assert_eq!(err.code, ErrorCode::INVALID_PARAMS, "{err:?}");
+    assert!(err.message.contains("rate limit"), "{}", err.message);
+    assert!(!err.message.contains("budget"), "{}", err.message);
+    assert!(!err.message.contains("Retry after"), "{}", err.message);
+    let data = err.data.expect("the refusal carries data");
+    assert_eq!(data["code"], "TOO_MANY_REQUESTS", "{data}");
+    assert!(data.get("retry_after_secs").is_none(), "{data}");
+
+    let err = search_refused_with(Refusal::Edge {
+        retry_after: Some(5),
+    })
+    .await;
+    assert!(!err.message.contains("budget"), "{}", err.message);
+    assert!(err.message.contains("Retry after 5s"), "{}", err.message);
+    assert_eq!(err.data.expect("data")["retry_after_secs"], 5);
+}
+
+/// **A `Retry-After: 0` reports a wait of at least one second**, the server's own floor. FAILS IF
+/// the answer tells the agent to retry after 0 s.
+#[tokio::test]
+async fn a_zero_retry_after_reports_at_least_one_second() {
+    let err = search_refused_with(Refusal::Temper { retry_after: 0 }).await;
+    assert!(err.message.contains("Retry after 1s"), "{}", err.message);
+    assert_eq!(err.data.expect("data")["retry_after_secs"], 1);
 }

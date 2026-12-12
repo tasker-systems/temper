@@ -1014,34 +1014,57 @@ impl<T> AcrossAuth<T> for Result<T, ClientError> {
     }
 }
 
-/// The code a rate-limit answer carries in its `data`: the HTTP door's `error.code` for a `429`.
-pub const RATE_LIMITED_CODE: &str = "TOO_MANY_REQUESTS";
+/// The code a rate-limit answer carries in its `data`: the HTTP door's `error.code` for its own
+/// `429`.
+pub const RATE_LIMITED_CODE: &str = temper_core::error::TOO_MANY_REQUESTS_CODE;
 
-/// Answer a `429` the API sent this caller: the caller's own budget on a door is spent, so it is
-/// a refusal of the caller, never an internal fault.
+/// Answer a `429` this call met: a rate limit refused the caller, so it is a refusal of the
+/// caller, never an internal fault.
 ///
-/// `invalid_params`, the kind the tools give the caller's other refusals (a `403`, `404`,
-/// `409`, `410`). The message names the rate limit and the wait; `data` carries
-/// [`RATE_LIMITED_CODE`] and `retry_after_secs`, the wait the answer's `Retry-After` named
-/// (rounded up to whole seconds), so an agent can wait without parsing English. The relay never
-/// re-sends a `429` itself; when to try again is the caller's call.
+/// `invalid_params` (-32602). It is the kind the tools give the caller's not-found (`404`),
+/// conflict (`409`) and gone (`410`) refusals, and the bare `403` in some of them; the other
+/// `403` arms, and the post-edge refusals this crate answers ahead of a call site, are
+/// `INVALID_REQUEST`. A `429` is not a malformed request object, which is what -32600 means.
+///
+/// - **Whose limit.** Only a `429` carrying temper's own envelope ([`RATE_LIMITED_CODE`]) is
+///   described as this caller's budget. A `429` from something in front of the API (the per-IP
+///   edge limit, which the relay is exempt from only when the deployment's edge-proxy secret is
+///   set and matches; any proxy) is described as a rate limit and no more.
+/// - **The wait.** Reported only when the answer's `Retry-After` named one, in whole seconds,
+///   rounded up and at least one (the server's own floor). The client's fallback for a missing
+///   header is not a wait the answer named, so it is never reported as one.
+///
+/// `data` carries [`RATE_LIMITED_CODE`] and, when a wait was named, `retry_after_secs`, so an
+/// agent can wait without parsing English. The relay never re-sends a `429` itself; when to try
+/// again is the caller's call.
 ///
 /// `None` for every other error.
 pub fn map_rate_limited(refusal: &ClientError) -> Option<rmcp::ErrorData> {
-    let ClientError::RateLimited { retry_after } = refusal else {
+    let ClientError::RateLimited {
+        retry_after,
+        retry_after_named,
+        budget_refusal,
+    } = refusal
+    else {
         return None;
     };
-    let secs = retry_after.as_secs() + u64::from(retry_after.subsec_nanos() > 0);
-    Some(rmcp::ErrorData::invalid_params(
-        format!(
-            "Refused by a rate limit: this caller's budget for this call is spent. Retry after \
-             {secs}s."
-        ),
-        Some(serde_json::json!({
-            "code": RATE_LIMITED_CODE,
-            "retry_after_secs": secs,
-        })),
-    ))
+    let mut message = if *budget_refusal {
+        "Refused by a rate limit: this caller's budget for this call is spent.".to_string()
+    } else {
+        "Refused by a rate limit (HTTP 429).".to_string()
+    };
+    let mut data = serde_json::json!({ "code": RATE_LIMITED_CODE });
+    if *retry_after_named {
+        let secs = retry_after
+            .as_secs()
+            .saturating_add(u64::from(retry_after.subsec_nanos() > 0))
+            .max(1);
+        message.push_str(&format!(" Retry after {secs}s."));
+        data["retry_after_secs"] = serde_json::json!(secs);
+    } else {
+        message.push_str(" It named no wait; retry later.");
+    }
+    Some(rmcp::ErrorData::invalid_params(message, Some(data)))
 }
 
 /// Map a post-edge refusal — Level 1's 401 arms plus Level 2's system-access 403 —
@@ -1472,6 +1495,8 @@ mod tests {
         use super::{AcrossAuth, RATE_LIMITED_CODE};
         let refused: Result<(), ClientError> = Err(ClientError::RateLimited {
             retry_after: std::time::Duration::from_millis(1_500),
+            retry_after_named: true,
+            budget_refusal: true,
         });
         let err = refused
             .across_auth(|e| rmcp::ErrorData::internal_error(e.to_string(), None))
@@ -1481,6 +1506,29 @@ mod tests {
         let data = err.data.expect("the answer carries data");
         assert_eq!(data["code"], RATE_LIMITED_CODE);
         assert_eq!(data["retry_after_secs"], 2);
+    }
+
+    /// **The wait cannot overflow, and never reads below the server's one-second floor.** FAILS IF
+    /// the rounding wraps or panics on the largest `Duration`, or a zero wait is reported as 0 s.
+    #[test]
+    fn the_reported_wait_saturates_and_is_at_least_one_second() {
+        use super::map_rate_limited;
+        for (wait, secs) in [
+            (std::time::Duration::MAX, u64::MAX),
+            (std::time::Duration::ZERO, 1),
+        ] {
+            let err = map_rate_limited(&ClientError::RateLimited {
+                retry_after: wait,
+                retry_after_named: true,
+                budget_refusal: true,
+            })
+            .expect("a 429 is answered");
+            assert_eq!(
+                err.data.expect("data")["retry_after_secs"],
+                secs,
+                "{wait:?}"
+            );
+        }
     }
 
     fn call(name: &'static str, args: serde_json::Value) -> rmcp::model::CallToolRequestParams {
