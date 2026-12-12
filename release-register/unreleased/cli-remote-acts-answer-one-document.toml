@@ -33,9 +33,9 @@ Under `--format toon` the same receipt renders as TOON in place of the sentence.
 refusals are unchanged.
 
 Who observes: anyone reading these commands' stdout. Witnesses: `temper-cli/tests/format_guard.rs`,
-a source scan that fails on a stdout prose writer outside its named allowlist. The allowlist still
-names the local and tooling commands (skill, memory, context subscribe, admin saml, and interactive
-init, migrate and config output). The end-to-end witnesses are `team_metadata_soft_delete_e2e`
-(delete), `cli_public_within_e2e` (close) and `projection_pull_test` (pull), which parse stdout as
-JSON. The other acts are covered only by the source scan. Release relevance: signal-only.
+a source scan that fails on a stdout prose writer outside its named allowlist. The allowlist names
+only the two Toon-only `print_ack` arms, in edge and facet, whose Json arm renders the ack. The
+end-to-end witnesses are `team_metadata_soft_delete_e2e` (delete), `cli_public_within_e2e` (close)
+and `projection_pull_test` (pull), which parse stdout as JSON. The other acts are covered only by
+the source scan. Release relevance: signal-only.
 '''

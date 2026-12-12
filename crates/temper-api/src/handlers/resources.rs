@@ -310,11 +310,11 @@ pub async fn annotate(
 
 /// The wire body of `POST /api/resources`: the request DTO plus a top-level `tags` shorthand.
 ///
-/// `ResourceCreateRequest` ignores unknown keys, so a top-level `tags` used to be dropped
-/// without a word and the resource was created untagged. Community clients already send it, so
-/// it is accepted as shorthand for `open_meta.tags`: it is moved there before the create, and
-/// meets the same open-tier gates (a misshapen or `null` value is a 400). Sending tags through
-/// both channels at once is a 400, since neither could be chosen silently. Kept out of the DTO so
+/// `ResourceCreateRequest` ignores unknown keys. Clients send a top-level `tags`, so it is accepted
+/// as shorthand for `open_meta.tags`: it is moved there before the create, and meets the same
+/// open-tier gates (a misshapen value is a 400). A `null` reads as absent, as `Option` reads it,
+/// so the create proceeds as if no `tags` were sent. Sending tags through both channels at once is
+/// a 400, since neither could be chosen silently. Kept out of the DTO so
 /// the OpenAPI document advertises one channel, `open_meta.tags`.
 #[derive(serde::Deserialize)]
 pub struct CreateBody {

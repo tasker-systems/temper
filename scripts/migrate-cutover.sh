@@ -29,14 +29,15 @@
 #
 #     0. DATABASE_URL names the target. Everything else here guards the BYTES; nothing
 #        else guards WHERE THEY LAND, and the migrator's fallback is the local dev
-#        database (`crates/temper-migrate/src/lib.rs:44-45`).
+#        database (temper-migrate's `connect`).
 #     A. Every `migrations/*.sql` on disk is byte-identical to the blob in HEAD.
 #     B. HEAD is contained by some remote branch — the bytes exist somewhere other than
 #        this machine.
 #
 #   B is deliberately NOT `HEAD == origin/main`. A cutover legitimately runs from an
-#   unmerged branch: DEPLOYING.md:205 records three traps, the first two of which bit
-#   "one session, on a preview", and a preview is a per-PR deployment. DEPLOYING.md:160
+#   unmerged branch: DEPLOYING.md § "Cutover command — what to actually run" records three
+#   traps, the first two of which bit "one session, on a preview", and a preview is a per-PR
+#   deployment. DEPLOYING.md § "A function's return type is a wire contract with the binary"
 #   makes the same point from the other side — "A merge is not a deploy." Reachability is
 #   the property that matters; being on `main` is not.
 #
@@ -44,13 +45,13 @@
 #
 #   `cargo run --release` reuses an existing artifact. EDITING a migration does invalidate
 #   it: `sqlx::migrate!` emits an `include_str!` per file — `sqlx-macros-core-0.8.6`'s
-#   migrate.rs:62-63 says so in a comment, *"this tells the compiler to watch this path for
+#   `migrate` module says so in a comment, *"this tells the compiler to watch this path for
 #   changes"* — so rustc records every migration as a dependency, and this repo's own
-#   `target/release/deps/temper_migrate-*.d` lists all 195 of them twice.
+#   `target/release/deps/temper_migrate-*.d` lists every one of them.
 #
 #   What escapes is **adding a new file**. The macro watches only the paths it read, never
 #   the directory, so a set that gained a migration since the last build runs silently
-#   short. (`temper-artifacts:plans/2026-08-21-data-artifact-shape-registry.md:45-47`
+#   short. (The temper-artifacts plan `plans/2026-08-21-data-artifact-shape-registry.md`
 #   prescribes the `touch` below as the mitigation, though it states the cause too broadly
 #   as "editing"; the dep file above is the counter-evidence.)
 #
@@ -123,13 +124,13 @@ log_section "Pre-flight checks"
 # Check 0 — the target.
 #
 # `connect()` falls back to `postgresql://temper:temper@localhost:5437/temper_development`
-# when DATABASE_URL is unset (crates/temper-migrate/src/lib.rs:44-45). Drop the
+# when DATABASE_URL is unset (temper-migrate's `connect`). Drop the
 # `DATABASE_URL=` prefix off the documented command line and this script's every other
 # check still passes, the migrator still prints success, and what got migrated is the
 # operator's laptop. This repo makes that likelier than it sounds: `.env` sets the dev
 # database and `.env.local` sets the POOLED Neon endpoint, which is DEPLOYING.md's own
 # trap. No fallback here — an unset target is a refusal.
-[[ -n "${DATABASE_URL:-}" ]] || die "DATABASE_URL is unset or empty. temper-migrate would fall back to the local dev database (crates/temper-migrate/src/lib.rs:44-45), apply everything there, and report success. Set it to the unpooled neondb_owner URI — DEPLOYING.md § 'Cutover command — what to actually run'."
+[[ -n "${DATABASE_URL:-}" ]] || die "DATABASE_URL is unset or empty. temper-migrate would fall back to the local dev database (temper-migrate's connect()), apply everything there, and report success. Set it to the unpooled neondb_owner URI — DEPLOYING.md § 'Cutover command — what to actually run'."
 
 # Host and database only. The password is never read out of the URI, let alone printed:
 # the authority is everything before the first `/`, and credentials are everything up to
@@ -146,12 +147,13 @@ log_info "target: ${TARGET_HOST:-<no host>} db=${TARGET_DB:-<no database>}"
 # That literal substring is the entire test — no heuristic about what a pooler looks like
 # in general — so it cannot fire on `localhost` or on the unpooled Neon host. A warning,
 # never a refusal: the sqlx migrator takes a session-level advisory lock and the pooled
-# endpoint is PgBouncer in transaction mode (DEPLOYING.md:207-213).
+# endpoint is PgBouncer in transaction mode (DEPLOYING.md § "Cutover command — what to actually
+# run", its first trap).
 case "$TARGET_HOST" in
     *-pooler.*)
         log_warn "${TARGET_HOST} looks like Neon's POOLED endpoint. The sqlx migrator takes a"
         log_warn "session-level advisory lock and the pooled endpoint is PgBouncer in transaction"
-        log_warn "mode — use DATABASE_URL_UNPOOLED's host instead (DEPLOYING.md:207-213)."
+        log_warn "mode — use DATABASE_URL_UNPOOLED's host instead (DEPLOYING.md § 'Cutover command — what to actually run')."
         ;;
 esac
 
@@ -242,8 +244,8 @@ fi
 # Check B — reachability.
 #
 # The one that bites on 12e6df95. Not `HEAD == origin/main`: a cutover legitimately runs
-# from an unmerged branch (DEPLOYING.md:205, a preview). What must be true is that these
-# bytes exist somewhere other than this laptop.
+# from an unmerged branch (DEPLOYING.md § "Cutover command — what to actually run": a
+# preview). What must be true is that these bytes exist somewhere other than this laptop.
 #
 # `--prune`, and it is load-bearing. Without it a remote-tracking ref for a branch that was
 # deleted or force-pushed upstream survives locally, and `git branch -r --contains HEAD`
@@ -293,7 +295,7 @@ echo ""
 # ---------------------------------------------------------------------------
 # Force the macro to re-expand
 # ---------------------------------------------------------------------------
-# `sqlx::migrate!` lives in crates/temper-migrate/src/lib.rs:33 and nowhere else — the
+# `sqlx::migrate!` lives in crates/temper-migrate/src/lib.rs (`MIGRATOR`) and nowhere else — the
 # other crates only re-export MIGRATOR, so touching one of THOSE rebuilds nothing that
 # reads migrations/. Touching mtime only; the content is unchanged, so this does not
 # dirty the tree.
@@ -325,17 +327,19 @@ echo ""
 # Apply
 # ---------------------------------------------------------------------------
 # No `--additive-only`: that flag is precisely what halts at a shape-breaking migration,
-# and taking it is the whole point of a cutover (DEPLOYING.md:192-198).
+# and taking it is the whole point of a cutover (DEPLOYING.md § "Cutover command — what to
+# actually run").
 #
-# MIGRATE_CMD is the same seam scripts/vercel-build.sh:151 uses, so the guard test can
+# MIGRATE_CMD is the same seam scripts/vercel-build.sh's apply step uses, so the guard test can
 # stub the runner the same way. It is never set in a real cutover.
 : "${MIGRATE_CMD:=cargo run --release --locked -p temper-migrate --bin temper-migrate}"
 
 log_section "Applying"
 
 # `exec` on purpose: the runner's exit codes are the operator's whole diagnosis (3 refusal,
-# 4 disagreement about history, anything else a genuine failure — DEPLOYING.md:239-245) and
-# exec hands them back untouched. This script must never reinterpret them; vercel-build.sh
-# already owns that translation for the build path.
+# 4 disagreement about history, 5 unsafe replay posture, and anything else a genuine failure
+# or a lock timeout to retry — DEPLOYING.md's exit table under § "Cutover command — what to
+# actually run") and exec hands them back untouched. This script must never reinterpret them;
+# vercel-build.sh already owns that translation for the build path.
 # shellcheck disable=SC2086
 exec $MIGRATE_CMD

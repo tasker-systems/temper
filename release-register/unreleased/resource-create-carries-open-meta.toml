@@ -13,7 +13,8 @@ Behavioral: a top-level `tags` key on this route is now a shorthand for `open_me
 stored with the resource. Before, the request DTO ignored the key, so the create succeeded and the
 resource was stored untagged. Observed by HTTP clients that send `tags` beside the create fields:
 their resources now carry the tags, with no client change. Sending tags both top-level and in
-`open_meta` is a 400 (code BAD_REQUEST); a misshapen or null shorthand meets the open-tier gates.
+`open_meta` is a 400 (code BAD_REQUEST). A misshapen shorthand meets the open-tier gates and is a
+400. A `null` shorthand reads as absent, so the create proceeds as if no `tags` were sent.
 Other unknown keys are still ignored. The MCP `create_resource` tool and the CLI create through `/api/ingest` and are
 unchanged.
 

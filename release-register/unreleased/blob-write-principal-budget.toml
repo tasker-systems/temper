@@ -6,17 +6,27 @@ status   = "signal-only"
 body = '''
 The five blob write doors (POST /api/blobs, POST /api/blobs/uploads, POST
 /api/blobs/uploads/{id}/segments, POST /api/blobs/uploads/{id}/finalize, DELETE /api/blobs/{id})
-share one request budget per principal when the operator sets RATE_LIMIT_BLOB_WRITE_MAX and
-RATE_LIMIT_BLOB_WRITE_WINDOW_SECS. A call past the budget is refused 429 TOO_MANY_REQUESTS with a
-Retry-After, the seam's existing refusal. Unset, which is the default, the doors behave exactly as
-before and no counter is written. Counts live in a new table, kb_principal_rate_counters, keyed on
-(profile, door), profile_id a foreign key to kb_profiles. The erasure policy declares its two
-columns: profile_id as a pseudonymous reference (personal-data.toml; erasure keeps the profile's
-UUID as the pseudonym, so the rows stay keyed on it), door as structural (sensitivity-scan.toml).
+share one request budget per principal, the BLOB_WRITE door, when the operator sets
+RATE_LIMIT_BLOB_WRITE_MAX and RATE_LIMIT_BLOB_WRITE_WINDOW_SECS, with an optional
+RATE_LIMIT_BLOB_WRITE_BURST. It counts by GCRA, as every per-principal budget does (entry
+principal-budgets-gcra-and-observe-mode): MAX calls per WINDOW_SECS sustained, BURST (default MAX)
+at once from idle. The budget needs RATE_LIMIT_MODE: set without one, the instance refuses to
+boot. Under observe, a call past the budget is counted and admitted, and the request's span gains
+a rate_limit.would_refuse event; observe refuses nothing. Under enforce, a call past the budget is
+refused 429 TOO_MANY_REQUESTS with a Retry-After. Unset, which is the default, the doors behave
+exactly as before and no counter is written.
+
+Its GCRA state lives in a new table, kb_principal_rate_counters, one row per (profile, door),
+profile_id a foreign key to kb_profiles. The erasure policy declares profile_id as a pseudonymous
+reference (personal-data.toml; erasure keeps the profile's UUID as the pseudonym, so the rows stay
+keyed on it), door as structural (sensitivity-scan.toml), and the table's grain as declared out
+(estate.toml).
 
 Shape: each of the five operations gains a documented 429 response in openapi.json (additive);
-the SDKs regenerate accordingly. Who observes: only deployments that set the budget, and on them a
-principal past it, including through the MCP blob_manage commit, which relays to POST /api/blobs
-and now answers that refusal as an invalid request naming the budget rather than an internal error.
-Witnesses in crates/temper-api/tests/blob_rate_limit_test.rs. Release relevance: signal-only.
+the SDKs regenerate accordingly. Who observes: only deployments that set the budget. Under
+enforce, a principal past it is refused, including through the MCP blob_manage commit, which
+relays to POST /api/blobs and is refused by the same budget; how MCP answers a 429 is in entry
+mcp-tools-answer-429-as-rate-limit. Under observe, an operator reading the request spans sees each
+call enforce would refuse. Witnesses in crates/temper-api/tests/blob_rate_limit_test.rs. Release
+relevance: signal-only.
 '''

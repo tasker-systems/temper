@@ -1,0 +1,24 @@
+title    = "On Vercel a request's spans flush after its response, and every span export is timed"
+pr       = 1477
+classes  = ["behavioral"]
+surfaces = ["internal"]
+status   = "signal-only"
+body = '''
+On Vercel, each Rust function (api/axum.rs, api/internal.rs and api/mcp.rs) hands its request's
+span flush to the invocation's wait_until: the response is sent at once, and the flush runs
+beside it with no budget, keeping the invocation alive until it settles, up to the OpenTelemetry
+SDK's 5 s force_flush ceiling. The response waits for none of the flush. A request that panics
+still flushes inline. Where no host offers wait_until (the long-lived temper-api binary, tests),
+the flush stays inline within FLUSH_BUDGET (500 ms) and logs "span flush exceeded its budget"
+past it. A handed-off flush that does not complete logs "span flush after the response did not
+complete; some spans may be lost" at warn (#1477).
+
+Every OTLP send is timed (#1476): a failed send logs "span export failed" at warn with its error
+chain, the URL stripped, and whether it timed out or could not connect; a send that takes at least
+FLUSH_BUDGET logs "span export was slow" at info; faster sends are counted into the next such
+line's quiet_sends. docs/concepts/telemetry.md states both flush paths and every line each can log,
+and docs/playbooks/send-traces-to-an-otlp-backend.md's troubleshooting covers both (#1502).
+
+Who observes: an operator reading a deployment's function logs and traces. No response, wire or
+schema shape changes. Release relevance: signal-only.
+'''

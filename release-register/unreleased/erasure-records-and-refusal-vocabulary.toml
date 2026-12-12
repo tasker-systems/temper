@@ -1,6 +1,6 @@
 title    = "The erasure record tables and the refusal vocabulary land, and the erasure-policy manifest moves to format 2"
 pr       = "self"
-classes  = ["additive"]
+classes  = ["additive", "behavioral"]
 surfaces = ["schema", "erasure-policy"]
 status   = "signal-only"
 body = '''
@@ -23,6 +23,12 @@ parser refuses the format it was not written for. The vocabulary has four copies
 table, the system.yaml bootseed rows and temper-core's ErasureMemberRefusalReason), held equal by
 crates/temper-services/tests/erasure_refusal_vocabulary_test.rs.
 
-Who observes: an operator embedding a manifest of another format, a reader of the schema, and a
-reader of the admin ledger, which can now list the new kinds. No response shape changes. Release relevance: signal-only.
+Behavioral: resource erasure, an existing act, writes the erasure record rows as part of every
+resource_erased, and the deploy itself appends legacy erasure_declared events to the ledger and can
+abort on an erased resource with no record. No response shape changes.
+
+Who observes: an operator embedding a manifest of another format, a reader of the schema, a
+reader of the admin ledger, which can now list the new kinds and holds the backfill's
+erasure_declared events, and an operator whose deploy meets the backfill's abort. Release
+relevance: signal-only.
 '''

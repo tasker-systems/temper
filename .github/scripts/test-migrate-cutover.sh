@@ -11,7 +11,7 @@
 # until the day it matters. Three conjuncts, and they are not interchangeable:
 #
 #   0. DATABASE_URL names the target. `connect()` falls back to the local dev database
-#      when it is unset (crates/temper-migrate/src/lib.rs:44-45), so every OTHER check
+#      when it is unset (temper-migrate's `connect`), so every OTHER check
 #      here can pass while the bytes land on the operator's laptop and the run reports
 #      success.
 #
@@ -39,7 +39,7 @@
 # it, because 3 / 4 / anything-else are three different next moves for the operator
 # (DEPLOYING.md § the exit table).
 #
-# The seam is MIGRATE_CMD, the same one scripts/vercel-build.sh:151 exposes and
+# The seam is MIGRATE_CMD, the same one scripts/vercel-build.sh's `MIGRATE_CMD` default exposes and
 # test-vercel-build.sh stubs.
 #
 #   bash .github/scripts/test-migrate-cutover.sh
@@ -173,7 +173,7 @@ else bad "the version and its real SHA-384 are printed before the runner is reac
 # ── 2b. DATABASE_URL is required, and its host/db are shown without its password ─────────
 # Every other check in the script guards the BYTES. Nothing guarded WHERE THEY LAND, and
 # the migrator's fallback when DATABASE_URL is unset is the local dev database
-# (crates/temper-migrate/src/lib.rs:44-45): drop the `DATABASE_URL=` prefix off the
+# (temper-migrate's `connect`): drop the `DATABASE_URL=` prefix off the
 # documented command and the operator migrates their laptop and is told it worked.
 make_repo; push_repo; reset_saw
 SAVED_DB_URL="$CUT_DB_URL"; CUT_DB_URL=""
@@ -199,9 +199,10 @@ else bad "the target host and database are printed, the password is not" "exit=$
 
 # ── 2c. A pooled endpoint warns but is not refused ──────────────────────────────────────
 # The sqlx migrator takes a session-level advisory lock and Neon's pooled endpoint is
-# PgBouncer in transaction mode (DEPLOYING.md:207-213). It is a warning and not a refusal
-# on purpose: the test is the literal `-pooler.` substring Neon puts in the hostname, and a
-# substring is not a good enough reason to block a cutover.
+# PgBouncer in transaction mode (DEPLOYING.md § "Cutover command — what to actually run",
+# its first trap). It is a warning and not a refusal on purpose: the test is the literal
+# `-pooler.` substring Neon puts in the hostname, and a substring is not a good enough
+# reason to block a cutover.
 make_repo; push_repo; reset_saw
 SAVED_DB_URL="$CUT_DB_URL"
 CUT_DB_URL="postgresql://cutover_user:s3cr3t-never-print-me@ep-fixture-9999-pooler.c-5.us-east-1.aws.neon.tech:5432/neondb?sslmode=require"
@@ -354,8 +355,9 @@ else bad "a remote-tracking ref for a deleted upstream branch does not count as 
 
 # ── 5. An unmerged but PUSHED branch is allowed ─────────────────────────────────────────
 # Reachability, not `HEAD == origin/main`. A cutover legitimately runs from a preview's
-# branch (DEPLOYING.md:205 — the first two traps "bit one session, on a preview"). A guard
-# that demanded main would refuse the normal case and get switched off.
+# branch (DEPLOYING.md § "Cutover command — what to actually run": the first two traps "bit one
+# session, on a preview"). A guard that demanded main would refuse the normal case and get
+# switched off.
 make_repo; push_repo
 git -C "${WORK}/repo" checkout --quiet -b jct/some-cutover
 echo "SELECT 4;" > "${WORK}/repo/migrations/20260101000040_branch.sql"

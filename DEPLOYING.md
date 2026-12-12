@@ -240,13 +240,14 @@ Three traps. The first two bit one session, on a preview; the third bit producti
   `SELECT version, encode(checksum, 'hex') FROM _sqlx_migrations ORDER BY version;` and
   compare — that is the only step that turns the claim into a fact about production.
 
-> **Three non-zero exits, three different next moves. Read the code before the message.**
+> **Four non-zero exits, four different next moves. Read the code before the message.**
 >
 > | Exit | What happened | What to do |
 > |---|---|---|
 > | **3** | A **refusal**. A shape-breaking migration is waiting for an operator | Take it as a cutover (below). Not a failure |
 > | **4** | A **disagreement about history** — the database has applied a migration this build's `migrations/` no longer matches | Nothing was applied and nothing failed. Usually two branches claimed one version, or a shipped migration was edited. See the playbook § 4d |
-> | anything else | A migration **genuinely broke** while applying | Read the trail below. Don't reach for the cutover runbook |
+> | **5** | An **unsafe replay posture** — the database carries a `kb_replay_target` row, or a database or role default for `temper.replaying` (any value, `off` included), or the runner's own session carries `temper.replaying = on`. The guards that stand down for a replay walk do so only when the setting is on and the marker row exists: the marker is one half, and a default or a session setting is where the other would come from. A deployed database carries neither the marker nor a default | Nothing failed: every migration the run applied stays applied, so the ledger has nothing to show. The runner prints each reason. For the marker or a default, find what set it before removing it, since no deployed path writes either; for the session, unset `temper.replaying` in the runner's environment (for example `PGOPTIONS`). Then deploy again. Exit 5 wins over a halt (3) in the same run: clear the posture first, then take the cutover. See the playbook § 4e |
+> | anything else | A migration **genuinely broke** while applying, or gave up waiting for a lock | Read the trail below. A lock timeout is a retry (see below the table). Don't reach for the cutover runbook |
 >
 > ```sql
 > SELECT * FROM migration_current WHERE state IS DISTINCT FROM 'success' ORDER BY version;
@@ -260,6 +261,70 @@ Three traps. The first two bit one session, on a preview; the third bit producti
 >
 > A NULL `state` there is "no runner ever observed this", not "it did not happen" — every
 > migration applied by hand before this mechanism existed reads that way, permanently.
+
+**A lock timeout is a retry, not a broken migration.** From `20261201000010_erasure_records_schema`
+on, a migration that takes locks a serving deployment's writes also need sets
+`SET LOCAL lock_timeout = '500ms'`, so it gives up rather than stall those writes behind its wait.
+Earlier migrations wait for their locks with no bound. When the bound fires, the runner exits
+non-zero with Postgres's `canceling statement due to lock timeout`. That migration rolls back
+whole, every migration the run applied before it stays applied, and the previous deployment keeps
+serving on the schema it has. Nothing needs repairing: deploy again, at lower traffic if it fires
+twice. On Vercel that means a redeploy of the same commit, because a failed build is not retried
+until something deploys again.
+
+### Upgrading from v0.6.5: what its migrations cost a serving target
+
+A target on v0.6.5 applies every migration since it in one runner pass while its previous
+deployment serves. Most apply in moments.
+
+A target older than v0.6.5 also applies whichever of these earlier migrations it has not yet
+applied. Each runs inside its own transaction, not concurrently, and waits for its locks with no
+bound:
+
+- `20261009100000_resource_erasure_cut2_ledger_exception` (released in v0.6.1),
+  `20261117000000_context_change_feed_doors` and `20261117000040_context_change_feed_one_exit`
+  (both released in v0.6.5) build indexes on `kb_events`, so event appends wait through each
+  build.
+- `20261116000010_kb_events_record_order` (released in v0.6.5) adds columns to `kb_events`, so
+  it holds `ACCESS EXCLUSIVE` on the table through a `CHECK` validated over every row and two
+  index builds. Reads of the ledger wait as well as appends.
+
+Of the migrations since v0.6.5, these are the ones an operator plans for:
+
+- **Some migrations stall writes, and some ledger reads, for their whole apply.** A lock, once
+  granted, is held to the migration's commit, and `lock_timeout` bounds only the wait for it, never
+  the work after. `20261201000010_erasure_records_schema` holds `ACCESS EXCLUSIVE` on
+  `kb_event_types` from its first statement, so every event append, and every read that resolves an
+  event type, waits through its DDL; it also holds a lock on `kb_profiles` that conflicts with every
+  profile write, so those wait too. `20261202000020_edge_erasure_authority` builds an index on
+  `kb_events`, and `20261202000030_person_erasure_folds_estate_homed_edges` one on `kb_properties`;
+  each build runs inside its migration, not concurrently, and holds `SHARE` on its table for a full
+  scan, so appends or property writes queue behind it. The larger the ledger, the longer. Apply such
+  an upgrade at low traffic.
+- **Some migrations write data.** `20261201000030_erasure_record_projectors` records every
+  resource erasure the ledger already holds, and for each erased resource that still owes a
+  completion pass it appends an `erasure_declared` event under the system actor. It aborts the
+  migration, naming the cause, on a resource that carries `erased_at` and has no
+  `resource_erased` record, a `resource_erased` payload of neither the first-record nor the
+  completion shape, a canonical system actor that is not seeded, or a raise inside its
+  completion derivation (`resource_erasure_completion_fields`), such as a remote-source numbering
+  that does not match its sentinels; the cause needs investigating before the deploy can go on.
+  A resource erasure that commits while this migration runs can be left with no record. This
+  query finds one:
+
+  ```sql
+  SELECT r.id FROM kb_resources r
+   WHERE r.erased_at IS NOT NULL
+     AND NOT EXISTS (SELECT 1 FROM kb_erasure_members m
+                      WHERE m.member_table = 'kb_resources' AND m.member_id = r.id
+                        AND m.status = 'erased');
+  ```
+
+  `SELECT _erasure_legacy_backfill();` records it. The function is idempotent, so running it again
+  at any time appends nothing it already appended.
+- **A budget variable needs a mode.** Any per-principal budget set without `RATE_LIMIT_MODE`,
+  `RATE_LIMIT_BLOB_WRITE_*` included, refuses to boot, so set the mode in the same change as the
+  budget. See [Per-principal budgets](#per-principal-budgets-rate-limits).
 
 ### Cutover: evidential standing → the three-axis citation model (Set 5)
 

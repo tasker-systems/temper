@@ -1,0 +1,29 @@
+title    = "ResourceSection's description says how it reaches the wire, and the SDKs' shipped text states the current contract"
+pr       = "self"
+classes  = ["additive", "spec-correction"]
+surfaces = ["http", "mcp", "clients"]
+status   = "signal-only"
+body = '''
+The description of the ResourceSection schema in openapi.json says how the enum reaches the wire:
+as query-string values on show and list, and as the typed ReturnSpec.with of POST /api/query,
+which is how openapi.json publishes it. The text moved in openapi.json, in temper-py's and
+temper-ts's generated code, in the ts-rs tree, in the query JSON-Schema snapshots and in the MCP
+run_query tool's input schema (tools_list.json); temper-rb
+carries no schema descriptions for it, so its generated tree is unchanged.
+
+Hand-written text in the client packages states the current contract: temper-ts's README imports
+from @tasker-systems/temper-ts (and its /schema and /testing subpaths); the temper-py and
+temper-rb error mappers' comments say which 422s carry the error envelope and that 500 and 503
+are declared on no operation; and the temper-rb gemspec names rubygems.org as its push host.
+
+What the server does is unchanged, and so is every request and answer shape. Only description
+and comment text moved, so a client on either side of the change sees the same behaviour.
+
+Why spec-correction too (ruling 35, decision 01a21d95-1e3d-70bb-a01f-c3b2d3e9e658): the shape
+movement the declared-class gate charges on POST /api/query is not this change's. It is #1480's
+oneOf→anyOf correction of RefusalReason (entry `open-enums-publish-any-of`), which the
+release-relative reading re-charges on every operation a change touches that reaches
+RefusalReason. This change's own movement is one description, additive.
+
+Release relevance: signal-only.
+'''
