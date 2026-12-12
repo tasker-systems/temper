@@ -1,6 +1,7 @@
 //! Every MCP tool that relays a budgeted door answers the door's enforced `429` as the caller's
-//! rate limit, never as an internal error: `invalid_params`, a message naming the rate limit and
-//! the wait, and `data` carrying `code` `TOO_MANY_REQUESTS` and `retry_after_secs`.
+//! rate limit, never as an internal error: `invalid_params`, a message naming the caller's budget
+//! and the wait, and `data` carrying `code` `TOO_MANY_REQUESTS`, `budget_refusal` (`true` for
+//! temper's own refusal, `false` for a limit in front of the API) and `retry_after_secs`.
 //!
 //! Each tool is driven through its own door against a stand-in API on a loopback listener that
 //! answers every request `429` with `Retry-After: 7`, the body a per-principal budget renders, and

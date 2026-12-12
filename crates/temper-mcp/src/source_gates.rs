@@ -1239,10 +1239,11 @@ fn relay_layer_functions() -> Vec<(String, String, syn::ItemFn)> {
 ///
 /// What it cannot see, and so passes:
 /// - a send built inside a closure, a combinator or a wrapper call (`get(1).await` for a closure
-///   returning the future, `try_join_all(ids.iter().map(|id| c.get(id)))`, `stream::iter(..).then(..)`,
-///   `wrap(c.x()).await`);
-/// - a macro that names a sub-client or a response rather than the client (`tokio::join!(rc.list(..))`
-///   after `let rc = client.resources()` is caught; the same over a client field is not);
+///   returning the future, `try_join_all(ids.iter().map(|id| c.get(id)))`,
+///   `stream::iter(..).then(..)`, `wrap(c.x()).await`);
+/// - a macro that names a client the detector does not track (a field, `ctx.client`; a
+///   sub-client bound through an `.await`; a parameter not typed `TemperClient`) or only a
+///   response;
 /// - a client reached other than through a `TemperClient` parameter or a plain `let` from
 ///   `relay_client(..)`: an `Arc<TemperClient>` or type-aliased parameter, a sub-client
 ///   parameter, a struct field, a tuple binding, `Arc::new(svc.relay_client(..)?)`;
@@ -1336,6 +1337,8 @@ fn the_relay_send_detector_tells_a_send_from_a_build() {
         // a send inside a macro, which syn cannot see into
         "async fn f(c: &TemperClient) { let (a,) = tokio::join!(c.x()); a.across_auth(g)?; }",
         "async fn f() { let c = svc.relay_client(parts)?; let rc = c.resources(); let (a,) = tokio::join!(rc.list(p)); a.map_err(h)?; }",
+        // a macro that names `relay_client` itself
+        "async fn f() { let (a,) = tokio::join!(svc.relay_client(parts)?.x()); a.map_err(h)?; }",
     ];
     for src in crossing {
         assert_eq!(sends_bypassing_across_auth(&item(src)), 0, "crosses: {src}");

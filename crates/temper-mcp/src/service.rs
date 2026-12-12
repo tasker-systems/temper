@@ -1039,8 +1039,8 @@ pub const RATE_LIMITED_CODE: &str = temper_core::error::TOO_MANY_REQUESTS_CODE;
 ///
 /// `data` carries [`RATE_LIMITED_CODE`], `budget_refusal` (whether the `429` was temper's own
 /// budget refusal) and, when a wait was named, `retry_after_secs`, so an agent can tell its own
-/// budget from a limit in front of the API, and wait, without parsing English. The relay never re-sends a `429` itself; when to try
-/// again is the caller's call.
+/// budget from a limit in front of the API, and wait, without parsing English. The relay never
+/// re-sends a `429` itself; when to try again is the caller's call.
 ///
 /// `None` for every other error.
 pub fn map_rate_limited(refusal: &ClientError) -> Option<rmcp::ErrorData> {

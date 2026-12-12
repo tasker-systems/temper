@@ -26,8 +26,9 @@ on temper://contexts/{ref}/resources (list); update_resource and update_resource
 write); and blob_manage (action commit) (blob write). blob_manage's answer moves from
 invalid_request (-32600) to invalid_params, with the same message and data as every other tool.
 
-Additive (mcp): the rate-limit answer's data gains budget_refusal. blob_manage, the one tool whose
-answer already carried data, now carries it alongside code and retry_after_secs.
+Additive (mcp): every 429 answer now carries data (code, budget_refusal, and retry_after_secs when
+a wait was named). At the last release none did: blob_manage's refusal carried no data, and every
+other tool answered an internal error.
 
 temperkb-client: ClientError::RateLimited carries retry_after_named (the wait came from the
 answer's Retry-After, not the 1 s fallback) and budget_refusal (the body is temper's own
