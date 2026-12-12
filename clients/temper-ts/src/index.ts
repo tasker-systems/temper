@@ -31,12 +31,9 @@ export { createTemperClient, type TemperClientOptions } from "./client.js";
 export { isLoopback, requireEndpoint } from "./validate.js";
 
 /**
- * The deploy gate's evidence. The steward logs this on every dispatch tick
- * (`agent/schedules/steward.ts`), which is how we confirm from PRODUCTION logs that the deployed
- * bundle actually resolved the `file:` dependency on this package — a `file:` dep that silently
- * failed to bundle is exactly the failure the log line exists to catch.
- *
- * Hand-synced with `package.json`'s `version`; reconcile the two (or generate this from it) at first
- * publish, when the string starts meaning something to a consumer.
+ * The package version, equal to `package.json`'s. The steward logs it on every dispatch tick
+ * (`agent/schedules/steward.ts`), which is how production logs confirm the deployed bundle resolved
+ * its `file:` dependency on this package — a `file:` dep that silently failed to bundle is exactly
+ * the failure the log line exists to catch.
  */
-export const TEMPER_TS_VERSION = "0.0.0";
+export { TEMPER_TS_VERSION } from "./version.js";
