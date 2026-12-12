@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'json'
+require 'time'
 
 module Temper
   class Error < StandardError
@@ -17,6 +18,17 @@ module Temper
   # Let these escape: Sidekiq retries a job whose exception escapes.
   class TransientError < Error; end
 
+  # A 429: a rate limit refused the request. Client#call never re-sends one, read or write.
+  #
+  # #retry_after is the wait the answer's Retry-After named, in whole seconds: delay-seconds as
+  # sent, or an HTTP-date counted down from now (a part-second rounds up, a date already past is
+  # 0). nil means the answer named no wait: no header, or one that is neither form. Send the
+  # request again no sooner than #retry_after seconds from now. #code is "TOO_MANY_REQUESTS" when
+  # the refusal is temper's own per-principal budget; a 429 from in front of the API (an edge
+  # limit, a proxy) may carry no envelope and no Retry-After, so #code and #retry_after are nil.
+  #
+  # Transient: the same request can succeed once the wait has passed, so a job that lets it
+  # escape is retried by its own queue.
   class RateLimited < TransientError
     attr_reader :retry_after
 
@@ -175,7 +187,22 @@ module Temper
     def retry_after_of(api_error)
       headers = api_error.response_headers || {}
       raw = headers['Retry-After'] || headers['retry-after']
-      raw && Integer(raw, exception: false)
+      raw && retry_after_seconds(raw.to_s, Time.now.utc)
+    end
+
+    # The wait one Retry-After value names, in whole seconds, or nil when it names none.
+    #
+    # RFC 9110 allows delay-seconds (what temper's server sends) or an HTTP-date, which an
+    # intermediary may send and which counts down from `now`. A part-second rounds up, so the wait
+    # is never shorter than the one named, and a date already past is 0. Anything else (a negative
+    # or fractional number, prose) names no wait: guessing a duration from it would not be honest.
+    def retry_after_seconds(raw, now)
+      value = raw.strip
+      return Integer(value, 10) if value.match?(/\A\d+\z/)
+
+      [(Time.httpdate(value) - now).ceil, 0].max
+    rescue ArgumentError
+      nil
     end
   end
 end

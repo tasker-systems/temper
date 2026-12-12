@@ -97,6 +97,20 @@ RSpec.describe Temper::ErrorMapper do
     expect(described_class.call(api_error(429, 'slow', { 'Retry-After' => 'Wed, 21 Oct' })).retry_after).to be_nil
   end
 
+  it 'reads an HTTP-date Retry-After as the seconds until it, and a past one as zero' do
+    soon = (Time.now.utc + 90).httpdate
+    expect(described_class.call(api_error(429, 'slow', { 'Retry-After' => soon })).retry_after).to be_between(88, 90)
+
+    past = (Time.now.utc - 90).httpdate
+    expect(described_class.call(api_error(429, 'slow', { 'Retry-After' => past })).retry_after).to eq(0)
+  end
+
+  it 'names no wait for a Retry-After that is neither delta-seconds nor an HTTP-date' do
+    ['-1', '1.5', 'soon', ''].each do |raw|
+      expect(described_class.call(api_error(429, 'slow', { 'Retry-After' => raw })).retry_after).to be_nil
+    end
+  end
+
   # The generated ApiClient rescues Faraday::TimeoutError / ConnectionFailed and
   # re-raises them as ApiError with a NIL code. Without this branch every timeout
   # falls through to a bare Temper::Error and Sidekiq dead-letters it.

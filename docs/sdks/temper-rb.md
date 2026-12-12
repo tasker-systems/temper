@@ -269,13 +269,20 @@ classified transient would spin forever and a 503 classified permanent would be 
 
 | Call | On a `TransientError` | On a `PermanentError` |
 |---|---|---|
-| **Idempotent read** (`show`, `list`, `search`, `whoami`, every `graph` operation) | retried, **3 attempts**, backoff 200ms then 400ms | raised on the first attempt |
+| **Idempotent read** (`show`, `list`, `search`, `whoami`, every `graph` operation) | retried, **3 attempts**, backoff 200ms then 400ms; a `RateLimited` is raised on the first attempt | raised on the first attempt |
 | **Write** (`create`, `update`, `delete`, `assert_relationship`, `set_facet`) | **never auto-retried** — raised | raised |
 
 > **Writes are never auto-retried, even on a 503.** The SDK classifies; it does not decide to
 > re-submit. Retrying a write it cannot prove failed is how you get two postmortems. A 401 is the one
 > exception, and it is not a re-submission — re-minting a token and replaying the call is repairing
 > *authentication*, not retrying the operation.
+
+> **A 429 is never re-sent, read or write.** Sent again inside the server's `Retry-After`, it meets the
+> same refusal. `RateLimited#retry_after` is the wait that answer named, in whole seconds
+> (delay-seconds as sent, or an HTTP-date counted down from now, a part-second rounded up), or `nil`
+> when it named none, as a 429 from in front of the API (an edge limit, a proxy) may. Send the request
+> again no sooner than that. `#code` is `"TOO_MANY_REQUESTS"` when the refusal is temper's own
+> per-principal budget.
 
 Two classifications are not derivable from the HTTP status alone:
 
