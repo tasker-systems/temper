@@ -1,0 +1,40 @@
+name: "Rust toolchain"
+description: "Installs stable Rust with rustup and makes it the default, plus the components a job asks for."
+author: "Tasker Systems"
+
+# Why this exists instead of `dtolnay/rust-toolchain@stable`:
+#
+# That action is referenced by a BRANCH, and SC-GHA-1 (audit-action-pins.sh) refuses every branch
+# or tag ref. It cannot usefully be SHA-pinned either: a branch has no release cadence, so a pin
+# would be bumped blind, forever, with no changelog to read (build-cli-binaries.yml gives the same
+# reason). rustup is preinstalled on every GitHub-hosted runner, so the action's work is these
+# lines. There is no rust-toolchain.toml in this repository, so `rustup default stable` is what
+# makes the job's cargo use stable.
+#
+# The two env exports carry over what the action set for every later step: incremental compilation
+# off and coloured cargo output, each only when the job has not set it already. (Its other exports
+# applied to rustc 1.66-1.71 only.)
+
+inputs:
+  components:
+    description: "Comma- or space-separated rustup components to add (e.g. `rustfmt, clippy`). Empty adds none."
+    required: false
+    default: ""
+
+runs:
+  using: "composite"
+  steps:
+    - name: Install stable Rust
+      shell: bash
+      env:
+        COMPONENTS: ${{ inputs.components }}
+      run: |
+        set -euo pipefail
+        set -f  # split the list on commas and whitespace, without glob expansion
+        flags=()
+        for c in ${COMPONENTS//,/ }; do flags+=(--component "$c"); done
+        rustup toolchain install stable --profile minimal --no-self-update "${flags[@]}"
+        rustup default stable
+        if [ -z "${CARGO_INCREMENTAL+set}" ]; then echo CARGO_INCREMENTAL=0 >> "$GITHUB_ENV"; fi
+        if [ -z "${CARGO_TERM_COLOR+set}" ]; then echo CARGO_TERM_COLOR=always >> "$GITHUB_ENV"; fi
+        rustc --version --verbose
