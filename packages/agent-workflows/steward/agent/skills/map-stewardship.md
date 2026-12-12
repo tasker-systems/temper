@@ -341,9 +341,14 @@ next run re-reads the **same delta** and processes it from the top.
 The re-run does not duplicate what already landed *because* of search-before-create. This
 is why that step is load-bearing on a resume, not just politeness:
 
-- The `relationship` tool's `assert` action is **idempotent** — it upserts on the active-edge invariant
-  (`uq_kb_edges_assertion`), so re-asserting an edge the crashed run already wrote is a
-  no-op, not a duplicate.
+- The `relationship` tool's `assert` action is **idempotent at the same polarity** — it upserts on
+  the active-edge invariant (`uq_kb_edges_assertion`: source, target, kind, label and home), so
+  re-asserting an edge the crashed run already wrote, as it wrote it, is a no-op, not a duplicate.
+  Polarity is not part of that identity: asserting the same edge with the **other** polarity is
+  refused with `invalid_params` naming the live edge, and nothing is recorded. That refusal is not
+  transient, so never retry it. Decide which direction is right: if the live edge is, leave it; if
+  yours is, `retype` the named edge (`edge_handle`, `edge_kind`, `polarity`), or `fold` it and
+  assert yours. A single refused assert fails only that call, so carry on with the rest of the tick.
 - `create_resource` is **not** idempotent — content dedup was retired (#219). A blind
   re-create *would* duplicate the node. `temper__search` before every create is the only
   thing standing between a resumed tick and a pile of duplicates: a node the crashed run
