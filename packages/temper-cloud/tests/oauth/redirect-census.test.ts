@@ -43,14 +43,10 @@ function authorizeRequest(redirectUri: string | null, clientId = "census-client-
   });
 }
 
-function tokenRequest(
-  fields: Record<string, string>,
-  extraHeaders: Record<string, string> = {},
-): Request {
+function tokenRequest(fields: Record<string, string>): Request {
   return new Request("https://temperkb.io/oauth/token", {
     method: "POST",
     headers: {
-      ...extraHeaders,
       "content-type": "application/x-www-form-urlencoded",
       "user-agent": "census-agent/1.0",
       "x-forwarded-for": "203.0.113.7",
@@ -395,55 +391,28 @@ describe("redirect census", () => {
       expectNoLeaks(raw);
     });
 
-    describe("with the client authenticated by HTTP Basic", () => {
-      const BASIC_SECRET = "basicsecretmarker";
-      const basic = (credentials: string) =>
-        `Basic ${Buffer.from(credentials, "utf8").toString("base64")}`;
-      const basicExchange = (authorization: string, clientId?: string) =>
-        tokenRequest(
-          {
-            grant_type: "authorization_code",
-            code: SECRETS.code,
-            code_verifier: SECRETS.code_verifier,
-            redirect_uri: "https://claude.ai/api/mcp/auth_callback",
-            ...(clientId ? { client_id: clientId } : {}),
-          },
-          { authorization },
-        );
-
-      it("takes the client_id from the form-urlencoded username, never the password", async () => {
-        const { proxyToken } = await import("../../src/oauth/auth0-proxy.js");
-        await proxyToken(basicExchange(basic(`basic%20client+id:${BASIC_SECRET}:with:colons`)));
-
-        const { raw, record } = onlyCensusRecord(info, TOKEN_EVENT);
-        expect(record.client_id).toBe("basic client id");
-        expectNoLeaks(raw, [BASIC_SECRET, "colons"]);
+    it("marks a repeated redirect_uri unchecked, whichever value Auth0 reads", async () => {
+      const { proxyToken } = await import("../../src/oauth/auth0-proxy.js");
+      const body = new URLSearchParams({
+        grant_type: "authorization_code",
+        client_id: "census-client-id",
+        code: SECRETS.code,
+        code_verifier: SECRETS.code_verifier,
       });
+      body.append("redirect_uri", "https://planted.example/cb");
+      body.append("redirect_uri", "https://claude.ai/api/mcp/auth_callback");
+      const res = await proxyToken(
+        new Request("https://temperkb.io/oauth/token", {
+          method: "POST",
+          headers: { "content-type": "application/x-www-form-urlencoded" },
+          body: body.toString(),
+        }),
+      );
+      expect(res.status).toBe(200);
 
-      it("prefers the form body's client_id", async () => {
-        const { proxyToken } = await import("../../src/oauth/auth0-proxy.js");
-        await proxyToken(basicExchange(basic(`other:${BASIC_SECRET}`), "form-client"));
-        const { raw, record } = onlyCensusRecord(info, TOKEN_EVENT);
-        expect(record.client_id).toBe("form-client");
-        expectNoLeaks(raw, [BASIC_SECRET]);
-      });
-
-      it.each([
-        ["a non-Basic scheme", `Bearer ${Buffer.from(`id:${BASIC_SECRET}`).toString("base64")}`],
-        ["credentials with no colon", basic(`id${BASIC_SECRET}`)],
-        ["an empty username", basic(`:${BASIC_SECRET}`)],
-        ["characters outside base64", `Basic !!${BASIC_SECRET}!!`],
-        ["a bad percent-encoding", basic(`%E0%A4%A:${BASIC_SECRET}`)],
-        ["no credentials", "Basic "],
-      ])("logs client_id null for %s", async (_label, authorization) => {
-        const { proxyToken } = await import("../../src/oauth/auth0-proxy.js");
-        const res = await proxyToken(basicExchange(authorization));
-        expect(res.status).toBe(200);
-
-        const { raw, record } = onlyCensusRecord(info, TOKEN_EVENT);
-        expect(record.client_id).toBeNull();
-        expectNoLeaks(raw, [BASIC_SECRET]);
-      });
+      const { raw, record } = onlyCensusRecord(info, TOKEN_EVENT);
+      expect(record).toMatchObject({ redirect_checked: false, host: "https://planted.example" });
+      expectNoLeaks(raw);
     });
 
     it("logs nothing when Auth0 refuses the exchange", async () => {

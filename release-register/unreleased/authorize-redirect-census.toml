@@ -12,12 +12,12 @@ What changed: on an instance fronted by an external IdP, the Auth0 proxy writes 
   also carries `refusal`: `invalid_redirect_uri`, `missing_state` or `proxy_secret_unavailable`.
 - `oauth.token.redirect_census`: one line when Auth0 answers an `authorization_code` exchange at
   `POST /oauth/token` (`proxyToken`) with 200. It is logged for the client's own redirect_uri,
-  before the loopback rewrite to the relay. Its `client_id` comes from the form body, or else
-  from the username of an HTTP Basic `Authorization` header (form-urlencoded per RFC 6749
-  §2.3.1). The password is never decoded into the line, and a malformed header logs
-  `client_id: null`. `redirect_checked` is true when the proxy forwarded the redirect_uri to
-  Auth0 unchanged, so Auth0 compared it with the one the login used. It is false for a loopback
-  redirect_uri, which Auth0 saw only as the relay.
+  before the loopback rewrite to the relay. Its `client_id` comes from the form body only. The
+  proxy does not forward the `Authorization` header to Auth0, so a client_id carried there is
+  never checked and never logged. `redirect_checked` is true when the request carried exactly
+  one redirect_uri and the proxy forwarded it to Auth0 unchanged, so Auth0 compared it with the
+  one the login used. It is false for a loopback redirect_uri, which Auth0 saw only as the
+  relay, and for a request that repeats redirect_uri.
 
 Both lines carry the `client_id` and the redirect_uri's shape. For a loopback redirect_uri the
 shape is the host form (`127.0.0.1`, `localhost` or `[::1]`, never the port) and the path. For any

@@ -240,8 +240,8 @@ export const REDIRECT_CENSUS_EVENT = "oauth.authorize.redirect_census";
  * The event every token census line carries. `proxyToken` emits one only when Auth0 answers an
  * `authorization_code` exchange with 200, which takes a real login. Its `redirect_checked`
  * says whether Auth0 also compared the logged redirect_uri with the one the login used: true
- * when the proxy forwarded the client's redirect_uri unchanged, false for a loopback one the
- * proxy replaced with the relay. Only token lines with `redirect_checked: true` may seed a
+ * when the proxy forwarded the client's single redirect_uri unchanged, false for a loopback one
+ * the proxy replaced with the relay or for a request that repeats redirect_uri. Only token lines with `redirect_checked: true` may seed a
  * redirect_uri allowlist; every other census line is a candidate to read.
  */
 export const REDIRECT_CENSUS_TOKEN_EVENT = "oauth.token.redirect_census";
@@ -332,24 +332,6 @@ function isLoopbackHostname(hostname: string): boolean {
  */
 function isOpaqueUrl(u: URL): boolean {
   return !u.pathname.startsWith("/");
-}
-
-/**
- * The client_id an HTTP Basic `Authorization` header carries: the username part of the
- * decoded credentials, form-urlencoded per RFC 6749 §2.3.1, or null when the header is absent
- * or malformed. Only the text before the first `:` is decoded; the password is never returned.
- */
-export function basicAuthClientId(authorization: string | null): string | null {
-  const match = authorization ? /^Basic +([A-Za-z0-9+/]+={0,2}) *$/i.exec(authorization) : null;
-  if (!match) return null;
-  const credentials = Buffer.from(match[1], "base64").toString("utf8");
-  const colon = credentials.indexOf(":");
-  if (colon <= 0) return null;
-  try {
-    return decodeURIComponent(credentials.slice(0, colon).replace(/\+/g, " "));
-  } catch {
-    return null;
-  }
 }
 
 /** `value` cut to `limit` characters, and whether it was cut. */
@@ -560,8 +542,8 @@ export function handleMcpCallback(req: Request): Response {
  *
  * When Auth0 answers an `authorization_code` exchange with 200, emits one token census line
  * for the client's own redirect_uri while the census window is open (see
- * `REDIRECT_CENSUS_TOKEN_EVENT`). Its `client_id` is the form body's, or else the username of
- * an HTTP Basic `Authorization` header.
+ * `REDIRECT_CENSUS_TOKEN_EVENT`). Its `client_id` is the form body's: the `Authorization`
+ * header is not forwarded to Auth0, so a client_id carried there is never checked.
  */
 export async function proxyToken(req: Request): Promise<Response> {
   const auth0Domain = requireEnv("AUTH_ISSUER").replace(/\/+$/, "");
@@ -573,8 +555,9 @@ export async function proxyToken(req: Request): Promise<Response> {
   // The client's own values, read before the loopback rewrite below replaces redirect_uri.
   const clientId = params.get("client_id");
   const clientRedirectUri = params.get("redirect_uri");
-  const authorization = req.headers.get("authorization");
-  let redirectChecked = true;
+  // Auth0 compares a redirect_uri only when exactly one is sent and forwarded unchanged. With
+  // repeats, the logged first value may not be the one Auth0 read.
+  let redirectChecked = params.getAll("redirect_uri").length === 1;
 
   if (grantType === "authorization_code") {
     const redirectUri = params.get("redirect_uri");
@@ -599,7 +582,7 @@ export async function proxyToken(req: Request): Promise<Response> {
     emitCensus(Date.now(), () => ({
       event: REDIRECT_CENSUS_TOKEN_EVENT,
       redirect_checked: redirectChecked,
-      ...redirectCensusFields(clientId ?? basicAuthClientId(authorization), clientRedirectUri),
+      ...redirectCensusFields(clientId, clientRedirectUri),
     }));
   }
 
