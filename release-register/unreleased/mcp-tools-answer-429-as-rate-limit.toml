@@ -1,30 +1,41 @@
-title    = "Every MCP tool answers an API 429 as the caller's rate limit, carrying the wait"
+title    = "Every MCP tool answers a 429 as a rate limit, naming the budget and the wait only when the answer did"
 pr       = "self"
-classes  = ["additive", "behavioral", "spec-correction"]
+classes  = ["behavioral", "spec-correction"]
 surfaces = ["mcp", "http", "clients"]
 status   = "signal-only"
 body = '''
-Behavioral (mcp): when the API refuses a relayed call 429 TOO_MANY_REQUESTS, every MCP tool and
-the resources protocol answer a JSON-RPC invalid_params error (-32602), the kind the tools give
-the caller's other refusals. Its message names the rate limit and the wait in whole seconds
-("Retry after 7s."), and its data is {"code": "TOO_MANY_REQUESTS", "retry_after_secs": <n>}, the
-wait the API's Retry-After named, rounded up. The relay does not re-send. The answer is given by
-the one mapping every relayed call crosses, so no tool's own mapping can turn a 429 into an
-internal error. The tools that relay a budgeted door are search; run_query; create_resource and
-ingest_begin (ingest); element_trail (graph); list_resources and resources/list (list);
-update_resource and update_resource_meta (resource write); and blob_manage commit (blob write).
-blob_manage's answer moves from invalid_request (-32600) to invalid_params, with the same message
-and data as every other tool.
+Behavioral (mcp): when a relayed call meets a 429, every MCP tool and the resources protocol
+answer a JSON-RPC invalid_params error (-32602), never an internal error. invalid_params is the
+kind the tools give the caller's not-found (404), conflict (409) and gone (410) refusals and some
+tools' bare 403. The message names the rate limit. It says the caller's budget for the call is
+spent only when the 429 carries temper's own TOO_MANY_REQUESTS envelope; a 429 from in front of
+the API (the per-IP edge limit, a proxy) is called a rate limit and no more. data is
+{"code": "TOO_MANY_REQUESTS"}, with "retry_after_secs": <n> and "Retry after <n>s." in the message
+only when the answer's Retry-After named a wait (whole seconds, rounded up, at least 1). The relay
+does not re-send. Every relayed send crosses the one mapping that gives this answer, and a source
+gate in temper-mcp holds new tools to it.
+
+The tools that reach a budgeted door are search; run_query; create_resource and segmented_ingest
+(action begin) (ingest); element_trail (graph); list_resources, resources/list and resources/read
+on temper://contexts/{ref}/resources (list); update_resource and update_resource_meta (resource
+write); and blob_manage (action commit) (blob write). blob_manage's answer moves from
+invalid_request (-32600) to invalid_params, with the same message and data as every other tool.
+
+temperkb-client: ClientError::RateLimited carries retry_after_named (the wait came from the
+answer's Retry-After, not the 1 s fallback) and budget_refusal (the body is temper's own
+TOO_MANY_REQUESTS refusal). A Rust pattern that names retry_after alone needs `..`.
 
 Shape (http, clients): the documented 429 on the five blob write operations now reads "Too many
 blob write requests: this principal's budget is spent", as the other budgeted operations do, and
 the 429 on POST /api/access/requests reads "Too many access requests from this principal
 recently". Description only; the TS SDK's schema.ts regenerates.
 
-Who observes: only a deployment with RATE_LIMIT_MODE=enforce and a budget set, and on it an agent
-past its budget. Under observe, or with no budget, nothing is refused. Witnesses in
-crates/temper-mcp/tests/rate_limited_answer_test.rs (one per budget an MCP tool reaches) and
-temper-mcp's service unit tests.
+Who observes: an agent whose call meets a 429. From temper, that takes RATE_LIMIT_MODE=enforce and
+a budget set; under observe, or with no budget, temper refuses nothing. From in front of the API,
+any deployment whose edge or proxy limits the relay. Witnesses in
+crates/temper-mcp/tests/rate_limited_answer_test.rs (one per budget an MCP tool reaches, an edge
+429 with and without Retry-After, a Retry-After of 0), temper-mcp's service unit tests and its
+every_relayed_send_crosses_across_auth gate, and temper-client's 429 tests.
 
 Why spec-correction too (ruling 35, decision 01a21d95-1e3d-70bb-a01f-c3b2d3e9e658): the shape
 movement the declared-class gate charges on the six operations whose 429 description this changes
