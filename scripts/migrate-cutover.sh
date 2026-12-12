@@ -45,13 +45,13 @@
 #
 #   `cargo run --release` reuses an existing artifact. EDITING a migration does invalidate
 #   it: `sqlx::migrate!` emits an `include_str!` per file — `sqlx-macros-core-0.8.6`'s
-#   migrate.rs:62-63 says so in a comment, *"this tells the compiler to watch this path for
+#   `migrate` module says so in a comment, *"this tells the compiler to watch this path for
 #   changes"* — so rustc records every migration as a dependency, and this repo's own
 #   `target/release/deps/temper_migrate-*.d` lists all 195 of them twice.
 #
 #   What escapes is **adding a new file**. The macro watches only the paths it read, never
 #   the directory, so a set that gained a migration since the last build runs silently
-#   short. (`temper-artifacts:plans/2026-08-21-data-artifact-shape-registry.md:45-47`
+#   short. (The temper-artifacts plan `plans/2026-08-21-data-artifact-shape-registry.md`
 #   prescribes the `touch` below as the mitigation, though it states the cause too broadly
 #   as "editing"; the dep file above is the counter-evidence.)
 #
@@ -130,7 +130,7 @@ log_section "Pre-flight checks"
 # operator's laptop. This repo makes that likelier than it sounds: `.env` sets the dev
 # database and `.env.local` sets the POOLED Neon endpoint, which is DEPLOYING.md's own
 # trap. No fallback here — an unset target is a refusal.
-[[ -n "${DATABASE_URL:-}" ]] || die "DATABASE_URL is unset or empty. temper-migrate would fall back to the local dev database (crates/temper-migrate/src/lib.rs:44-45), apply everything there, and report success. Set it to the unpooled neondb_owner URI — DEPLOYING.md § 'Cutover command — what to actually run'."
+[[ -n "${DATABASE_URL:-}" ]] || die "DATABASE_URL is unset or empty. temper-migrate would fall back to the local dev database (temper-migrate's connect()), apply everything there, and report success. Set it to the unpooled neondb_owner URI — DEPLOYING.md § 'Cutover command — what to actually run'."
 
 # Host and database only. The password is never read out of the URI, let alone printed:
 # the authority is everything before the first `/`, and credentials are everything up to
@@ -153,7 +153,7 @@ case "$TARGET_HOST" in
     *-pooler.*)
         log_warn "${TARGET_HOST} looks like Neon's POOLED endpoint. The sqlx migrator takes a"
         log_warn "session-level advisory lock and the pooled endpoint is PgBouncer in transaction"
-        log_warn "mode — use DATABASE_URL_UNPOOLED's host instead (DEPLOYING.md:207-213)."
+        log_warn "mode — use DATABASE_URL_UNPOOLED's host instead (DEPLOYING.md § 'Cutover command — what to actually run')."
         ;;
 esac
 
@@ -244,8 +244,8 @@ fi
 # Check B — reachability.
 #
 # The one that bites on 12e6df95. Not `HEAD == origin/main`: a cutover legitimately runs
-# from an unmerged branch (DEPLOYING.md § "Cutover command — what to actually run": a preview). What must be true is that these
-# bytes exist somewhere other than this laptop.
+# from an unmerged branch (DEPLOYING.md § "Cutover command — what to actually run": a
+# preview). What must be true is that these bytes exist somewhere other than this laptop.
 #
 # `--prune`, and it is load-bearing. Without it a remote-tracking ref for a branch that was
 # deleted or force-pushed upstream survives locally, and `git branch -r --contains HEAD`
@@ -337,9 +337,9 @@ echo ""
 log_section "Applying"
 
 # `exec` on purpose: the runner's exit codes are the operator's whole diagnosis (3 refusal,
-# 4 disagreement about history, 5 unsafe replay posture, which wins over a halt, and anything
-# else a genuine failure or a lock timeout to retry — DEPLOYING.md's exit table under § "Cutover
-# command — what to actually run") and exec hands them back untouched. This script must never reinterpret them; vercel-build.sh
-# already owns that translation for the build path.
+# 4 disagreement about history, 5 unsafe replay posture, and anything else a genuine failure
+# or a lock timeout to retry — DEPLOYING.md's exit table under § "Cutover command — what to
+# actually run") and exec hands them back untouched. This script must never reinterpret them;
+# vercel-build.sh already owns that translation for the build path.
 # shellcheck disable=SC2086
 exec $MIGRATE_CMD

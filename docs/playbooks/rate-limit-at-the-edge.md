@@ -24,7 +24,8 @@ Plan for three layers, because per-IP limits alone cannot separate people:
 2. **Per-identity limits**: fairness between users, keyed on the verified principal, so many
    people behind one address do not share a budget. Temper ships these as optional per-principal
    budgets, configured in the API's environment: see
-   [Per-principal budgets](https://github.com/tasker-systems/temper/blob/main/DEPLOYING.md#per-principal-budgets-rate-limits). This playbook covers the edge.
+   [Per-principal budgets](https://github.com/tasker-systems/temper/blob/main/DEPLOYING.md#per-principal-budgets-rate-limits).
+   This playbook covers the edge.
 3. **Capacity headroom**: enough database that layers 1 and 2 can be generous.
 
 ## Prerequisites

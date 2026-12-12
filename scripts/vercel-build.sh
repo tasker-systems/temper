@@ -194,5 +194,9 @@ else
   echo "history (4), nor an unsafe replay posture (5), so a migration ran and broke. The ledger" >&2
   echo "recorded it:" >&2
   echo "  SELECT * FROM migration_current WHERE state <> 'success' ORDER BY version;" >&2
+  echo "" >&2
+  echo "If the error above is 'canceling statement due to lock timeout', nothing broke: that migration" >&2
+  echo "rolled back and the previous deployment keeps serving. Redeploy, at lower traffic if it fires" >&2
+  echo "again (DEPLOYING.md § 'Cutover command — what to actually run')." >&2
 fi
 exit "$rc"
