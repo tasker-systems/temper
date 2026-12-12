@@ -285,8 +285,9 @@ The reads are `resources.show`, `resources.list`, `resources.edges`, `contexts.s
 `resources.create`, `resources.update`, `resources.delete`, `contexts.create` and every
 `cognitive_maps` method: `create`, `author`, `assert_relationship` and `set_facet`. A call you
 make yourself through `client.call` is a write unless you pass `idempotent: true`. In 0.6.6 a 429 on
-a read is a `TransientError` like any other, so it is made up to three times, and `#retry_after`
-reads delay-seconds only: an HTTP-date gives `nil`.
+a read is a `TransientError` like any other, so it is made up to three times. `#retry_after` is
+the header read as a Ruby `Integer()`, unclamped (`-3` stays `-3`), and `nil` for anything that
+is not an integer, an HTTP-date included.
 
 > **Writes are never auto-retried, even on a 503.** The SDK classifies; it does not decide to
 > re-submit. Retrying a write it cannot prove failed is how you get two postmortems. A 401 is the one

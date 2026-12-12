@@ -181,7 +181,7 @@ The split is load-bearing, not decorative: Sidekiq retries a job whose exception
 escapes, so a 409 classified transient would spin forever and a 503 classified
 permanent would be silently dropped.
 
-Idempotent reads are made up to three times on 5xx and transport failures. **Writes are
+Idempotent reads are made up to three times on a 5xx, a 429 or a transport failure. **Writes are
 never auto-retried.** The SDK classifies; it does not decide to re-submit.
 
 ## Composition bounds raise before the request `[2026-08-28]`
