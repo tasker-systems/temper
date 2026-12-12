@@ -51,6 +51,10 @@
 #     docker action's `runs.image`. The Postgres service images are tag refs today;
 #   * what a pinned action does at run time: one that downloads a binary or runs `npm install`
 #     fetches whatever its own pins resolve to (SC-IN-1);
+#   * a `uses` key in YAML's explicit-key form (`? uses` on one line, `: <ref>` on the next): no
+#     line carries `uses:`, so it is not seen at all;
+#   * the text of a block scalar (a `run: |` script) and of a value or trailing comment is not read
+#     for `uses`: a heredoc that prints `- uses: x@v1` is text, not a step;
 #   * workflows outside .github/workflows, such as the projected .conventions/baseline tree, which
 #     GitHub does not run.
 #
@@ -72,8 +76,19 @@ USES = re.compile(r'^\s*(?:-\s+)?uses:\s*([^\s#]+)\s*(#.*)?$')
 SHA_REF = re.compile(r'^[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}$')
 DIGEST = re.compile(r'^docker://\S+@sha256:[0-9a-f]{64}$')
 TRAILER = re.compile(r'^#\s*v?\d+(\.\d+){0,2}(-[0-9A-Za-z.-]+)?\s*$')
-# Any `uses` key, in any spelling: bare or quoted, after `- `, `{` or `,` (a flow mapping).
-ANY_USES = re.compile(r'''(^|[\s{,])["']?uses["']?\s*:''')
+# A `uses` key in a KEY position, bare or quoted: at the start of a line or a sequence item, or
+# inside a flow collection that opens a line's value. The word in a value (`name: what uses: means`)
+# or a trailing comment is prose, not a key.
+KEY_USES = re.compile(r'''^\s*(?:-\s+)*["']?uses["']?\s*:''')
+FLOW_VALUE = re.compile(r'''^\s*(?:-\s+)*(?:[^\s:#{}\[\],]+\s*:\s+)?[{\[]''')
+FLOW_USES = re.compile(r'''[{,]\s*["']?uses["']?\s*:''')
+# A key whose value is a block scalar (`run: |`, `script: >-`): its content lines are text, not YAML.
+BLOCK_SCALAR = re.compile(r'''^(\s*(?:-\s+)*)\S[^#]*?:\s*[|>][-+0-9]*\s*(?:#.*)?$''')
+TRAILING_COMMENT = re.compile(r'\s#.*$')
+
+def unreadable_uses(line):
+    bare = TRAILING_COMMENT.sub('', line)
+    return bool(KEY_USES.match(bare) or (FLOW_VALUE.match(bare) and FLOW_USES.search(bare)))
 UNREADABLE_REF = ('>', '|', '{', '[', '*', '&', '!')
 
 def action_file(directory):
@@ -97,12 +112,20 @@ while queue:
         continue
     seen.add(path)
     rel = os.path.relpath(path, os.getcwd())
+    block = None  # the column a block scalar's key starts at, while inside its content
     for n, line in enumerate(open(path).read().split('\n'), 1):
+        if block is not None:
+            if not line.strip() or len(line) - len(line.lstrip(' ')) > block:
+                continue
+            block = None
         if line.lstrip().startswith('#'):
             continue
+        b = BLOCK_SCALAR.match(line)
+        if b:
+            block = len(b.group(1))
         m = USES.match(line)
         if not m or m.group(1).startswith(UNREADABLE_REF):
-            if ANY_USES.search(line):
+            if unreadable_uses(line):
                 failures.append(f'{rel}:{n}  {line.strip()}  — a `uses` key in a form this guard cannot read; '
                                 'write it as `uses: <ref>` on one line')
             continue

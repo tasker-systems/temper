@@ -38,6 +38,7 @@ runs:
         flags=()
         for c in ${COMPONENTS//,/ }; do flags+=(--component "$c"); done
         log="$(mktemp)"
+        trap 'rm -f "$log"' EXIT
         for attempt in 1 2 3 4 5; do
           status=0
           rustup toolchain install stable --profile minimal --no-self-update "${flags[@]}" 2>&1 | tee "$log" || status=$?
@@ -49,7 +50,6 @@ runs:
           echo "rustup hit a release-server update; retrying in 30 s (retry $attempt of 4)" >&2
           sleep 30
         done
-        rm -f "$log"
         rustup default stable
         if [ -z "${CARGO_INCREMENTAL+set}" ]; then echo CARGO_INCREMENTAL=0 >> "$GITHUB_ENV"; fi
         if [ -z "${CARGO_TERM_COLOR+set}" ]; then echo CARGO_TERM_COLOR=always >> "$GITHUB_ENV"; fi

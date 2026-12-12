@@ -164,6 +164,16 @@ jobs:
   build:
     steps:
       - uses: actions/checkout@${SHA} # v7.0.1
+      - {uses: actions/setup-node@v7}
+EOF
+check "a flow-mapping uses: with no space after the brace FAILS as unreadable" fail "{uses: actions/setup-node@v7}  — a \`uses\` key in a form this guard cannot read"
+
+fixture
+cat > "${FIX}/.github/workflows/a.yml" <<EOF
+jobs:
+  build:
+    steps:
+      - uses: actions/checkout@${SHA} # v7.0.1
       - "uses": actions/setup-node@v7
 EOF
 check "a quoted uses key FAILS as unreadable" fail "\"uses\": actions/setup-node@v7  — a \`uses\` key in a form this guard cannot read"
@@ -178,6 +188,30 @@ jobs:
           actions/setup-node@v7
 EOF
 check "a block-scalar uses: FAILS as unreadable" fail "uses: >-  — a \`uses\` key in a form this guard cannot read"
+
+# The word in prose is not a key: a value, a trailing comment and a run: | script all pass.
+fixture
+cat > "${FIX}/.github/workflows/a.yml" <<'EOF'
+jobs:
+  build:
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: what uses: means
+        run: echo "this step uses: nothing, {uses: x}"
+      - run: make  # uses: foo
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with: {tool: nextest}  # {uses: x} would be the flow spelling
+      - name: Write a workflow
+        run: |
+          cat > generated.yml <<YML
+          steps:
+            - uses: actions/setup-node@v7
+            - { uses: actions/cache@v4 }
+          YML
+      - run: >-
+          echo uses: folded
+EOF
+check "uses: in a value, a trailing comment (even on a flow line) or a run: block scalar passes" pass ""
 
 fixture
 cat > "${FIX}/.github/workflows/a.yml" <<EOF
