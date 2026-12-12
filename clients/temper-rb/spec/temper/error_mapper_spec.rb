@@ -97,17 +97,44 @@ RSpec.describe Temper::ErrorMapper do
     expect(described_class.call(api_error(429, 'slow', { 'Retry-After' => 'Wed, 21 Oct' })).retry_after).to be_nil
   end
 
-  it 'reads an HTTP-date Retry-After as the seconds until it, and a past one as zero' do
-    soon = (Time.now.utc + 90).httpdate
-    expect(described_class.call(api_error(429, 'slow', { 'Retry-After' => soon })).retry_after).to be_between(88, 90)
+  describe 'a 429 Retry-After' do
+    def wait(raw)
+      described_class.call(api_error(429, 'slow', { 'Retry-After' => raw })).retry_after
+    end
 
-    past = (Time.now.utc - 90).httpdate
-    expect(described_class.call(api_error(429, 'slow', { 'Retry-After' => past })).retry_after).to eq(0)
-  end
+    # `at` in each of the three HTTP-date forms RFC 9110 has a recipient accept.
+    def http_dates(at)
+      {
+        'IMF-fixdate' => at.httpdate,
+        'RFC 850' => at.strftime("#{Date::DAYNAMES[at.wday]}, %d-#{Date::ABBR_MONTHNAMES[at.month]}-%y %H:%M:%S GMT"),
+        'asctime' => at.asctime
+      }
+    end
 
-  it 'names no wait for a Retry-After that is neither delta-seconds nor an HTTP-date' do
-    ['-1', '1.5', 'soon', ''].each do |raw|
-      expect(described_class.call(api_error(429, 'slow', { 'Retry-After' => raw })).retry_after).to be_nil
+    it 'reads each HTTP-date form as the seconds until it, and a past one as zero' do
+      http_dates(Time.now.utc + 90).each { |form, raw| expect(wait(raw)).to be_between(88, 90), "#{form}: #{raw}" }
+      http_dates(Time.now.utc - 90).each { |form, raw| expect(wait(raw)).to eq(0), "#{form}: #{raw}" }
+      # RFC 9110's own examples: a two-digit RFC 850 year of 50 or more is 19xx, and asctime pads a
+      # one-digit day with a space.
+      expect(wait('Sunday, 06-Nov-94 08:49:37 GMT')).to eq(0)
+      expect(wait('Sun Nov  6 08:49:37 1994')).to eq(0)
+    end
+
+    it 'names no wait for a value that is neither delta-seconds nor an HTTP-date' do
+      [
+        '-1', '1.5', 'soon', '',
+        # Over the bound.
+        '9007199254740992', '9' * 4301,
+        # Date-shaped, but no date.
+        'Mon, 99 Jan 2030 99:99:99 GMT', 'Mon, 31 Feb 2030 00:00:00 GMT',
+        # RFC 5322 dates that are not HTTP-dates.
+        '12 Dec 2030 12:00:10', 'Thu, 12 Dec 2030 12:00:10 +0200', 'Thu, 12 Dec 2030 12:00:10 XYZ'
+      ].each { |raw| expect(wait(raw)).to be_nil, raw }
+    end
+
+    it 'reads delta-seconds up to the largest safe integer' do
+      expect(wait('9007199254740991')).to eq(9_007_199_254_740_991)
+      expect(wait('0007')).to eq(7)
     end
   end
 

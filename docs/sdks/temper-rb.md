@@ -279,10 +279,11 @@ classified transient would spin forever and a 503 classified permanent would be 
 
 > **A 429 is never re-sent, read or write.** Sent again inside the server's `Retry-After`, it meets the
 > same refusal. `RateLimited#retry_after` is the wait that answer named, in whole seconds
-> (delay-seconds as sent, or an HTTP-date counted down from now, a part-second rounded up), or `nil`
-> when it named none, as a 429 from in front of the API (an edge limit, a proxy) may. Send the request
-> again no sooner than that. `#code` is `"TOO_MANY_REQUESTS"` when the refusal is temper's own
-> per-principal budget.
+> (delay-seconds as sent, or an HTTP-date in any of RFC 9110's three forms counted down from now, a
+> part-second rounded up), or `nil` when it named none, as a 429 from in front of the API (an edge
+> limit, a proxy) may, or named delay-seconds over 2**53 - 1. Send the request again no sooner than
+> that. The value is the server's, or an intermediary's: if you sleep on it, hold it to a ceiling of
+> your own. `#code` is `"TOO_MANY_REQUESTS"` when the refusal is temper's own per-principal budget.
 
 Two classifications are not derivable from the HTTP status alone:
 
