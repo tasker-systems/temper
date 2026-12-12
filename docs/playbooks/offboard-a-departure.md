@@ -3,8 +3,8 @@
 **For operators** — someone with system-admin standing on a Temper deployment, handling a
 person who has left.
 
-By the end you will have ended a departing person's admission and the credentials behind it,
-handed off the work they owned, and know the figure to quote when nobody acts at all.
+By the end you will have ended a departing person's access to the deployment and the credentials
+behind it, handed off the work they owned, and know the figure to quote when nobody acts at all.
 Nothing here deletes content: a normal departure erases nothing, and every act in this
 runbook is reversible by design (see [What this does not cover](#what-this-does-not-cover)).
 
@@ -24,7 +24,7 @@ runbook is reversible by design (see [What this does not cover](#what-this-does-
 - **For the staleness readout only:** `psql` and the database connection string. Steps 1 and 2
   need neither.
 
-## Why the revoke is the acting control
+## Why deactivation is the acting control
 
 If your deployment derives team membership from IdP groups, it is natural to reach for the IdP
 first: remove the person from the mapped group there and expect their Temper reach to follow.
@@ -39,31 +39,51 @@ This is also why the staleness readout below is a **diagnostic and not a control
 sign-in. It does not say their reach agrees with the IdP now, and it is not the thing that
 ends a departure.
 
-**`temper admin access revoke` is.** It takes effect in the transaction you run it in and
+**`temper admin access deactivate` is.** It takes effect in the transaction you run it in and
 waits for no login, which is why it is step 1.
+
+## Deactivate for a departure, revoke for a dispute
+
+Temper has two acts that end a person's admission, and both share the property above. Each also
+demotes the person from system-admin if they held it, and ends their live refresh chains in the
+same transaction, so no held credential is carried forward and no later sign-in mints a renewable
+session. They differ in what the person can still reach afterwards:
+
+| | `temper admin access deactivate` | `temper admin access revoke` |
+| --- | --- | --- |
+| **What they can still reach** | Nothing. The API and MCP refuse every request they make with `401`, the self-service routes included. | The self-service routes, such as their own profile, their invitations, and a review request contesting the revocation. Every route that reads or writes content refuses them. |
+| **Legal from** | Every live standing: approved, denied, requested, or revoked. | Approved only. |
+| **Why, on the record** | No free text. The ledger records who acted and the standing it moved from and to. | `--reason`, required, carried on the ledger for whoever reviews a contest. |
+| **Reversed by** | `temper admin access reactivate`, which restores the standing they held before. | `temper admin access approve`. |
+
+**Deactivate for a departure.** Someone who has left has nothing to contest through Temper and no
+reason to reach any route, so leave none open.
+
+**Revoke for an access dispute**, where the person is still in the organization and may contest the
+decision. A revoked person keeps exactly the door a contest needs: a review request reaches the
+operators' queue with your reason beside it. Reaching it takes a token, which is why a revoked
+principal can still complete a sign-in. Exactly what that token can and cannot do is stated in the
+SAML playbook's [Limitations](./self-host-with-saml.md#limitations).
 
 ## The sequence
 
-### 1. End their admission
-
-```bash
-temper admin access revoke <departing-uuid> --reason "left the org 2026-03-14; offboarded by IT"
-```
-
-In one transaction this sets the principal's standing to revoked, demotes them from
-system-admin if they held it, and ends their live refresh chains — so no held credential is
-carried forward and no later sign-in mints a replacement.
-
-`--reason` is required, and it is not bookkeeping: it is the only free-text record of why,
-and it is what a reviewer reads if the person later contests the revocation.
-
-**`revoke` is legal only from `approved` standing.** If it refuses because the principal was
-previously denied, or has a request still open, use `deactivate` instead — it is legal from
-every live state and reaches the same place:
+### 1. Deactivate them
 
 ```bash
 temper admin access deactivate <departing-uuid>
 ```
+
+In one transaction this sets the principal's standing to deactivated, demotes them from
+system-admin if they held it, and ends their live refresh chains — so no held credential is
+carried forward and no later sign-in mints a replacement. From then on the API and MCP refuse
+every request they make with `401`, even with a validly signed token.
+
+**It takes no reason.** The ledger entry records who acted and the standing it moved from and to,
+and nothing else. Keep the why (the departure date, who asked) in your own offboarding record.
+
+**`deactivate` is legal from every live standing**: approved, denied, requested, or revoked. That
+includes someone you revoked earlier, so it also finishes a departure that began as a dispute. It
+refuses only a principal who is already deactivated.
 
 **Decide a pending join request before you deactivate.** If the person has a join request open
 (`temper admin requests list`), decide it first with `temper admin requests review <id>
@@ -73,24 +93,26 @@ deactivation, because only `temper admin access reactivate` lifts it. A request 
 parked until someone reactivates them.
 
 **This is a standing act.** It moves the principal's *admission* to a deactivated state that
-`temper admin access reactivate` restores from — and it is the same act the SAML playbook's
+`temper admin access reactivate` restores from, back to whatever standing they held before. It is
+the same act the SAML playbook's
 [deactivating an account](./self-host-with-saml.md#deactivating-an-account-authn-control)
-describes as the authn control: a deactivated principal is rejected by the API auth middleware
-(`401`) even with a valid token, so a deactivated account stops *authenticating* at all.
+describes as the authn control: a deactivated account stops *authenticating* at all.
 
-A revoked principal can still complete a sign-in, by design — contesting a revocation requires
-a token. Exactly what that token can and cannot do is stated in the SAML playbook's
-[Limitations](./self-host-with-saml.md#limitations); read it there rather than inferring it. If
-you need the sign-in itself to stop, that is your IdP's control, not Temper's.
+A deactivated person can still complete a sign-in at your IdP. On a SAML deployment, Temper's
+authorization server answers it with a short-lived access token and no refresh token. Whoever
+issued the token, every route refuses it. If you need the sign-in itself to stop, that is your
+IdP's control, not Temper's.
 
 > [!IMPORTANT]
 > **`INTERNAL_RESOLVE_URL` must be set for this step to end refresh chains.**
 > `temper admin saml provision` emits it only into a freshly generated bundle, so a SAML
 > deployment upgraded from before it existed will not have it, and nothing reports its absence —
-> logins and refreshes keep returning `200`. After running the revoke, read the API's
+> logins and refreshes keep returning `200`. After deactivating, read the API's
 > `standing terminal ended no refresh chains` warning: a **non-zero** `ownerless_live_chains`
-> means the variable is missing. Point it at your API origin's `/internal/principal/resolve`
-> and run the revoke again. See
+> means the variable is missing. Point it at your API origin's `/internal/principal/resolve`.
+> The authorization server then resolves each ownerless chain's owner at its next refresh, and the
+> person's chain is refused there; running `deactivate` again is refused, since they are already
+> deactivated. See
 > [the upgrade note in the SAML playbook](./self-host-with-saml.md#limitations).
 
 **Confirm it landed** — the ledger is the record, and reads back by subject:
@@ -99,13 +121,13 @@ you need the sign-in itself to stop, that is your IdP's control, not Temper's.
 temper admin ledger --subject kb_profiles:<departing-uuid>
 ```
 
-The revoke appears as a `principal_standing_changed` entry carrying the prior state, the
-resulting state, who acted, and the reason you gave.
+The deactivation appears as a `principal_standing_changed` entry carrying the prior state, the
+resulting state, and who acted. A revoke's entry also carries the reason you gave.
 
 ### 2. Hand off what they owned
 
-Ownership does not move on its own — a revoked principal still owns every resource they owned a
-minute earlier. Run this once **per team** they belonged to:
+Ownership does not move on its own — a deactivated principal still owns every resource they
+owned a minute earlier. Run this once **per team** they belonged to:
 
 ```bash
 temper team reassign acme-eng --from <departing-uuid> --to <successor-uuid>
@@ -190,9 +212,10 @@ temper admin ledger --subject kb_teams:<team-uuid>
 ```
 
 > [!NOTE]
-> `temper admin access revoke` (step 1) ends the person's admission and drops their auto-join rows
-> without passing through this removal. Their machines keep their teams and credentials until the
-> removals above run, or until you revoke each machine (`temper admin machine revoke <id>`).
+> Deactivating the person (step 1) does not pass through this removal, and no standing change
+> removes a team row, auto-join rows included. Their machines are principals of their own, and keep
+> their teams and credentials until the removals above run, or until you revoke each machine
+> (`temper admin machine revoke <id>`).
 
 **`idp`** — created by SAML reconcile from a mapped group. `remove-member` refuses it, by
 design: those rows belong to reconcile. Remove the person from the mapped group at your IdP,
@@ -203,7 +226,7 @@ report, so the reassign is the last step you can run there.
 
 ## Afterwards, on a SAML deployment: the staleness readout
 
-The staleness readout answers a question the revoke does not — how stale the login-triggered
+The staleness readout answers a question the deactivation does not — how stale the login-triggered
 path has become for **everyone else**. It cannot confirm this departure, and does not need to;
 step 1 did that.
 
@@ -227,11 +250,11 @@ in the SAML playbook's [Limitations](./self-host-with-saml.md#limitations).
 
 - **Automated de-provisioning.** SCIM is not available. There is no background poll of the IdP,
   and no catch-up pass over users who are not signing in.
-- **Stopping the sign-in itself.** That is your IdP's control. Temper's
-  [account deactivation](./self-host-with-saml.md#deactivating-an-account-authn-control) —
-  `temper admin access deactivate <profile-uuid>` — stops an account authenticating against the
-  API, which is a different question
-  from what its admission permits; note that reconcile never deactivates a profile.
+- **Stopping the sign-in itself.** That is your IdP's control. Step 1's
+  [deactivation](./self-host-with-saml.md#deactivating-an-account-authn-control) stops an account
+  authenticating against the API and MCP, which is a different question from whether the IdP
+  still signs them in. Reconcile never deactivates a profile, so removing someone from a mapped
+  group at the IdP does not do step 1 for you.
 - **Deleting anything.** Every act here is reversible and preserves history:
   `temper admin access reactivate` restores a deactivated principal's prior standing, and
   `temper admin access approve` readmits a revoked one. A normal departure erases nothing,

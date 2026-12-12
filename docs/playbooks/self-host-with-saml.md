@@ -736,13 +736,18 @@ appliers interleave across the full install timeline.
   deactivating a principal ends their live refresh chains in the same transaction as the standing
   change, and no later sign-in mints them a new one. This is the path to use when you need a
   departure to take effect now; the chain lifetime is the backstop for the case nobody acted on.
+  For a departure, deactivate rather than revoke:
+  [Offboard a Departure](./offboard-a-departure.md#deactivate-for-a-departure-revoke-for-a-dispute)
+  says why.
 
   **What a revoked principal can still do, stated exactly**, because "immediate" is easy to
   over-read. They can complete a SAML sign-in and receive an **access token** — deliberately, since
   reaching `/api/access/review-request` to contest the revocation requires one. That token is
   refused on every data route, and it is **not** renewable: no refresh chain is minted for them, so
-  it expires within `AS_ACCESS_TTL_SECONDS` and is not carried forward. If you need the sign-in
-  itself to stop, disable the account at your IdP — that is the control temper does not own.
+  it expires within `AS_ACCESS_TTL_SECONDS` and is not carried forward. A **deactivated**
+  principal's sign-in completes the same way, but its token is refused on every route, the
+  review request included. If you need the sign-in itself to stop, disable the account at your
+  IdP — that is the control temper does not own.
 
   A principal who has *not yet been approved* (or whose request was declined) keeps refreshing
   normally — also deliberately. Nothing has been taken away from them, and they hold a token in
