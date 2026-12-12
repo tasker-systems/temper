@@ -26,7 +26,7 @@ regenerated.
 Regenerate from the repo root:
 
 ```bash
-cargo make openapi       # regenerates openapi.json + the temper-rb gem + this schema, together
+cargo make openapi       # regenerates openapi.json + the temper-rb gem + temper-py + this schema, together
 # or, narrower:
 cargo make openapi-ts    # regenerates only this schema
 ```
