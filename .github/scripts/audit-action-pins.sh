@@ -29,6 +29,14 @@
 #     other `./<dir>` to a directory with an action.yml, which is then scanned too (so a composite
 #     action outside .github/actions is not a blind spot). One that resolves to nothing fails.
 #
+# The only spelling read is the one-line block form, `uses: <ref>` (a quoted ref has its quotes
+# stripped). Any other line carrying a `uses` key fails as unreadable rather than passing unseen: a
+# flow mapping (`- { uses: x@v1 }`), a value on the next line, a quoted key (`"uses": x@v1`), and a
+# block scalar, anchor or alias in place of the ref.
+#
+# The trailer must name a version: `# v7`, `# v7.0.1`, `# 1.2.3`, `# v1.0.0-rc.1`, and nothing
+# after it. `# pinned` or `# 9 because` fails.
+#
 # There is no exception list. A ref with no release to pin (a branch such as
 # `dtolnay/rust-toolchain@stable`) is replaced, not excepted: .github/actions/rust-toolchain is the
 # replacement for that one.
@@ -43,8 +51,6 @@
 #     docker action's `runs.image`. The Postgres service images are tag refs today;
 #   * what a pinned action does at run time: one that downloads a binary or runs `npm install`
 #     fetches whatever its own pins resolve to (SC-IN-1);
-#   * a `uses:` written as a flow mapping or split over lines; only the `uses: <ref>` line form is
-#     read. A quoted ref is read with its quotes stripped;
 #   * workflows outside .github/workflows, such as the projected .conventions/baseline tree, which
 #     GitHub does not run.
 #
@@ -65,7 +71,10 @@ workflows_dir, actions_root = sys.argv[1], sys.argv[2]
 USES = re.compile(r'^\s*(?:-\s+)?uses:\s*([^\s#]+)\s*(#.*)?$')
 SHA_REF = re.compile(r'^[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}$')
 DIGEST = re.compile(r'^docker://\S+@sha256:[0-9a-f]{64}$')
-TRAILER = re.compile(r'^#\s*v?\d')
+TRAILER = re.compile(r'^#\s*v?\d+(\.\d+){0,2}(-[0-9A-Za-z.-]+)?\s*$')
+# Any `uses` key, in any spelling: bare or quoted, after `- `, `{` or `,` (a flow mapping).
+ANY_USES = re.compile(r'''(^|[\s{,])["']?uses["']?\s*:''')
+UNREADABLE_REF = ('>', '|', '{', '[', '*', '&', '!')
 
 def action_file(directory):
     for name in ('action.yml', 'action.yaml'):
@@ -92,7 +101,10 @@ while queue:
         if line.lstrip().startswith('#'):
             continue
         m = USES.match(line)
-        if not m:
+        if not m or m.group(1).startswith(UNREADABLE_REF):
+            if ANY_USES.search(line):
+                failures.append(f'{rel}:{n}  {line.strip()}  — a `uses` key in a form this guard cannot read; '
+                                'write it as `uses: <ref>` on one line')
             continue
         ref, comment = m.group(1).strip('\'"'), (m.group(2) or '').strip()
         where = f'{rel}:{n}  {ref}'

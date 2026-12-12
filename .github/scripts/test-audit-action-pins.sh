@@ -36,8 +36,8 @@ check() {
     elif [ "$expect" = fail ] && [ "$rc" -ne 0 ] && echo "$out" | grep -qF -- "$needle"; then
         echo "  PASS: ${name}"; PASS=$((PASS + 1))
     else
-        echo "  FAIL: ${name} (expected ${expect}${needle:+ mentioning '${needle}'}, rc=${rc})"
-        echo "$out" | sed 's/^/        /'
+        echo "  FAIL: ${name} (expected ${expect}${needle:+ mentioning \"${needle}\"}, rc=${rc})"
+        while IFS= read -r l; do printf '        %s\n' "$l"; done <<<"$out"
         FAIL=$((FAIL + 1))
     fi
 }
@@ -120,6 +120,70 @@ cat > "${FIX}/.github/workflows/a.yml" <<EOF
 jobs:
   build:
     steps:
+      - uses: actions/checkout@${SHA} # 9 not a version
+EOF
+check "a SHA pin whose trailer has words after a number FAILS" fail "no \`# <version>\` trailer"
+
+fixture
+cat > "${FIX}/.github/workflows/a.yml" <<EOF
+jobs:
+  build:
+    steps:
+      - uses: actions/checkout@${SHA} # v7
+      - uses: actions/setup-node@${SHA} # 7.2.0
+      - uses: actions/cache@${SHA} # v5.0.0-rc.1
+EOF
+check "a major, an unprefixed semver and a prerelease trailer pass" pass ""
+
+# Spellings of a `uses` key the line reader cannot parse fail closed, each beside a valid pin so the
+# empty-scan check is not what reds them.
+fixture
+cat > "${FIX}/.github/workflows/a.yml" <<EOF
+jobs:
+  build:
+    steps:
+      - uses: actions/checkout@${SHA} # v7.0.1
+      - { uses: actions/setup-node@v7 }
+EOF
+check "a flow-mapping uses: FAILS as unreadable" fail "{ uses: actions/setup-node@v7 }  — a \`uses\` key in a form this guard cannot read"
+
+fixture
+cat > "${FIX}/.github/workflows/a.yml" <<EOF
+jobs:
+  build:
+    steps:
+      - uses: actions/checkout@${SHA} # v7.0.1
+      - uses:
+          actions/setup-node@v7
+EOF
+check "a uses: whose value is on the next line FAILS as unreadable" fail "a.yml:5  - uses:  — a \`uses\` key in a form this guard cannot read"
+
+fixture
+cat > "${FIX}/.github/workflows/a.yml" <<EOF
+jobs:
+  build:
+    steps:
+      - uses: actions/checkout@${SHA} # v7.0.1
+      - "uses": actions/setup-node@v7
+EOF
+check "a quoted uses key FAILS as unreadable" fail "\"uses\": actions/setup-node@v7  — a \`uses\` key in a form this guard cannot read"
+
+fixture
+cat > "${FIX}/.github/workflows/a.yml" <<EOF
+jobs:
+  build:
+    steps:
+      - uses: actions/checkout@${SHA} # v7.0.1
+      - uses: >-
+          actions/setup-node@v7
+EOF
+check "a block-scalar uses: FAILS as unreadable" fail "uses: >-  — a \`uses\` key in a form this guard cannot read"
+
+fixture
+cat > "${FIX}/.github/workflows/a.yml" <<EOF
+jobs:
+  build:
+    steps:
       - name: Quoted
         uses: "actions/checkout@${SHA}" # v7.0.1
       # - uses: actions/checkout@v7   (a commented-out step is not a reference)
@@ -189,6 +253,17 @@ jobs:
     uses: ./.github/workflows/a.yml
 EOF
 check "a SHA-pinned remote reusable workflow and a local one pass" pass ""
+
+fixture
+cat > "${FIX}/.github/workflows/a.yml" <<EOF
+jobs:
+  build:
+    steps:
+      - uses: actions/checkout@${SHA} # v7.0.1
+  call:
+    uses: ./.github/workflows/missing.yml
+EOF
+check "a local reusable workflow that does not exist FAILS" fail "./.github/workflows/missing.yml  — local workflow not found"
 
 fixture
 cat > "${FIX}/.github/workflows/a.yml" <<EOF

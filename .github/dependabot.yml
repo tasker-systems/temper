@@ -40,8 +40,7 @@ updates:
       - "/.github/actions/*"
     schedule:
       interval: weekly
-    # One grouped PR for every action, majors included: the SHA pins move together in review.
-    # A group is formed per directory, so each composite action's bumps arrive in a PR of their own.
+    # Every action in one group, majors included: the SHA pins move together in review.
     groups:
       actions:
         patterns:

@@ -11,9 +11,13 @@ author: "Tasker Systems"
 # lines. There is no rust-toolchain.toml in this repository, so `rustup default stable` is what
 # makes the job's cargo use stable.
 #
-# The two env exports carry over what the action set for every later step: incremental compilation
-# off and coloured cargo output, each only when the job has not set it already. (Its other exports
-# applied to rustc 1.66-1.71 only.)
+# What is carried over from the action: incremental compilation off and coloured cargo output for
+# every later step, each only when the job has not set it already; and its bounded retry when
+# rustup hits a checksum mismatch during a release-day update of the release server (five tries,
+# 30 s apart, on that error alone). Not carried: its CARGO_HOME export (nothing here reads it, and
+# rust-cache and install-action default to ~/.cargo), RUSTUP_PERMIT_COPY_RENAME and
+# --force-non-host (a host toolchain on a hosted runner needs neither), and its exports for
+# rustc 1.66-1.71.
 
 inputs:
   components:
@@ -33,7 +37,19 @@ runs:
         set -f  # split the list on commas and whitespace, without glob expansion
         flags=()
         for c in ${COMPONENTS//,/ }; do flags+=(--component "$c"); done
-        rustup toolchain install stable --profile minimal --no-self-update "${flags[@]}"
+        log="$(mktemp)"
+        for attempt in 1 2 3 4 5; do
+          status=0
+          rustup toolchain install stable --profile minimal --no-self-update "${flags[@]}" 2>&1 | tee "$log" || status=$?
+          [ "$status" -eq 0 ] && break
+          if [ "$attempt" -eq 5 ] || ! grep -Fq 'checksum failed for ' "$log" \
+              || ! grep -Fq 'ongoing update of the official release server' "$log"; then
+            exit "$status"
+          fi
+          echo "rustup hit a release-server update; retrying in 30 s (retry $attempt of 4)" >&2
+          sleep 30
+        done
+        rm -f "$log"
         rustup default stable
         if [ -z "${CARGO_INCREMENTAL+set}" ]; then echo CARGO_INCREMENTAL=0 >> "$GITHUB_ENV"; fi
         if [ -z "${CARGO_TERM_COLOR+set}" ]; then echo CARGO_TERM_COLOR=always >> "$GITHUB_ENV"; fi
