@@ -231,8 +231,9 @@ registered before your first call. An unregistered (or revoked) client
 authenticates cleanly at its issuer and is then rejected with a terminal
 `Unauthorized` — `client 'X' is not registered with this instance` — which the SDK
 classifies as a `PermanentError` (a Sidekiq worker dead-letters it rather than
-retrying). Registered but un-granted, you then get a `SystemAccessRequired` 403.
-Those are the two walls, in that order.
+retrying). Registered, it is created `denied`, and every gated call is a
+`SystemAccessRequired` 403, whatever reach it holds, until an administrator runs
+`temper admin access approve <profile_id>`. Those are the two walls, in that order.
 
 Registration and reach happen in one command, on whichever mint path you chose:
 
@@ -246,6 +247,9 @@ temper admin machine provision \
 temper admin machine issue \
   --label "acme-worker" \
   --owner-team acme-eng --team acme-eng:member --cogmap <map-ref>
+
+# Either way, admit it with the profile id the command printed
+temper admin access approve <profile_id>
 ```
 
 Each `--team` gives **team membership** for read reach; each `--cogmap` applies a
@@ -270,12 +274,14 @@ for the operator's side.
 Assert it worked at boot rather than discovering it on the first write:
 
 ```ruby
-Temper::Client.new(credentials: CREDENTIALS).whoami
+client = Temper::Client.new(credentials: CREDENTIALS)
+client.whoami         # an unregistered client id raises Unauthorized
+client.contexts.list  # a gated read: an unapproved machine raises SystemAccessRequired
 ```
 
-An unregistered client surfaces as `Unauthorized` naming the client id; a
-registered-but-under-granted one surfaces as `Forbidden` / `SystemAccessRequired`
-naming the missing grant — both from the server's `error.details`, not a bare 4xx.
+`whoami` reads the profile, which is not gated, so it catches only an unregistered
+client. The gated read catches an unapproved one, and `#refusal` says why (`Denied`,
+`Revoked`, …).
 
 ## Forking
 
@@ -302,8 +308,8 @@ Resources are addressed by **ref**: a bare UUID, or the decorated
 half is harmless.
 
 ```ruby
-client.resources.show('p4-design-the-gem-019f4912-3f20-7fd3-814f-13a5ddbe3cd7')
-client.resources.show('019f4912-3f20-7fd3-814f-13a5ddbe3cd7')  # identical
+client.resources.show('incident-postmortem-0190c3a1-7b2e-7c44-9d10-5e6f7a8b9c0d')
+client.resources.show('0190c3a1-7b2e-7c44-9d10-5e6f7a8b9c0d')  # identical
 ```
 
 `Temper.parse_ref` is available directly, and never touches the network.

@@ -8,7 +8,7 @@ the package `temperkb-client` is `use temper_client::…` in code.
 |---|---|---|---|
 | [`temperkb-client`](https://crates.io/crates/temperkb-client) | `temper_client` | Async HTTP client for the API, with a typed method for every published operation | yes, to call the API from Rust |
 | [`temperkb-mcp`](https://crates.io/crates/temperkb-mcp) | `temper_mcp` | Temper's MCP tools, served by a host over its own transport and identity | yes, to host the tools; see its [README](https://github.com/tasker-systems/temper/blob/main/crates/temper-mcp/README.md) |
-| [`temperkb-workflow`](https://crates.io/crates/temperkb-workflow) | `temper_workflow` | Doc-type-aware vocabulary and request shaping, including `Surface` | yes, for `Surface`, which both crates above take |
+| [`temperkb-workflow`](https://crates.io/crates/temperkb-workflow) | `temper_workflow` | Doc-type-aware vocabulary and request shaping, including `Surface` | yes, for `Surface` and the request types the client's methods take |
 | [`temperkb-core`](https://crates.io/crates/temperkb-core) | `temper_core` | The request and response types the client sends and returns | when you name those types |
 | [`temperkb-auth`](https://crates.io/crates/temperkb-auth) | `temper_auth` | OAuth2 PKCE mechanics and instance auth-config parsing | no: a dependency of the client |
 | [`temperkb-principal`](https://crates.io/crates/temperkb-principal) | `temper_principal` | The pure principal-admission and standing-transition machines | no: a dependency of the core |
@@ -27,16 +27,18 @@ takes each patch release at its next `cargo update`, and a patch release can bre
 
 Enums that are open vocabularies, `ClientError` among them, are `#[non_exhaustive]`, so a new
 variant is additive in Rust as it is on the wire. Each release's notes list its Rust-API breaks per
-crate, as `cargo semver-checks` reports them. Pin an exact version (`temperkb-client = "=0.6.6"`)
-to take releases deliberately. From 1.0 the crates take on Cargo semver.
+crate, as `cargo semver-checks` reports them. Pin the exact version you tested
+(`temperkb-client = "=0.M.P"`) to take releases deliberately. From 1.0 the crates take on Cargo semver.
 
 ## Install
 
 ```bash
 cargo add temperkb-client temperkb-workflow
+cargo add tokio --features rt-multi-thread,macros
 ```
 
-The client is async and runs on Tokio, over `reqwest` with rustls. The default `telemetry` feature propagates W3C trace context on each request; with
+The client is async and runs on Tokio, over `reqwest` with rustls; the samples below run inside a
+Tokio runtime (`#[tokio::main]`). The default `telemetry` feature propagates W3C trace context on each request; with
 `default-features = false` the client has no OpenTelemetry dependency and sends no
 `traceparent`.
 
@@ -49,8 +51,9 @@ CLI's: a token you hand it, a token store, or none.
   does not mint or refresh it: a 401 is returned as `ClientError::NotAuthenticated` (or
   `UnauthorizedDetails`, carrying the server's message), and the caller builds a new client with
   a new token.
-- **No token in the process.** `TemperClient::ambient` sends no `Authorization` header, for a
-  host whose egress proxy attaches the credential. A 401 is `ClientError::AmbientRefused`.
+- **No token in the process.** `TemperClient::ambient(base_url, Surface::Sdk,
+  &AmbientAuth::new(device_id))` (`AmbientAuth` is in `temper_client::auth`) sends no `Authorization` header, for a host whose egress proxy
+  attaches the credential. A 401 is `ClientError::AmbientRefused`.
 
 The crate has no `client_credentials` minting of its own. A Rust machine principal mints its
 token from the issuer's `/oauth/token` with a form-encoded `client_credentials` grant, the
@@ -103,7 +106,7 @@ Every method returns `Result<_, ClientError>`. The variants a caller most often 
 | `Network` | no HTTP answer | the `reqwest` error |
 
 `RateLimited.retry_after` is the wait the answer's `Retry-After` named (delay-seconds, or an
-HTTP-date counted down from now); when the answer named none, it is a one-second fallback and
+HTTP-date in IMF-fixdate form, counted down from now; the RFC 850 and asctime forms are not read); when the answer named none, it is a one-second fallback and
 `retry_after_named` is `false`. `budget_refusal` is `true` when the 429 is temper's own
 per-principal budget rather than an edge limit or a proxy.
 
@@ -111,7 +114,7 @@ per-principal budget rather than an edge limit or a proxy.
 
 | Request | Retried on | Attempts |
 |---|---|---|
-| `GET`, `HEAD`, or an ingest create carrying an `idempotency_key` | `Network`, any 5xx | 3, with 200 ms then 400 ms between |
+| `GET`, `HEAD`, or an ingest create or segmented begin carrying an `idempotency_key` | `Network`, any 5xx | 3, with 200 ms then 400 ms between |
 | any other write | nothing | 1 |
 | any request, on `ResourceBusy` | re-sent after `retry_after`, held to 30 s | 3 |
 | any request, on a 429 | nothing: `RateLimited` is returned after the one request | 1 |
@@ -122,7 +125,7 @@ re-sending it cannot apply it twice. Each attempt has a 75-second timeout.
 ## Pagination
 
 List methods take the operation's parameters: `resources().list(&params)` takes
-`ResourceListParams` with `limit` and `offset`, and answers with `total`, `returned` and
+`temper_workflow::types::resource::ResourceListParams` with `limit` and `offset`, and answers with `total`, `returned` and
 `truncated` (`true` while rows remain past this page).
 
 ## Where the code comes from

@@ -14,7 +14,8 @@ contract and how a caller authenticates, which every SDK below inherits.
 | `temper-rb` | [RubyGems](https://rubygems.org/gems/temper-rb) | `gem 'temper-rb'` | Ruby client for the API, with hand-written wrappers for resources, contexts, cognitive maps and the graph | [Ruby](./temper-rb.md) | [README](https://github.com/tasker-systems/temper/blob/main/clients/temper-rb/README.md) |
 | `temperkb-client` | [crates.io](https://crates.io/crates/temperkb-client) | `cargo add temperkb-client` | Rust client for the API; the one the `temper` CLI and the MCP tool layer use | [Rust](./temperkb-crates.md) | [crate docs](https://docs.rs/temperkb-client) |
 | `temperkb-mcp` | [crates.io](https://crates.io/crates/temperkb-mcp) | `cargo add temperkb-mcp` | Temper's MCP tools, for a host that serves them over its own transport | [Rust](./temperkb-crates.md) | [README](https://github.com/tasker-systems/temper/blob/main/crates/temper-mcp/README.md) |
-| `temperkb-core`, `temperkb-workflow`, `temperkb-auth`, `temperkb-principal`, `temperkb-telemetry` | [crates.io](https://crates.io/search?q=temperkb) | pulled in by the two above | The types, vocabulary and shared machinery `temperkb-client` and `temperkb-mcp` are built from | [Rust](./temperkb-crates.md) | — |
+| `temperkb-workflow` | [crates.io](https://crates.io/crates/temperkb-workflow) | `cargo add temperkb-workflow` | `Surface` and the request types the client's methods take; a direct dependency of any program using the two above | [Rust](./temperkb-crates.md) | [crate docs](https://docs.rs/temperkb-workflow) |
+| `temperkb-core`, `temperkb-auth`, `temperkb-principal`, `temperkb-telemetry` | [crates.io](https://crates.io/search?q=temperkb) | pulled in by the crates above | The types and shared machinery `temperkb-client` and `temperkb-mcp` are built from | [Rust](./temperkb-crates.md) | — |
 
 ## What the SDKs share
 
@@ -23,11 +24,16 @@ contract and how a caller authenticates, which every SDK below inherits.
   and fails when the committed copy disagrees with the contract.
 - **The caller chooses the credential.** Every SDK takes a bearer token you already hold, mints
   machine tokens from client credentials (Python, TypeScript and Ruby), or sends no token at all
-  for a host whose egress proxy attaches one. None of them reads an environment variable to decide:
-  the `TEMPER_M2M_*` names in these guides are a convention for your own configuration.
-- **A write is never re-sent for you.** Reads retry on a 5xx or a transport failure where the SDK
-  retries at all; a write is sent once. A 401 is repaired by re-minting a token and replaying the
-  call, once, which re-authenticates rather than re-submits.
+  for a host whose egress proxy attaches one. None of the constructors these guides use reads an
+  environment variable to decide: the `TEMPER_M2M_*` names in these guides are a convention for
+  your own configuration. (`temperkb-client` also offers opt-in `from_env` helpers, which the
+  `temper` CLI uses.)
+- **What is re-sent for you.** The Python and Ruby clients retry a read on a 5xx or a transport
+  failure; TypeScript retries nothing but a 401. None of the three re-sends a write. With client
+  credentials, all three repair a 401 by minting a new token and replaying the call once, which
+  re-authenticates rather than re-submits. `temperkb-client` retries reads the same way, re-sends
+  a write only when the server says it applied nothing (`503 RESOURCE_BUSY`) or the write carries
+  an idempotency key, and leaves a 401 to the caller.
 - **Attribution.** Every SDK sends `X-Temper-Surface: sdk` (the Rust client sends the surface its
   caller names), so a write lands under the caller's `<handle>@sdk` author.
 - **Versions.** Temper is in 0.x and makes no hard semver promise. Within one `0.M` line, every
@@ -39,5 +45,5 @@ contract and how a caller authenticates, which every SDK below inherits.
   releases every client package. The Python and Ruby packages expose `CONTRACT_VERSION`, the
   `openapi.json` version they were generated against.
 
-The machine-credential side, from minting to registration and reach, is in
+The machine-credential side, from minting to registration, approval and reach, is in
 [Standing up a machine credential](../playbooks/standing-up-a-machine-credential.md).

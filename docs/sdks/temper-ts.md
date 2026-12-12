@@ -76,9 +76,11 @@ try {
 `createAuthedFetch({ credentials })` gives you the authentication layer alone, as a
 `(Request) => Promise<Response>`, for your own `fetch`-based code.
 
-A valid token is not access. An unregistered machine client gets a 401 naming its client id, and
-a registered one with no grants gets a 403 with `code` `SYSTEM_ACCESS_REQUIRED`. Registering the
-client and granting its reach is
+A valid token is not access. An unregistered machine client gets a 401 naming its client id. A
+registered one is created `denied`: every gated call answers 403 with `code`
+`SYSTEM_ACCESS_REQUIRED`, whatever reach it holds, until an administrator runs
+`temper admin access approve <profile_id>`. `GET /api/profile` is not gated, so it answers 200
+either way; to check at boot, make one gated read. Registering, approving and granting reach are
 [Standing up a machine credential](../playbooks/standing-up-a-machine-credential.md).
 
 ## Errors
@@ -89,17 +91,16 @@ The error model has two halves.
   `error` typed per status from the contract: the server's `{ error: { code, message, details } }`
   envelope where the status declares one. There is no exception hierarchy; branch on
   `response.status` and `error.error.code`.
-- **The client's own plumbing throws.** `TokenMintError` (with the issuer's `status`) when a
-  credential cannot mint; a `TypeError` when the host is unreachable, when a credential strategy
+- **The client's own plumbing throws.** `TokenMintError` (with the issuer's `status`) when the
+  issuer refuses the mint or answers without a usable token; a `TypeError` when the API host or the
+  issuer is unreachable, when the issuer answers with a redirect (never followed), when a credential strategy
   resolves to anything but a non-empty string, or when a path parameter would make a `.` or `..`
   segment. An `if (error)` with no `try` around it does not see these.
 
 A 429 from temper's own per-principal budget carries `error.error.code` `"TOO_MANY_REQUESTS"`. One
 from an edge limit or a proxy may carry an empty or non-JSON body, so `error` may be a string:
-branch on `response.status`. `retryAfter(response)` returns the wait the answer's `Retry-After`
-named, in whole seconds (delay-seconds as sent, or an HTTP-date counted down from now), and
-`undefined` on any other status or when the answer named no wait. The value is the server's or an
-intermediary's: if you wait on it, hold it to a ceiling of your own.
+branch on `response.status`. Its `Retry-After` header is in `response.headers`; reading it is the
+caller's job.
 
 ## Retries
 
@@ -128,6 +129,6 @@ The package version is the npm version. `src/generated/schema.ts` is emitted fro
 repository's `openapi.json`, itself emitted from the API's router, by an exactly pinned
 `openapi-typescript`. It is never hand-edited, and CI regenerates it on every change and fails if
 the committed copy differs. Everything else (the credentials, `createAuthedFetch`,
-`createTemperClient`, `retryAfter`) is hand-written. The schema carries the query contract's
+`createTemperClient`) is hand-written. The schema carries the query contract's
 ceilings as types only, so an over-cap composition is sent and refused by the server with a typed
 reason.

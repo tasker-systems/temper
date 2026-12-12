@@ -2,9 +2,11 @@
 
 **For integrators.** `@tasker-systems/temper-telemetry-ts` is not an API client. It exports
 OpenTelemetry spans from a Node process over OTLP, and reads and writes W3C trace context, the
-same way Temper's own Rust services do, so a trace that crosses your process and Temper's stitches
-into one. Use it beside [temper-ts](./temper-ts.md) when you want your calls into Temper to appear
-in the same trace as Temper's handling of them. The
+same way Temper's own Rust services do. Use it beside [temper-ts](./temper-ts.md) when you want to
+follow a call from your process into Temper's handling of it. Temper never parents its spans on
+your trace: once a request's token verifies, Temper's server span records a **link** to the
+`traceparent` you sent. Your trace and Temper's are navigable from each other, but they stay two
+traces, not one waterfall. An unauthenticated request's trace ids are recorded as fields only. The
 [package README](https://github.com/tasker-systems/temper/blob/main/clients/temper-telemetry-ts/README.md) lists its whole public API.
 
 ## Install
@@ -45,13 +47,16 @@ initTelemetry({ serviceName: "my-worker", instrumentHttp: true });
 (off by default) instruments outbound `fetch` through undici; leave it off if you inject trace
 context at known call sites yourself with `activeTraceparent()`. `extractContext(headers)` reads
 an inbound parent. When a framework owns the tracer provider, take `otlpSpanProcessors()` and
-`httpInstrumentations()` instead and hand them to it; they follow the same environment rules and
-register nothing. Call `forceFlush()` before a short-lived process exits.
+`httpInstrumentations()` instead and hand them to it; neither registers anything.
+`otlpSpanProcessors()` follows the environment rules above and is empty when export is off;
+`httpInstrumentations()` always returns the undici instrumentation. Call `forceFlush()` before a
+short-lived process exits.
 
 Pass `mcpEndpoint`, the MCP server URL your process connects to, when it runs an MCP client. The
-MCP spec has a client probe the endpoint with a `GET` that the server answers `405`; the undici
-instrumentation would mark that span an error. With `mcpEndpoint` set, that one response's span
-keeps its timing and status code but is not exported as an error.
+MCP client may probe the endpoint with a `GET`, which the server answers `405` as the spec requires
+of a server that offers no SSE stream there; the undici instrumentation would mark that span an
+error. With `mcpEndpoint` set, that one response's span keeps its timing and status code but is not
+exported as an error.
 
 ## Versions
 

@@ -81,7 +81,7 @@ retry policy and error mapping:
 ```python
 from temper.generated.api.resources_api import ResourcesApi
 
-me = client.whoami()  # a read: fails fast if the machine is unregistered or has no reach
+me = client.whoami()  # a read: fails fast (401) if the client id is unregistered
 page = client.call(lambda api: ResourcesApi(api).list_resources(limit=50), idempotent=True)
 ```
 
@@ -90,9 +90,11 @@ the other convenience on `Client`. `temper.Act` builds a write's act fields and 
 `reasoning`, `rationale`, `persona` or `model` without `confidence`, which the server would
 refuse with a 400.
 
-A valid token is not access. An unregistered machine client gets a 401 naming its client id, and
-a registered one with no grants gets a 403 `SystemAccessRequired`. Registering the client and
-granting its reach is
+A valid token is not access. An unregistered machine client gets a 401 naming its client id. A
+registered one is created `denied`: every gated call answers 403 `SystemAccessRequired`, whatever
+reach it holds, until an administrator runs `temper admin access approve <profile_id>`. `whoami()`
+does not catch that, because the profile read is not gated; at boot, make one gated read as well.
+Registering, approving and granting reach are
 [Standing up a machine credential](../playbooks/standing-up-a-machine-credential.md).
 
 ## Errors
@@ -122,25 +124,24 @@ lists each expectation of a guarded write that did not hold, with the value ther
 written. The transport class is `TransportError`, not `ConnectionError`, so it does not shadow
 Python's builtin.
 
-`RateLimited.retry_after` is the wait the answer's `Retry-After` named, in whole seconds:
-delay-seconds as sent, or an HTTP-date counted down from now. It is `None` when the answer named
-no wait, as a 429 from an edge limit or a proxy may. `code` is `"TOO_MANY_REQUESTS"` when the
-refusal is temper's own per-principal budget. The value is the server's or an intermediary's: if
-you sleep on it, hold it to a ceiling of your own.
+`RateLimited.retry_after` is the answer's `Retry-After` when it is delay-seconds, in whole seconds
+(a negative value reads as `0`). It is `None` for anything else: no header, which a 429 from an
+edge limit or a proxy may send, or an HTTP-date. `code` is `"TOO_MANY_REQUESTS"` when the refusal
+is temper's own per-principal budget. The value is the server's or an intermediary's: if you sleep
+on it, hold it to a ceiling of your own.
 
 ## Retries
 
 | Call | Retried on | Attempts |
 |---|---|---|
-| `call(fn, idempotent=True)` | `ServerError`, `TransportError` | 3, with 200 ms then 400 ms between |
+| `call(fn, idempotent=True)` | any `TransientError`: `ServerError`, `TransportError`, `RateLimited` | 3, with 200 ms then 400 ms between |
 | `call(fn)` (a write) | nothing | 1 |
-| any call, on a 429 | nothing: `RateLimited` is raised after the one request | 1 |
 | any call, on a 401, with `ClientCredentials` | re-mint, then replay | 2 |
 
-A write is never re-sent, because the SDK cannot prove the first attempt failed. A 429 is never
-re-sent either: sent again inside the server's `Retry-After`, it meets the same refusal. The
-backoff is injectable: `temper.Client(credentials, backoff=...)` takes a function of the attempt
-number.
+A write is never re-sent, because the SDK cannot prove the first attempt failed. In 0.6.6 a 429 on
+a read is a `TransientError` like any other, so it is made up to three times on the same backoff,
+without reading `Retry-After`. The wait is injectable: `temper.Client(credentials, backoff=...)`
+takes a function that does the waiting itself, given the attempt number; the default sleeps.
 
 ## Pagination
 

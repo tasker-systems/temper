@@ -277,33 +277,27 @@ classified transient would spin forever and a 503 classified permanent would be 
 
 | Call | On a `TransientError` | On a `PermanentError` |
 |---|---|---|
-| **Idempotent read** (`show`, `list`, `search`, `whoami`, every `graph` operation) | retried, **3 attempts**, backoff 200ms then 400ms; a `RateLimited` is raised on the first attempt | raised on the first attempt |
+| **Idempotent read** (`show`, `list`, `search`, `whoami`, every `graph` operation) | retried, **3 attempts**, backoff 200ms then 400ms | raised on the first attempt |
 | **Write** (`create`, `update`, `delete`, `assert_relationship`, `set_facet`) | **never auto-retried** — raised | raised |
 
 The reads are `resources.show`, `resources.list`, `resources.edges`, `contexts.show`,
 `contexts.list`, `search`, `whoami` and every `graph` operation. The writes are
 `resources.create`, `resources.update`, `resources.delete`, `contexts.create` and every
 `cognitive_maps` method: `create`, `author`, `assert_relationship` and `set_facet`. A call you
-make yourself through `client.call` is a write unless you pass `idempotent: true`.
+make yourself through `client.call` is a write unless you pass `idempotent: true`. In 0.6.6 a 429 on
+a read is a `TransientError` like any other, so it is made up to three times, and `#retry_after`
+reads delay-seconds only: an HTTP-date gives `nil`.
 
 > **Writes are never auto-retried, even on a 503.** The SDK classifies; it does not decide to
 > re-submit. Retrying a write it cannot prove failed is how you get two postmortems. A 401 is the one
 > exception, and it is not a re-submission — re-minting a token and replaying the call is repairing
 > *authentication*, not retrying the operation.
 
-> **A 429 is never re-sent, read or write.** Sent again inside the server's `Retry-After`, it meets the
-> same refusal. `RateLimited#retry_after` is the wait that answer named, in whole seconds
-> (delay-seconds as sent, or an HTTP-date in any of RFC 9110's three forms counted down from now, a
-> part-second rounded up), or `nil` when it named none, as a 429 from in front of the API (an edge
-> limit, a proxy) may, or named delay-seconds over 2**53 - 1. Send the request again no sooner than
-> that. The value is the server's, or an intermediary's: if you sleep on it, hold it to a ceiling of
-> your own. `#code` is `"TOO_MANY_REQUESTS"` when the refusal is temper's own per-principal budget.
-
 Two classifications are not derivable from the HTTP status alone:
 
 - **`SystemAccessRequired`** discriminates off `error.code == "SYSTEM_ACCESS_REQUIRED"`, not off the
-  403. A plain 403 maps to `Forbidden`. It means the caller **authenticated but has no reach** — the
-  machine profile exists and is registered, and is missing a grant.
+  403. A plain 403 maps to `Forbidden`. It means the caller **authenticated but is not admitted** —
+  the profile exists, and its standing is not `approved`. A new machine starts `denied`.
 - **`ConnectionError`** is inferred from an `ApiError` with a **nil** status. The generated client
   rescues Faraday timeouts and connection failures and re-raises them code-less; without that branch
   every timeout would fall through to a bare `Temper::Error` and Sidekiq would dead-letter it.
@@ -319,7 +313,7 @@ value there now; nothing was written, so re-read and decide. The README shows bo
 
 ## Going live
 
-**Authentication is not authorization.** This is the wall every new machine caller hits, and it hits
+**Authentication is not admission.** This is the wall every new machine caller hits, and it hits
 it in two stages.
 
 A valid M2M token — one your issuer happily minted, correctly signed, correctly audienced — gets you a
@@ -337,12 +331,13 @@ auto-provisioning. The SDK classifies that 401 as a `PermanentError`, so a Sidek
 dead-letters it rather than retrying forever against a wall.
 
 Once registered, you clear authentication and meet the **second** wall: a **403**
-(`SystemAccessRequired`) on anything you have no reach for. Registration creates the agent profile;
-it does not, by itself, grant it anything.
+(`SystemAccessRequired`) on every gated call, whatever reach the machine holds. Every mint path
+creates the machine's profile `denied`, and it stays so until an administrator admits it with
+`temper admin access approve <profile_id>`. Reach then decides what it can read and write.
 
-### Register the client, and grant its reach, in one command
+### Register the client and grant its reach, then approve it
 
-Both mint paths register in the same step that mints. Reach is **plural and explicit** — repeat
+Both mint paths register in the same step that mints, and print the new profile's id. Reach is **plural and explicit** — repeat
 `--team` and `--cogmap` — and is **never inferred** from `--owner-team`, which records who *owns* the
 machine and is never consulted for authorization.
 
@@ -367,6 +362,12 @@ temper admin machine issue \
 Each `--team <ref>[:role]` gives the machine **team membership** (role defaults to `member`) for read
 reach. Each `--cogmap <ref>[:ro]` applies a **cogmap write grant** on that map (`:ro` for read-only).
 
+Then admit it, with the profile id the command printed:
+
+```bash
+temper admin access approve <profile_id>
+```
+
 > **This is not necessarily an operator ticket.** Minting is authorized by `is_system_admin` **or**
 > ownership of the team that will own the machine — so a **team owner can register their own team's
 > machine** with no admin in the loop, bounded to reach they could already confer on a human. A
@@ -378,12 +379,16 @@ reach. Each `--cogmap <ref>[:ro]` applies a **cogmap write grant** on that map (
 
 ```ruby
 # Fail loudly at boot rather than discovering the wall on the first job
-Temper::Client.new(credentials: TEMPER_M2M).whoami
+client = Temper::Client.new(credentials: TEMPER_M2M)
+client.whoami         # an unregistered client id raises Unauthorized here
+client.contexts.list  # a gated read: an unapproved machine raises SystemAccessRequired here
 ```
 
-An **unregistered** client surfaces as `Unauthorized` naming the client id. A
-**registered-but-under-granted** one surfaces as `Forbidden` / `SystemAccessRequired` naming the
-missing grant. Both come from the server's `error.details` — you get the diagnosis, not a bare 4xx.
+`whoami` reads the profile, which is not gated, so it succeeds for a registered machine that is not
+yet approved; it catches only an **unregistered** client, as `Unauthorized` naming the client id.
+The gated read catches the second wall: `SystemAccessRequired`, whose `#refusal` says why (`Denied`
+for a machine never approved, `Revoked` for one whose admission was withdrawn). Both come from the
+server's error envelope — you get the diagnosis, not a bare 4xx.
 
 ## Rotation — two different operations
 
@@ -437,8 +442,8 @@ Resolution is **trailing-UUID-only**, so a stale slug half is harmless and there
 
 ```ruby
 # Identical — the slug half is parsed off and ignored
-client.resources.show('p4-design-the-gem-019f4912-3f20-7fd3-814f-13a5ddbe3cd7')
-client.resources.show('019f4912-3f20-7fd3-814f-13a5ddbe3cd7')
+client.resources.show('incident-postmortem-0190c3a1-7b2e-7c44-9d10-5e6f7a8b9c0d')
+client.resources.show('0190c3a1-7b2e-7c44-9d10-5e6f7a8b9c0d')
 ```
 
 `Temper.parse_ref` is available directly and never touches the network. Unparseable input raises
