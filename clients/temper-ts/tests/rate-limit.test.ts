@@ -34,22 +34,67 @@ describe("a 429", () => {
   });
 });
 
-describe("retryAfter", () => {
-  it("reads an HTTP-date as the seconds until it, and a past one as zero", () => {
-    const soon = new Date(Date.now() + 90_000).toUTCString();
-    const wait = retryAfter(refusal({ "Retry-After": soon }));
-    expect(wait).toBeGreaterThanOrEqual(88);
-    expect(wait).toBeLessThanOrEqual(90);
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-    const past = new Date(Date.now() - 90_000).toUTCString();
-    expect(retryAfter(refusal({ "Retry-After": past }))).toBe(0);
+/** `at` in each of the three HTTP-date forms RFC 9110 has a recipient accept. */
+function httpDates(at: Date): Record<string, string> {
+  const two = (n: number) => String(n).padStart(2, "0");
+  const weekday = WEEKDAYS[at.getUTCDay()] as string;
+  const month = MONTHS[at.getUTCMonth()] as string;
+  const clock = `${two(at.getUTCHours())}:${two(at.getUTCMinutes())}:${two(at.getUTCSeconds())}`;
+  return {
+    "IMF-fixdate": at.toUTCString(),
+    "RFC 850": `${weekday}, ${two(at.getUTCDate())}-${month}-${two(at.getUTCFullYear() % 100)} ${clock} GMT`,
+    asctime: `${weekday.slice(0, 3)} ${month} ${String(at.getUTCDate()).padStart(2, " ")} ${clock} ${at.getUTCFullYear()}`,
+  };
+}
+
+function wait(raw: string): number | undefined {
+  return retryAfter(refusal({ "Retry-After": raw }));
+}
+
+describe("retryAfter", () => {
+  it("reads each HTTP-date form as the seconds until it, and a past one as zero", () => {
+    for (const [form, raw] of Object.entries(httpDates(new Date(Date.now() + 90_000)))) {
+      const seconds = wait(raw);
+      expect(seconds, `${form}: ${raw}`).toBeGreaterThanOrEqual(88);
+      expect(seconds, `${form}: ${raw}`).toBeLessThanOrEqual(90);
+    }
+    for (const [form, raw] of Object.entries(httpDates(new Date(Date.now() - 90_000)))) {
+      expect(wait(raw), `${form}: ${raw}`).toBe(0);
+    }
+    // RFC 9110's own examples: a two-digit RFC 850 year of 50 or more is 19xx, and asctime pads a
+    // one-digit day with a space.
+    expect(wait("Sunday, 06-Nov-94 08:49:37 GMT")).toBe(0);
+    expect(wait("Sun Nov  6 08:49:37 1994")).toBe(0);
   });
 
   it("is undefined when the 429 named no readable wait", () => {
     expect(retryAfter(refusal({}))).toBeUndefined();
-    for (const raw of ["-1", "1.5", "soon", ""]) {
-      expect(retryAfter(refusal({ "Retry-After": raw }))).toBeUndefined();
+    for (const raw of [
+      "-1",
+      "1.5",
+      "soon",
+      "",
+      // Over the bound.
+      "9007199254740992",
+      "9".repeat(400),
+      // Date-shaped, but no date.
+      "Mon, 99 Jan 2030 99:99:99 GMT",
+      "Mon, 31 Feb 2030 00:00:00 GMT",
+      // RFC 5322 dates that are not HTTP-dates.
+      "12 Dec 2030 12:00:10",
+      "Thu, 12 Dec 2030 12:00:10 +0200",
+      "Thu, 12 Dec 2030 12:00:10 XYZ",
+    ]) {
+      expect(wait(raw), raw).toBeUndefined();
     }
+  });
+
+  it("reads delta-seconds up to the largest safe integer", () => {
+    expect(wait("9007199254740991")).toBe(Number.MAX_SAFE_INTEGER);
+    expect(wait("0007")).toBe(7);
   });
 
   it("is undefined on any status but 429", () => {
