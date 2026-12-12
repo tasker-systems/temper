@@ -24,8 +24,9 @@ pub struct PrincipalLimit {
     pub door: PrincipalDoor,
 }
 
-/// Count the call against the caller's budget on `door`, then run the route, or refuse it
-/// with the seam's `429` past the operator's limit.
+/// Ask the seam whether the caller's budget on `door` admits the call: an admitted call is
+/// counted and the route runs; a call past the operator's limit is refused with the seam's
+/// `429` and not counted.
 ///
 /// No limit configured ⇒ pass-through before anything else is read, so default off is the
 /// route exactly as it is without the layer. With a limit and no planted caller the layer

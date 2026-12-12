@@ -769,9 +769,10 @@ impl OverLimit<'_> {
 /// not a check that always passes. With a budget, the count is `bump_principal`; a budget of
 /// `max = 0` refuses (or, observing, traces) every call without touching the database.
 ///
-/// The call is counted before the door does any work, so a call refused here is counted
-/// too, and so is one the door itself then refuses. The budget bounds how often a principal
-/// calls; it does not bound how many of its calls run at once.
+/// A call admitted here is counted before the door does any work, so one the door itself then
+/// refuses (a `412` on a conditional write, a `503`) has spent the budget like one that lands.
+/// A call refused here is not counted: `bump_principal` leaves the row as it was. The budget
+/// bounds how often a principal calls; it does not bound how many of its calls run at once.
 pub async fn check_principal(
     pool: &PgPool,
     config: Option<&RateLimitConfig>,
