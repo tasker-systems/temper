@@ -12,8 +12,10 @@ taxonomy — plus the onboarding cliff you hit the first time a machine principa
 operator's side of a machine credential (who may mint one, reach containment, revocation) is
 [standing-up-a-machine-credential](../playbooks/standing-up-a-machine-credential.md); this guide points at it rather than restating it.
 
-Every pattern below is pinned by a spec in `clients/temper-rb/spec/`, and CI runs that suite (`rubocop`, `rspec`, codegen-drift checks) on every change to the gem. Where a claim rests on
-server behaviour rather than the gem's, this guide says so.
+Every pattern below is pinned by a spec in the gem's suite, and CI runs that suite (`rubocop`,
+`rspec`, codegen-drift checks) on every change to the gem. Where a claim rests on server behaviour
+rather than the gem's, this guide says so. The [gem's README](https://github.com/tasker-systems/temper/blob/main/clients/temper-rb/README.md)
+is the quickstart, and carries the composition bounds the generated models enforce.
 
 ## Install and configure
 
@@ -22,7 +24,11 @@ server behaviour rather than the gem's, this guide says so.
 gem 'temper-rb'
 ```
 
-Ruby >= 3.1. There is no native extension — one source gem, no compiler on the install box.
+Ruby >= 3.1. There is no native extension — one source gem, no compiler on the install box. The
+gem is published to [rubygems.org](https://rubygems.org/gems/temper-rb) as `temper-rb`, and its
+runtime dependencies are Faraday 2 with its multipart, persistent-connection and gzip adapters,
+`marcel` and `connection_pool`. The gem never reads the environment: the `ENV` reads below are
+your application's.
 
 ```ruby
 # config/initializers/temper.rb — process-wide settings, set once at boot
@@ -158,10 +164,10 @@ TEMPER_M2M = Temper::Credentials::ClientCredentials.new(
   client_secret: ENV.fetch('TEMPER_M2M_CLIENT_SECRET'))
 ```
 
-The wire shape is pinned as a **cross-language contract** at `tests/contracts/m2m-token-request.json`,
-asserted from both ends — the gem's spec proves it *emits* that shape, and temper-cloud's integration
-test proves the AS *accepts* it. Neither test alone would catch a mismatch, which is exactly how the
-gem once shipped a JSON mint against a form parser with both suites green.
+The wire shape is pinned as a **cross-language contract** at
+[`tests/contracts/m2m-token-request.json`](https://github.com/tasker-systems/temper/blob/main/tests/contracts/m2m-token-request.json), asserted
+from both ends: the gem's spec proves it *emits* that shape, and the authorization server's
+integration test proves it *accepts* it. Neither test alone would catch a mismatch.
 
 ## The token lifecycle you get for free
 
@@ -264,18 +270,30 @@ Temper::Error
    └─ BadRequest       (400 / 422)
 ```
 
+Any other status raises a bare `Temper::Error`, which is neither transient nor permanent.
+
 The split is **load-bearing, not decorative**. Sidekiq retries a job whose exception escapes, so a 409
 classified transient would spin forever and a 503 classified permanent would be silently dropped.
 
 | Call | On a `TransientError` | On a `PermanentError` |
 |---|---|---|
-| **Idempotent read** (`show`, `list`, `search`, `whoami`, every `graph` operation) | retried, **3 attempts**, backoff 200ms then 400ms | raised on the first attempt |
-| **Write** (`create`, `update`, `delete`, `assert_relationship`, `set_facet`) | **never auto-retried** — raised | raised |
+| **Idempotent read** (`resources.show`, `.list`, `.edges`, `contexts.show`, `.list`, `search`, `whoami`, every `graph` operation) | retried, **3 attempts**, backoff 200ms then 400ms; a `RateLimited` is raised on the first attempt | raised on the first attempt |
+| **Write** (`resources.create`, `.update`, `.delete`, `contexts.create`, `cognitive_maps.create`, `.author`, `.assert_relationship`, `.set_facet`) | **never auto-retried** — raised | raised |
+
+A call you make yourself through `client.call` is a write unless you pass `idempotent: true`.
 
 > **Writes are never auto-retried, even on a 503.** The SDK classifies; it does not decide to
 > re-submit. Retrying a write it cannot prove failed is how you get two postmortems. A 401 is the one
 > exception, and it is not a re-submission — re-minting a token and replaying the call is repairing
 > *authentication*, not retrying the operation.
+
+> **A 429 is never re-sent, read or write.** Sent again inside the server's `Retry-After`, it meets the
+> same refusal. `RateLimited#retry_after` is the wait that answer named, in whole seconds
+> (delay-seconds as sent, or an HTTP-date in any of RFC 9110's three forms counted down from now, a
+> part-second rounded up), or `nil` when it named none, as a 429 from in front of the API (an edge
+> limit, a proxy) may, or named delay-seconds over 2**53 - 1. Send the request again no sooner than
+> that. The value is the server's, or an intermediary's: if you sleep on it, hold it to a ceiling of
+> your own. `#code` is `"TOO_MANY_REQUESTS"` when the refusal is temper's own per-principal budget.
 
 Two classifications are not derivable from the HTTP status alone:
 
@@ -288,6 +306,12 @@ Two classifications are not derivable from the HTTP status alone:
 
 A response that is not the server's `{"error":{code,message,details}}` envelope — an HTML 502 from a
 proxy, say — degrades to a raw body on `#details` rather than raising inside the error path.
+
+Two errors carry more than the envelope. `SystemAccessRequired#refusal` is the server's **typed**
+reason (`Denied`, `Requested`, `Revoked`, ...), so a worker can tell "never granted" from "granted
+and then revoked" without matching on a message; `#refusal_kind` names a reason newer than the gem.
+`PreconditionFailed#failed` lists each expectation of a guarded write that did not hold, with the
+value there now; nothing was written, so re-read and decide. The README shows both in a `rescue`.
 
 ## Going live
 
@@ -302,7 +326,9 @@ machine client 'k3Fq9xZ' is not registered with this instance.
 An administrator must run: temper admin machine provision --client-id k3Fq9xZ --label <label>
 ```
 
-Temper keeps a registration allowlist and the gate is **lookup-or-reject** — there is no first-call
+On an instance that mints its own machine credentials, the message names
+`temper admin machine issue` instead. Temper keeps a registration allowlist and the gate is
+**lookup-or-reject** — there is no first-call
 auto-provisioning. The SDK classifies that 401 as a `PermanentError`, so a Sidekiq worker
 dead-letters it rather than retrying forever against a wall.
 
@@ -421,7 +447,39 @@ physically out of reach — it is a CLI operator's job, not a Rails request's. I
 (`cognitive_maps.author`, `assert_relationship`, `set_facet`) is fully supported, and on every one of
 those paths **the server chunks and embeds for you**.
 
+## Pagination
+
+`resources.list` passes its keyword filters straight to the generated operation, so `limit:` and
+`offset:` page it (`contexts.list` is not paged; it answers every visible context). A resource list
+answers with `total` (every row the
+filters admit), `returned` and `truncated` (`true` while rows remain past this page):
+
+```ruby
+offset = 0
+loop do
+  page = client.resources.list(context_ref: '@acme/incidents', limit: 100, offset: offset)
+  page.rows.each { |row| handle(row) }
+  break unless page.truncated
+
+  offset += page.returned
+end
+```
+
+## Versions and the generated core
+
+`Temper::VERSION` is the gem's own version; `Temper::CONTRACT_VERSION` is the `openapi.json`
+version its core was generated against. They answer different questions and are not forced to
+agree.
+
+`lib/temper/generated/**` is emitted from the repository's `openapi.json`, itself emitted from the
+API's router, by a pinned `openapi-generator`, and committed, so installing or testing the gem needs
+neither Docker nor a JVM. It is never hand-edited, and CI fails when the committed core drifts from
+the contract. The skin beside it (`Temper::Client`, the credentials, the error tree, `Act`, the
+resource, context, cognitive-map and graph wrappers) is hand-written.
+
 ## See also
+
+- [Client SDKs](./README.md) — every published client, with its registry name and install line.
 
 - [Machine credentials](../playbooks/standing-up-a-machine-credential.md) — the operator's side: who may mint a credential, how reach is contained to the minter's own authority, revocation.
 - [Working with Teams](../playbooks/run-a-team.md) — the roles and ownership that a machine's reach is expressed in.
