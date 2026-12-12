@@ -281,12 +281,16 @@ def _retry_after_seconds(raw: str, now: float) -> int | None:
     an HTTP-date (a numeric offset, another zone) or not a calendar date, and delay-seconds over
     `MAX_RETRY_AFTER_SECONDS`. Guessing a duration from such a value would not be honest.
     """
-    value = raw.strip()
+    # RFC 9110's optional whitespace is spaces and tabs; str.strip() would also take Unicode
+    # whitespace, which the other SDKs do not.
+    value = raw.strip(" \t")
     if _DELAY_SECONDS.fullmatch(value):
-        # The length check comes first: int() refuses more than 4300 digits with a ValueError.
-        if len(value.lstrip("0")) > len(str(MAX_RETRY_AFTER_SECONDS)):
+        # int() refuses more than 4300 digits, leading zeros counted, so it converts the digits
+        # without them, and only once they are known to be short.
+        digits = value.lstrip("0") or "0"
+        if len(digits) > len(str(MAX_RETRY_AFTER_SECONDS)):
             return None
-        seconds = int(value)
+        seconds = int(digits)
         return seconds if seconds <= MAX_RETRY_AFTER_SECONDS else None
     at = _http_date(value)
     if at is None:

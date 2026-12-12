@@ -38,7 +38,8 @@ export function retryAfter(response: Response): number | undefined {
   if (response.status !== 429) {
     return undefined;
   }
-  const value = response.headers.get("Retry-After")?.trim();
+  // RFC 9110's optional whitespace is spaces and tabs; trim() would also take Unicode whitespace.
+  const value = response.headers.get("Retry-After")?.replace(/^[ \t]+|[ \t]+$/g, "");
   if (value === undefined) {
     return undefined;
   }

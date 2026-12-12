@@ -31,7 +31,8 @@ module Temper
     module_function
 
     def seconds(raw, now)
-      value = raw.strip
+      # RFC 9110's optional whitespace is spaces and tabs; String#strip would also take a NUL.
+      value = raw.sub(/\A[ \t]+/, '').sub(/[ \t]+\z/, '')
       return delay_seconds(value) if value.match?(/\A\d+\z/)
 
       at = http_date(value)

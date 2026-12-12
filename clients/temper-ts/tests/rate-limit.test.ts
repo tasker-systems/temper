@@ -64,7 +64,9 @@ describe("retryAfter", () => {
     for (const [form, raw] of Object.entries(httpDates(new Date(Date.now() - 90_000)))) {
       expect(wait(raw), `${form}: ${raw}`).toBe(0);
     }
-    // RFC 9110's own examples: a two-digit RFC 850 year of 50 or more is 19xx, and asctime pads a
+    // RFC 9110's own example dates. A two-digit RFC 850 year is read with a fixed pivot, as Ruby's
+    // Time.httpdate reads it: below 50 is 20xx, 50 or more is 19xx. RFC 9110 instead reads a year
+    // more than 50 years ahead as the most recent past year with those digits. asctime pads a
     // one-digit day with a space.
     expect(wait("Sunday, 06-Nov-94 08:49:37 GMT")).toBe(0);
     expect(wait("Sun Nov  6 08:49:37 1994")).toBe(0);
@@ -95,6 +97,19 @@ describe("retryAfter", () => {
   it("reads delta-seconds up to the largest safe integer", () => {
     expect(wait("9007199254740991")).toBe(Number.MAX_SAFE_INTEGER);
     expect(wait("0007")).toBe(7);
+  });
+
+  it("reads delta-seconds with any run of leading zeros", () => {
+    expect(wait("0".repeat(5000))).toBe(0);
+    expect(wait(`${"0".repeat(4300)}7`)).toBe(7);
+  });
+
+  // A header cannot carry a NUL here (undici refuses it), so "7\x00" is py's and rb's case only.
+  it("trims only spaces and tabs around the value", () => {
+    expect(wait(" \t7\t ")).toBe(7);
+    for (const raw of ["\u00a07", "\x1c7", "\x857"]) {
+      expect(wait(raw), JSON.stringify(raw)).toBeUndefined();
+    }
   });
 
   it("is undefined on any status but 429", () => {
