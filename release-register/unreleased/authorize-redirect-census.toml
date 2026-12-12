@@ -1,0 +1,24 @@
+title    = "The Auth0 authorize proxy logs one redirect census line per request until 2027-02-01 UTC"
+pr       = "self"
+classes  = ["behavioral"]
+surfaces = ["internal"]
+status   = "signal-only"
+body = '''
+What changed: on an instance fronted by an external IdP, `GET /oauth/authorize` (the Auth0 proxy,
+`proxyAuthorize`) emits one `console.info` JSON line per request, with event
+`oauth.authorize.redirect_census`. The line carries the requested `client_id`, whether the
+redirect_uri is a loopback one, its host form (for loopback: `127.0.0.1`, `localhost` or `[::1]`
+with no port; otherwise the scheme and host, with a port only when it is not the default), the
+scheme for a non-loopback redirect_uri, and the pathname. An absent or unparseable redirect_uri
+logs `unparseable: true` and nothing more from it. No query, fragment, loopback port, userinfo,
+state, PKCE value, nonce, login hint, IP or user agent is logged. The census stops by itself at
+`REDIRECT_CENSUS_WINDOW_END_MS` (2027-02-01T00:00:00Z); after that the call is a no-op.
+
+Why: the census names the redirect_uri path families that MCP and CLI clients send, so each one can
+be allowlisted before community production moves to the Temper AS.
+
+Who observes: the operator reading the deployment's function logs. The authorize response (status,
+redirect target, state handling, error paths) is unchanged, and a failure while logging is
+swallowed. AS-mode instances do not reach the proxy and log nothing. Release relevance:
+signal-only.
+'''
