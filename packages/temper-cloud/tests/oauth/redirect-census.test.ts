@@ -374,6 +374,32 @@ describe("redirect census", () => {
       });
     });
 
+    it("caps the scheme and marks the line truncated", async () => {
+      const { redirectCensusFields, CENSUS_SCHEME_CAP } = await import(
+        "../../src/oauth/auth0-proxy.js"
+      );
+      const scheme = `a${"b".repeat(CENSUS_SCHEME_CAP + 10)}`;
+      expect(redirectCensusFields("c", `${scheme}:/cb`)).toEqual({
+        client_id: "c",
+        loopback: false,
+        host: null,
+        scheme: scheme.slice(0, CENSUS_SCHEME_CAP),
+        path: "/cb",
+        truncated: true,
+      });
+      expect(redirectCensusFields("c", `${scheme}:opaque`)).toEqual({
+        client_id: "c",
+        opaque: true,
+        scheme: scheme.slice(0, CENSUS_SCHEME_CAP),
+        truncated: true,
+      });
+
+      const atCap = "s".repeat(CENSUS_SCHEME_CAP);
+      const fields = redirectCensusFields("c", `${atCap}:/cb`);
+      expect(fields).not.toHaveProperty("truncated");
+      expect(fields).toMatchObject({ scheme: atCap });
+    });
+
     it("does not mark a line truncated at exactly the caps", async () => {
       const { redirectCensusFields, CENSUS_CLIENT_ID_CAP, CENSUS_HOST_CAP, CENSUS_PATH_CAP } =
         await import("../../src/oauth/auth0-proxy.js");
@@ -456,24 +482,30 @@ describe("redirect census", () => {
       expectNoLeaks(raw);
     });
 
-    it("marks a repeated client_id unchecked, whichever value Auth0 reads", async () => {
-      const { proxyToken } = await import("../../src/oauth/auth0-proxy.js");
-      const body = new URLSearchParams({ grant_type: "authorization_code" });
-      body.append("client_id", "planted-client");
-      body.append("client_id", "census-client-id");
-      body.append("code", SECRETS.code);
-      body.append("redirect_uri", "https://claude.ai/api/mcp/auth_callback");
-      await proxyToken(
-        new Request("https://temperkb.io/oauth/token", {
-          method: "POST",
-          headers: { "content-type": "application/x-www-form-urlencoded" },
-          body: body.toString(),
-        }),
-      );
+    it.each(["grant_type", "client_id", "redirect_uri", "code"])(
+      "marks a repeated %s unchecked, whichever value Auth0 reads",
+      async (repeated) => {
+        const { proxyToken } = await import("../../src/oauth/auth0-proxy.js");
+        const fields: Record<string, string> = {
+          grant_type: "authorization_code",
+          client_id: "census-client-id",
+          code: SECRETS.code,
+          redirect_uri: "https://claude.ai/api/mcp/auth_callback",
+        };
+        const body = new URLSearchParams(fields);
+        body.append(repeated, fields[repeated]);
+        await proxyToken(
+          new Request("https://temperkb.io/oauth/token", {
+            method: "POST",
+            headers: { "content-type": "application/x-www-form-urlencoded" },
+            body: body.toString(),
+          }),
+        );
 
-      const { record } = onlyCensusRecord(info, TOKEN_EVENT);
-      expect(record).toMatchObject({ redirect_checked: false, client_id: "planted-client" });
-    });
+        const { record } = onlyCensusRecord(info, TOKEN_EVENT);
+        expect(record).toMatchObject({ redirect_checked: false, host: "https://claude.ai" });
+      },
+    );
 
     it("marks an exchange with no redirect_uri unchecked and unparseable", async () => {
       const { proxyToken } = await import("../../src/oauth/auth0-proxy.js");

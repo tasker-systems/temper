@@ -30,9 +30,9 @@ private-use redirect_uri (RFC 8252) logs its scheme, host and path: `com.example
 path does not start with `/` (`mailto:`, `data:`, `urn:`) logs `opaque: true` and its scheme
 only. An absent or unparseable redirect_uri logs `unparseable: true`.
 
-`client_id` is capped at 128 characters, and `host` and `path` at 256 each, with `truncated: true`
-when any is cut. All three are caller-chosen text: a redirect path or custom-scheme host that
-carries a secret is logged up to the cap.
+`client_id` is capped at 128 characters, `scheme` at 32, and `host` and `path` at 256 each, with
+`truncated: true` when any is cut. All four are caller-chosen text: a redirect path or
+custom-scheme host that carries a secret is logged up to the cap.
 No query, fragment, loopback port, userinfo, state, PKCE value, code, nonce, login hint, IP or
 user agent is logged. Both lines stop at `REDIRECT_CENSUS_WINDOW_END_MS` (2027-02-01T00:00:00Z),
 and after that the census does nothing.
