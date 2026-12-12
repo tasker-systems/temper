@@ -20,7 +20,8 @@ freely.
   it, wire an identity provider, bootstrap an org, connect Slack and GitHub, get telemetry out.
 
 - **[Building against Temper](./doors/for-integrators.md)** — you're writing code that talks to
-  Temper: the HTTP API, machine credentials, and the language SDKs.
+  Temper: the HTTP API, machine credentials, and the language SDKs. Every published client, with
+  its install line, is in **[Client SDKs](./sdks/README.md)**.
 
 ## Reference
 
