@@ -993,7 +993,9 @@ pub const TERMINAL_EMAIL_RESOLUTION_SENTENCE: &str =
 /// speaks [`map_rate_limited`]'s, and everything else falls through unchanged to the call
 /// site's own voice. The ONE idiom every relayed call site uses — both the `tools` module and
 /// the protocol module — so a tool that relays a budgeted door answers its `429` the same way
-/// as every other, whatever its own mapping says.
+/// as every other, whatever its own mapping says. `source_gates`'
+/// `every_relayed_send_crosses_across_auth` holds every relayed send to it, with its named
+/// exceptions.
 pub(crate) trait AcrossAuth<T> {
     fn across_auth(
         self,
