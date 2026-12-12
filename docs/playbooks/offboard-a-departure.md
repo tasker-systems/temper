@@ -45,23 +45,29 @@ waits for no login, which is why it is step 1.
 ## Deactivate for a departure, revoke for a dispute
 
 Temper has two acts that end a person's admission, and both share the property above. Each also
-demotes the person from system-admin if they held it, and ends their live refresh chains in the
-same transaction, so no held credential is carried forward and no later sign-in mints a renewable
-session. They differ in what the person can still reach afterwards:
+demotes the person from system-admin if they held it. Where Temper is the authorization server (a
+SAML deployment), each also ends their live refresh chains in the same transaction, so no held
+credential is carried forward and no later sign-in mints a renewable session; step 1 says what that
+depends on. On an Auth0 or other OIDC deployment the IdP's refresh tokens are untouched, and the
+standing change decides what every token it mints can reach. The two acts differ in what that is:
 
 | | `temper admin access deactivate` | `temper admin access revoke` |
 | --- | --- | --- |
-| **What they can still reach** | Nothing. The API and MCP refuse every request they make with `401`, the self-service routes included. | The self-service routes, such as their own profile, their invitations, and a review request contesting the revocation. Every route that reads or writes content refuses them. |
+| **What they can still reach** | No authenticated route. The API refuses every authenticated request with `401`, the self-service routes included, and every MCP tool call fails with a terminal "account has been deactivated" error. | The self-service routes, such as their own profile, their invitations, and a review request contesting the revocation. Every route that reads or writes content refuses them. |
 | **Legal from** | Every live standing: approved, denied, requested, or revoked. | Approved only. |
 | **Why, on the record** | No free text. The ledger records who acted and the standing it moved from and to. | `--reason`, required, carried on the ledger for whoever reviews a contest. |
-| **Reversed by** | `temper admin access reactivate`, which restores the standing they held before. | `temper admin access approve`. |
+| **Reversed by** | `temper admin access reactivate`, which restores the standing they held before, but not system-admin. | `temper admin access approve`, which does not restore system-admin either. |
+
+Neither reversal restores system-admin: re-grant it with `temper admin promote`. Ended refresh
+chains stay ended, so the person signs in again.
 
 **Deactivate for a departure.** Someone who has left has nothing to contest through Temper and no
 reason to reach any route, so leave none open.
 
 **Revoke for an access dispute**, where the person is still in the organization and may contest the
 decision. A revoked person keeps exactly the door a contest needs: a review request reaches the
-operators' queue with your reason beside it. Reaching it takes a token, which is why a revoked
+operators' queue (`temper admin reviews list`), and your reason is on the ledger
+(`temper admin ledger --subject kb_profiles:<uuid>`) for whoever decides it. Reaching it takes a token, which is why a revoked
 principal can still complete a sign-in. Exactly what that token can and cannot do is stated in the
 SAML playbook's [Limitations](./self-host-with-saml.md#limitations).
 
@@ -73,10 +79,14 @@ SAML playbook's [Limitations](./self-host-with-saml.md#limitations).
 temper admin access deactivate <departing-uuid>
 ```
 
-In one transaction this sets the principal's standing to deactivated, demotes them from
-system-admin if they held it, and ends their live refresh chains — so no held credential is
-carried forward and no later sign-in mints a replacement. From then on the API and MCP refuse
-every request they make with `401`, even with a validly signed token.
+In one transaction this sets the principal's standing to deactivated and demotes them from
+system-admin if they held it. Where Temper is the authorization server, the same transaction ends
+their live refresh chains, so no held credential is carried forward and no later sign-in mints a
+replacement; both need `INTERNAL_RESOLVE_URL`, as the note below says. On an Auth0 or other OIDC
+deployment the IdP's refresh tokens are untouched, and every token it mints meets the refusal that
+follows. From then on the API refuses every authenticated request they make with `401`, even with
+a validly signed token, and every MCP tool call fails with a terminal "account has been
+deactivated" error.
 
 **It takes no reason.** The ledger entry records who acted and the standing it moved from and to,
 and nothing else. Keep the why (the departure date, who asked) in your own offboarding record.
@@ -104,13 +114,14 @@ issued the token, every route refuses it. If you need the sign-in itself to stop
 IdP's control, not Temper's.
 
 > [!IMPORTANT]
-> **`INTERNAL_RESOLVE_URL` must be set for this step to end refresh chains.**
+> **`INTERNAL_RESOLVE_URL` must be set for this step to end refresh chains, and for a later
+> sign-in to be refused a new one.**
 > `temper admin saml provision` emits it only into a freshly generated bundle, so a SAML
 > deployment upgraded from before it existed will not have it, and nothing reports its absence —
 > logins and refreshes keep returning `200`. After deactivating, read the API's
 > `standing terminal ended no refresh chains` warning: a **non-zero** `ownerless_live_chains`
-> means the variable is missing. Point it at your API origin's `/internal/principal/resolve`.
-> The authorization server then resolves each ownerless chain's owner at its next refresh, and the
+> means the variable is missing. Point it at your API origin's `/internal/principal/resolve`,
+> and redeploy or restart the authorization server so it reads the change. It then resolves each ownerless chain's owner at its next refresh, and the
 > person's chain is refused there; running `deactivate` again is refused, since they are already
 > deactivated. See
 > [the upgrade note in the SAML playbook](./self-host-with-saml.md#limitations).

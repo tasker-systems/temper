@@ -242,7 +242,7 @@ Step 4 stops the retired certificate being accepted at that write, with no cache
 `loadActiveIdp` reads the row on every request. **That bounds new logins only.** Sessions already
 issued continue: an access token for up to `AS_ACCESS_TTL_SECONDS`, and a refresh chain for up to
 `AS_REFRESH_CHAIN_MAX_SECONDS` from its last full login. If you are rotating because a signing key
-was *compromised*, step 4 is not the control you need — revoke the affected principals, which ends
+was *compromised*, step 4 is not the control you need — revoke or deactivate the affected principals, which ends
 their chains in the same transaction (see [Deactivating an account](#deactivating-an-account-authn-control)).
 
 > [!NOTE]
@@ -443,7 +443,7 @@ provisioning occurs (authentication still works).
 | --- | --- | --- |
 | `INTERNAL_RECONCILE_SECRET` | AS + API (shared) | Shared secret gating the internal reconcile call. Same value on both. Unset ⇒ reconcile disabled, no group provisioning. |
 | `INTERNAL_RECONCILE_URL` | AS | Full URL of the `temper-api` `/internal/saml/reconcile` endpoint the AS calls before minting (e.g. `https://<your-api-origin>/internal/saml/reconcile`). |
-| `INTERNAL_RESOLVE_URL` | AS | Full URL of the `temper-api` `/internal/principal/resolve` endpoint (e.g. `https://<your-api-origin>/internal/principal/resolve`). Gated by the same `INTERNAL_RECONCILE_SECRET`. The AS calls it to learn which profile a login belongs to, so an administrator's revoke can end that principal's refresh chains. Unset ⇒ chains are minted without an owner and are bounded by `AS_REFRESH_CHAIN_MAX_SECONDS` alone, and the health check reports the `principal_resolve` channel as `sustained` (`config_missing`) until it is set. Its path must end with `/internal/principal/resolve` (a prefix a proxy strips is fine): any other path is refused before the call and reported the same way. `INTERNAL_RECONCILE_URL` has the same rule for `/internal/saml/reconcile`. |
+| `INTERNAL_RESOLVE_URL` | AS | Full URL of the `temper-api` `/internal/principal/resolve` endpoint (e.g. `https://<your-api-origin>/internal/principal/resolve`). Gated by the same `INTERNAL_RECONCILE_SECRET`. The AS calls it to learn which profile a login belongs to, so an administrator's revoke or deactivation can end that principal's refresh chains. Unset ⇒ chains are minted without an owner and are bounded by `AS_REFRESH_CHAIN_MAX_SECONDS` alone, and the health check reports the `principal_resolve` channel as `sustained` (`config_missing`) until it is set. Its path must end with `/internal/principal/resolve` (a prefix a proxy strips is fine): any other path is refused before the call and reported the same way. `INTERNAL_RECONCILE_URL` has the same rule for `/internal/saml/reconcile`. |
 
 ### Slack account link (optional)
 
@@ -691,8 +691,10 @@ provisioning (`temper admin access reactivate <profile-uuid>` restores the prior
 Reconcile/deprovisioning of a team never deactivates a principal.
 
 > Deactivation is enforced by the shared authorization seam, so **both** surfaces — `temper-api`
-> and `temper-mcp` — reject a deactivated principal identically. See
-> [The Trust Boundary](../concepts/trust-boundary.md).
+> and `temper-mcp` — refuse a deactivated principal, in different shapes. The API answers `401`.
+> MCP still completes `initialize`, because its endpoint checks only that the token is valid, and
+> then fails every tool call with a terminal "account has been deactivated" error relayed from the
+> API. See [The Trust Boundary](../concepts/trust-boundary.md).
 
 ## Running it as the applier
 
@@ -732,9 +734,9 @@ appliers interleave across the full install timeline.
   defaults. Lower `AS_REFRESH_CHAIN_MAX_SECONDS` to shorten it, at the cost of how often your users
   re-authenticate.
 
-- **An administrator's revoke is immediate, and does not wait for any of the above.** Revoking or
-  deactivating a principal ends their live refresh chains in the same transaction as the standing
-  change, and no later sign-in mints them a new one. This is the path to use when you need a
+- **An administrator's revoke or deactivation is immediate, and does not wait for any of the
+  above.** Revoking or deactivating a principal ends their live refresh chains in the same
+  transaction as the standing change, and no later sign-in mints them a new one. This is the path to use when you need a
   departure to take effect now; the chain lifetime is the backstop for the case nobody acted on.
   For a departure, deactivate rather than revoke:
   [Offboard a Departure](./offboard-a-departure.md#deactivate-for-a-departure-revoke-for-a-dispute)
@@ -757,8 +759,8 @@ appliers interleave across the full install timeline.
 > [!IMPORTANT]
 > **Upgrading an existing SAML deployment?** `INTERNAL_RESOLVE_URL` is new, and nothing sets it for
 > you — `temper admin saml provision` emits it only into a freshly generated bundle. Without it the
-> AS cannot record which principal a refresh chain belongs to, so **an administrator's revoke ends
-> no chains** and the only remaining bound is `AS_REFRESH_CHAIN_MAX_SECONDS`. Logins and refreshes
+> AS cannot record which principal a refresh chain belongs to, so **an administrator's revoke or
+> deactivation ends no chains** and the only remaining bound is `AS_REFRESH_CHAIN_MAX_SECONDS`. Logins and refreshes
 > keep returning `200` throughout, so there is no failure to notice at the client.
 >
 > **The first signal** is the health check: every login, and every refresh of a chain with no
@@ -766,11 +768,11 @@ appliers interleave across the full install timeline.
 > `principal_resolve` channel as `sustained` with cause `config_missing` and the variable named.
 >
 > **A second signal** is the API's `standing terminal ended no refresh chains` warning when
-> you revoke someone — but read its `ownerless_live_chains` field, not merely its presence. That
+> you revoke or deactivate someone — but read its `ownerless_live_chains` field, not merely its presence. That
 > warning is also the normal outcome for a machine principal and for anyone who simply was not
 > signed in; a **non-zero** `ownerless_live_chains` is the part that means the authorization server
 > is not recording owners at all. Add the variable, pointing at your API origin's
-> `/internal/principal/resolve`, before relying on revoke.
+> `/internal/principal/resolve`, before relying on either.
 - **Single active IdP** per instance, **SP-initiated** flows only.
 - **Single issuer** per instance: an instance is either an AS/SAML instance (`AS_ISSUER` set)
   or an Auth0/OIDC instance, not both.
