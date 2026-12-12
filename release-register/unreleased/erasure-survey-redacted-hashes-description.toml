@@ -10,9 +10,10 @@ rows the act would empty by hash. It names no ledger rewrite. The text moved in 
 in the generated Ruby, TypeScript and Python SDKs.
 
 Migration 20261130000010 re-registers the payload schemas of three ledger event types in
-kb_event_types, blob_erased, principal_erased and resource_scrubbed, so their descriptions say the
-same. Only description text moves: no property, type, required key or enum changes, and the
-migration declares itself additive.
+kb_event_types, blob_erased, principal_erased and resource_scrubbed, so their descriptions state
+present truth: principal_erased's redacted_hashes as rows emptied by hash, blob_erased without the
+retired re-admission refusal, and resource_scrubbed as field-grain. Only description text moves:
+no property, type, required key or enum changes, and the migration declares itself additive.
 
 What the server does is unchanged, and so is every request and answer shape. Only description
 text moved, so a client on either side of the change sees the same behaviour. Release relevance:

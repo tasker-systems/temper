@@ -16,8 +16,8 @@ only whitespace. A resource of type `""` used to be created.
 
 Behavioral, `PATCH /api/resources/{id}` answers 400 naming the field for:
 - `sources` or `content_block` with no `content`. They used to be ignored.
-- a `type_to` that is empty or only whitespace. Any other `type_to` is still accepted, including a name no schema knows,
-  as a create of that type is.
+- a `type_to` that is empty or only whitespace. Any other `type_to` is still accepted,
+  including a name no schema knows, as a create of that type is.
 
 Nothing that is written changes for any request the server accepted and honoured before. The CLI
 and MCP refuse the ingest and update field shapes above before sending, so neither door's answer

@@ -17,10 +17,9 @@ appends one edge_erased record, nulls the edge's label, sets every property the 
 sentinels, and rewrites the edge's labels, properties, earlier fold reasons and corrections, and
 the authorship metadata on its events, to their sentinels on the ledger; the estate_erased reason of
 the fold it appends is kept. Migration 20261202000040 lets an edge_erased record commit only when
-the profile it names is tombstoned by the time the transaction commits, and makes a tombstone
-final: the trigger kb_profiles_tombstone_is_irreversible refuses (check_violation, "profile ... is
-tombstoned; its tombstone is irreversible") any UPDATE that clears or changes a set
-kb_profiles.tombstoned_at, so a person erasure cannot be undone by hand in SQL.
+the profile it names is tombstoned by the time the transaction commits, and adds the trigger
+kb_profiles_tombstone_is_irreversible, which refuses (check_violation, "profile ... is tombstoned;
+its tombstone is irreversible") an UPDATE that clears or changes a set kb_profiles.tombstoned_at.
 
 In that migration the person act (principal_erasure_execute) now runs the unit for every edge
 homed in the estate whose text is not yet erased, live or folded before the act, whatever it

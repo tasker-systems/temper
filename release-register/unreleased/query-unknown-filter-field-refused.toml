@@ -41,7 +41,7 @@ client built before this parses the new reason as an unknown one (RefusalReason 
 Why additive + behavioral, not shape-breaking (D-C2): no declared field, type or answer shape
 changed. The shape change is one new value in the open RefusalReason enum (openapi.json, temper-ts's
 schema.ts, the ts-rs tree and the query JSON-Schema snapshots; temper-py and temper-rb do not list
-RefusalReason's values, and no MCP declaration names them); the behavioral half
+RefusalReason's values, and no MCP declaration lists its values); the behavioral half
 is a body that used to answer being refused, the class `query-column-predicate-refused` and
 `mcp-refuses-undeclared-tool-arguments` were declared under for the same movement. Witnesses:
 `an_unknown_resource_filter_field_is_refused_by_name`
