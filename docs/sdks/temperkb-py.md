@@ -33,6 +33,7 @@ A forking server drops the inherited sockets in each child:
 
 ```python
 import os
+
 os.register_at_fork(after_in_child=temper.reset_connection)
 ```
 
