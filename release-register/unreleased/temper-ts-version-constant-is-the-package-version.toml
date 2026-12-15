@@ -1,0 +1,14 @@
+title    = "temper-ts exports TEMPER_TS_VERSION as its package version, not \"0.0.0\""
+pr       = "self"
+classes  = ["behavioral"]
+surfaces = ["clients"]
+status   = "signal-only"
+body = '''
+What changed: `TEMPER_TS_VERSION`, exported by `@tasker-systems/temper-ts`, read "0.0.0" in every
+published version. It now equals the package's `package.json` version: the release bump writes both,
+and a test fails when they differ. Same name and type; only the value changes.
+
+Who observes it: a caller that logs or compares the constant, such as an agent that logs the bundled
+client version on each run. No route, request, response, MCP tool or CLI output changes. Release
+relevance: signal-only.
+'''

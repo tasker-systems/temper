@@ -23,9 +23,8 @@ repository = "https://github.com/tasker-systems/temper"
 #
 # temperkb-client is declared WITHOUT its default `telemetry` feature so a published dependent
 # (temperkb-mcp) can carry the opt-out through to its own consumers; a member that wants the
-# client's trace-context propagation names `features = ["telemetry"]` itself. temperkb-mcp is
-# the tool layer, publish-ready but not yet in publish-crates.sh's lane: its name is claimed
-# by a one-time local publish before a trusted publisher can attach (see that script's header).
+# client's trace-context propagation names `features = ["telemetry"]` itself. temperkb-mcp, the
+# tool layer, publishes in the same lane as the closure, last in publish-crates.sh's order.
 [workspace.dependencies]
 temperkb-auth = { path = "crates/temper-auth", version = "0.6.6" }
 temperkb-client = { path = "crates/temper-client", version = "0.6.6", default-features = false }

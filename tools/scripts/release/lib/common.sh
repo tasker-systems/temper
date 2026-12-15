@@ -181,6 +181,29 @@ update_python_version() {
     fi
 }
 
+# clients/temper-ts/src/version.ts — `export const TEMPER_TS_VERSION = "...";`, the constant the
+# package exports. It moves with clients/temper-ts/package.json; tests/version.test.ts fails when
+# the two differ.
+update_ts_version() {
+    local version="$1"
+    local file="${REPO_ROOT}/clients/temper-ts/src/version.ts"
+
+    [[ -f "$file" ]] || die "TypeScript version file not found: $file — the version site moved; update this writer."
+    grep -q '^export const TEMPER_TS_VERSION = "' "$file" ||
+        die "No TEMPER_TS_VERSION line in $file — the version site changed shape; update this writer."
+
+    if [[ "${DRY_RUN:-false}" == "true" ]]; then
+        local current
+        current=$(grep -m1 '^export const TEMPER_TS_VERSION = ' "$file" | sed 's/.*= "\([^"]*\)".*/\1/')
+        log_info "Would update $file version: $current -> $version"
+    else
+        sed_i "s/^export const TEMPER_TS_VERSION = \"[^\"]*\";/export const TEMPER_TS_VERSION = \"${version}\";/" "$file"
+        grep -qxF "export const TEMPER_TS_VERSION = \"${version}\";" "$file" ||
+            die "$file does not read TEMPER_TS_VERSION = \"${version}\" after the bump"
+        log_info "Updated TEMPER_TS_VERSION -> $version"
+    fi
+}
+
 # Any package.json's own version (first "version" field — the package version,
 # never a dependency version). Used for temper-ts, temper-ui, temper-cloud.
 update_package_json_version() {

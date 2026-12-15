@@ -41,5 +41,16 @@ registered ahead of time.
 
 ## Language SDKs
 
-- **[Ruby, via temper-rb](../sdks/temper-rb.md)** — the generated gem and how it tracks the
-  API.
+**[Client SDKs](../sdks/README.md)** lists every published client with its registry name and
+install line. The guides:
+
+- **[Python, via temperkb-py](../sdks/temperkb-py.md)** — credentials, `Client.call()`'s retry
+  policy, and the generated typed core.
+- **[TypeScript, via temper-ts](../sdks/temper-ts.md)** — credentials and a typed `fetch` client
+  over every path.
+- **[Ruby, via temper-rb](../sdks/temper-rb.md)** — a Rails web tier and its background jobs: the
+  two callers, the token lifecycle, and attribution across the enqueue boundary.
+- **[Rust, via the temperkb crates](../sdks/temperkb-crates.md)** — the client the CLI is built
+  on, the MCP tool layer, and why their Rust API carries no compatibility promise.
+- **[Tracing, via temper-telemetry-ts](../sdks/temper-telemetry-ts.md)** — OpenTelemetry export
+  and trace context for a Node process that calls Temper.

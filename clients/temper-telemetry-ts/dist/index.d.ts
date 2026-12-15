@@ -5,8 +5,9 @@
  *
  * - Generic: no framework types. The SvelteKit request-span glue and the eve
  *   `instrumentation.ts` wiring live in their respective consumers.
- * - Shipped as compiled `dist/`, consumed via `file:` links, so one package serves
- *   consumers on three workspace-isolated toolchains (bun / npm-TS7 / npm-TS5).
+ * - Published to npm as `@tasker-systems/temper-telemetry-ts`. Consumers inside this repository
+ *   take its committed, compiled `dist/` through `file:` links, so one package serves consumers
+ *   on three workspace-isolated toolchains (bun / npm-TS7 / npm-TS5).
  */
 export { forceFlush, getTracer, httpInstrumentations, initTelemetry, isSdkDisabled, isTelemetryEnabled, otlpSpanProcessors, shouldExportSpans, telemetrySampler, type InitTelemetryOptions } from './otel.js';
 export { activeTraceparent, extractContext } from './context.js';

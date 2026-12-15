@@ -1,0 +1,18 @@
+title    = "The steward's map-stewardship skill says a re-assertion with the other polarity is refused, and how to change an edge's direction"
+pr       = "self"
+classes  = ["behavioral"]
+surfaces = ["internal"]
+status   = "signal-only"
+body = '''
+The steward agent's skill (packages/agent-workflows/steward/agent/skills/map-stewardship.md) said a
+relationship assert is idempotent, so a resumed tick could re-assert freely. Since
+20261204000010_reassertion_refuses_the_other_polarity, an assert of a live edge with the other
+polarity is refused (the MCP relationship tool answers invalid_params naming the live edge) and
+nothing is recorded. The skill now says an assert is a no-op only at the same polarity, tells the
+model not to retry that refusal, and names the two ways to change an edge's direction: retype the
+named edge, or fold it and assert the new one. A single refused assert fails only that call.
+
+Who observes it: the operator of a deployment's steward. The text reaches the agent with the
+steward's next deploy, which is by git. No route, schema, MCP tool or client changes. Release
+relevance: signal-only.
+'''

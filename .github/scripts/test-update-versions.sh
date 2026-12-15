@@ -24,6 +24,7 @@
 # change in nothing but those values. `bun install --frozen-lockfile` and
 # `npm ci` both accept a stale record, so the harness also feeds
 # check-lockfile-versions.sh each kind of stale record and expects it to fail.
+# --ts also moves clients/temper-ts/src/version.ts, the TEMPER_TS_VERSION the package exports.
 # The --rb/--py floats are not exercised.
 #
 # Bite direction: restoring the old closing-brace-anchored pattern (`(" \})`)
@@ -58,6 +59,8 @@ sandbox() {
         cp "${REPO}/${pkg}/package.json" "${WORK}/sb/${pkg}/"
         [[ -f "${REPO}/${pkg}/package-lock.json" ]] && cp "${REPO}/${pkg}/package-lock.json" "${WORK}/sb/${pkg}/"
     done
+    mkdir -p "${WORK}/sb/clients/temper-ts/src"
+    cp "${REPO}/clients/temper-ts/src/version.ts" "${WORK}/sb/clients/temper-ts/src/"
 }
 
 NPM_PACKAGES=(packages/temper-ui packages/temper-cloud clients/temper-ts clients/temper-telemetry-ts packages/temper-design)
@@ -150,6 +153,17 @@ for pkg in "${NPM_PACKAGES[@]}"; do
     fi
 done
 
+# TEMPER_TS_VERSION moves with temper-ts's package.json, and nothing else in its file changes.
+TS_CONST="export const TEMPER_TS_VERSION = \"$(leaf_version clients/temper-ts)\";"
+if grep -qxF "$TS_CONST" "${WORK}/sb/clients/temper-ts/src/version.ts" &&
+    cmp -s <(grep -v '^export const TEMPER_TS_VERSION' "${REPO}/clients/temper-ts/src/version.ts") \
+        <(grep -v '^export const TEMPER_TS_VERSION' "${WORK}/sb/clients/temper-ts/src/version.ts"); then
+    ok "clients/temper-ts/src/version.ts records $(leaf_version clients/temper-ts)"
+else
+    bad "clients/temper-ts/src/version.ts records $(leaf_version clients/temper-ts)" \
+        "$(grep '^export const TEMPER_TS_VERSION' "${WORK}/sb/clients/temper-ts/src/version.ts")"
+fi
+
 # Masking every version value, each lockfile reads exactly as before: the writer changed values,
 # never the shape of a line or any other line.
 mask() { sed -E 's/"version": "[^"]*"/"version": "X"/' "$1"; }
@@ -213,7 +227,7 @@ expect_red "a stale bun.lock entry beside a stray package-lock.json"
 sandbox
 (cd "${WORK}/sb" && bash tools/scripts/release/update-versions.sh --core "$TARGET" "${LEAF_ARGS[@]}" --dry-run > /dev/null 2>&1)
 UNTOUCHED=true
-for f in Cargo.toml VERSION bun.lock "${NPM_PACKAGES[@]/%//package.json}" clients/temper-ts/package-lock.json clients/temper-telemetry-ts/package-lock.json packages/temper-design/package-lock.json; do
+for f in Cargo.toml VERSION bun.lock "${NPM_PACKAGES[@]/%//package.json}" clients/temper-ts/src/version.ts clients/temper-ts/package-lock.json clients/temper-telemetry-ts/package-lock.json packages/temper-design/package-lock.json; do
     cmp -s "${REPO}/${f}" "${WORK}/sb/${f}" || { UNTOUCHED=false; echo "    changed: ${f}"; }
 done
 if $UNTOUCHED; then

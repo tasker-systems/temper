@@ -12,8 +12,10 @@ taxonomy — plus the onboarding cliff you hit the first time a machine principa
 operator's side of a machine credential (who may mint one, reach containment, revocation) is
 [standing-up-a-machine-credential](../playbooks/standing-up-a-machine-credential.md); this guide points at it rather than restating it.
 
-Every pattern below is pinned by a spec in `clients/temper-rb/spec/`, and CI runs that suite (`rubocop`, `rspec`, codegen-drift checks) on every change to the gem. Where a claim rests on
-server behaviour rather than the gem's, this guide says so.
+Every pattern below is pinned by a spec in the gem's suite, and CI runs that suite (`rubocop`,
+`rspec`, codegen-drift checks) on every change to the gem. Where a claim rests on server behaviour
+rather than the gem's, this guide says so. The [gem's README](https://github.com/tasker-systems/temper/blob/main/clients/temper-rb/README.md)
+is the quickstart, and carries the composition bounds the generated models enforce.
 
 ## Install and configure
 
@@ -22,7 +24,11 @@ server behaviour rather than the gem's, this guide says so.
 gem 'temper-rb'
 ```
 
-Ruby >= 3.1. There is no native extension — one source gem, no compiler on the install box.
+Ruby >= 3.1. There is no native extension — one source gem, no compiler on the install box. The
+gem is published to [rubygems.org](https://rubygems.org/gems/temper-rb) as `temper-rb`, and its
+runtime dependencies are Faraday 2 with its multipart, persistent-connection and gzip adapters,
+`marcel` and `connection_pool`. The gem never reads the environment: the `ENV` reads below are
+your application's.
 
 ```ruby
 # config/initializers/temper.rb — process-wide settings, set once at boot
@@ -158,10 +164,10 @@ TEMPER_M2M = Temper::Credentials::ClientCredentials.new(
   client_secret: ENV.fetch('TEMPER_M2M_CLIENT_SECRET'))
 ```
 
-The wire shape is pinned as a **cross-language contract** at `tests/contracts/m2m-token-request.json`,
-asserted from both ends — the gem's spec proves it *emits* that shape, and temper-cloud's integration
-test proves the AS *accepts* it. Neither test alone would catch a mismatch, which is exactly how the
-gem once shipped a JSON mint against a form parser with both suites green.
+The wire shape is pinned as a **cross-language contract** at
+[`tests/contracts/m2m-token-request.json`](https://github.com/tasker-systems/temper/blob/main/tests/contracts/m2m-token-request.json), asserted
+from both ends: the gem's spec proves it *emits* that shape, and the authorization server's
+integration test proves it *accepts* it. Neither test alone would catch a mismatch.
 
 ## The token lifecycle you get for free
 
@@ -264,6 +270,8 @@ Temper::Error
    └─ BadRequest       (400 / 422)
 ```
 
+Any other status raises a bare `Temper::Error`, which is neither transient nor permanent.
+
 The split is **load-bearing, not decorative**. Sidekiq retries a job whose exception escapes, so a 409
 classified transient would spin forever and a 503 classified permanent would be silently dropped.
 
@@ -271,6 +279,15 @@ classified transient would spin forever and a 503 classified permanent would be 
 |---|---|---|
 | **Idempotent read** (`show`, `list`, `search`, `whoami`, every `graph` operation) | retried, **3 attempts**, backoff 200ms then 400ms | raised on the first attempt |
 | **Write** (`create`, `update`, `delete`, `assert_relationship`, `set_facet`) | **never auto-retried** — raised | raised |
+
+The reads are `resources.show`, `resources.list`, `resources.edges`, `contexts.show`,
+`contexts.list`, `search`, `whoami` and every `graph` operation. The writes are
+`resources.create`, `resources.update`, `resources.delete`, `contexts.create` and every
+`cognitive_maps` method: `create`, `author`, `assert_relationship` and `set_facet`. A call you
+make yourself through `client.call` is a write unless you pass `idempotent: true`. In 0.6.6 a 429 on
+a read is a `TransientError` like any other, so it is made up to three times. `#retry_after` is
+the header read as a Ruby `Integer()`, unclamped (`-3` stays `-3`), and `nil` for anything that
+is not an integer, an HTTP-date included.
 
 > **Writes are never auto-retried, even on a 503.** The SDK classifies; it does not decide to
 > re-submit. Retrying a write it cannot prove failed is how you get two postmortems. A 401 is the one
@@ -280,8 +297,8 @@ classified transient would spin forever and a 503 classified permanent would be 
 Two classifications are not derivable from the HTTP status alone:
 
 - **`SystemAccessRequired`** discriminates off `error.code == "SYSTEM_ACCESS_REQUIRED"`, not off the
-  403. A plain 403 maps to `Forbidden`. It means the caller **authenticated but has no reach** — the
-  machine profile exists and is registered, and is missing a grant.
+  403. A plain 403 maps to `Forbidden`. It means the caller **authenticated but is not admitted** —
+  the profile exists, and its standing is not `approved`. A new machine starts `denied`.
 - **`ConnectionError`** is inferred from an `ApiError` with a **nil** status. The generated client
   rescues Faraday timeouts and connection failures and re-raises them code-less; without that branch
   every timeout would fall through to a bare `Temper::Error` and Sidekiq would dead-letter it.
@@ -289,9 +306,15 @@ Two classifications are not derivable from the HTTP status alone:
 A response that is not the server's `{"error":{code,message,details}}` envelope — an HTML 502 from a
 proxy, say — degrades to a raw body on `#details` rather than raising inside the error path.
 
+Two errors carry more than the envelope. `SystemAccessRequired#refusal` is the server's **typed**
+reason (`Denied`, `Requested`, `Revoked`, ...), so a worker can tell "never granted" from "granted
+and then revoked" without matching on a message; `#refusal_kind` names a reason newer than the gem.
+`PreconditionFailed#failed` lists each expectation of a guarded write that did not hold, with the
+value there now; nothing was written, so re-read and decide. The README shows both in a `rescue`.
+
 ## Going live
 
-**Authentication is not authorization.** This is the wall every new machine caller hits, and it hits
+**Authentication is not admission.** This is the wall every new machine caller hits, and it hits
 it in two stages.
 
 A valid M2M token — one your issuer happily minted, correctly signed, correctly audienced — gets you a
@@ -302,17 +325,20 @@ machine client 'k3Fq9xZ' is not registered with this instance.
 An administrator must run: temper admin machine provision --client-id k3Fq9xZ --label <label>
 ```
 
-Temper keeps a registration allowlist and the gate is **lookup-or-reject** — there is no first-call
+On an instance that mints its own machine credentials, the message names
+`temper admin machine issue` instead. Temper keeps a registration allowlist and the gate is
+**lookup-or-reject** — there is no first-call
 auto-provisioning. The SDK classifies that 401 as a `PermanentError`, so a Sidekiq worker
 dead-letters it rather than retrying forever against a wall.
 
 Once registered, you clear authentication and meet the **second** wall: a **403**
-(`SystemAccessRequired`) on anything you have no reach for. Registration creates the agent profile;
-it does not, by itself, grant it anything.
+(`SystemAccessRequired`) on every gated call, whatever reach the machine holds. Every mint path
+creates the machine's profile `denied`, and it stays so until an administrator admits it with
+`temper admin access approve <profile_id>`. Reach then decides what it can read and write.
 
-### Register the client, and grant its reach, in one command
+### Register the client and grant its reach, then approve it
 
-Both mint paths register in the same step that mints. Reach is **plural and explicit** — repeat
+Both mint paths register in the same step that mints, and print the new profile's id. Reach is **plural and explicit** — repeat
 `--team` and `--cogmap` — and is **never inferred** from `--owner-team`, which records who *owns* the
 machine and is never consulted for authorization.
 
@@ -337,6 +363,12 @@ temper admin machine issue \
 Each `--team <ref>[:role]` gives the machine **team membership** (role defaults to `member`) for read
 reach. Each `--cogmap <ref>[:ro]` applies a **cogmap write grant** on that map (`:ro` for read-only).
 
+Then admit it, with the profile id the command printed:
+
+```bash
+temper admin access approve <profile_id>
+```
+
 > **This is not necessarily an operator ticket.** Minting is authorized by `is_system_admin` **or**
 > ownership of the team that will own the machine — so a **team owner can register their own team's
 > machine** with no admin in the loop, bounded to reach they could already confer on a human. A
@@ -348,12 +380,16 @@ reach. Each `--cogmap <ref>[:ro]` applies a **cogmap write grant** on that map (
 
 ```ruby
 # Fail loudly at boot rather than discovering the wall on the first job
-Temper::Client.new(credentials: TEMPER_M2M).whoami
+client = Temper::Client.new(credentials: TEMPER_M2M)
+client.whoami         # an unregistered client id raises Unauthorized here
+client.contexts.list  # a gated read: an unapproved machine raises SystemAccessRequired here
 ```
 
-An **unregistered** client surfaces as `Unauthorized` naming the client id. A
-**registered-but-under-granted** one surfaces as `Forbidden` / `SystemAccessRequired` naming the
-missing grant. Both come from the server's `error.details` — you get the diagnosis, not a bare 4xx.
+`whoami` reads the profile, which is not gated, so it succeeds for a registered machine that is not
+yet approved; it catches only an **unregistered** client, as `Unauthorized` naming the client id.
+The gated read catches the second wall: `SystemAccessRequired`, whose `#refusal` says why (`Denied`
+for a machine never approved, `Revoked` for one whose admission was withdrawn). Both come from the
+server's error envelope — you get the diagnosis, not a bare 4xx.
 
 ## Rotation — two different operations
 
@@ -407,8 +443,8 @@ Resolution is **trailing-UUID-only**, so a stale slug half is harmless and there
 
 ```ruby
 # Identical — the slug half is parsed off and ignored
-client.resources.show('p4-design-the-gem-019f4912-3f20-7fd3-814f-13a5ddbe3cd7')
-client.resources.show('019f4912-3f20-7fd3-814f-13a5ddbe3cd7')
+client.resources.show('incident-postmortem-0190c3a1-7b2e-7c44-9d10-5e6f7a8b9c0d')
+client.resources.show('0190c3a1-7b2e-7c44-9d10-5e6f7a8b9c0d')
 ```
 
 `Temper.parse_ref` is available directly and never touches the network. Unparseable input raises
@@ -421,7 +457,39 @@ physically out of reach — it is a CLI operator's job, not a Rails request's. I
 (`cognitive_maps.author`, `assert_relationship`, `set_facet`) is fully supported, and on every one of
 those paths **the server chunks and embeds for you**.
 
+## Pagination
+
+`resources.list` passes its keyword filters straight to the generated operation, so `limit:` and
+`offset:` page it (`contexts.list` is not paged; it answers every visible context). A resource list
+answers with `total` (every row the
+filters admit), `returned` and `truncated` (`true` while rows remain past this page):
+
+```ruby
+offset = 0
+loop do
+  page = client.resources.list(context_ref: '@acme/incidents', limit: 100, offset: offset)
+  page.rows.each { |row| handle(row) }
+  break unless page.truncated
+
+  offset += page.returned
+end
+```
+
+## Versions and the generated core
+
+`Temper::VERSION` is the gem's own version; `Temper::CONTRACT_VERSION` is the `openapi.json`
+version its core was generated against. They answer different questions and are not forced to
+agree.
+
+`lib/temper/generated/**` is emitted from the repository's `openapi.json`, itself emitted from the
+API's router, by a pinned `openapi-generator`, and committed, so installing or testing the gem needs
+neither Docker nor a JVM. It is never hand-edited, and CI fails when the committed core drifts from
+the contract. The skin beside it (`Temper::Client`, the credentials, the error tree, `Act`, the
+resource, context, cognitive-map and graph wrappers) is hand-written.
+
 ## See also
+
+- [Client SDKs](./README.md) — every published client, with its registry name and install line.
 
 - [Machine credentials](../playbooks/standing-up-a-machine-credential.md) — the operator's side: who may mint a credential, how reach is contained to the minter's own authority, revocation.
 - [Working with Teams](../playbooks/run-a-team.md) — the roles and ownership that a machine's reach is expressed in.

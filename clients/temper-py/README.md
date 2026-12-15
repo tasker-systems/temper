@@ -65,7 +65,7 @@ What the generated core does *not* answer is which failures are worth retrying a
 who repairs a dead token. That is what `Client.call()` is:
 
 ```python
-client.call(fn, idempotent=True)  # a safe method: 5xx and transport failures retry
+client.call(fn, idempotent=True)  # a safe method: 5xx, 429 and transport failures retry
 client.call(fn)  # a write: NEVER auto-retried
 ```
 

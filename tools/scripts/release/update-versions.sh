@@ -17,6 +17,7 @@
 #   clients/temper-rb/lib/temper/version.rb    — skin float (--rb)
 #   clients/temper-py/temper/version.py        — skin float (--py)
 #   clients/temper-ts/package.json             — skin float (--ts)
+#   clients/temper-ts/src/version.ts           — TEMPER_TS_VERSION, moved with the package.json (--ts)
 #   clients/temper-telemetry-ts/package.json   — skin float (--telemetry)
 #   packages/temper-ui/package.json            — npm float (--ui)
 #   packages/temper-cloud/package.json         — npm float (--cloud)
@@ -156,6 +157,7 @@ fi
 if [[ -n "$TS_VERSION" ]]; then
     log_section "temper-ts (client skin)"
     update_package_json_version "clients/temper-ts/package.json" "$TS_VERSION"
+    update_ts_version "$TS_VERSION"
     update_lockfile_version "clients/temper-ts" "$TS_VERSION"
 fi
 

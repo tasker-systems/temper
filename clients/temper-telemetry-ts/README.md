@@ -4,7 +4,8 @@ Shared OpenTelemetry span-export bootstrap + W3C trace-context helpers for Tempe
 Node hops (temper-ui, and the eve agents). The TypeScript analog of the Rust
 `temper-telemetry` crate: consumers resolve OTLP config and W3C context one same way.
 
-Consumed as a `file:` dependency (compiled `dist/`), mirroring `clients/temper-ts`.
+Published to npm as `@tasker-systems/temper-telemetry-ts`. Consumers inside this repository use
+it as a `file:` dependency (compiled `dist/`), as they do `clients/temper-ts`.
 
 ## Public API (`src/index.ts`)
 
