@@ -26,7 +26,7 @@ import urllib3.exceptions
 
 from temper import connection as _connection
 from temper.credentials import Ambient, Credentials
-from temper.errors import TemperError, TransientError, Unauthorized, map_error
+from temper.errors import RateLimited, TemperError, TransientError, Unauthorized, map_error
 from temper.generated.api.profile_api import ProfileApi
 from temper.generated.api.search_api import SearchApi
 from temper.generated.api_client import ApiClient
@@ -61,6 +61,9 @@ class Client:
 
         ``idempotent=True``  — a safe method. 5xx and transport failures retry.
         ``idempotent=False`` — a write. NEVER auto-retried.
+
+        A 429 is never re-sent, read or write: inside the server's `Retry-After` it meets the same
+        refusal. It is raised as `RateLimited`, whose `retry_after` holds the wait the answer named.
 
         A 401 is repaired once, for reads and writes alike: re-authenticating is not
         re-submitting. A credential that cannot mint gets its 401 back untouched —
@@ -144,4 +147,6 @@ class Client:
 
     @staticmethod
     def _retryable_read(error: TemperError, idempotent: bool, attempt: int) -> bool:
+        if isinstance(error, RateLimited):
+            return False
         return idempotent and isinstance(error, TransientError) and attempt < MAX_READ_ATTEMPTS

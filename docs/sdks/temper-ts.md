@@ -99,8 +99,13 @@ The error model has two halves.
 
 A 429 from temper's own per-principal budget carries `error.error.code` `"TOO_MANY_REQUESTS"`. One
 from an edge limit or a proxy may carry an empty or non-JSON body, so `error` may be a string:
-branch on `response.status`. Its `Retry-After` header is in `response.headers`; reading it is the
-caller's job.
+branch on `response.status`. From 0.6.7, `retryAfter(response)` returns the wait the answer's
+`Retry-After` named, in whole seconds: delay-seconds as sent, or an HTTP-date (IMF-fixdate, RFC 850
+or asctime) counted down from now (a part-second rounds up, a date already past is `0`). It returns
+`undefined` on any other status, or when the answer named no wait: no header, a value that is
+neither form, or delay-seconds over `Number.MAX_SAFE_INTEGER`. The value is the server's or an
+intermediary's: if you wait on it, hold it to a ceiling of your own. In 0.6.6, read
+`response.headers.get("Retry-After")` yourself.
 
 ## Retries
 
@@ -129,6 +134,6 @@ The package version is the npm version. `src/generated/schema.ts` is emitted fro
 repository's `openapi.json`, itself emitted from the API's router, by an exactly pinned
 `openapi-typescript`. It is never hand-edited, and CI regenerates it on every change and fails if
 the committed copy differs. Everything else (the credentials, `createAuthedFetch`,
-`createTemperClient`) is hand-written. The schema carries the query contract's
+`createTemperClient`, and from 0.6.7 `retryAfter`) is hand-written. The schema carries the query contract's
 ceilings as types only, so an over-cap composition is sent and refused by the server with a typed
 reason.

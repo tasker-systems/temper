@@ -1,0 +1,67 @@
+title    = "temper-py, temper-rb and temper-ts never re-send a 429, and hand the caller the wait its Retry-After named"
+pr       = "self"
+classes  = ["behavioral", "additive"]
+surfaces = ["clients"]
+status   = "signal-only"
+body = '''
+Client-side only: no server, wire shape or route changes.
+
+Behavioral (temper-py, temper-rb): an idempotent read that meets a 429 is no longer re-sent.
+Client.call (py) and Client#call (rb) used to send it up to three times, 200 ms and 400 ms apart,
+into the same refusal; so did every rb Client#graph read, which v0.6.6's
+rb-client-graph-binds-the-credential entry states. From this release none is re-sent: RateLimited
+is raised after the one request, read or write. 5xx and transport retries are unchanged.
+
+RateLimited.retry_after (py) and RateLimited#retry_after (rb) now hold the wait the answer's
+Retry-After named, in whole seconds. Delay-seconds are read as sent. An HTTP-date in any of RFC 9110's
+three forms (IMF-fixdate, RFC 850, asctime) counts down from now, with a part-second rounded up and a
+past date read as 0. They hold None or nil when the answer named no wait: no header, a value that is
+neither form, a date that is not a calendar date, or delay-seconds over 2^53 - 1.
+Before, both read only a number, and an HTTP-date as no wait:
+- py read what int() reads: a negative value as 0, "+7" as 7, "7_0" as 70, and a value past 4300
+  digits as None.
+- rb read what Integer() reads: a negative value as itself, "+7" as 7, "7_0" as 70, and a 0x, 0b or
+  leading-zero value in its base ("0x10" as 16, "0b11" as 3, "010" as octal 8).
+- Otherwise both returned the number, at any size.
+Now a value with a sign, an underscore or a base prefix names no wait, and "010" is 10. Both trim only
+spaces and tabs around the value.
+
+Additive (temper-ts): retryAfter(response) is new, and reads the wait the same way, with the same
+bound. It returns undefined on any other status and on a 429 that named no wait. temper-ts never
+re-sent a 429, and still does not: the 429 comes back in error and response after one request.
+
+Who observes: a caller that meets a 429.
+- temper: the per-principal doors (search, query, ingest, graph, list, resource write, blob write)
+  refuse only under RATE_LIMIT_MODE=enforce with that door's budget set. Under observe they refuse
+  nothing, and a per-principal budget with no mode refuses to boot. POST /api/access/requests, which
+  the py and rb generated APIs reach, also refuses with 429 TOO_MANY_REQUESTS and a Retry-After. It
+  does so when RATE_LIMIT_CREATE_REQUEST_MAX/_WINDOW_SECS are set under enforce, and also when they
+  are set with no mode and no per-principal budget, the deployment that predates the mode. It is a
+  write, so it was never re-sent; its retry_after reading is what changed.
+- In front of the API: any deployment whose edge or proxy rate-limits the caller.
+
+A py or rb caller that relied on the two re-sends now gets RateLimited at once and decides when to
+try again. A job that lets it escape is retried by its own queue, as before.
+
+Witnesses, each run against origin/main's client code:
+- temper-py: these fail on main.
+  - test_a_429_read_is_raised_after_one_send_carrying_its_retry_after (test_client.py).
+  - In test_errors.py: test_a_429_reads_each_http_date_form_as_the_seconds_until_it,
+    test_a_429_whose_retry_after_is_not_delta_seconds_or_an_http_date_names_no_wait,
+    test_a_429_reads_delta_seconds_with_any_run_of_leading_zeros and
+    test_a_429_retry_after_is_trimmed_of_spaces_and_tabs_only.
+  - test_a_429_reads_delta_seconds_up_to_the_largest_safe_integer passes on main: a guard on the
+    bound's upper edge, not a witness.
+- temper-rb: these fail on main.
+  - The 429 example in spec/temper/client_spec.rb.
+  - In spec/temper/error_mapper_spec.rb, under "a 429 Retry-After": "reads each HTTP-date form" and
+    "names no wait".
+  - The delta-seconds, leading-zeros, spaces-and-tabs and invalid-encoding examples pass on main, and
+    are guards.
+- temper-ts: clients/temper-ts/tests/rate-limit.test.ts witnesses the new retryAfter export, and fails
+  on main only because retryAfter did not exist. Its one-send assertion is a guard on a property that
+  already held, because temper-ts never re-sent a 429.
+
+Release relevance: signal-only. With v0.6.6's client-honours-retry-after for temperkb-client, this
+is the client half that must ship before a per-principal budget moves to enforce.
+'''

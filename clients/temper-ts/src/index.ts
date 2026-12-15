@@ -28,6 +28,7 @@ export type { components, operations, paths } from "./generated/schema.js";
 
 export { createAuthedFetch, type AuthedFetchOptions, type FetchLike } from "./auth-fetch.js";
 export { createTemperClient, type TemperClientOptions } from "./client.js";
+export { retryAfter } from "./rate-limit.js";
 export { isLoopback, requireEndpoint } from "./validate.js";
 
 /**

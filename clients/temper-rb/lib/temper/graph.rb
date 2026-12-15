@@ -5,9 +5,10 @@ module Temper
   # a graph read carries the client's credential exactly as every other surface's does
   # -- the bearer bound, a ClientCredentials mint repaired once on a 401, no
   # Authorization header under Ambient, and errors mapped to the gem's. A read is made up
-  # to 3 times (2 retries) on a 5xx, a transport failure or a 429. Where the operator has
-  # configured a graph budget for the principal, each attempt the budget admits spends it;
-  # one refused with a 429 does not.
+  # to 3 times (2 retries) on a 5xx or a transport failure. A 429 is raised as RateLimited
+  # after the one request, never re-sent. Where the operator has configured a graph budget
+  # for the principal, each attempt the budget admits spends it; one refused with a 429 does
+  # not.
   #
   # Each method keeps the generated name and signature, and forwards its arguments
   # untouched. The table is explicit rather than reflected off GraphApi: a regenerated

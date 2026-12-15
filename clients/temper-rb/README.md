@@ -181,8 +181,18 @@ The split is load-bearing, not decorative: Sidekiq retries a job whose exception
 escapes, so a 409 classified transient would spin forever and a 503 classified
 permanent would be silently dropped.
 
-Idempotent reads are made up to three times on a 5xx, a 429 or a transport failure. **Writes are
+Idempotent reads are made up to three times on a 5xx or a transport failure. **Writes are
 never auto-retried.** The SDK classifies; it does not decide to re-submit.
+
+`RateLimited` (429) is raised after one request and never re-sent by the SDK, read or write:
+sent again inside the server's `Retry-After`, it meets the same refusal. `#retry_after` is the
+wait that answer named, in whole seconds: delay-seconds as sent, or an HTTP-date (IMF-fixdate,
+RFC 850 or asctime) counted down from now (a part-second rounds up, a date already past is `0`). It
+is `nil` when the answer named no wait: no header, which a 429 from in front of the API (an edge
+limit, a proxy) may send, a value that is neither form, or delay-seconds over 2**53 - 1. Send the
+request again no sooner than `#retry_after` seconds from now. The value is the server's, or an
+intermediary's: if you sleep on it, hold it to a ceiling of your own. `#code` is
+`"TOO_MANY_REQUESTS"` when the refusal is temper's own per-principal budget.
 
 ## Composition bounds raise before the request `[2026-08-28]`
 

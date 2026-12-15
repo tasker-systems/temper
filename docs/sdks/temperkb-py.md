@@ -125,23 +125,28 @@ lists each expectation of a guarded write that did not hold, with the value ther
 written. The transport class is `TransportError`, not `ConnectionError`, so it does not shadow
 Python's builtin.
 
-`RateLimited.retry_after` is the answer's `Retry-After` when it is delay-seconds, in whole seconds
-(a negative value reads as `0`). It is `None` for anything else: no header, which a 429 from an
-edge limit or a proxy may send, or an HTTP-date. `code` is `"TOO_MANY_REQUESTS"` when the refusal
-is temper's own per-principal budget. The value is the server's or an intermediary's: if you sleep
-on it, hold it to a ceiling of your own.
+`RateLimited.retry_after` is the wait the answer's `Retry-After` named, in whole seconds. From
+0.6.7 that is delay-seconds as sent, or an HTTP-date (IMF-fixdate, RFC 850 or asctime) counted down
+from now (a part-second rounds up, a date already past is `0`). It is `None` when the answer named
+no wait: no header, which a 429 from an edge limit or a proxy may send, a value that is neither
+form, or delay-seconds over 2**53 - 1. 0.6.6 reads delay-seconds only, a negative value as `0`, and
+an HTTP-date as `None`. `code` is `"TOO_MANY_REQUESTS"` when the refusal is temper's own
+per-principal budget. The value is the server's or an intermediary's: if you sleep on it, hold it
+to a ceiling of your own.
 
 ## Retries
 
 | Call | Retried on | Attempts |
 |---|---|---|
-| `call(fn, idempotent=True)` | any `TransientError`: `ServerError`, `TransportError`, `RateLimited` | 3, with 200 ms then 400 ms between |
+| `call(fn, idempotent=True)` | `ServerError`, `TransportError` (and, in 0.6.6, `RateLimited`) | 3, with 200 ms then 400 ms between |
 | `call(fn)` (a write) | nothing | 1 |
+| any call, on a 429, from 0.6.7 | nothing: `RateLimited` is raised after the one request | 1 |
 | any call, on a 401, with `ClientCredentials` | re-mint, then replay | 2 |
 
-A write is never re-sent, because the SDK cannot prove the first attempt failed. In 0.6.6 a 429 on
-a read is a `TransientError` like any other, so it is made up to three times on the same backoff,
-without reading `Retry-After`. The wait is injectable: `temper.Client(credentials, backoff=...)`
+A write is never re-sent, because the SDK cannot prove the first attempt failed. From 0.6.7 a 429
+is never re-sent, read or write: sent again inside the server's `Retry-After`, it meets the same
+refusal. In 0.6.6 a read's 429 is made up to three times on the same backoff, without reading
+`Retry-After`. The wait is injectable: `temper.Client(credentials, backoff=...)`
 takes a function that does the waiting itself, given the attempt number; the default sleeps.
 
 ## Pagination

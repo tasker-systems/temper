@@ -110,6 +110,35 @@ To attach only the auth/attribution layer to your own `fetch`-based code (withou
 client), use `createAuthedFetch({ credentials })` directly — it returns a `(Request) => Promise<Response>`
 that sets the bearer token and `X-Temper-Surface` header and re-mints once on a 401.
 
+### A 429 is never re-sent
+
+This package never re-sends a 429, read or write: sent again inside the server's `Retry-After`, a
+request meets the same refusal. The 429 comes back in `error` and `response` like any other status,
+after one request, and `retryAfter(response)` reads the wait its `Retry-After` named:
+
+```typescript
+import { retryAfter } from "@tasker-systems/temper-ts";
+
+const { data, error, response } = await client.POST("/api/search", { body: { query: "retry" } });
+if (response.status === 429) {
+  const wait = retryAfter(response); // seconds, or undefined when the answer named no wait
+  const budget = typeof error === "object" && error?.error?.code === "TOO_MANY_REQUESTS";
+  // Send it again no sooner than `wait` seconds from now.
+}
+```
+
+Branch on `response.status`, not on `error`. A 429 from in front of the API (an edge limit, a proxy)
+may carry an empty body, which makes `error` the empty string, or a non-JSON one, which makes it the
+body's text. `error.error.code` is `"TOO_MANY_REQUESTS"` only on temper's own per-principal budget
+refusal, so read it through `typeof error === "object" && error?.error?.code`.
+
+`retryAfter` returns whole seconds: delay-seconds as sent, or an HTTP-date in any of RFC 9110's
+three forms (IMF-fixdate, RFC 850, asctime) counted down from now (a part-second rounds up, a date
+already past is `0`). It returns `undefined` on any status but 429, and on a 429 that named no
+wait: no header, which an edge or proxy 429 may send, a value that is neither form, or delay-seconds
+over `Number.MAX_SAFE_INTEGER`. The value is the server's, or an intermediary's: if you wait on it,
+hold it to a ceiling of your own. `setTimeout` fires at once for a delay past about 24.8 days.
+
 ### Behind an egress proxy
 
 On a host whose egress proxy attaches the credential to requests bound for the API host, there is
