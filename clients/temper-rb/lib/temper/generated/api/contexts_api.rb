@@ -592,6 +592,76 @@ module Temper::Generated
       return data, status_code, headers
     end
 
+    # List the teams a context is shared with
+    # Answered to whoever may share or unshare the context: its owner, a manager (owner/maintainer) of its owning team, or a system admin outside someone else's personal space. Everyone else, a machine principal included, gets the not-found a missing context gets. Ordered by team slug.
+    # @param id [String] Context ID
+    # @param [Hash] opts the optional parameters
+    # @option opts [String] :x_temper_surface The calling surface, for event-ledger attribution. Accepted values are &#x60;cli&#x60; and &#x60;sdk&#x60;; an absent or unrecognized value attributes the write to &#x60;web&#x60;. This is provenance, never authorization — an unrecognized value degrades, it never rejects.
+    # @return [Array<ContextTeamShare>]
+    def list_context_shares(id, opts = {})
+      data, _status_code, _headers = list_context_shares_with_http_info(id, opts)
+      data
+    end
+
+    # List the teams a context is shared with
+    # Answered to whoever may share or unshare the context: its owner, a manager (owner/maintainer) of its owning team, or a system admin outside someone else&#39;s personal space. Everyone else, a machine principal included, gets the not-found a missing context gets. Ordered by team slug.
+    # @param id [String] Context ID
+    # @param [Hash] opts the optional parameters
+    # @option opts [String] :x_temper_surface The calling surface, for event-ledger attribution. Accepted values are &#x60;cli&#x60; and &#x60;sdk&#x60;; an absent or unrecognized value attributes the write to &#x60;web&#x60;. This is provenance, never authorization — an unrecognized value degrades, it never rejects.
+    # @return [Array<(Array<ContextTeamShare>, Integer, Hash)>] Array<ContextTeamShare> data, response status code and response headers
+    def list_context_shares_with_http_info(id, opts = {})
+      if @api_client.config.debugging
+        @api_client.config.logger.debug 'Calling API: ContextsApi.list_context_shares ...'
+      end
+      # verify the required parameter 'id' is set
+      if @api_client.config.client_side_validation && id.nil?
+        fail ArgumentError, "Missing the required parameter 'id' when calling ContextsApi.list_context_shares"
+      end
+      allowable_values = ["cli", "sdk"]
+      if @api_client.config.client_side_validation && opts[:'x_temper_surface'] && !allowable_values.include?(opts[:'x_temper_surface'])
+        fail ArgumentError, "invalid value for \"x_temper_surface\", must be one of #{allowable_values}"
+      end
+      # resource path
+      local_var_path = '/api/contexts/{id}/teams'.sub('{id}', CGI.escape(id.to_s).gsub('.', '%2E'))
+
+      # query parameters
+      query_params = opts[:query_params] || {}
+
+      # header parameters
+      header_params = opts[:header_params] || {}
+      # HTTP header 'Accept' (if needed)
+      header_params['Accept'] = @api_client.select_header_accept(['application/json']) unless header_params['Accept']
+      header_params[:'X-Temper-Surface'] = opts[:'x_temper_surface'] if !opts[:'x_temper_surface'].nil?
+
+      # form parameters
+      form_params = opts[:form_params] || {}
+
+      # http body (model)
+      post_body = opts[:debug_body]
+
+      # return_type
+      return_type = opts[:debug_return_type] || 'Array<ContextTeamShare>'
+
+      # auth_names
+      auth_names = opts[:debug_auth_names] || ['bearer_auth']
+
+      new_options = opts.merge(
+        :operation => :"ContextsApi.list_context_shares",
+        :header_params => header_params,
+        :query_params => query_params,
+        :form_params => form_params,
+        :body => post_body,
+        :auth_names => auth_names,
+        :return_type => return_type
+      )
+
+      data, status_code, headers = @api_client.call_api(:GET, local_var_path, new_options)
+      if @api_client.config.debugging
+        @api_client.config.logger.debug "API called: ContextsApi#list_context_shares\nData: #{data.inspect}\nStatus code: #{status_code}\nHeaders: #{headers}"
+      end
+      return data, status_code, headers
+    end
+
     # List contexts you can see
     # @param [Hash] opts the optional parameters
     # @option opts [Boolean] :retired List retired contexts you administer instead of the contexts you can read.

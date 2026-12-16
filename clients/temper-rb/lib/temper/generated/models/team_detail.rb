@@ -40,6 +40,9 @@ module Temper::Generated
     # The teams opened to this team's subtree (`public_within` rows with this team as the anchor), for a caller who manages this team or is a system admin (on the root or the gating team, a system admin only). Empty for everyone else.
     attr_accessor :public_within_in
 
+    # The live contexts shared into this team (`kb_team_contexts` rows), for a caller who manages this team or is a system admin (on the root or the gating team, a system admin only): the same audience as `children`. Empty for everyone else.
+    attr_accessor :shared_contexts
+
     attr_accessor :slug
 
     class EnumAttributeValidator
@@ -77,6 +80,7 @@ module Temper::Generated
         :'parents' => :'parents',
         :'public_within' => :'public_within',
         :'public_within_in' => :'public_within_in',
+        :'shared_contexts' => :'shared_contexts',
         :'slug' => :'slug'
       }
     end
@@ -104,6 +108,7 @@ module Temper::Generated
         :'parents' => :'Array<TeamRef>',
         :'public_within' => :'Array<PublicWithinRef>',
         :'public_within_in' => :'Array<PublicWithinInRef>',
+        :'shared_contexts' => :'Array<TeamSharedContext>',
         :'slug' => :'String'
       }
     end
@@ -187,6 +192,12 @@ module Temper::Generated
       if attributes.key?(:'public_within_in')
         if (value = attributes[:'public_within_in']).is_a?(Array)
           self.public_within_in = value
+        end
+      end
+
+      if attributes.key?(:'shared_contexts')
+        if (value = attributes[:'shared_contexts']).is_a?(Array)
+          self.shared_contexts = value
         end
       end
 
@@ -302,6 +313,7 @@ module Temper::Generated
           parents == o.parents &&
           public_within == o.public_within &&
           public_within_in == o.public_within_in &&
+          shared_contexts == o.shared_contexts &&
           slug == o.slug
     end
 
@@ -314,7 +326,7 @@ module Temper::Generated
     # Calculates hash code according to all attributes.
     # @return [Integer] Hash code
     def hash
-      [auto_join_role, children, created, description, id, members, name, parents, public_within, public_within_in, slug].hash
+      [auto_join_role, children, created, description, id, members, name, parents, public_within, public_within_in, shared_contexts, slug].hash
     end
 
     # Builds the object from hash

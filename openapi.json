@@ -7582,6 +7582,57 @@
           }
         }
       ],
+      "get": {
+        "tags": [
+          "Contexts"
+        ],
+        "summary": "List the teams a context is shared with",
+        "description": "Answered to whoever may share or unshare the context: its owner, a manager (owner/maintainer)\nof its owning team, or a system admin outside someone else's personal space. Everyone else,\na machine principal included, gets the not-found a missing context gets. Ordered by team slug.",
+        "operationId": "list_context_shares",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Context ID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The teams the context is shared with (empty when none)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ContextTeamShare"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Context not found, or the caller may not share it (uniform: no existence oracle)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "x-apidog-folder": "Reference/API Reference/Contexts"
+      },
       "post": {
         "tags": [
           "Contexts"
@@ -20863,6 +20914,24 @@
           }
         }
       },
+      "ContextTeamShare": {
+        "type": "object",
+        "description": "One team a context is shared into (a `kb_team_contexts` row): its members, and the members of\nthe teams beneath it, read the context. An element of the `GET /api/contexts/{id}/teams` answer.",
+        "required": [
+          "team_id",
+          "team_slug"
+        ],
+        "properties": {
+          "team_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "team_slug": {
+            "type": "string",
+            "description": "The team's slug, undecorated (`+` prefixes it in a ref)."
+          }
+        }
+      },
       "CorrelationId": {
         "type": "string",
         "format": "uuid",
@@ -30729,6 +30798,13 @@
             },
             "description": "The teams opened to this team's subtree (`public_within` rows with this team as the anchor),\nfor a caller who manages this team or is a system admin (on the root or the gating team, a\nsystem admin only). Empty for everyone else."
           },
+          "shared_contexts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TeamSharedContext"
+            },
+            "description": "The live contexts shared into this team (`kb_team_contexts` rows), for a caller who manages\nthis team or is a system admin (on the root or the gating team, a system admin only): the\nsame audience as `children`. Empty for everyone else."
+          },
           "slug": {
             "type": "string"
           }
@@ -30954,6 +31030,28 @@
             ]
           },
           "slug": {
+            "type": "string"
+          }
+        }
+      },
+      "TeamSharedContext": {
+        "type": "object",
+        "description": "A context shared into a team, as listed on that team's [`TeamDetail`].",
+        "required": [
+          "context_id",
+          "context_ref",
+          "name"
+        ],
+        "properties": {
+          "context_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "context_ref": {
+            "type": "string",
+            "description": "Decorated `@handle/slug` or `+team-slug/slug` ref."
+          },
+          "name": {
             "type": "string"
           }
         }

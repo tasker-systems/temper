@@ -129,6 +129,16 @@ can_write: boolean,
 retired: boolean, };
 
 /**
+ * One team a context is shared into (a `kb_team_contexts` row): its members, and the members of
+ * the teams beneath it, read the context. An element of the `GET /api/contexts/{id}/teams` answer.
+ */
+export type ContextTeamShare = { team_id: string, 
+/**
+ * The team's slug, undecorated (`+` prefixes it in a ref).
+ */
+team_slug: string, };
+
+/**
  * A `public_within` row the context's new owning team holds: while the row confers, the people
  * under `anchor_ref` read the context. `teams` and `principals` count them (the anchor's live
  * subtree, and the people on it), as on the team's detail.

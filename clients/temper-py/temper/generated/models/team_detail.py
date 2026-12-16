@@ -27,6 +27,7 @@ from temper.generated.models.team_child_ref import TeamChildRef
 from temper.generated.models.team_member_detail import TeamMemberDetail
 from temper.generated.models.team_ref import TeamRef
 from temper.generated.models.team_role import TeamRole
+from temper.generated.models.team_shared_context import TeamSharedContext
 from typing import Optional, Set
 from typing_extensions import Self
 from pydantic_core import to_jsonable_python
@@ -45,8 +46,9 @@ class TeamDetail(BaseModel):
     parents: Optional[List[TeamRef]] = Field(default=None, description="The team's live parent teams, for every member of this team (any role) and for system admins (team DAG doors D9, ruling R2 as amended). A member already reads everything attached to these teams, so their names disclose nothing new; a child's manager needs them to detach or move it. Deliberately not symmetrical with `children`, which stays managers-only.")
     public_within: Optional[List[PublicWithinRef]] = Field(default=None, description="The ancestors this team's owned contexts are opened to (`public_within` rows with this team as T), for every member of this team (any role) and for system admins: the same audience as `parents`, and not an ancestor's manager, since an anchor on another branch is not theirs to see. Empty for everyone else.")
     public_within_in: Optional[List[PublicWithinInRef]] = Field(default=None, description="The teams opened to this team's subtree (`public_within` rows with this team as the anchor), for a caller who manages this team or is a system admin (on the root or the gating team, a system admin only). Empty for everyone else.")
+    shared_contexts: Optional[List[TeamSharedContext]] = Field(default=None, description="The live contexts shared into this team (`kb_team_contexts` rows), for a caller who manages this team or is a system admin (on the root or the gating team, a system admin only): the same audience as `children`. Empty for everyone else.")
     slug: StrictStr
-    __properties: ClassVar[List[str]] = ["auto_join_role", "children", "created", "description", "id", "members", "name", "parents", "public_within", "public_within_in", "slug"]
+    __properties: ClassVar[List[str]] = ["auto_join_role", "children", "created", "description", "id", "members", "name", "parents", "public_within", "public_within_in", "shared_contexts", "slug"]
 
     model_config = ConfigDict(
         validate_by_name=True,
@@ -122,6 +124,13 @@ class TeamDetail(BaseModel):
                 if _item_public_within_in:
                     _items.append(_item_public_within_in.to_dict())
             _dict['public_within_in'] = _items
+        # override the default output from pydantic by calling `to_dict()` of each item in shared_contexts (list)
+        _items = []
+        if self.shared_contexts:
+            for _item_shared_contexts in self.shared_contexts:
+                if _item_shared_contexts:
+                    _items.append(_item_shared_contexts.to_dict())
+            _dict['shared_contexts'] = _items
         # set to None if auto_join_role (nullable) is None
         # and model_fields_set contains the field
         if self.auto_join_role is None and "auto_join_role" in self.model_fields_set:
@@ -154,6 +163,7 @@ class TeamDetail(BaseModel):
             "parents": [TeamRef.from_dict(_item) for _item in obj["parents"]] if obj.get("parents") is not None else None,
             "public_within": [PublicWithinRef.from_dict(_item) for _item in obj["public_within"]] if obj.get("public_within") is not None else None,
             "public_within_in": [PublicWithinInRef.from_dict(_item) for _item in obj["public_within_in"]] if obj.get("public_within_in") is not None else None,
+            "shared_contexts": [TeamSharedContext.from_dict(_item) for _item in obj["shared_contexts"]] if obj.get("shared_contexts") is not None else None,
             "slug": obj.get("slug")
         })
         return _obj

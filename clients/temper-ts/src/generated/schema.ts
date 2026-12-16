@@ -1825,7 +1825,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * List the teams a context is shared with
+         * @description Answered to whoever may share or unshare the context: its owner, a manager (owner/maintainer)
+         *     of its owning team, or a system admin outside someone else's personal space. Everyone else,
+         *     a machine principal included, gets the not-found a missing context gets. Ordered by team slug.
+         */
+        get: operations["list_context_shares"];
         put?: never;
         /** Share a context with a team */
         post: operations["share_team"];
@@ -6371,6 +6377,16 @@ export interface components {
             slug: string;
             /** Format: date-time */
             updated: string;
+        };
+        /**
+         * @description One team a context is shared into (a `kb_team_contexts` row): its members, and the members of
+         *     the teams beneath it, read the context. An element of the `GET /api/contexts/{id}/teams` answer.
+         */
+        ContextTeamShare: {
+            /** Format: uuid */
+            team_id: string;
+            /** @description The team's slug, undecorated (`+` prefixes it in a ref). */
+            team_slug: string;
         };
         /**
          * Format: uuid
@@ -12526,6 +12542,12 @@ export interface components {
              *     system admin only). Empty for everyone else.
              */
             public_within_in?: components["schemas"]["PublicWithinInRef"][];
+            /**
+             * @description The live contexts shared into this team (`kb_team_contexts` rows), for a caller who manages
+             *     this team or is a system admin (on the root or the gating team, a system admin only): the
+             *     same audience as `children`. Empty for everyone else.
+             */
+            shared_contexts?: components["schemas"]["TeamSharedContext"][];
             slug: string;
         };
         /**
@@ -12652,6 +12674,14 @@ export interface components {
             public_within?: components["schemas"]["PublicWithinEffects"] | null;
             public_within_in_reach?: components["schemas"]["PublicWithinReach"] | null;
             slug: string;
+        };
+        /** @description A context shared into a team, as listed on that team's [`TeamDetail`]. */
+        TeamSharedContext: {
+            /** Format: uuid */
+            context_id: string;
+            /** @description Decorated `@handle/slug` or `+team-slug/slug` ref. */
+            context_ref: string;
+            name: string;
         };
         /** @description One team the machine should be enrolled in, with its role. */
         TeamSpec: {
@@ -17875,6 +17905,41 @@ export interface operations {
                 };
             };
             /** @description Context not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_context_shares: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The calling surface, for event-ledger attribution. Accepted values are `cli` and `sdk`; an absent or unrecognized value attributes the write to `web`. This is provenance, never authorization — an unrecognized value degrades, it never rejects. */
+                "X-Temper-Surface"?: "cli" | "sdk";
+            };
+            path: {
+                /** @description Context ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The teams the context is shared with (empty when none) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContextTeamShare"][];
+                };
+            };
+            /** @description Context not found, or the caller may not share it (uniform: no existence oracle) */
             404: {
                 headers: {
                     [name: string]: unknown;
