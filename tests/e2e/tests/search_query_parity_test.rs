@@ -547,7 +547,7 @@ async fn a_composition_level_refusal_omits_the_empty_stage_prefix(pool: PgPool) 
         !msg.contains("stage ''"),
         "no empty stage prefix on a composition-level refusal: {msg}"
     );
-    assert!(msg.contains("NoReturns"), "the reason is named: {msg}");
+    assert!(msg.contains("no_returns"), "the reason is named: {msg}");
 }
 
 // ── query: the shared refusal arms ──────────────────────────────────
