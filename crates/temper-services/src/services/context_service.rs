@@ -32,10 +32,10 @@ use temper_core::types::team::TeamRole;
 use temper_workflow::operations::sluggify;
 
 pub use temper_core::types::context::{
-    ContextActivity, ContextCreateRequest, ContextRow, ContextRowWithCounts, InheritedPublicWithin,
-    InheritedReadGrant, InheritedShare, ReassignContextOutcome, ReassignContextRequest,
-    RenameContextOutcome, RenameContextRequest, RestoreContextOutcome, RetireContextOutcome,
-    ShareContextOutcome, ShareContextRequest, UnshareContextOutcome,
+    ContextActivity, ContextCreateRequest, ContextRow, ContextRowWithCounts, ContextTeamShare,
+    InheritedPublicWithin, InheritedReadGrant, InheritedShare, ReassignContextOutcome,
+    ReassignContextRequest, RenameContextOutcome, RenameContextRequest, RestoreContextOutcome,
+    RetireContextOutcome, ShareContextOutcome, ShareContextRequest, UnshareContextOutcome,
 };
 
 /// When the profile last changed something in each context they can read — one row per context
@@ -1197,13 +1197,31 @@ async fn public_within_reach_of(
     .collect())
 }
 
-/// Gather the read-reach a transfer leaves in place: `kb_team_contexts` shares plus explicit
-/// `kb_access_grants` context read-grants. Surfaced in the transfer outcome; never swept (D3).
-async fn inherited_reach(
+/// List the teams a context is shared into (`GET /api/contexts/{id}/teams`), for whoever may share
+/// or unshare it.
+///
+/// **Auth before the read:** `ContextShareReadAuthority`, the context side of the share gate: own
+/// the context, manage its owning team, or be a system admin outside someone else's personal
+/// space. Every other caller, a machine principal included, and a missing context, get the same
+/// `CONTEXT_REFUSAL` not-found. The read writes nothing.
+pub async fn list_shares(
     pool: &PgPool,
+    caller: &Caller,
     context_id: uuid::Uuid,
-) -> ApiResult<(Vec<InheritedShare>, Vec<InheritedReadGrant>)> {
-    let shares = sqlx::query!(
+) -> ApiResult<Vec<ContextTeamShare>> {
+    let authorized = crate::authz::authorize::<crate::authz::ContextShareReadAuthority>(
+        pool,
+        Principal::from(caller),
+        context_id,
+    )
+    .await?;
+    team_shares(pool, authorized.subject()).await
+}
+
+/// The context's `kb_team_contexts` rows, by team slug: the one query behind [`list_shares`] and a
+/// transfer's inherited shares. Ungated; each caller gates first.
+async fn team_shares(pool: &PgPool, context_id: uuid::Uuid) -> ApiResult<Vec<ContextTeamShare>> {
+    Ok(sqlx::query!(
         r#"SELECT tc.team_id AS "team_id!", t.slug AS "slug!"
              FROM kb_team_contexts tc
              JOIN kb_teams t ON t.id = tc.team_id
@@ -1214,11 +1232,27 @@ async fn inherited_reach(
     .fetch_all(pool)
     .await?
     .into_iter()
-    .map(|r| InheritedShare {
+    .map(|r| ContextTeamShare {
         team_id: r.team_id,
-        team_ref: format!("+{}", r.slug),
+        team_slug: r.slug,
     })
-    .collect();
+    .collect())
+}
+
+/// Gather the read-reach a transfer leaves in place: `kb_team_contexts` shares plus explicit
+/// `kb_access_grants` context read-grants. Surfaced in the transfer outcome; never swept (D3).
+async fn inherited_reach(
+    pool: &PgPool,
+    context_id: uuid::Uuid,
+) -> ApiResult<(Vec<InheritedShare>, Vec<InheritedReadGrant>)> {
+    let shares = team_shares(pool, context_id)
+        .await?
+        .into_iter()
+        .map(|s| InheritedShare {
+            team_id: s.team_id,
+            team_ref: format!("+{}", s.team_slug),
+        })
+        .collect();
 
     let grants = sqlx::query!(
         r#"SELECT g.principal_table AS "principal_table!",

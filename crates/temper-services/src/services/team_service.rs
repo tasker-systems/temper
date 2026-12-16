@@ -29,8 +29,8 @@ use temper_core::types::team::{
     PublicWithinReach, PublicWithinRef, PublicWithinRowRef, RenameTeamSlugOutcome,
     RenameTeamSlugRequest, ReparentOutcome, ReparentRequest, RestoreTeamOutcome,
     SetAutoJoinOutcome, TeamChildRef, TeamCreateRequest, TeamDetail, TeamMemberDetail,
-    TeamMemberRow, TeamMemberSource, TeamRef, TeamRole, TeamRow, TeamUpdateRequest,
-    MAX_CREATE_PARENTS,
+    TeamMemberRow, TeamMemberSource, TeamRef, TeamRole, TeamRow, TeamSharedContext,
+    TeamUpdateRequest, MAX_CREATE_PARENTS,
 };
 
 /// The slug prefix of every personal team (`personal-<handle>`), which `sync_personal_team`
@@ -1091,6 +1091,35 @@ pub async fn team_detail(pool: &PgPool, caller: &Caller, team_id: Uuid) -> ApiRe
         Vec::new()
     };
 
+    // The contexts shared into this team: the same audience as `children`, its managers (on the
+    // root or the gating team, a system admin only). A retired context confers no reach, so it is
+    // not listed.
+    let shared_contexts = if manages {
+        sqlx::query!(
+            r#"SELECT c.id AS "context_id!", c.name AS "name!",
+                      CASE c.owner_table
+                        WHEN 'kb_teams' THEN '+' || (SELECT slug   FROM kb_teams    WHERE id = c.owner_id)
+                        ELSE                   '@' || (SELECT handle FROM kb_profiles WHERE id = c.owner_id)
+                      END || '/' || c.slug AS "context_ref!"
+                 FROM kb_team_contexts tc
+                 JOIN kb_contexts c ON c.id = tc.context_id AND c.is_active
+                WHERE tc.team_id = $1
+                ORDER BY 3"#,
+            team_id,
+        )
+        .fetch_all(pool)
+        .await?
+        .into_iter()
+        .map(|r| TeamSharedContext {
+            context_id: r.context_id,
+            context_ref: r.context_ref,
+            name: r.name,
+        })
+        .collect()
+    } else {
+        Vec::new()
+    };
+
     Ok(TeamDetail {
         id: team.id,
         slug: team.slug,
@@ -1103,6 +1132,7 @@ pub async fn team_detail(pool: &PgPool, caller: &Caller, team_id: Uuid) -> ApiRe
         parents,
         public_within,
         public_within_in,
+        shared_contexts,
     })
 }
 

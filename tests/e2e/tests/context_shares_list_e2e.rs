@@ -1,0 +1,282 @@
+#![cfg(feature = "test-db")]
+//! Listing a context's team shares (GitHub #1522, the read half): `GET /api/contexts/{id}/teams`
+//! and MCP `context_read` view `shares` answer the teams a context is shared into, to whoever may
+//! share or unshare it, and a not-found to everyone else; `team show` names the contexts shared
+//! into a team to its managers.
+//!
+//! The actors: the app principal owns a personal context and owns team T, so it administers the
+//! context and manages T (the share gate's delegated arm). A second person is a plain member of T,
+//! so they READ the context through the share but may not change it. A third person has no
+//! relationship to either.
+
+mod common;
+
+use reqwest::StatusCode;
+use rmcp::model::{CallToolResult, ErrorCode};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use uuid::Uuid;
+
+use temper_core::types::context::ShareContextRequest;
+use temper_core::types::team::{AddMemberRequest, TeamCreateRequest, TeamRole};
+use temper_mcp::tools::contexts::context_read;
+
+fn input<T: for<'de> Deserialize<'de>>(value: Value) -> T {
+    serde_json::from_value(value).expect("input deserializes from its wire shape")
+}
+
+fn one_json(res: &CallToolResult) -> Value {
+    let text = res.content[0].as_text().expect("a text part").text.clone();
+    serde_json::from_str(&text).expect("the part is the tool's JSON response")
+}
+
+async fn provision(app: &common::E2eTestApp, token: &str) -> Uuid {
+    let resp = app
+        .reqwest_client
+        .get(app.url("/api/profile"))
+        .header("Authorization", format!("Bearer {token}"))
+        .send()
+        .await
+        .expect("preflight");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body: Value = resp.json().await.expect("json");
+    let id: Uuid = body["id"].as_str().expect("id").parse().expect("uuid");
+    common::approve(&app.pool, id).await;
+    id
+}
+
+async fn get(app: &common::E2eTestApp, token: &str, path: &str) -> (StatusCode, Value) {
+    let resp = app
+        .reqwest_client
+        .get(app.url(path))
+        .header("Authorization", format!("Bearer {token}"))
+        .send()
+        .await
+        .expect("request");
+    let status = resp.status();
+    let body = resp.json().await.unwrap_or(Value::Null);
+    (status, body)
+}
+
+async fn ledger_len(pool: &sqlx::PgPool) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM kb_events")
+        .fetch_one(pool)
+        .await
+        .expect("count events")
+}
+
+/// FAILS IF the list route or the MCP view is missing, if the sharing authority's list is not
+/// exactly `[T]`, or if a caller without that authority — a member who reads the context through
+/// the share, or a stranger — is answered anything but the not-found a missing context gets, on
+/// either door, or leaves a ledger record by asking.
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn the_sharing_authority_lists_the_shares_and_everyone_else_gets_not_found(
+    pool: sqlx::PgPool,
+) {
+    let app = common::setup_relay(pool.clone()).await;
+    let _owner = provision(&app, &app.token).await;
+    let member_token = common::generate_second_user_jwt();
+    let member = provision(&app, &member_token).await;
+    let stranger_token = common::generate_third_user_jwt();
+    provision(&app, &stranger_token).await;
+
+    let context = app
+        .client
+        .contexts()
+        .create("shares-listed", None)
+        .await
+        .expect("owner creates a personal context");
+    let context_id = *context.id;
+    let team = app
+        .client
+        .teams()
+        .create(&TeamCreateRequest {
+            slug: "shares-listed-team".to_owned(),
+            name: None,
+            parent: None,
+            parents: None,
+            auto_join_role: None,
+        })
+        .await
+        .expect("owner creates team T");
+    app.client
+        .teams()
+        .add_member(
+            team.id,
+            &AddMemberRequest {
+                profile_id: member,
+                role: TeamRole::Member,
+            },
+        )
+        .await
+        .expect("owner adds the member to T");
+
+    let path = format!("/api/contexts/{context_id}/teams");
+
+    // Before any share: the authority's list is empty, not refused.
+    let (status, body) = get(&app, &app.token, &path).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!([]), "nothing is shared yet");
+
+    app.client
+        .contexts()
+        .share_team(context_id, &ShareContextRequest { team_id: team.id })
+        .await
+        .expect("owner shares the context into T");
+
+    // The authority reads [T], by id and slug.
+    let (status, body) = get(&app, &app.token, &path).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body,
+        json!([{ "team_id": team.id, "team_slug": "shares-listed-team" }]),
+        "the sharing authority lists exactly the team it shared into"
+    );
+
+    // The member reads the context through the share, so the refusal is not hiding a context they
+    // cannot see: it is the authority they lack.
+    let (status, _) = get(&app, &member_token, &format!("/api/contexts/{context_id}")).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "the member reads the shared context"
+    );
+
+    // The not-found a missing context gets, byte for byte.
+    let (missing_status, missing_body) = get(
+        &app,
+        &app.token,
+        &format!("/api/contexts/{}/teams", Uuid::now_v7()),
+    )
+    .await;
+    assert_eq!(missing_status, StatusCode::NOT_FOUND, "{missing_body}");
+
+    let before = ledger_len(&pool).await;
+    for (who, token) in [("member", &member_token), ("stranger", &stranger_token)] {
+        let (status, body) = get(&app, token, &path).await;
+        assert_eq!(
+            status,
+            StatusCode::NOT_FOUND,
+            "{who} without share authority is refused as not-found, never 403: {body}"
+        );
+        assert_eq!(
+            body, missing_body,
+            "{who}'s refusal is indistinguishable from a missing context"
+        );
+    }
+
+    // The MCP door: the same read, the same gate.
+    let svc = app.mcp_relay_service().await;
+    let listed = one_json(
+        &context_read(
+            &svc,
+            &app.relay_parts_for(&app.token),
+            input(json!({ "view": "shares", "id": context_id })),
+        )
+        .await
+        .expect("the authority lists over MCP"),
+    );
+    assert_eq!(
+        listed,
+        json!([{ "team_id": team.id, "team_slug": "shares-listed-team" }])
+    );
+    let missing_over_mcp = context_read(
+        &svc,
+        &app.relay_parts_for(&app.token),
+        input(json!({ "view": "shares", "id": Uuid::now_v7() })),
+    )
+    .await
+    .expect_err("a missing context is refused over MCP");
+    for (who, token) in [("member", &member_token), ("stranger", &stranger_token)] {
+        let refused = context_read(
+            &svc,
+            &app.relay_parts_for(token),
+            input(json!({ "view": "shares", "id": context_id })),
+        )
+        .await
+        .expect_err("a caller without share authority is refused over MCP");
+        assert_eq!(
+            refused.code,
+            ErrorCode::INVALID_PARAMS,
+            "{who}: {refused:?}"
+        );
+        assert_eq!(
+            refused.message, missing_over_mcp.message,
+            "{who}'s MCP refusal is the missing-context refusal"
+        );
+    }
+    assert_eq!(
+        ledger_len(&pool).await,
+        before,
+        "a refused read leaves no ledger record"
+    );
+}
+
+/// FAILS IF `team show` stops naming the contexts shared into a team to its manager, or names them
+/// to a plain member.
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn team_detail_names_the_shared_contexts_to_its_managers_only(pool: sqlx::PgPool) {
+    let app = common::setup(pool.clone()).await;
+    provision(&app, &app.token).await;
+    let member_token = common::generate_second_user_jwt();
+    let member = provision(&app, &member_token).await;
+
+    let context = app
+        .client
+        .contexts()
+        .create("shared-into-team", None)
+        .await
+        .expect("owner creates a context");
+    let team = app
+        .client
+        .teams()
+        .create(&TeamCreateRequest {
+            slug: "receiving-team".to_owned(),
+            name: None,
+            parent: None,
+            parents: None,
+            auto_join_role: None,
+        })
+        .await
+        .expect("owner creates team T");
+    app.client
+        .teams()
+        .add_member(
+            team.id,
+            &AddMemberRequest {
+                profile_id: member,
+                role: TeamRole::Member,
+            },
+        )
+        .await
+        .expect("owner adds the member");
+    app.client
+        .contexts()
+        .share_team(*context.id, &ShareContextRequest { team_id: team.id })
+        .await
+        .expect("owner shares the context into T");
+
+    let path = format!("/api/teams/{}", team.id);
+    let (status, detail) = get(&app, &app.token, &path).await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    let shared = detail["shared_contexts"]
+        .as_array()
+        .unwrap_or_else(|| panic!("the manager's detail carries shared_contexts: {detail}"));
+    assert_eq!(shared.len(), 1, "{detail}");
+    assert_eq!(shared[0]["context_id"], json!(*context.id));
+    assert_eq!(shared[0]["name"], "shared-into-team");
+    assert!(
+        shared[0]["context_ref"]
+            .as_str()
+            .is_some_and(|r| r.ends_with("/shared-into-team")),
+        "{detail}"
+    );
+
+    let (status, detail) = get(&app, &member_token, &path).await;
+    assert_eq!(status, StatusCode::OK, "the member reads the team");
+    assert_eq!(
+        detail["shared_contexts"],
+        json!([]),
+        "a plain member is not shown the team's shared contexts: {detail}"
+    );
+}

@@ -224,6 +224,31 @@ pub async fn get_context(
     ]))
 }
 
+/// The teams a context is shared into, through the door. Gated at the API to whoever may share or
+/// unshare the context; every refusal there is the missing-context `404`, whose sentence the agent
+/// receives unchanged, so a refused caller cannot tell a denial from a missing context.
+pub async fn list_context_shares(
+    svc: &TemperMcpService,
+    parts: &http::request::Parts,
+    context_id: Uuid,
+) -> Result<CallToolResult, rmcp::ErrorData> {
+    let shares = svc
+        .relay_client(parts)?
+        .contexts()
+        .list_shares(context_id)
+        .await
+        .across_auth(|e| match e {
+            ClientError::NotFound { message } => rmcp::ErrorData::invalid_params(message, None),
+            other => {
+                rmcp::ErrorData::internal_error(format!("Failed to list shares: {other}"), None)
+            }
+        })?;
+
+    Ok(CallToolResult::success(vec![
+        rmcp::model::ContentBlock::text(to_text(&shares)),
+    ]))
+}
+
 pub async fn create_context(
     svc: &TemperMcpService,
     parts: &http::request::Parts,
@@ -355,6 +380,9 @@ pub enum ContextReadView {
     List,
     /// Get details of a specific context by UUID.
     Get,
+    /// List the teams a context (by UUID) is shared into. Answered to whoever may share or
+    /// unshare it; anyone else is answered as for a missing context.
+    Shares,
     /// Read the context's materialized regions (most salient first).
     Shape,
     /// Read per-region analytics metrics for the context.
@@ -380,7 +408,7 @@ pub enum ContextReadView {
 pub struct ContextReadInput {
     /// Which context read to perform.
     pub view: ContextReadView,
-    /// Context UUID. Required for `get`; ignored for `list`.
+    /// Context UUID. Required for `get` and `shares`; ignored for `list`.
     #[serde(default)]
     pub id: Option<Uuid>,
     /// Context ref (`@me/<slug>`, `+<team>/<slug>`, or UUID). Required for `shape`, `metrics`, `analytics` and `changes`; ignored for `list` and `get`.
@@ -413,6 +441,12 @@ pub async fn context_read(
                 rmcp::ErrorData::invalid_params("get requires `id`".to_string(), None)
             })?;
             get_context(svc, parts, GetContextInput { id }).await
+        }
+        ContextReadView::Shares => {
+            let id = input.id.ok_or_else(|| {
+                rmcp::ErrorData::invalid_params("shares requires `id`".to_string(), None)
+            })?;
+            list_context_shares(svc, parts, id).await
         }
         ContextReadView::Shape => {
             let context = input.context.ok_or_else(|| {

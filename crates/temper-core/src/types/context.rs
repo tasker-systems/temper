@@ -183,6 +183,19 @@ pub struct UnshareContextOutcome {
     pub unshared: bool,
 }
 
+/// One team a context is shared into (a `kb_team_contexts` row): its members, and the members of
+/// the teams beneath it, read the context. An element of the `GET /api/contexts/{id}/teams` answer.
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "typescript", ts(export, export_to = "context.ts"))]
+#[cfg_attr(feature = "web-api", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "mcp", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextTeamShare {
+    pub team_id: Uuid,
+    /// The team's slug, undecorated (`+` prefixes it in a ref).
+    pub team_slug: String,
+}
+
 /// Request body for `POST /api/contexts/{id}/reassign` — transfer a context's ownership to
 /// a team. Binding a context to a team is the single path to shared authorship (read-only
 /// sharing stays `share_context`; writing into a context requires team ownership).

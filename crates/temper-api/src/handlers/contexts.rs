@@ -18,9 +18,10 @@ use temper_services::backend::DbBackend;
 use temper_services::commands::MaterializeOnThreshold;
 use temper_services::error::{ApiError, ApiResult, ErrorBody};
 use temper_services::services::context_service::{
-    self, ContextCreateRequest, ContextRow, ContextRowWithCounts, ReassignContextOutcome,
-    ReassignContextRequest, RenameContextOutcome, RenameContextRequest, RestoreContextOutcome,
-    RetireContextOutcome, ShareContextOutcome, ShareContextRequest, UnshareContextOutcome,
+    self, ContextCreateRequest, ContextRow, ContextRowWithCounts, ContextTeamShare,
+    ReassignContextOutcome, ReassignContextRequest, RenameContextOutcome, RenameContextRequest,
+    RestoreContextOutcome, RetireContextOutcome, ShareContextOutcome, ShareContextRequest,
+    UnshareContextOutcome,
 };
 use temper_services::services::materialize_service;
 use temper_services::state::AppState;
@@ -194,6 +195,33 @@ pub async fn restore(
     Path(context_id): Path<Uuid>,
 ) -> ApiResult<Json<RestoreContextOutcome>> {
     context_service::restore(&state.pool, &auth.0, context_id)
+        .await
+        .map(Json)
+}
+
+/// List the teams a context is shared with
+///
+/// Answered to whoever may share or unshare the context: its owner, a manager (owner/maintainer)
+/// of its owning team, or a system admin outside someone else's personal space. Everyone else,
+/// a machine principal included, gets the not-found a missing context gets. Ordered by team slug.
+#[utoipa::path(
+    get,
+    operation_id = "list_context_shares",
+    path = "/api/contexts/{id}/teams",
+    tag = "Contexts",
+    params(("id" = Uuid, Path, description = "Context ID")),
+    security(("bearer_auth" = [])),
+    responses(
+        (status = 200, description = "The teams the context is shared with (empty when none)", body = Vec<ContextTeamShare>),
+        (status = 404, description = "Context not found, or the caller may not share it (uniform: no existence oracle)", body = ErrorBody),
+    )
+)]
+pub async fn list_shares(
+    State(state): State<AppState>,
+    auth: AnyPrincipal,
+    Path(context_id): Path<Uuid>,
+) -> ApiResult<Json<Vec<ContextTeamShare>>> {
+    context_service::list_shares(&state.pool, &auth.0, context_id)
         .await
         .map(Json)
 }

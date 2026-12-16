@@ -472,6 +472,24 @@ pub async fn restore_remote(
     Ok(())
 }
 
+/// `temper context shares <context_ref>` — the teams a context is shared into. The server answers
+/// only whoever may share or unshare the context; anyone else gets its missing-context refusal,
+/// rendered as for any read of a context that is not there.
+pub async fn shares_remote(
+    client: &temper_client::TemperClient,
+    context: &str,
+    fmt: crate::format::OutputFormat,
+) -> Result<()> {
+    let context_id = resolve_context_id_for_read(client, context).await?;
+    let shares = client
+        .contexts()
+        .list_shares(context_id)
+        .await
+        .map_err(crate::actions::runtime::client_err_to_temper)?;
+    crate::output::plain(crate::format::render(&shares, fmt)?);
+    Ok(())
+}
+
 /// `temper context unshare <context_ref> <team>` — unshare a context from a team
 /// (same authority as `share`).
 pub async fn unshare_remote(

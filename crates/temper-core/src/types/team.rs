@@ -311,6 +311,24 @@ pub struct TeamDetail {
     /// system admin only). Empty for everyone else.
     #[serde(default)]
     pub public_within_in: Vec<PublicWithinInRef>,
+    /// The live contexts shared into this team (`kb_team_contexts` rows), for a caller who manages
+    /// this team or is a system admin (on the root or the gating team, a system admin only): the
+    /// same audience as `children`. Empty for everyone else.
+    #[serde(default)]
+    pub shared_contexts: Vec<TeamSharedContext>,
+}
+
+/// A context shared into a team, as listed on that team's [`TeamDetail`].
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "typescript", ts(export, export_to = "team.ts"))]
+#[cfg_attr(feature = "web-api", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "mcp", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamSharedContext {
+    pub context_id: Uuid,
+    /// Decorated `@handle/slug` or `+team-slug/slug` ref.
+    pub context_ref: String,
+    pub name: String,
 }
 
 /// How many teams and people a `public_within` row reads to: the live teams in the anchor's
