@@ -595,8 +595,10 @@ current_gates() {
 # machine_authz.rs, authz/subscription.rs, authz/two_sided.rs, types/admin.rs, cli.rs).
 # REVIEWED 2026-12-16 (a context's team shares are listed, #1522) — new gate `context_share_read`
 # (`authz/context_share_read.rs`): it calls `ContextAdminAuthority::resolve` and admits only its
-# `Administers` and `SystemAdmin` arms, refuses a machine principal, and renders every denial as
-# `CONTEXT_REFUSAL`. Five new claims, each read against it: the `list_shares` handler doc and
+# `Administers` and `SystemAdmin` arms and renders every denial as
+# `CONTEXT_REFUSAL`. It holds no machine arm: its one caller, `context_service::list_shares`, takes a
+# `HumanPrincipal`, and the route is `AuthUser`, so a machine is refused at the route as on share
+# and unshare. Five new claims, each read against it: the `list_shares` handler doc and
 # utoipa 404 (`handlers/contexts.rs` 6 -> 7), `context_service::list_shares`'s doc (16 -> 17), the
 # `context shares` help (`cli.rs` 36 -> 37) and the `context_read` description (`service.rs` 6 -> 7)
 # all say owner, owning-team manager, or a system admin outside someone else's personal context.
@@ -676,7 +678,7 @@ claim crates/temper-services/src/services/team_service.rs 43 require_manage_on_t
 gate audit_gate 1fbda4416657
 gate connection 66c36643c716
 gate context_admin 50b450d98cd5
-gate context_share_read ddb6700dddcb
+gate context_share_read c05035517118
 gate grant bccea040b6cf
 gate machine 7069748d6812
 gate read_gates 6a6ce4847fbc

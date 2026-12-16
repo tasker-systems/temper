@@ -225,8 +225,9 @@ pub async fn get_context(
 }
 
 /// The teams a context is shared into, through the door. Gated at the API to whoever may share or
-/// unshare the context; every refusal there is the missing-context `404`, whose sentence the agent
-/// receives unchanged, so a refused caller cannot tell a denial from a missing context.
+/// unshare the context; a person it refuses gets the missing-context `404`, whose sentence the
+/// agent receives unchanged, so they cannot tell a denial from a missing context. A machine
+/// principal is refused at the route, as on share and unshare.
 pub async fn list_context_shares(
     svc: &TemperMcpService,
     parts: &http::request::Parts,
@@ -239,6 +240,12 @@ pub async fn list_context_shares(
         .await
         .across_auth(|e| match e {
             ClientError::NotFound { message } => rmcp::ErrorData::invalid_params(message, None),
+            // A machine principal is refused at the route, with the server's own sentence.
+            ClientError::ForbiddenDetail { message } => rmcp::ErrorData::new(
+                rmcp::model::ErrorCode::INVALID_REQUEST,
+                format!("context_read shares: {message}"),
+                None,
+            ),
             other => {
                 rmcp::ErrorData::internal_error(format!("Failed to list shares: {other}"), None)
             }

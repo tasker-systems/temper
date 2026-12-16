@@ -202,8 +202,9 @@ pub async fn restore(
 /// List the teams a context is shared with
 ///
 /// Answered to whoever may share or unshare the context: its owner, a manager (owner/maintainer)
-/// of its owning team, or a system admin outside someone else's personal space. Everyone else,
-/// a machine principal included, gets the not-found a missing context gets. Ordered by team slug.
+/// of its owning team, or a system admin outside someone else's personal space. Every other person
+/// gets the not-found a missing context gets. A machine principal is refused at the route, as on
+/// share and unshare. Ordered by team slug.
 #[utoipa::path(
     get,
     operation_id = "list_context_shares",
@@ -213,12 +214,13 @@ pub async fn restore(
     security(("bearer_auth" = [])),
     responses(
         (status = 200, description = "The teams the context is shared with (empty when none)", body = Vec<ContextTeamShare>),
+        (status = 403, description = "The caller is a machine principal (`FORBIDDEN_DETAIL`: this action is not available to a machine principal)", body = ErrorBody),
         (status = 404, description = "Context not found, or the caller may not share it (uniform: no existence oracle)", body = ErrorBody),
     )
 )]
 pub async fn list_shares(
     State(state): State<AppState>,
-    auth: AnyPrincipal,
+    auth: AuthUser,
     Path(context_id): Path<Uuid>,
 ) -> ApiResult<Json<Vec<ContextTeamShare>>> {
     context_service::list_shares(&state.pool, &auth.0, context_id)

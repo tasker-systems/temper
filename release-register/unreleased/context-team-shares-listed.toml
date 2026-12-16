@@ -7,8 +7,9 @@ body = '''
 New `GET /api/contexts/{id}/teams` (operationId `list_context_shares`) answers the teams a context
 is shared into, each `team_id` and `team_slug`, ordered by slug. It is answered to the context's
 owner, a manager (owner/maintainer) of its owning team, or a system admin outside someone else's
-personal context; every other caller, a machine principal included, gets the same 404 a missing
-context gets, and the read writes no ledger record. The same read is MCP `context_read` view
+personal context; every other person gets the same 404 a missing context gets, a machine principal
+is refused at the route with the 403 share and unshare give it, and the read writes no ledger
+record. The same read is MCP `context_read` view
 `shares` (requires `id`), CLI `temper context shares <context>`, and `ContextClient::list_shares`
 in temperkb-client; the three SDKs gain the operation and the `ContextTeamShare` model.
 `GET /api/teams/{id}` (`TeamDetail`, `temper team show`) gains `shared_contexts`: the live contexts

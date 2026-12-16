@@ -1202,16 +1202,16 @@ async fn public_within_reach_of(
 ///
 /// **Auth before the read:** `ContextShareReadAuthority`, the context side of the share gate: own
 /// the context, manage its owning team, or be a system admin outside someone else's personal
-/// space. Every other caller, a machine principal included, and a missing context, get the same
-/// `CONTEXT_REFUSAL` not-found. The read writes nothing.
+/// space. Every other person, and a missing context, get the same `CONTEXT_REFUSAL` not-found. It
+/// takes a person, as [`share`] and [`unshare`] do. The read writes nothing.
 pub async fn list_shares(
     pool: &PgPool,
-    caller: &Caller,
+    authed: &HumanPrincipal,
     context_id: uuid::Uuid,
 ) -> ApiResult<Vec<ContextTeamShare>> {
     let authorized = crate::authz::authorize::<crate::authz::ContextShareReadAuthority>(
         pool,
-        Principal::from(caller),
+        Principal::Human(authed),
         context_id,
     )
     .await?;

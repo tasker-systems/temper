@@ -364,3 +364,38 @@ async fn a_system_admin_is_not_shown_another_persons_personal_context_on_a_team(
         "a system admin outside the team sees the team-owned context, not the person's own"
     );
 }
+
+/// A machine principal is refused the share list at the route on both doors, as it is share and
+/// unshare: the principal-class 403, which names no context, and not the gate's 404. The machine is
+/// seated on the team that owns the context.
+///
+/// FAILS IF the list route admits a machine principal, or the MCP view turns the route's refusal
+/// into an internal fault.
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn a_machine_is_refused_the_share_list(pool: sqlx::PgPool) {
+    let app = common::setup_relay(pool.clone()).await;
+    let m = common::register_team_machine(&app, "shares-list-agent", "member").await;
+    let refusal = temper_services::auth::MACHINE_PRINCIPAL_REFUSAL;
+
+    let resp = app
+        .reqwest_client
+        .get(app.url(&format!("/api/contexts/{}/teams", m.context)))
+        .header("Authorization", format!("Bearer {}", m.token))
+        .send()
+        .await
+        .expect("request");
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    let body = resp.text().await.expect("body");
+    assert!(body.contains(refusal), "{body}");
+
+    let svc = app.mcp_relay_service().await;
+    let err = context_read(
+        &svc,
+        &app.relay_parts_for(&m.token),
+        input(json!({ "view": "shares", "id": m.context })),
+    )
+    .await
+    .expect_err("a machine is refused over MCP");
+    assert_eq!(err.code, ErrorCode::INVALID_REQUEST, "{err:?}");
+    assert!(err.message.ends_with(refusal), "{err:?}");
+}

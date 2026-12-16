@@ -7,10 +7,11 @@
 //! object probe `context_service::caller_administers_context`, then the system-admin arm that stops
 //! at personal space. Nothing is restated.
 //!
-//! What differs is the refusal and the principal. Every denial renders the not-found a missing
-//! context gets (`CONTEXT_REFUSAL`): the shares name teams, so even a caller who reads the context
-//! learns nothing from a refusal, and a system admin stopped at someone else's personal context is
-//! not told whose it is. A machine principal is refused, because share and unshare take a person.
+//! What differs is the refusal. Every denial renders the not-found a missing context gets
+//! (`CONTEXT_REFUSAL`): the shares name teams, so even a caller who reads the context learns
+//! nothing from a refusal, and a system admin stopped at someone else's personal context is not
+//! told whose it is. Its one caller, `context_service::list_shares`, takes a person, as share and
+//! unshare do.
 
 use async_trait::async_trait;
 use sqlx::PgPool;
@@ -27,7 +28,7 @@ pub(crate) enum ContextShareReadAuthority {
     Administers,
     /// A system admin, on any context but someone else's personal one.
     SystemAdmin,
-    /// Anyone else, a machine principal included → the missing-context `404`.
+    /// Anyone else → the missing-context `404`.
     None,
 }
 
@@ -36,9 +37,6 @@ impl ScopedAuthority for ContextShareReadAuthority {
     type Subject = Uuid;
 
     async fn resolve(pool: &PgPool, principal: Principal<'_>, context_id: Uuid) -> ApiResult<Self> {
-        if matches!(principal, Principal::Machine(_)) {
-            return Ok(ContextShareReadAuthority::None);
-        }
         Ok(
             match ContextAdminAuthority::resolve(pool, principal, context_id).await? {
                 ContextAdminAuthority::Administers => ContextShareReadAuthority::Administers,
