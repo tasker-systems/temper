@@ -1,0 +1,35 @@
+title    = "A find-about-within stage with no bound is refused as missing_bound, naming find-about-anywhere or a bound, not answered"
+pr       = "self"
+classes  = ["additive", "behavioral"]
+surfaces = ["http", "mcp", "cli-stdout", "clients", "schema"]
+status   = "signal-only"
+body = '''
+What changed: a `find-about-within` stage with no input in the `bound` relation (no caller id set
+and no upstream stage `as: bound`) is refused by the shape pass with the new RefusalReason
+`missing_bound`. Its detail names both repairs: `find-about-anywhere` to ask without a bound, or a
+bound input to search inside. Before this the stage ran as `find-about-anywhere`'s unscoped draw
+over everything the caller can see and reported `disposition: answered`, `extent: complete` for the
+scoped question the plan named. Ruled refuse, not disclose (task 01a26a37-1228-72c1-9633-db2e689c24b0;
+GitHub #1472). A `seed` input does not count as a bound.
+
+Who observes: any caller of POST /api/query, the MCP `run_query` tool (which relays to that route)
+and `temper query` that sends an unbounded `find-about-within`. **A plan v0.6.6 answered is now
+refused**: 400 PLAN_REFUSED where it got 200. `temper query --check` refuses it offline too, since
+the check is in the shape pass that `--check` runs. The repair is a rename to `find-about-anywhere`,
+the exact unbounded equivalent, so an affected caller gets the same rows it got before. A bound
+`find-about-within` answers exactly as before. A client built before this parses the new reason as
+an unknown one (RefusalReason is open).
+
+Why additive + behavioral, not shape-breaking (D-C2): no declared field, type or answer shape
+changed. The shape change is one new value in the open RefusalReason enum (openapi.json, temper-ts's
+schema.ts, temper-py's `refusal_reason.py`, the ts-rs tree and the query JSON-Schema snapshots; no
+MCP declaration lists its values); the behavioral half is a body that used to answer being refused.
+Witnesses: `a_find_about_within_stage_with_no_bound_is_refused_naming_both_repairs` and its bite
+`a_bound_find_about_within_stage_is_not_refused_for_its_bound` (temper-core validate tests, through
+both `validate` and the offline `validate_shape`), and
+`an_unbounded_find_about_within_is_refused_and_a_bound_one_runs`
+(crates/temper-api/tests/query_find_about_within_bound_test.rs).
+
+Release relevance: signal-only, but name it in the release notes as a refusal of a previously
+answered plan.
+'''
