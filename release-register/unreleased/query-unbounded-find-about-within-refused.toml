@@ -24,11 +24,20 @@ Why additive + behavioral, not shape-breaking (D-C2): no declared field, type or
 changed. The shape change is one new value in the open RefusalReason enum (openapi.json, temper-ts's
 schema.ts, temper-py's `refusal_reason.py`, the ts-rs tree and the query JSON-Schema snapshots; no
 MCP declaration lists its values); the behavioral half is a body that used to answer being refused.
-Witnesses: `a_find_about_within_stage_with_no_bound_is_refused_naming_both_repairs` and its bite
+Witnesses: `a_find_about_within_stage_with_no_bound_is_refused_naming_both_repairs` and its control
 `a_bound_find_about_within_stage_is_not_refused_for_its_bound` (temper-core validate tests, through
-both `validate` and the offline `validate_shape`), and
+both `validate` and the offline `validate_shape`), with
+`a_seed_only_find_about_within_is_refused_for_its_missing_bound_and_its_seed` and
+`missing_bound_fires_for_exactly_the_registry_act_that_searches_inside_a_set`;
 `an_unbounded_find_about_within_is_refused_and_a_bound_one_runs`
-(crates/temper-api/tests/query_find_about_within_bound_test.rs).
+(crates/temper-api/tests/query_find_about_within_bound_test.rs); and the compiler's own refusal,
+`an_unbounded_find_about_within_is_refused_by_the_compiler_too` (temper-substrate `query_plan`).
+The `ActInvocation::inputs` description, the MCP `run_query` description and the querying skill
+state the rule before a call.
+
+Also in this change, pre-existing and on every reason: the MCP refusal message line names each
+reason by its wire name (`missing_bound`) where it printed the Rust variant (`MissingBound`). The
+structured `data` was already the wire name and is unchanged.
 
 Release relevance: signal-only, but name it in the release notes as a refusal of a previously
 answered plan.

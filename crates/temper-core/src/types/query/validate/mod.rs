@@ -946,11 +946,13 @@ mod tests {
     }
 
     /// One stage over `a`, a threaded question, and a `returns` naming that stage — a composition
-    /// with nothing in it but the minimum a plan needs to be well-formed. No input, no terms, no
-    /// filters, no predicates, so nothing here can raise a refusal of its own and obscure the one
-    /// under test.
+    /// with nothing in it but the minimum a plan needs to be well-formed. No terms, no filters, no
+    /// predicates, and no input except where the act requires one — `find-about-within` gets a
+    /// one-id resource bound, without which it is `missing_bound` — so nothing here can raise a
+    /// refusal of its own and obscure the one under test.
     fn a_legal_single_stage_plan_over(a: ActName) -> Composition {
-        plan_with_intention(vec![act("s", a, None)], vec!["s"])
+        let input = (a == ActName::FindAboutWithin).then(|| caller_ids(IdKind::Resource));
+        plan_with_intention(vec![act("s", a, input)], vec!["s"])
     }
 
     /// **A `find-about-within` stage with no bound is refused, offline and at the server, and the
@@ -980,6 +982,78 @@ mod tests {
                 r.detail.contains("find-about-anywhere") && r.detail.contains("bound"),
                 "{door}: the detail must name both repairs; got {:?}",
                 r.detail
+            );
+        }
+    }
+
+    /// **The shape pass's `missing_bound` and the registry agree about which act needs a bound.**
+    /// The shape pass names the act rather than reading its declaration (it may not consult the
+    /// registry), so this is what keeps the two from drifting: over every declared act, an
+    /// unbounded single stage carrying a question is refused `missing_bound` exactly when the act
+    /// is `find-about-within`, which declares bounds it accepts and no seeds; and
+    /// `find-about-anywhere`, the refusal's named repair, declares no bounds at all.
+    #[test]
+    fn missing_bound_fires_for_exactly_the_registry_act_that_searches_inside_a_set() {
+        use crate::types::query::registry::{declaration, search_family};
+
+        for d in search_family() {
+            let mut c = plan(vec![act("s", d.name.clone(), None)], vec!["s"]);
+            set_intentions(&mut c, "q");
+            let refused = validate_shape(&c)
+                .iter()
+                .any(|r| r.reason == RefusalReason::MissingBound);
+            assert_eq!(
+                refused,
+                d.name == ActName::FindAboutWithin,
+                "{:?}: missing_bound fired = {refused}",
+                d.name
+            );
+        }
+
+        let within = declaration(&ActName::FindAboutWithin).expect("find-about-within is declared");
+        assert!(
+            !within.accepts_bounds.is_empty() && within.accepts_seeds.is_empty(),
+            "find-about-within narrows within a set and grows from none: {within:?}"
+        );
+        let anywhere =
+            declaration(&ActName::FindAboutAnywhere).expect("find-about-anywhere is declared");
+        assert!(
+            anywhere.accepts_bounds.is_empty(),
+            "the refusal names find-about-anywhere as the unbounded ask, so it must take no bound: \
+             {anywhere:?}"
+        );
+    }
+
+    /// **A seed is not a bound.** A seed grows from a set and a bound narrows to one, so a
+    /// `find-about-within` stage whose only input is a seed has no set to search inside: the shape
+    /// pass refuses it `missing_bound`, and the capability pass, which reads the act's empty
+    /// `accepts_seeds`, refuses the seed itself `unsupported_seed_kind`. Both are true.
+    #[test]
+    fn a_seed_only_find_about_within_is_refused_for_its_missing_bound_and_its_seed() {
+        let c = plan_with_intention(
+            vec![act_with_relation(
+                "s",
+                ActName::FindAboutWithin,
+                Some(caller_ids(IdKind::Resource)),
+                StageRelation::Seed,
+            )],
+            vec!["s"],
+        );
+        let offline = validate_shape(&c);
+        assert!(
+            offline
+                .iter()
+                .any(|r| r.reason == RefusalReason::MissingBound),
+            "the shape pass does not count a seed as a bound: {offline:?}"
+        );
+        let served = validate(&c).expect_err("a seed-only find-about-within must not run");
+        for reason in [
+            RefusalReason::MissingBound,
+            RefusalReason::UnsupportedSeedKind,
+        ] {
+            assert!(
+                served.iter().any(|r| r.reason == reason),
+                "expected {reason:?}; got {served:?}"
             );
         }
     }
