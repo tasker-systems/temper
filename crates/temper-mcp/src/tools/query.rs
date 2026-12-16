@@ -235,7 +235,7 @@ mod tests {
             "names the second stage: {msg}"
         );
         assert!(
-            msg.contains("MissingIntention") || msg.contains("missing_intention"),
+            msg.contains("missing_intention"),
             "carries the reason: {msg}"
         );
         assert!(

@@ -519,7 +519,7 @@ async fn a_refused_plan_carries_every_refusal_verbatim(pool: PgPool) {
     assert!(msg.contains("stage 'one'"), "names the first stage: {msg}");
     assert!(msg.contains("stage 'two'"), "names the second stage: {msg}");
     assert!(
-        msg.matches("MissingIntention").count() >= 2,
+        msg.matches("missing_intention").count() >= 2,
         "every refusal's reason rides, not just the first: {msg}"
     );
     assert!(
