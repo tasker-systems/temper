@@ -7587,7 +7587,7 @@
           "Contexts"
         ],
         "summary": "List the teams a context is shared with",
-        "description": "Answered to whoever may share or unshare the context: its owner, a manager (owner/maintainer)\nof its owning team, or a system admin outside someone else's personal space. Everyone else,\na machine principal included, gets the not-found a missing context gets. Ordered by team slug.",
+        "description": "Answered to whoever may share or unshare the context: its owner, a manager (owner/maintainer)\nof its owning team, or a system admin outside someone else's personal space. Every other person\ngets the not-found a missing context gets. A machine principal is refused at the route, as on\nshare and unshare. Ordered by team slug.",
         "operationId": "list_context_shares",
         "parameters": [
           {
@@ -7611,6 +7611,16 @@
                   "items": {
                     "$ref": "#/components/schemas/ContextTeamShare"
                   }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is a machine principal (`FORBIDDEN_DETAIL`: this action is not available to a machine principal)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }

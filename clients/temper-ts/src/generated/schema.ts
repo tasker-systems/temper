@@ -1828,8 +1828,9 @@ export interface paths {
         /**
          * List the teams a context is shared with
          * @description Answered to whoever may share or unshare the context: its owner, a manager (owner/maintainer)
-         *     of its owning team, or a system admin outside someone else's personal space. Everyone else,
-         *     a machine principal included, gets the not-found a missing context gets. Ordered by team slug.
+         *     of its owning team, or a system admin outside someone else's personal space. Every other person
+         *     gets the not-found a missing context gets. A machine principal is refused at the route, as on
+         *     share and unshare. Ordered by team slug.
          */
         get: operations["list_context_shares"];
         put?: never;
@@ -17939,6 +17940,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ContextTeamShare"][];
+                };
+            };
+            /** @description The caller is a machine principal (`FORBIDDEN_DETAIL`: this action is not available to a machine principal) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             /** @description Context not found, or the caller may not share it (uniform: no existence oracle) */

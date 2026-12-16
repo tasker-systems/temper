@@ -593,7 +593,7 @@ module Temper::Generated
     end
 
     # List the teams a context is shared with
-    # Answered to whoever may share or unshare the context: its owner, a manager (owner/maintainer) of its owning team, or a system admin outside someone else's personal space. Everyone else, a machine principal included, gets the not-found a missing context gets. Ordered by team slug.
+    # Answered to whoever may share or unshare the context: its owner, a manager (owner/maintainer) of its owning team, or a system admin outside someone else's personal space. Every other person gets the not-found a missing context gets. A machine principal is refused at the route, as on share and unshare. Ordered by team slug.
     # @param id [String] Context ID
     # @param [Hash] opts the optional parameters
     # @option opts [String] :x_temper_surface The calling surface, for event-ledger attribution. Accepted values are &#x60;cli&#x60; and &#x60;sdk&#x60;; an absent or unrecognized value attributes the write to &#x60;web&#x60;. This is provenance, never authorization — an unrecognized value degrades, it never rejects.
@@ -604,7 +604,7 @@ module Temper::Generated
     end
 
     # List the teams a context is shared with
-    # Answered to whoever may share or unshare the context: its owner, a manager (owner/maintainer) of its owning team, or a system admin outside someone else&#39;s personal space. Everyone else, a machine principal included, gets the not-found a missing context gets. Ordered by team slug.
+    # Answered to whoever may share or unshare the context: its owner, a manager (owner/maintainer) of its owning team, or a system admin outside someone else&#39;s personal space. Every other person gets the not-found a missing context gets. A machine principal is refused at the route, as on share and unshare. Ordered by team slug.
     # @param id [String] Context ID
     # @param [Hash] opts the optional parameters
     # @option opts [String] :x_temper_surface The calling surface, for event-ledger attribution. Accepted values are &#x60;cli&#x60; and &#x60;sdk&#x60;; an absent or unrecognized value attributes the write to &#x60;web&#x60;. This is provenance, never authorization — an unrecognized value degrades, it never rejects.

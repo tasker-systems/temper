@@ -2393,7 +2393,7 @@ class ContextsApi:
     ) -> List[ContextTeamShare]:
         """List the teams a context is shared with
 
-        Answered to whoever may share or unshare the context: its owner, a manager (owner/maintainer) of its owning team, or a system admin outside someone else's personal space. Everyone else, a machine principal included, gets the not-found a missing context gets. Ordered by team slug.
+        Answered to whoever may share or unshare the context: its owner, a manager (owner/maintainer) of its owning team, or a system admin outside someone else's personal space. Every other person gets the not-found a missing context gets. A machine principal is refused at the route, as on share and unshare. Ordered by team slug.
 
         :param id: Context ID (required)
         :type id: UUID
@@ -2432,6 +2432,7 @@ class ContextsApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "List[ContextTeamShare]",
+            '403': "ErrorBody",
             '404': "ErrorBody",
         }
         response_data = self.api_client.call_api(
@@ -2465,7 +2466,7 @@ class ContextsApi:
     ) -> ApiResponse[List[ContextTeamShare]]:
         """List the teams a context is shared with
 
-        Answered to whoever may share or unshare the context: its owner, a manager (owner/maintainer) of its owning team, or a system admin outside someone else's personal space. Everyone else, a machine principal included, gets the not-found a missing context gets. Ordered by team slug.
+        Answered to whoever may share or unshare the context: its owner, a manager (owner/maintainer) of its owning team, or a system admin outside someone else's personal space. Every other person gets the not-found a missing context gets. A machine principal is refused at the route, as on share and unshare. Ordered by team slug.
 
         :param id: Context ID (required)
         :type id: UUID
@@ -2504,6 +2505,7 @@ class ContextsApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "List[ContextTeamShare]",
+            '403': "ErrorBody",
             '404': "ErrorBody",
         }
         response_data = self.api_client.call_api(
@@ -2537,7 +2539,7 @@ class ContextsApi:
     ) -> RESTResponseType:
         """List the teams a context is shared with
 
-        Answered to whoever may share or unshare the context: its owner, a manager (owner/maintainer) of its owning team, or a system admin outside someone else's personal space. Everyone else, a machine principal included, gets the not-found a missing context gets. Ordered by team slug.
+        Answered to whoever may share or unshare the context: its owner, a manager (owner/maintainer) of its owning team, or a system admin outside someone else's personal space. Every other person gets the not-found a missing context gets. A machine principal is refused at the route, as on share and unshare. Ordered by team slug.
 
         :param id: Context ID (required)
         :type id: UUID
@@ -2576,6 +2578,7 @@ class ContextsApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "List[ContextTeamShare]",
+            '403': "ErrorBody",
             '404': "ErrorBody",
         }
         response_data = self.api_client.call_api(
