@@ -1224,8 +1224,9 @@ pub async fn list_shares(
 }
 
 /// The context's `kb_team_contexts` rows, by team slug: the one query behind [`list_shares`] and a
-/// transfer's inherited shares. A share into a deleted team is included: it can still be unshared,
-/// and it confers again on restore. Ungated; each caller gates first.
+/// transfer's inherited shares. A share into a deleted team is included, because the row survives
+/// the delete: it confers no read while the team is deleted, confers again on restore, and cannot be
+/// unshared until then. Ungated; each caller gates first.
 async fn team_shares(pool: &PgPool, context_id: uuid::Uuid) -> ApiResult<Vec<ContextTeamShare>> {
     Ok(sqlx::query!(
         r#"SELECT tc.team_id AS "team_id!", t.slug AS "slug!"
