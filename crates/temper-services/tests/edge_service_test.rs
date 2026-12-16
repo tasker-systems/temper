@@ -177,7 +177,7 @@ async fn build(pool: &PgPool) -> Fixture {
 async fn an_edge_the_gate_excludes_is_absent_from_rows_and_total(pool: PgPool) -> sqlx::Result<()> {
     let fx = build(&pool).await;
 
-    let page = edge_service::list_resource_connections(&pool, fx.p_in, fx.a, 50)
+    let page = edge_service::list_resource_connections(&pool, fx.p_in, fx.a, 50, None)
         .await
         .expect("A is visible to p_in");
 
@@ -231,7 +231,7 @@ async fn an_edge_the_gate_excludes_is_absent_from_rows_and_total(pool: PgPool) -
 async fn the_limit_bounds_rows_and_leaves_the_total_whole(pool: PgPool) -> sqlx::Result<()> {
     let fx = build(&pool).await;
 
-    let page = edge_service::list_resource_connections(&pool, fx.p_in, fx.a, 1)
+    let page = edge_service::list_resource_connections(&pool, fx.p_in, fx.a, 1, None)
         .await
         .expect("A is visible to p_in");
 
@@ -253,7 +253,7 @@ async fn the_limit_bounds_rows_and_leaves_the_total_whole(pool: PgPool) -> sqlx:
 async fn the_exact_boundary_is_not_truncated(pool: PgPool) -> sqlx::Result<()> {
     let fx = build(&pool).await;
 
-    let page = edge_service::list_resource_connections(&pool, fx.p_in, fx.a, 2)
+    let page = edge_service::list_resource_connections(&pool, fx.p_in, fx.a, 2, None)
         .await
         .expect("A is visible to p_in");
 
@@ -276,7 +276,7 @@ async fn a_visible_resource_with_no_edges_reports_a_complete_zero(
 ) -> sqlx::Result<()> {
     let fx = build(&pool).await;
 
-    let page = edge_service::list_resource_connections(&pool, fx.p_in, fx.lonely, 50)
+    let page = edge_service::list_resource_connections(&pool, fx.p_in, fx.lonely, 50, None)
         .await
         .expect("Lonely is visible to p_in");
 
@@ -294,12 +294,187 @@ async fn an_invisible_resource_is_not_found(pool: PgPool) -> sqlx::Result<()> {
     let fx = build(&pool).await;
 
     for (who, target) in [(fx.p_out, fx.a), (fx.p_out, fx.b)] {
-        let err = edge_service::list_resource_connections(&pool, who, target, 50)
+        let err = edge_service::list_resource_connections(&pool, who, target, 50, None)
             .await
             .expect_err("the target is invisible to p_out");
         assert!(
             matches!(err, ApiError::NotFound(_)),
             "invisible resource → NotFound, not an empty leak"
+        );
+    }
+
+    Ok(())
+}
+
+// ── Keyset paging ─────────────────────────────────────────────────────────
+//
+// ```text
+//   hub ──> x   VISIBLE   created T1 (newest)
+//   hub ──> y   VISIBLE   created T0  ┐ tie on created: the id breaks it, and the
+//   hub ──> z   VISIBLE   created T0  ┘ page boundary falls between them at limit 2
+//   hub ──> h   EXCLUDED  created T0  h is homed where p_in can't read (endpoint gate)
+//   hub ──> d   EXCLUDED  created T0  the EDGE is homed in ctx_out (home gate)
+// ```
+
+/// An edge stamped with an explicit `created`, so a fixture can make two rows tie on it.
+async fn edge_at(
+    pool: &PgPool,
+    source: Uuid,
+    target: Uuid,
+    home_ctx: Uuid,
+    event: Uuid,
+    created: &str,
+) -> Uuid {
+    sqlx::query_scalar(
+        "INSERT INTO kb_edges \
+           (id, source_table, source_id, target_table, target_id, edge_kind, polarity, label, \
+            home_anchor_table, home_anchor_id, asserted_by_event_id, last_event_id, created) \
+         VALUES (uuid_generate_v7(), 'kb_resources', $1, 'kb_resources', $2, 'leads_to', \
+                 'inverse', 'relates to', 'kb_contexts', $3, $4, $4, $5::timestamptz) \
+         RETURNING id",
+    )
+    .bind(source)
+    .bind(target)
+    .bind(home_ctx)
+    .bind(event)
+    .bind(created)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+struct PagingFixture {
+    p_in: Uuid,
+    hub: Uuid,
+    /// The visible edges, in the read's order: `created DESC, id`.
+    visible: Vec<Uuid>,
+    /// The edges the gate excludes.
+    hidden: Vec<Uuid>,
+}
+
+async fn build_paging(pool: &PgPool) -> PagingFixture {
+    let p_in = profile(pool, "page-in").await;
+    let p_out = profile(pool, "page-out").await;
+    let ctx_in = personal_context(pool, p_in, "page-ctx-in").await;
+    let ctx_out = personal_context(pool, p_out, "page-ctx-out").await;
+    let ev = seed_event(pool, p_in).await;
+
+    let hub = resource(pool, "Hub", ctx_in, p_in).await;
+    let x = resource(pool, "Peer X", ctx_in, p_in).await;
+    let y = resource(pool, "Peer Y", ctx_in, p_in).await;
+    let z = resource(pool, "Peer Z", ctx_in, p_in).await;
+    let d = resource(pool, "Peer D", ctx_in, p_in).await;
+    let h = resource(pool, "Peer H", ctx_out, p_out).await;
+
+    let t1 = "2026-12-01T12:00:00.000002Z";
+    let t0 = "2026-12-01T12:00:00.000001Z";
+    let ex = edge_at(pool, hub, x, ctx_in, ev, t1).await;
+    let ey = edge_at(pool, hub, y, ctx_in, ev, t0).await;
+    let ez = edge_at(pool, hub, z, ctx_in, ev, t0).await;
+    let eh = edge_at(pool, hub, h, ctx_in, ev, t0).await; // endpoint gate
+    let ed = edge_at(pool, hub, d, ctx_out, ev, t0).await; // home gate
+
+    let mut tied = [ey, ez];
+    tied.sort();
+    PagingFixture {
+        p_in,
+        hub,
+        visible: vec![ex, tied[0], tied[1]],
+        hidden: vec![eh, ed],
+    }
+}
+
+fn edge_ids(page: &temper_workflow::types::graph::ResourceConnections) -> Vec<Uuid> {
+    page.rows.iter().map(|r| *r.edge_id.as_uuid()).collect()
+}
+
+/// The continuation reads the rest: page 1 at `limit = 2`, then `after = next` returns exactly
+/// the remaining edge and says it is the last page. The boundary falls inside a tie on
+/// `created`, so a keyset that compared `created` alone would skip the tied row or repeat it.
+#[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
+async fn after_next_reads_the_remaining_edge_and_ends(pool: PgPool) -> sqlx::Result<()> {
+    let fx = build_paging(&pool).await;
+
+    let first = edge_service::list_resource_connections(&pool, fx.p_in, fx.hub, 2, None)
+        .await
+        .expect("Hub is visible to p_in");
+    assert_eq!(
+        edge_ids(&first),
+        fx.visible[..2],
+        "page 1 is the first two in (created DESC, id) order"
+    );
+    assert_eq!(first.total, 3, "the total counts every visible edge");
+    assert!(first.truncated, "an edge remains after page 1");
+    let next = first.next.clone().expect("page 1 is not the last");
+
+    let second =
+        edge_service::list_resource_connections(&pool, fx.p_in, fx.hub, 2, Some(next.as_str()))
+            .await
+            .expect("Hub is visible to p_in");
+    assert_eq!(
+        edge_ids(&second),
+        fx.visible[2..],
+        "page 2 is exactly the remaining edge, not a repeat of page 1"
+    );
+    assert_eq!(second.next, None, "the last page has no continuation");
+    assert!(!second.truncated, "nothing remains after the last page");
+    assert_eq!(second.total, 3, "the total is the whole set on every page");
+
+    Ok(())
+}
+
+/// No page carries an edge the gate excludes: walking every page one row at a time yields the
+/// visible edges exactly once each, in order, and never a hidden one — even though the hidden
+/// edges sit inside the tie the cursor positions against.
+#[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
+async fn an_excluded_edge_appears_on_no_page(pool: PgPool) -> sqlx::Result<()> {
+    let fx = build_paging(&pool).await;
+
+    let mut seen = Vec::new();
+    let mut after: Option<String> = None;
+    for _ in 0..10 {
+        let page =
+            edge_service::list_resource_connections(&pool, fx.p_in, fx.hub, 1, after.as_deref())
+                .await
+                .expect("Hub is visible to p_in");
+        for id in edge_ids(&page) {
+            assert!(
+                !fx.hidden.contains(&id),
+                "an excluded edge appeared on a page"
+            );
+            seen.push(id);
+        }
+        assert_eq!(page.total, 3, "the total never counts an excluded edge");
+        match page.next {
+            Some(next) => after = Some(next),
+            None => break,
+        }
+    }
+    assert_eq!(
+        seen, fx.visible,
+        "every visible edge, once each, in order, and nothing else"
+    );
+
+    Ok(())
+}
+
+/// A continuation the server never issued is refused by name, not read as "start over".
+#[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
+async fn a_malformed_after_is_refused(pool: PgPool) -> sqlx::Result<()> {
+    let fx = build_paging(&pool).await;
+
+    for bad in [
+        "",
+        "not-a-cursor",
+        "2026-12-01T12:00:00Z",
+        "2026-12-01T12:00:00Z_nope",
+    ] {
+        let err = edge_service::list_resource_connections(&pool, fx.p_in, fx.hub, 2, Some(bad))
+            .await
+            .expect_err("a malformed cursor is refused");
+        assert!(
+            matches!(err, ApiError::BadRequest(_)),
+            "malformed `after` {bad:?} → BadRequest, got {err:?}"
         );
     }
 

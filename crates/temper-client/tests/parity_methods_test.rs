@@ -662,7 +662,13 @@ mod reads {
 
         let page = test_client(&server.uri())
             .resources()
-            .list_connections(resource, &ConnectionsQuery { limit: Some(10) })
+            .list_connections(
+                resource,
+                &ConnectionsQuery {
+                    limit: Some(10),
+                    after: None,
+                },
+            )
             .await
             .expect("connections answer");
         assert!(!page.truncated);

@@ -75,7 +75,8 @@ pub async fn lineage(
 /// List a resource's relationships, bounded, with the filtered total stated
 ///
 /// The additive sibling of [`list`] — the same gate and the same rows under a server-side
-/// limit, plus the denominator the panel states. The incumbent endpoint is untouched.
+/// limit, plus the denominator the panel states. The incumbent endpoint is untouched. Pages
+/// continue by keyset: pass the answer's `next` back as `after` until `next` is null.
 #[utoipa::path(
     get,
     operation_id = "list_resource_connections",
@@ -85,6 +86,7 @@ pub async fn lineage(
     security(("bearer_auth" = [])),
     responses(
         (status = 200, description = "Bounded resource connections", body = ResourceConnections),
+        (status = 400, description = "`after` is not a position this read issued", body = ErrorBody),
         (status = 401, description = "Unauthorized", body = ErrorBody),
         (status = 404, description = "Not found", body = ErrorBody),
     )
@@ -98,9 +100,15 @@ pub async fn list_connections(
     // Default + clamp here, as `lineage` does below: the caller names a ceiling, the read
     // reports what actually ran — `limit` in the envelope echoes the applied value.
     let limit = i64::from(q.limit.unwrap_or(50).clamp(1, 200));
-    edge_service::list_resource_connections(&state.pool, auth.0.profile().id, resource_id, limit)
-        .await
-        .map(Json)
+    edge_service::list_resource_connections(
+        &state.pool,
+        auth.0.profile().id,
+        resource_id,
+        limit,
+        q.after.as_deref(),
+    )
+    .await
+    .map(Json)
 }
 
 /// Assert a relationship between resources
