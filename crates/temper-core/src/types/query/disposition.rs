@@ -500,6 +500,14 @@ pub enum RefusalReason {
     /// for more than a page holds is told so rather than handed a short page it might read as the
     /// end. The detail names the body field.
     PageLimitOutOfRange,
+    /// A `find-about-within` stage carries no bound — no input in the `bound` relation.
+    ///
+    /// The act is "a concept, plus a set to search inside", and without the set it would draw from
+    /// everything the caller can see, answering a wider question than the plan names. Refused
+    /// rather than run and disclosed: `find-about-anywhere` is the exact unbounded equivalent, so
+    /// the repair is one of two — rename the act to `find-about-anywhere`, or add a bound (a
+    /// caller id set, or an upstream stage) to search inside.
+    MissingBound,
 
     /// A reason outside the declared vocabulary.
     ///
@@ -679,6 +687,7 @@ mod tests {
             RefusalReason::DuplicateSetMember,
             RefusalReason::MalformedEmbedding,
             RefusalReason::NoReturns,
+            RefusalReason::MissingBound,
             RefusalReason::DuplicateStageName,
             RefusalReason::CombinatorArity,
             RefusalReason::DanglingReference,
@@ -783,6 +792,18 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&RefusalReason::MissingIntention).unwrap(),
             "\"missing_intention\""
+        );
+    }
+
+    #[test]
+    fn a_missing_bound_has_its_own_wire_name() {
+        // A client matching on the wire repairs an unbounded `find-about-within` differently from a
+        // missing question, so the spelling is pinned rather than left to `rename_all`.
+        let json = serde_json::to_string(&RefusalReason::MissingBound).unwrap();
+        assert_eq!(json, "\"missing_bound\"");
+        assert_eq!(
+            serde_json::from_str::<RefusalReason>(&json).unwrap(),
+            RefusalReason::MissingBound
         );
     }
 }

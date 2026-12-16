@@ -232,6 +232,9 @@ pub fn search_family() -> Vec<ActDeclaration> {
             asker_holds: "a concept, plus a set to search inside".to_string(),
             served_by: Some("query_find_wide".to_string()),
             build_state: BuildState::Served,
+            // Accepted AND required: a stage with no bound is refused `MissingBound` by the shape
+            // pass, which names the act rather than reading this list (it may not consult
+            // declarations), and `find-about-anywhere` is the unbounded ask.
             accepts_bounds: vec![IdKind::Resource, IdKind::Context, IdKind::Cogmap],
             accepts_seeds: vec![],
             accepts_bound_terms: vec![BoundTerm::Limit, BoundTerm::Offset],

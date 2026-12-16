@@ -912,6 +912,37 @@ fn check_act(inv: &ActInvocation, name: &StageName, errs: &mut Vec<PlanRefusal>)
         }
     }
 
+    // **`find-about-within` needs the set it searches inside.** Without an input in the `bound`
+    // relation the compiler binds the unbounded branch, and the stage runs as
+    // `find-about-anywhere`'s draw over everything the caller can see while reporting `answered`
+    // and `complete` for the scoped question the caller named. Refused rather than run and
+    // disclosed `[ruled — 2026-12-12, Pete]`: `find-about-anywhere` is the exact unbounded
+    // equivalent, so the caller's repair is a rename or a bound, and the detail names both.
+    //
+    // Shape on the argument the intention check above makes: the bound is part of what the act IS
+    // on the published contract (the variant's description states the rule), not something a
+    // server has yet to build, so no newer server would run this plan. Named act, not a
+    // declaration lookup — an older client parses an act it does not know as `ActName::Other`, and
+    // matches nothing here.
+    //
+    // A `seed` input does not count: it grows from a set, it does not narrow to one, and whether
+    // this act accepts seeds at all is the capability pass's question.
+    if matches!(inv.act, ActName::FindAboutWithin)
+        && !inv
+            .inputs
+            .iter()
+            .any(|i| i.relation() == StageRelation::Bound)
+    {
+        errs.push(refusal(
+            Some(name),
+            RefusalReason::MissingBound,
+            "this `find-about-within` stage carries no bound, and the act searches inside a set; \
+             without one it would search everything you can see. Name `find-about-anywhere` to \
+             ask without a bound, or add a bound input — caller ids, or an upstream stage — to \
+             search inside",
+        ));
+    }
+
     // **The narrowing LISTS: a cap on how many values, and no repeats where the vocabulary is
     // closed.** `[added — 2026-08-28, found in review]`
     //

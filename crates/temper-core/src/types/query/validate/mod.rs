@@ -953,6 +953,69 @@ mod tests {
         plan_with_intention(vec![act("s", a, None)], vec!["s"])
     }
 
+    /// **A `find-about-within` stage with no bound is refused, offline and at the server, and the
+    /// refusal names both repairs.** The act is "a concept, plus a set to search inside"; without
+    /// the set it would run as `find-about-anywhere`'s unscoped draw and report `answered`,
+    /// `complete` for a question the caller scoped and the plan did not. `find-about-anywhere` is
+    /// the exact unbounded equivalent, so the refusal names it beside adding a bound.
+    ///
+    /// One stage, a question, no inputs: nothing else is wrong with the plan, so the refusal is
+    /// the only one either pass raises.
+    #[test]
+    fn a_find_about_within_stage_with_no_bound_is_refused_naming_both_repairs() {
+        let c = plan_with_intention(vec![act("s", ActName::FindAboutWithin, None)], vec!["s"]);
+
+        let offline = validate_shape(&c);
+        let served = validate(&c).expect_err("an unbounded find-about-within must not run");
+        for (door, refusals) in [("validate_shape", &offline), ("validate", &served)] {
+            assert_eq!(
+                refusals.len(),
+                1,
+                "{door}: the missing bound is this plan's one fault; got {refusals:?}"
+            );
+            let r = &refusals[0];
+            assert_eq!(r.reason, RefusalReason::MissingBound, "{door}: {r:?}");
+            assert_eq!(r.stage.as_ref(), Some(&stage("s")), "{door}: {r:?}");
+            assert!(
+                r.detail.contains("find-about-anywhere") && r.detail.contains("bound"),
+                "{door}: the detail must name both repairs; got {:?}",
+                r.detail
+            );
+        }
+    }
+
+    /// The bite's other half: the same stage carrying a bound — caller-supplied of every kind the
+    /// act accepts, or piped from an upstream stage — raises no `MissingBound`, and validates.
+    #[test]
+    fn a_bound_find_about_within_stage_is_not_refused_for_its_bound() {
+        let caller_bound = |kind: IdKind| {
+            plan_with_intention(
+                vec![act("s", ActName::FindAboutWithin, Some(caller_ids(kind)))],
+                vec!["s"],
+            )
+        };
+        let piped = plan_with_intention(
+            vec![
+                act("hits", ActName::FindExact, None),
+                act("s", ActName::FindAboutWithin, upstream("hits")),
+            ],
+            vec!["s"],
+        );
+        for (label, c) in [
+            ("resource bound", caller_bound(IdKind::Resource)),
+            ("context bound", caller_bound(IdKind::Context)),
+            ("cogmap bound", caller_bound(IdKind::Cogmap)),
+            ("upstream bound", piped),
+        ] {
+            assert!(
+                validate_shape(&c).is_empty(),
+                "{label}: {:?}",
+                validate_shape(&c)
+            );
+            validate(&c).unwrap_or_else(|rs| panic!("{label} must validate; got {rs:?}"));
+        }
+    }
+
     /// A predicate on the TOMBSTONE — `ActInvocation::properties`, which every act refuses.
     fn plan_with_property(key: &str, op: PropertyOp) -> Composition {
         let mut node = act("s", ActName::FindExact, Some(caller_ids(IdKind::Resource)));
