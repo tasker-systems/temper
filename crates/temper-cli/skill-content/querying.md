@@ -45,6 +45,9 @@ A plan is JSON: `stages` (a DAG) and `outcome` (which stages return rows).
   does with each set: `bound` narrows to within it, `seed` grows from it. It is a list, so one stage
   can carry a seed and a bound — a bounded walk. Two inputs in the same relation are refused; merging
   them is a `union` stage you declare, visible in the trace.
+- **`find-about-within` needs an input `as: bound`** — caller ids or an upstream stage. With none it
+  is refused `missing_bound`, offline under `--check` too. To ask without a bound, use
+  `find-about-anywhere`.
 - **`outcome.returns` is not "the last stage".** Intermediate stages pipe ids, not rows; only what
   you declare comes back hydrated. You usually want the intermediate stages' trace, not their rows.
 - **An `embedding` on an intention is optional**; omit it and the server computes one.

@@ -3963,6 +3963,10 @@ export interface components {
              *     act that takes no incoming set (e.g. `find-exact`). Replaces the incumbent literal
              *     `bounds: Option<IdSet>`, whose caller case survives as [`StageInput::Caller`].
              *
+             *     **`find-about-within` requires an input `as: bound`** — caller ids or an upstream stage,
+             *     the set it searches inside. With none it is refused `missing_bound`; `find-about-anywhere`
+             *     is the same question asked without a bound.
+             *
              *     There is deliberately no sibling `bounds_mode` here `[decided — 2026-08-08, Pete]`. It was
              *     an `Option<BoundsMode>` whose
              *     "required whenever an input is present" invariant lived in prose, which admitted a
