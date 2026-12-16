@@ -280,3 +280,87 @@ async fn team_detail_names_the_shared_contexts_to_its_managers_only(pool: sqlx::
         "a plain member is not shown the team's shared contexts: {detail}"
     );
 }
+
+/// A system admin who is not on the team reads its shared contexts, but not another person's
+/// personal context among them: the admin arm stops at personal space, as it does on the context's
+/// own share list, while the team's manager (who reads every context shared into the team) sees all.
+///
+/// FAILS IF a system admin outside the team is shown someone else's personal context on the
+/// team's detail, or stops being shown a team-owned one.
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn a_system_admin_is_not_shown_another_persons_personal_context_on_a_team(
+    pool: sqlx::PgPool,
+) {
+    let app = common::setup(pool.clone()).await;
+    provision(&app, &app.token).await;
+    let admin_token = common::generate_third_user_jwt();
+    let admin = provision(&app, &admin_token).await;
+    common::approved_admin(&pool, admin).await;
+
+    let team = app
+        .client
+        .teams()
+        .create(&TeamCreateRequest {
+            slug: "admin-view-team".to_owned(),
+            name: None,
+            parent: None,
+            parents: None,
+            auto_join_role: None,
+        })
+        .await
+        .expect("owner creates team T");
+    let personal = app
+        .client
+        .contexts()
+        .create("owner-personal", None)
+        .await
+        .expect("owner creates a personal context");
+    let team_owned = app
+        .client
+        .contexts()
+        .create(
+            "team-owned",
+            Some(temper_core::context_ref::ContextOwnerRef::Team(
+                "admin-view-team".to_owned(),
+            )),
+        )
+        .await
+        .expect("owner creates a context owned by T");
+    for id in [*personal.id, *team_owned.id] {
+        app.client
+            .contexts()
+            .share_team(id, &ShareContextRequest { team_id: team.id })
+            .await
+            .expect("owner shares the context into T");
+    }
+
+    let path = format!("/api/teams/{}", team.id);
+    let ids = |detail: &Value| -> Vec<Value> {
+        detail["shared_contexts"]
+            .as_array()
+            .unwrap_or_else(|| panic!("detail carries shared_contexts: {detail}"))
+            .iter()
+            .map(|c| c["context_id"].clone())
+            .collect()
+    };
+
+    let (status, detail) = get(&app, &app.token, &path).await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    let mut manager_sees = ids(&detail);
+    manager_sees.sort_by_key(|v| v.to_string());
+    let mut both = vec![json!(*personal.id), json!(*team_owned.id)];
+    both.sort_by_key(|v| v.to_string());
+    assert_eq!(manager_sees, both, "the manager sees every shared context");
+
+    let (status, detail) = get(&app, &admin_token, &path).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "a system admin reads the team: {detail}"
+    );
+    assert_eq!(
+        ids(&detail),
+        vec![json!(*team_owned.id)],
+        "a system admin outside the team sees the team-owned context, not the person's own"
+    );
+}

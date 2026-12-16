@@ -600,10 +600,12 @@ current_gates() {
 # utoipa 404 (`handlers/contexts.rs` 6 -> 7), `context_service::list_shares`'s doc (16 -> 17), the
 # `context shares` help (`cli.rs` 36 -> 37) and the `context_read` description (`service.rs` 6 -> 7)
 # all say owner, owning-team manager, or a system admin outside someone else's personal context.
-# `types/team.rs` 16 -> 17 is `TeamDetail.shared_contexts`' audience, "manages this team or is a
+# `types/team.rs` 16 -> 18 is `TeamDetail.shared_contexts`' audience, "manages this team or is a
 # system admin (on the root or the gating team, a system admin only)", which is `team_detail`'s
 # `manages` (`is_system_admin`, then `can_manage` by direct role off the root and gating team), the
-# same predicate `children` uses. No existing gate moved.
+# same predicate `children` uses, and its row rule: a system admin is shown a row they read or one
+# `context_personal_owner` says is nobody's personal space, never someone else's personal context.
+# No existing gate moved.
 read -r -d '' BASELINE <<'EOF' || true
 claim crates/temper-api/src/handlers/access.rs 44 is_system_admin
 claim crates/temper-api/src/handlers/admin_directory.rs 4 is_system_admin
@@ -645,7 +647,7 @@ claim crates/temper-core/src/types/invitation.rs 3 team_membership
 claim crates/temper-core/src/types/machine.rs 1 machine
 claim crates/temper-core/src/types/saml_mapping.rs 2 is_system_admin
 claim crates/temper-core/src/types/subscription.rs 1 subscription
-claim crates/temper-core/src/types/team.rs 17 team_membership,is_system_admin
+claim crates/temper-core/src/types/team.rs 18 team_membership,is_system_admin
 claim crates/temper-mcp/src/service.rs 7 -
 claim crates/temper-mcp/src/tools/cognitive_maps.rs 1 is_system_admin
 claim crates/temper-mcp/src/tools/contexts.rs 2 context_admin,two_sided

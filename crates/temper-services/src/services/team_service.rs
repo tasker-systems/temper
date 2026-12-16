@@ -1093,7 +1093,10 @@ pub async fn team_detail(pool: &PgPool, caller: &Caller, team_id: Uuid) -> ApiRe
 
     // The contexts shared into this team: the same audience as `children`, its managers (on the
     // root or the gating team, a system admin only). A retired context confers no reach, so it is
-    // not listed.
+    // not listed. Each row is one the caller reads, or, for a system admin, one that is nobody's
+    // personal space: the admin arm stops at someone else's personal context here as it does on
+    // that context's own share list (`ContextShareReadAuthority`). A manager reads every row,
+    // since the share itself gives this team's members read reach.
     let shared_contexts = if manages {
         sqlx::query!(
             r#"SELECT c.id AS "context_id!", c.name AS "name!",
@@ -1104,8 +1107,12 @@ pub async fn team_detail(pool: &PgPool, caller: &Caller, team_id: Uuid) -> ApiRe
                  FROM kb_team_contexts tc
                  JOIN kb_contexts c ON c.id = tc.context_id AND c.is_active
                 WHERE tc.team_id = $1
+                  AND ( context_readable_by_profile($2, c.id)
+                        OR ($3 AND context_personal_owner(c.id) IS NULL) )
                 ORDER BY 3"#,
             team_id,
+            *caller.profile_id(),
+            admin,
         )
         .fetch_all(pool)
         .await?
