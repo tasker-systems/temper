@@ -2266,7 +2266,7 @@ class ResourcesApi:
         self,
         id: Annotated[UUID, Field(description="Resource ID")],
         limit: Annotated[Optional[StrictInt], Field(description="Max connections to return (default 50, clamped to 1..=200).")] = None,
-        after: Annotated[Optional[StrictStr], Field(description="Continue after this position: the previous page's `next`, passed back unchanged. Omit it to read the first page. A value the read did not issue is refused with 400.")] = None,
+        after: Annotated[Optional[StrictStr], Field(description="Continue after this position: the previous page's `next`, passed back unchanged. Omit it to read the first page. A value not in `next`'s form (`<RFC 3339 instant>_<edge uuid>`) is refused with 400. A well-formed position only places the read and admits nothing: every row on the page is gated for the caller.")] = None,
         x_temper_surface: Annotated[Optional[StrictStr], Field(description="The calling surface, for event-ledger attribution. Accepted values are `cli` and `sdk`; an absent or unrecognized value attributes the write to `web`. This is provenance, never authorization — an unrecognized value degrades, it never rejects.")] = None,
         _request_timeout: Union[
             None,
@@ -2289,7 +2289,7 @@ class ResourcesApi:
         :type id: UUID
         :param limit: Max connections to return (default 50, clamped to 1..=200).
         :type limit: int
-        :param after: Continue after this position: the previous page's `next`, passed back unchanged. Omit it to read the first page. A value the read did not issue is refused with 400.
+        :param after: Continue after this position: the previous page's `next`, passed back unchanged. Omit it to read the first page. A value not in `next`'s form (`<RFC 3339 instant>_<edge uuid>`) is refused with 400. A well-formed position only places the read and admits nothing: every row on the page is gated for the caller.
         :type after: str
         :param x_temper_surface: The calling surface, for event-ledger attribution. Accepted values are `cli` and `sdk`; an absent or unrecognized value attributes the write to `web`. This is provenance, never authorization — an unrecognized value degrades, it never rejects.
         :type x_temper_surface: str
@@ -2348,7 +2348,7 @@ class ResourcesApi:
         self,
         id: Annotated[UUID, Field(description="Resource ID")],
         limit: Annotated[Optional[StrictInt], Field(description="Max connections to return (default 50, clamped to 1..=200).")] = None,
-        after: Annotated[Optional[StrictStr], Field(description="Continue after this position: the previous page's `next`, passed back unchanged. Omit it to read the first page. A value the read did not issue is refused with 400.")] = None,
+        after: Annotated[Optional[StrictStr], Field(description="Continue after this position: the previous page's `next`, passed back unchanged. Omit it to read the first page. A value not in `next`'s form (`<RFC 3339 instant>_<edge uuid>`) is refused with 400. A well-formed position only places the read and admits nothing: every row on the page is gated for the caller.")] = None,
         x_temper_surface: Annotated[Optional[StrictStr], Field(description="The calling surface, for event-ledger attribution. Accepted values are `cli` and `sdk`; an absent or unrecognized value attributes the write to `web`. This is provenance, never authorization — an unrecognized value degrades, it never rejects.")] = None,
         _request_timeout: Union[
             None,
@@ -2371,7 +2371,7 @@ class ResourcesApi:
         :type id: UUID
         :param limit: Max connections to return (default 50, clamped to 1..=200).
         :type limit: int
-        :param after: Continue after this position: the previous page's `next`, passed back unchanged. Omit it to read the first page. A value the read did not issue is refused with 400.
+        :param after: Continue after this position: the previous page's `next`, passed back unchanged. Omit it to read the first page. A value not in `next`'s form (`<RFC 3339 instant>_<edge uuid>`) is refused with 400. A well-formed position only places the read and admits nothing: every row on the page is gated for the caller.
         :type after: str
         :param x_temper_surface: The calling surface, for event-ledger attribution. Accepted values are `cli` and `sdk`; an absent or unrecognized value attributes the write to `web`. This is provenance, never authorization — an unrecognized value degrades, it never rejects.
         :type x_temper_surface: str
@@ -2430,7 +2430,7 @@ class ResourcesApi:
         self,
         id: Annotated[UUID, Field(description="Resource ID")],
         limit: Annotated[Optional[StrictInt], Field(description="Max connections to return (default 50, clamped to 1..=200).")] = None,
-        after: Annotated[Optional[StrictStr], Field(description="Continue after this position: the previous page's `next`, passed back unchanged. Omit it to read the first page. A value the read did not issue is refused with 400.")] = None,
+        after: Annotated[Optional[StrictStr], Field(description="Continue after this position: the previous page's `next`, passed back unchanged. Omit it to read the first page. A value not in `next`'s form (`<RFC 3339 instant>_<edge uuid>`) is refused with 400. A well-formed position only places the read and admits nothing: every row on the page is gated for the caller.")] = None,
         x_temper_surface: Annotated[Optional[StrictStr], Field(description="The calling surface, for event-ledger attribution. Accepted values are `cli` and `sdk`; an absent or unrecognized value attributes the write to `web`. This is provenance, never authorization — an unrecognized value degrades, it never rejects.")] = None,
         _request_timeout: Union[
             None,
@@ -2453,7 +2453,7 @@ class ResourcesApi:
         :type id: UUID
         :param limit: Max connections to return (default 50, clamped to 1..=200).
         :type limit: int
-        :param after: Continue after this position: the previous page's `next`, passed back unchanged. Omit it to read the first page. A value the read did not issue is refused with 400.
+        :param after: Continue after this position: the previous page's `next`, passed back unchanged. Omit it to read the first page. A value not in `next`'s form (`<RFC 3339 instant>_<edge uuid>`) is refused with 400. A well-formed position only places the read and admits nothing: every row on the page is gated for the caller.
         :type after: str
         :param x_temper_surface: The calling surface, for event-ledger attribution. Accepted values are `cli` and `sdk`; an absent or unrecognized value attributes the write to `web`. This is provenance, never authorization — an unrecognized value degrades, it never rejects.
         :type x_temper_surface: str

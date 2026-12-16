@@ -7,10 +7,13 @@ body = '''
 Additive (http, clients): `GET /api/resources/{id}/connections` takes an optional `after` query
 parameter, and the `ResourceConnections` envelope gains `next`, a string or null. `next` is the
 position of the page's last row in the read's order (`created DESC, id`); passing it back as
-`after` reads the rows that follow, and it is null on the last page. A malformed `after` is refused
-with 400 `BAD_REQUEST`. The CLI's `temper resource connections` gains `--after`, and its output
+`after` reads the rows that follow, and it is null on the last page. An `after` not in `next`'s
+form is refused with 400 `BAD_REQUEST`; a well-formed position only places the read. The CLI's `temper resource connections` gains `--after`, and its output
 carries `next`. temperkb-core's `ConnectionsQuery` gains `after: Option<String>`, so a Rust consumer
-that builds it with a struct literal adds the field (it now derives `Default`).
+that builds it with a struct literal adds the field (it now derives `Default`). temperkb-core's
+public `ResourceConnections::new` now expects the page fetched with one row of lookahead, up to
+`limit + 1` rows, and reads the extra row as "more remain": a caller that passes an exact page
+gets `truncated = false` where it used to get `true`, with no compile error.
 
 Behavioral: `truncated` means "more visible edges follow this page", derived from one row of
 lookahead past `limit` rather than from `returned < total`. On a first page the two agree, so a

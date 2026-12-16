@@ -13129,7 +13129,7 @@
           {
             "name": "after",
             "in": "query",
-            "description": "Continue after this position: the previous page's `next`, passed back unchanged. Omit it\nto read the first page. A value the read did not issue is refused with 400.",
+            "description": "Continue after this position: the previous page's `next`, passed back unchanged. Omit it\nto read the first page. A value not in `next`'s form (`<RFC 3339 instant>_<edge uuid>`) is\nrefused with 400. A well-formed position only places the read and admits nothing: every\nrow on the page is gated for the caller.",
             "required": false,
             "schema": {
               "type": [
@@ -13151,7 +13151,7 @@
             }
           },
           "400": {
-            "description": "`after` is not a position this read issued",
+            "description": "`after` is not in `next`'s form",
             "content": {
               "application/json": {
                 "schema": {
@@ -27522,7 +27522,7 @@
       },
       "ResourceConnections": {
         "type": "object",
-        "description": "The bounded connections envelope — the `/connections` read's response body, the additive\nsibling of the `/edges` listing (spec D-F4: the bound lives at the read, with declared\ndisclosure; the incumbent array endpoint is untouched).\n\nThe read pages by keyset over its order, `created DESC, id`: `next` names the last row of this\npage, and passing it back as `after` reads the rows that follow it in that order. Rows that tie\non `created` are ordered by `id`, so a walk from the first page to the one whose `next` is\n`null` returns every row exactly once. Each page re-runs the visibility gate for the caller.\n\nThe envelope carries its own paging state, so a caller can tell a whole set from a bounded\npage without knowing what it asked for, built through [`ResourceConnections::new`], which\nderives `returned`, `truncated` and `next` from the page rather than trusting a caller to keep\nthem consistent with `rows`.\n\n`total` is the FILTERED count — every incident edge the visibility gate admits, before\n`limit` and regardless of `after`. It rides the same `edges_visible_to` join the rows do; the\nservice constructs the count from the listing's own predicate (see\n`edge_service::list_resource_connections`), so a row hidden from the listing is hidden from the\ndenominator too.",
+        "description": "The bounded connections envelope — the `/connections` read's response body, the additive\nsibling of the `/edges` listing (spec D-F4: the bound lives at the read, with declared\ndisclosure; the incumbent array endpoint is untouched).\n\nThe read pages by keyset over its order, `created DESC, id`: `next` names the last row of this\npage, and passing it back as `after` reads the rows that follow it in that order. Rows that tie\non `created` are ordered by `id`, so a walk from the first page to the one whose `next` is\n`null` returns every row exactly once, for a set of edges that does not change during the\nwalk. Each page re-runs the visibility gate for the caller.\n\nThe envelope carries its own paging state, so a caller can tell a whole set from a bounded\npage without knowing what it asked for, built through [`ResourceConnections::new`], which\nderives `returned`, `truncated` and `next` from the page rather than trusting a caller to keep\nthem consistent with `rows`.\n\n`total` is the FILTERED count — every incident edge the visibility gate admits, before\n`limit` and regardless of `after`. It rides the same `edges_visible_to` join the rows do; the\nservice constructs the count from the listing's own predicate (see\n`edge_service::list_resource_connections`), so a row hidden from the listing is hidden from the\ndenominator too.",
         "required": [
           "rows",
           "total",

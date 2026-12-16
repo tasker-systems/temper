@@ -93,7 +93,8 @@ export type Polarity = "forward" | "inverse";
  * The read pages by keyset over its order, `created DESC, id`: `next` names the last row of this
  * page, and passing it back as `after` reads the rows that follow it in that order. Rows that tie
  * on `created` are ordered by `id`, so a walk from the first page to the one whose `next` is
- * `null` returns every row exactly once. Each page re-runs the visibility gate for the caller.
+ * `null` returns every row exactly once, for a set of edges that does not change during the
+ * walk. Each page re-runs the visibility gate for the caller.
  *
  * The envelope carries its own paging state, so a caller can tell a whole set from a bounded
  * page without knowing what it asked for, built through [`ResourceConnections::new`], which

@@ -86,7 +86,7 @@ pub async fn lineage(
     security(("bearer_auth" = [])),
     responses(
         (status = 200, description = "Bounded resource connections", body = ResourceConnections),
-        (status = 400, description = "`after` is not a position this read issued", body = ErrorBody),
+        (status = 400, description = "`after` is not in `next`'s form", body = ErrorBody),
         (status = 401, description = "Unauthorized", body = ErrorBody),
         (status = 404, description = "Not found", body = ErrorBody),
     )

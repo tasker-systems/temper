@@ -75,7 +75,8 @@ const trailOf = (count: number): EventTrail => ({
 });
 
 const edge = (n: number): GraphEdgeRow => ({
-	edge_id: `edge-${n}`,
+	// A UUID-shaped id, so the fixture's `next` is in the wire form the server sends.
+	edge_id: `00000000-0000-7000-8000-${String(n).padStart(12, '0')}`,
 	peer_table: 'kb_resources',
 	peer_id: `peer-${n}`,
 	peer_title: `A peer ${n}`,
@@ -89,9 +90,18 @@ const edge = (n: number): GraphEdgeRow => ({
 });
 
 /**
+ * `next` in the server's wire form, `<created as RFC 3339, UTC, microseconds>_<edge uuid>`
+ * (`ConnectionsCursor::encode`). `toISOString` writes milliseconds (`.sssZ`); the three
+ * trailing zeros make them microseconds.
+ */
+const cursorOf = (row: GraphEdgeRow): string =>
+	`${new Date(row.created).toISOString().replace(/Z$/, '000Z')}_${row.edge_id}`;
+
+/**
  * The envelope the bounded connections read returns, as its first page. On a first page more
- * rows follow exactly when `returned < total`, so a fixture that hides rows reads truncated, and
- * carries a `next`, for the same reason the wire one does.
+ * rows follow exactly when `returned < total`, so a fixture that hides rows reads truncated for
+ * the same reason the wire one does, and carries a `next` in the wire's form. The page never
+ * reads `next`.
  */
 const connectionsOf = (
 	rows: GraphEdgeRow[],
@@ -110,7 +120,7 @@ const connectionsOf = (
 		limit,
 		returned: rows.length,
 		truncated,
-		next: truncated && last ? `${last.created}_${last.edge_id}` : null,
+		next: truncated && last ? cursorOf(last) : null,
 	} as unknown as ResourceConnections;
 };
 

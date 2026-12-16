@@ -162,8 +162,10 @@ pub async fn list_resource_edges(
 /// conjunct on the page query's WHERE, so the gate still decides every row; a cursor positions
 /// the read and admits nothing. The page fetches `limit + 1` rows, and
 /// [`ResourceConnections::new`] reads the extra row as "more remain". `total` stays the whole
-/// filtered count, so the count query takes no cursor. A malformed `after` is refused as a bad
-/// request rather than read as the first page, which would hand a walking caller page one again.
+/// filtered count, so the count query takes no cursor. An `after` that does not parse as a
+/// cursor is refused as a bad request rather than read as the first page, which would hand a
+/// walking caller page one again. A well-formed cursor the server never issued is accepted: it
+/// only places the read.
 pub async fn list_resource_connections(
     pool: &PgPool,
     profile_id: Uuid,
@@ -175,8 +177,8 @@ pub async fn list_resource_connections(
         .map(|raw| {
             ConnectionsCursor::parse(raw).ok_or_else(|| {
                 ApiError::BadRequest(
-                    "`after` is not a position this read issued; pass back the previous page's \
-                     `next` unchanged"
+                    "`after` is not in `next`'s form (`<RFC 3339 instant>_<edge uuid>`); pass \
+                     back the previous page's `next` unchanged"
                         .to_string(),
                 )
             })

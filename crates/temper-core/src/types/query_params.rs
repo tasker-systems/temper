@@ -152,7 +152,9 @@ pub struct ConnectionsQuery {
     /// Max connections to return (default 50, clamped to 1..=200).
     pub limit: Option<i32>,
     /// Continue after this position: the previous page's `next`, passed back unchanged. Omit it
-    /// to read the first page. A value the read did not issue is refused with 400.
+    /// to read the first page. A value not in `next`'s form (`<RFC 3339 instant>_<edge uuid>`) is
+    /// refused with 400. A well-formed position only places the read and admits nothing: every
+    /// row on the page is gated for the caller.
     pub after: Option<String>,
 }
 

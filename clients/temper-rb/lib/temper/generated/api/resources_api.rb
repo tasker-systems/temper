@@ -553,7 +553,7 @@ module Temper::Generated
     # @param id [String] Resource ID
     # @param [Hash] opts the optional parameters
     # @option opts [Integer] :limit Max connections to return (default 50, clamped to 1..&#x3D;200).
-    # @option opts [String] :after Continue after this position: the previous page&#39;s &#x60;next&#x60;, passed back unchanged. Omit it to read the first page. A value the read did not issue is refused with 400.
+    # @option opts [String] :after Continue after this position: the previous page&#39;s &#x60;next&#x60;, passed back unchanged. Omit it to read the first page. A value not in &#x60;next&#x60;&#39;s form (&#x60;&lt;RFC 3339 instant&gt;_&lt;edge uuid&gt;&#x60;) is refused with 400. A well-formed position only places the read and admits nothing: every row on the page is gated for the caller.
     # @option opts [String] :x_temper_surface The calling surface, for event-ledger attribution. Accepted values are &#x60;cli&#x60; and &#x60;sdk&#x60;; an absent or unrecognized value attributes the write to &#x60;web&#x60;. This is provenance, never authorization — an unrecognized value degrades, it never rejects.
     # @return [ResourceConnections]
     def list_resource_connections(id, opts = {})
@@ -566,7 +566,7 @@ module Temper::Generated
     # @param id [String] Resource ID
     # @param [Hash] opts the optional parameters
     # @option opts [Integer] :limit Max connections to return (default 50, clamped to 1..&#x3D;200).
-    # @option opts [String] :after Continue after this position: the previous page&#39;s &#x60;next&#x60;, passed back unchanged. Omit it to read the first page. A value the read did not issue is refused with 400.
+    # @option opts [String] :after Continue after this position: the previous page&#39;s &#x60;next&#x60;, passed back unchanged. Omit it to read the first page. A value not in &#x60;next&#x60;&#39;s form (&#x60;&lt;RFC 3339 instant&gt;_&lt;edge uuid&gt;&#x60;) is refused with 400. A well-formed position only places the read and admits nothing: every row on the page is gated for the caller.
     # @option opts [String] :x_temper_surface The calling surface, for event-ledger attribution. Accepted values are &#x60;cli&#x60; and &#x60;sdk&#x60;; an absent or unrecognized value attributes the write to &#x60;web&#x60;. This is provenance, never authorization — an unrecognized value degrades, it never rejects.
     # @return [Array<(ResourceConnections, Integer, Hash)>] ResourceConnections data, response status code and response headers
     def list_resource_connections_with_http_info(id, opts = {})

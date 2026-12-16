@@ -10196,7 +10196,8 @@ export interface components {
          *     The read pages by keyset over its order, `created DESC, id`: `next` names the last row of this
          *     page, and passing it back as `after` reads the rows that follow it in that order. Rows that tie
          *     on `created` are ordered by `id`, so a walk from the first page to the one whose `next` is
-         *     `null` returns every row exactly once. Each page re-runs the visibility gate for the caller.
+         *     `null` returns every row exactly once, for a set of edges that does not change during the
+         *     walk. Each page re-runs the visibility gate for the caller.
          *
          *     The envelope carries its own paging state, so a caller can tell a whole set from a bounded
          *     page without knowing what it asked for, built through [`ResourceConnections::new`], which
@@ -21410,7 +21411,9 @@ export interface operations {
                 limit?: number | null;
                 /**
                  * @description Continue after this position: the previous page's `next`, passed back unchanged. Omit it
-                 *     to read the first page. A value the read did not issue is refused with 400.
+                 *     to read the first page. A value not in `next`'s form (`<RFC 3339 instant>_<edge uuid>`) is
+                 *     refused with 400. A well-formed position only places the read and admits nothing: every
+                 *     row on the page is gated for the caller.
                  */
                 after?: string | null;
             };
@@ -21435,7 +21438,7 @@ export interface operations {
                     "application/json": components["schemas"]["ResourceConnections"];
                 };
             };
-            /** @description `after` is not a position this read issued */
+            /** @description `after` is not in `next`'s form */
             400: {
                 headers: {
                     [name: string]: unknown;

@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use serde_json::json;
 use uuid::Uuid;
-use wiremock::matchers::{body_json, header, method, path, query_param};
+use wiremock::matchers::{body_json, header, method, path, query_param, query_param_is_missing};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use temper_client::auth::MemoryTokenStore;
@@ -653,8 +653,10 @@ mod reads {
         Mock::given(method("GET"))
             .and(path(format!("/api/resources/{resource}/connections")))
             .and(query_param("limit", "10"))
+            .and(query_param_is_missing("after"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "rows": [], "total": 0, "limit": 10, "returned": 0, "truncated": false,
+                "next": null,
             })))
             .expect(1)
             .mount(&server)
@@ -672,6 +674,41 @@ mod reads {
             .await
             .expect("connections answer");
         assert!(!page.truncated);
+        assert_eq!(page.next, None);
+    }
+
+    /// `after` reaches the query string verbatim, and the answer's `next` reads back as the
+    /// string the server sent — the round trip a walking caller makes.
+    #[tokio::test]
+    async fn list_connections_carries_the_cursor() {
+        let server = MockServer::start().await;
+        let resource = Uuid::now_v7();
+        let after = "2026-12-01T12:00:00.000001Z_019d1d24-2000-7379-8f26-ae4ae87bc5c6";
+        let next = "2026-11-30T08:15:00.250000Z_019d1d24-2000-7379-8f26-ae4ae87bc5c7";
+        Mock::given(method("GET"))
+            .and(path(format!("/api/resources/{resource}/connections")))
+            .and(query_param("limit", "2"))
+            .and(query_param("after", after))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "rows": [], "total": 5, "limit": 2, "returned": 0, "truncated": true,
+                "next": next,
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let page = test_client(&server.uri())
+            .resources()
+            .list_connections(
+                resource,
+                &ConnectionsQuery {
+                    limit: Some(2),
+                    after: Some(after.to_string()),
+                },
+            )
+            .await
+            .expect("connections answer");
+        assert_eq!(page.next.as_deref(), Some(next));
     }
 
     #[tokio::test]
