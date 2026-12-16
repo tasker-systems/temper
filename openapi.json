@@ -30803,7 +30803,7 @@
             "items": {
               "$ref": "#/components/schemas/TeamSharedContext"
             },
-            "description": "The live contexts shared into this team (`kb_team_contexts` rows), for a caller who manages\nthis team or is a system admin (on the root or the gating team, a system admin only): the\nsame audience as `children`. Empty for everyone else."
+            "description": "The live contexts shared into this team (`kb_team_contexts` rows), for a caller who manages\nthis team or is a system admin (on the root or the gating team, a system admin only): the\nsame audience as `children`. A manager reads each of them through the share; a system admin\nis shown those they read and those that are nobody's personal space, never someone else's\npersonal context. Empty for everyone else."
           },
           "slug": {
             "type": "string"

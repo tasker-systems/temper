@@ -314,7 +314,9 @@ public_within_in: Array<PublicWithinInRef>,
 /**
  * The live contexts shared into this team (`kb_team_contexts` rows), for a caller who manages
  * this team or is a system admin (on the root or the gating team, a system admin only): the
- * same audience as `children`. Empty for everyone else.
+ * same audience as `children`. A manager reads each of them through the share; a system admin
+ * is shown those they read and those that are nobody's personal space, never someone else's
+ * personal context. Empty for everyone else.
  */
 shared_contexts: Array<TeamSharedContext>, };
 
