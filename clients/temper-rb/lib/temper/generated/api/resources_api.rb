@@ -549,10 +549,11 @@ module Temper::Generated
     end
 
     # List a resource's relationships, bounded, with the filtered total stated
-    # The additive sibling of [`list`] — the same gate and the same rows under a server-side limit, plus the denominator the panel states. The incumbent endpoint is untouched.
+    # The additive sibling of [`list`] — the same gate and the same rows under a server-side limit, plus the denominator the panel states. The incumbent endpoint is untouched. Pages continue by keyset: pass the answer's `next` back as `after` until `next` is null.
     # @param id [String] Resource ID
     # @param [Hash] opts the optional parameters
     # @option opts [Integer] :limit Max connections to return (default 50, clamped to 1..&#x3D;200).
+    # @option opts [String] :after Continue after this position: the previous page&#39;s &#x60;next&#x60;, passed back unchanged. Omit it to read the first page. A value the read did not issue is refused with 400.
     # @option opts [String] :x_temper_surface The calling surface, for event-ledger attribution. Accepted values are &#x60;cli&#x60; and &#x60;sdk&#x60;; an absent or unrecognized value attributes the write to &#x60;web&#x60;. This is provenance, never authorization — an unrecognized value degrades, it never rejects.
     # @return [ResourceConnections]
     def list_resource_connections(id, opts = {})
@@ -561,10 +562,11 @@ module Temper::Generated
     end
 
     # List a resource&#39;s relationships, bounded, with the filtered total stated
-    # The additive sibling of [&#x60;list&#x60;] — the same gate and the same rows under a server-side limit, plus the denominator the panel states. The incumbent endpoint is untouched.
+    # The additive sibling of [&#x60;list&#x60;] — the same gate and the same rows under a server-side limit, plus the denominator the panel states. The incumbent endpoint is untouched. Pages continue by keyset: pass the answer&#39;s &#x60;next&#x60; back as &#x60;after&#x60; until &#x60;next&#x60; is null.
     # @param id [String] Resource ID
     # @param [Hash] opts the optional parameters
     # @option opts [Integer] :limit Max connections to return (default 50, clamped to 1..&#x3D;200).
+    # @option opts [String] :after Continue after this position: the previous page&#39;s &#x60;next&#x60;, passed back unchanged. Omit it to read the first page. A value the read did not issue is refused with 400.
     # @option opts [String] :x_temper_surface The calling surface, for event-ledger attribution. Accepted values are &#x60;cli&#x60; and &#x60;sdk&#x60;; an absent or unrecognized value attributes the write to &#x60;web&#x60;. This is provenance, never authorization — an unrecognized value degrades, it never rejects.
     # @return [Array<(ResourceConnections, Integer, Hash)>] ResourceConnections data, response status code and response headers
     def list_resource_connections_with_http_info(id, opts = {})
@@ -585,6 +587,7 @@ module Temper::Generated
       # query parameters
       query_params = opts[:query_params] || {}
       query_params[:'limit'] = opts[:'limit'] if !opts[:'limit'].nil?
+      query_params[:'after'] = opts[:'after'] if !opts[:'after'].nil?
 
       # header parameters
       header_params = opts[:header_params] || {}

@@ -17,8 +17,8 @@ import pprint
 import re  # noqa: F401
 import json
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
-from typing import Any, ClassVar, Dict, List
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr
+from typing import Any, ClassVar, Dict, List, Optional
 from temper.generated.models.graph_edge_row import GraphEdgeRow
 from typing import Optional, Set
 from typing_extensions import Self
@@ -26,14 +26,15 @@ from pydantic_core import to_jsonable_python
 
 class ResourceConnections(BaseModel):
     """
-    The bounded connections envelope — the `/connections` read's response body, the additive sibling of the `/edges` listing (spec D-F4: the bound lives at the read, with declared disclosure; the incumbent array endpoint is untouched).  The envelope carries its own paging state, so a caller can tell a whole set from a bounded page without knowing what it asked for — the same property `ResourceListResponse` gives the resource list, built the same way: through [`ResourceConnections::new`], which derives `returned` and `truncated` from the page rather than trusting a caller to keep them consistent with `rows`.  `total` is the FILTERED count — every incident edge the visibility gate admits, before `limit`. It rides the same `edges_visible_to` join the rows do; the service constructs the count from the listing's own predicate (see `edge_service::list_resource_connections`), so a row hidden from the listing is hidden from the denominator too.
+    The bounded connections envelope — the `/connections` read's response body, the additive sibling of the `/edges` listing (spec D-F4: the bound lives at the read, with declared disclosure; the incumbent array endpoint is untouched).  The read pages by keyset over its order, `created DESC, id`: `next` names the last row of this page, and passing it back as `after` reads the rows that follow it in that order. Rows that tie on `created` are ordered by `id`, so a walk from the first page to the one whose `next` is `null` returns every row exactly once. Each page re-runs the visibility gate for the caller.  The envelope carries its own paging state, so a caller can tell a whole set from a bounded page without knowing what it asked for, built through [`ResourceConnections::new`], which derives `returned`, `truncated` and `next` from the page rather than trusting a caller to keep them consistent with `rows`.  `total` is the FILTERED count — every incident edge the visibility gate admits, before `limit` and regardless of `after`. It rides the same `edges_visible_to` join the rows do; the service constructs the count from the listing's own predicate (see `edge_service::list_resource_connections`), so a row hidden from the listing is hidden from the denominator too.
     """ # noqa: E501
     limit: StrictInt = Field(description="The effective limit the server applied after clamping. An echo of what ran, not of what was asked.")
+    next: Optional[StrictStr] = Field(default=None, description="The position to continue from: pass it back unchanged as `after` to read the next page. `null` on the last page. It names a position (the last row's `created` and edge id) and grants nothing; the next page is gated for whoever reads it.")
     returned: StrictInt = Field(description="This page's row count. Always `rows.len()`; carried explicitly so the count survives a projection that drops or summarizes the rows.")
     rows: List[GraphEdgeRow] = Field(description="The incident edges this page returns, in the same row shape the `/edges` listing answers in. A single shape for the row, two shapes for the read.")
-    total: StrictInt = Field(description="Every incident edge the caller can see — the filtered match count, before `limit`.")
-    truncated: StrictBool = Field(description="Are there matching edges beyond this page? Derived as the resource-list read derives its own: `offset + returned < total` (`ResourceListResponse::new`, echoed in the `SeedAxis` doc in `bound.ts`). This read pages from the top — there is no offset parameter — so the derivation collapses to `returned < total` here; it is still computed from the page in the constructor, never trusted to a caller, and still deliberately not spelled `total > returned`, which is the form that lies on the last page of any walk that ever grows an offset.")
-    __properties: ClassVar[List[str]] = ["limit", "returned", "rows", "total", "truncated"]
+    total: StrictInt = Field(description="Every incident edge the caller can see — the filtered match count, before `limit` and regardless of `after`. The same number on every page of one walk, unless edges change.")
+    truncated: StrictBool = Field(description="Are there visible edges after this page, in the read's order? `true` exactly when `next` is present. The read fetches one row past `limit` to answer it, so it holds on every page of a walk, including a page read with `after`; it is not derived from `total`, which counts the rows before this page as well as after it.")
+    __properties: ClassVar[List[str]] = ["limit", "next", "returned", "rows", "total", "truncated"]
 
     model_config = ConfigDict(
         validate_by_name=True,
@@ -81,6 +82,11 @@ class ResourceConnections(BaseModel):
                 if _item_rows:
                     _items.append(_item_rows.to_dict())
             _dict['rows'] = _items
+        # set to None if next (nullable) is None
+        # and model_fields_set contains the field
+        if self.next is None and "next" in self.model_fields_set:
+            _dict['next'] = None
+
         return _dict
 
     @classmethod
@@ -94,6 +100,7 @@ class ResourceConnections(BaseModel):
 
         _obj = cls.model_validate({
             "limit": obj.get("limit"),
+            "next": obj.get("next"),
             "returned": obj.get("returned"),
             "rows": [GraphEdgeRow.from_dict(_item) for _item in obj["rows"]] if obj.get("rows") is not None else None,
             "total": obj.get("total"),

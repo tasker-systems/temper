@@ -2266,6 +2266,7 @@ class ResourcesApi:
         self,
         id: Annotated[UUID, Field(description="Resource ID")],
         limit: Annotated[Optional[StrictInt], Field(description="Max connections to return (default 50, clamped to 1..=200).")] = None,
+        after: Annotated[Optional[StrictStr], Field(description="Continue after this position: the previous page's `next`, passed back unchanged. Omit it to read the first page. A value the read did not issue is refused with 400.")] = None,
         x_temper_surface: Annotated[Optional[StrictStr], Field(description="The calling surface, for event-ledger attribution. Accepted values are `cli` and `sdk`; an absent or unrecognized value attributes the write to `web`. This is provenance, never authorization — an unrecognized value degrades, it never rejects.")] = None,
         _request_timeout: Union[
             None,
@@ -2282,12 +2283,14 @@ class ResourcesApi:
     ) -> ResourceConnections:
         """List a resource's relationships, bounded, with the filtered total stated
 
-        The additive sibling of [`list`] — the same gate and the same rows under a server-side limit, plus the denominator the panel states. The incumbent endpoint is untouched.
+        The additive sibling of [`list`] — the same gate and the same rows under a server-side limit, plus the denominator the panel states. The incumbent endpoint is untouched. Pages continue by keyset: pass the answer's `next` back as `after` until `next` is null.
 
         :param id: Resource ID (required)
         :type id: UUID
         :param limit: Max connections to return (default 50, clamped to 1..=200).
         :type limit: int
+        :param after: Continue after this position: the previous page's `next`, passed back unchanged. Omit it to read the first page. A value the read did not issue is refused with 400.
+        :type after: str
         :param x_temper_surface: The calling surface, for event-ledger attribution. Accepted values are `cli` and `sdk`; an absent or unrecognized value attributes the write to `web`. This is provenance, never authorization — an unrecognized value degrades, it never rejects.
         :type x_temper_surface: str
         :param _request_timeout: timeout setting for this request. If one
@@ -2315,6 +2318,7 @@ class ResourcesApi:
         _param = self._list_resource_connections_serialize(
             id=id,
             limit=limit,
+            after=after,
             x_temper_surface=x_temper_surface,
             _request_auth=_request_auth,
             _content_type=_content_type,
@@ -2324,6 +2328,7 @@ class ResourcesApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "ResourceConnections",
+            '400': "ErrorBody",
             '401': "ErrorBody",
             '404': "ErrorBody",
         }
@@ -2343,6 +2348,7 @@ class ResourcesApi:
         self,
         id: Annotated[UUID, Field(description="Resource ID")],
         limit: Annotated[Optional[StrictInt], Field(description="Max connections to return (default 50, clamped to 1..=200).")] = None,
+        after: Annotated[Optional[StrictStr], Field(description="Continue after this position: the previous page's `next`, passed back unchanged. Omit it to read the first page. A value the read did not issue is refused with 400.")] = None,
         x_temper_surface: Annotated[Optional[StrictStr], Field(description="The calling surface, for event-ledger attribution. Accepted values are `cli` and `sdk`; an absent or unrecognized value attributes the write to `web`. This is provenance, never authorization — an unrecognized value degrades, it never rejects.")] = None,
         _request_timeout: Union[
             None,
@@ -2359,12 +2365,14 @@ class ResourcesApi:
     ) -> ApiResponse[ResourceConnections]:
         """List a resource's relationships, bounded, with the filtered total stated
 
-        The additive sibling of [`list`] — the same gate and the same rows under a server-side limit, plus the denominator the panel states. The incumbent endpoint is untouched.
+        The additive sibling of [`list`] — the same gate and the same rows under a server-side limit, plus the denominator the panel states. The incumbent endpoint is untouched. Pages continue by keyset: pass the answer's `next` back as `after` until `next` is null.
 
         :param id: Resource ID (required)
         :type id: UUID
         :param limit: Max connections to return (default 50, clamped to 1..=200).
         :type limit: int
+        :param after: Continue after this position: the previous page's `next`, passed back unchanged. Omit it to read the first page. A value the read did not issue is refused with 400.
+        :type after: str
         :param x_temper_surface: The calling surface, for event-ledger attribution. Accepted values are `cli` and `sdk`; an absent or unrecognized value attributes the write to `web`. This is provenance, never authorization — an unrecognized value degrades, it never rejects.
         :type x_temper_surface: str
         :param _request_timeout: timeout setting for this request. If one
@@ -2392,6 +2400,7 @@ class ResourcesApi:
         _param = self._list_resource_connections_serialize(
             id=id,
             limit=limit,
+            after=after,
             x_temper_surface=x_temper_surface,
             _request_auth=_request_auth,
             _content_type=_content_type,
@@ -2401,6 +2410,7 @@ class ResourcesApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "ResourceConnections",
+            '400': "ErrorBody",
             '401': "ErrorBody",
             '404': "ErrorBody",
         }
@@ -2420,6 +2430,7 @@ class ResourcesApi:
         self,
         id: Annotated[UUID, Field(description="Resource ID")],
         limit: Annotated[Optional[StrictInt], Field(description="Max connections to return (default 50, clamped to 1..=200).")] = None,
+        after: Annotated[Optional[StrictStr], Field(description="Continue after this position: the previous page's `next`, passed back unchanged. Omit it to read the first page. A value the read did not issue is refused with 400.")] = None,
         x_temper_surface: Annotated[Optional[StrictStr], Field(description="The calling surface, for event-ledger attribution. Accepted values are `cli` and `sdk`; an absent or unrecognized value attributes the write to `web`. This is provenance, never authorization — an unrecognized value degrades, it never rejects.")] = None,
         _request_timeout: Union[
             None,
@@ -2436,12 +2447,14 @@ class ResourcesApi:
     ) -> RESTResponseType:
         """List a resource's relationships, bounded, with the filtered total stated
 
-        The additive sibling of [`list`] — the same gate and the same rows under a server-side limit, plus the denominator the panel states. The incumbent endpoint is untouched.
+        The additive sibling of [`list`] — the same gate and the same rows under a server-side limit, plus the denominator the panel states. The incumbent endpoint is untouched. Pages continue by keyset: pass the answer's `next` back as `after` until `next` is null.
 
         :param id: Resource ID (required)
         :type id: UUID
         :param limit: Max connections to return (default 50, clamped to 1..=200).
         :type limit: int
+        :param after: Continue after this position: the previous page's `next`, passed back unchanged. Omit it to read the first page. A value the read did not issue is refused with 400.
+        :type after: str
         :param x_temper_surface: The calling surface, for event-ledger attribution. Accepted values are `cli` and `sdk`; an absent or unrecognized value attributes the write to `web`. This is provenance, never authorization — an unrecognized value degrades, it never rejects.
         :type x_temper_surface: str
         :param _request_timeout: timeout setting for this request. If one
@@ -2469,6 +2482,7 @@ class ResourcesApi:
         _param = self._list_resource_connections_serialize(
             id=id,
             limit=limit,
+            after=after,
             x_temper_surface=x_temper_surface,
             _request_auth=_request_auth,
             _content_type=_content_type,
@@ -2478,6 +2492,7 @@ class ResourcesApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "ResourceConnections",
+            '400': "ErrorBody",
             '401': "ErrorBody",
             '404': "ErrorBody",
         }
@@ -2492,6 +2507,7 @@ class ResourcesApi:
         self,
         id,
         limit,
+        after,
         x_temper_surface,
         _request_auth,
         _content_type,
@@ -2520,6 +2536,10 @@ class ResourcesApi:
         if limit is not None:
             
             _query_params.append(('limit', limit))
+            
+        if after is not None:
+            
+            _query_params.append(('after', after))
             
         # process the header parameters
         if x_temper_surface is not None:

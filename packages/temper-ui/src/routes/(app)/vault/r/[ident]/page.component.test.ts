@@ -89,26 +89,30 @@ const edge = (n: number): GraphEdgeRow => ({
 });
 
 /**
- * The envelope the bounded connections read returns. `truncated` derives from the page
- * exactly as the server's constructor derives it — `returned < total` — so a fixture that
- * hides rows reads truncated for the same reason the wire one does.
+ * The envelope the bounded connections read returns, as its first page. On a first page more
+ * rows follow exactly when `returned < total`, so a fixture that hides rows reads truncated, and
+ * carries a `next`, for the same reason the wire one does.
  */
 const connectionsOf = (
 	rows: GraphEdgeRow[],
 	total: number = rows.length,
 	limit = 50,
-): ResourceConnections =>
+): ResourceConnections => {
+	const last = rows.at(-1);
+	const truncated = rows.length < total;
 	// The fixture models the WIRE — JSON, so numbers at runtime — while ts-rs types the i64
 	// columns `bigint` at the type level. The double cast is the honest spelling of that
 	// known mismatch; the vault-list.test.ts idiom sidesteps it by minting BigInt fixtures,
 	// which would make these witnesses lie about what actually crosses the fetch boundary.
-	({
+	return {
 		rows,
 		total,
 		limit,
 		returned: rows.length,
-		truncated: rows.length < total,
-	}) as unknown as ResourceConnections;
+		truncated,
+		next: truncated && last ? `${last.created}_${last.edge_id}` : null,
+	} as unknown as ResourceConnections;
+};
 
 /**
  * The four fields this page reads, cast to `PageData` at the one place it is handed over.
