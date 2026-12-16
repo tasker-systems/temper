@@ -225,9 +225,11 @@ pub async fn get_context(
 }
 
 /// The teams a context is shared into, through the door. Gated at the API to whoever may share or
-/// unshare the context; a person it refuses gets the missing-context `404`, whose sentence the
-/// agent receives unchanged, so they cannot tell a denial from a missing context. A machine
-/// principal is refused at the route, as on share and unshare.
+/// unshare the context. A system admin stopped at someone else's personal context gets the
+/// personal-space `403` share and unshare give there, naming whose it is. Any other person it
+/// refuses gets the missing-context `404`, whose sentence the agent receives unchanged, so they
+/// cannot tell a denial from a missing context. A machine principal is refused at the route, as on
+/// share and unshare.
 pub async fn list_context_shares(
     svc: &TemperMcpService,
     parts: &http::request::Parts,
@@ -240,7 +242,8 @@ pub async fn list_context_shares(
         .await
         .across_auth(|e| match e {
             ClientError::NotFound { message } => rmcp::ErrorData::invalid_params(message, None),
-            // A machine principal is refused at the route, with the server's own sentence.
+            // A machine principal refused at the route, or a system admin stopped at someone else's
+            // personal context: the server's own sentence, as on share and unshare.
             ClientError::ForbiddenDetail { message } => rmcp::ErrorData::new(
                 rmcp::model::ErrorCode::INVALID_REQUEST,
                 format!("context_read shares: {message}"),
@@ -388,7 +391,8 @@ pub enum ContextReadView {
     /// Get details of a specific context by UUID.
     Get,
     /// List the teams a context (by UUID, in `id`) is shared into. Answered to whoever may share or
-    /// unshare it; anyone else, and an id with no context, is answered as for a missing context.
+    /// unshare it. An instance administrator stopped at someone else's personal context is told
+    /// whose it is; anyone else, and an id with no context, is answered as for a missing context.
     Shares,
     /// Read the context's materialized regions (most salient first).
     Shape,

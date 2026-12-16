@@ -134,8 +134,9 @@ retired: boolean, };
  * team is still listed, because the row survives the delete: it confers no read while the team is
  * deleted, confers again if the team is restored, and cannot be unshared until then. An element of
  * the `GET /api/contexts/{id}/teams` answer, which is given only to the context's administrators
- * (its personal owner, or a manager of its owning team) and to system admins, and names every
- * team the context is shared into, including teams the caller cannot read.
+ * (its personal owner, or a manager of its owning team) and to system admins outside someone
+ * else's personal context, and names every team the context is shared into, including teams the
+ * caller cannot read.
  */
 export type ContextTeamShare = { team_id: string, 
 /**

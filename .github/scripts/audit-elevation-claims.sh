@@ -622,8 +622,11 @@ current_gates() {
 # and deleted teams, and gives a system admin stopped at someone else's personal context the
 # personal-space 403: the `list_shares` handler doc and its utoipa 403 (`handlers/contexts.rs`
 # 7 -> 9), `context_service::list_shares`' doc (18 -> 19), the `context shares` help (`cli.rs`
-# 37 -> 38), and `ContextTeamShare`'s doc (`types/context.rs` 0 -> 1, unbound: a type names no
-# gate). The `context_read` view `shares` description is one line already counted.
+# 37 -> 38), and `ContextTeamShare`'s doc (`types/context.rs` 0 -> 1, bound to
+# `context_share_read`). The `context_read` view `shares` description is one line already counted.
+# Two more say the same stop in `tools/contexts.rs` (2 -> 4, now bound to `context_share_read` as
+# well): `list_context_shares`' doc and the `ContextReadView::Shares` doc, which reaches the tool's
+# input schema in `tools_list.json`.
 read -r -d '' BASELINE <<'EOF' || true
 claim crates/temper-api/src/handlers/access.rs 44 is_system_admin
 claim crates/temper-api/src/handlers/admin_directory.rs 4 is_system_admin
@@ -660,7 +663,7 @@ claim crates/temper-cli/src/commands/warmup.rs 1 is_system_admin
 claim crates/temper-core/src/types/access_gate.rs 1 -
 claim crates/temper-core/src/types/admin.rs 5 is_system_admin,read_gates
 claim crates/temper-core/src/types/connection.rs 2 machine,connection
-claim crates/temper-core/src/types/context.rs 1 -
+claim crates/temper-core/src/types/context.rs 1 context_share_read
 claim crates/temper-core/src/types/erasure.rs 3 is_system_admin
 claim crates/temper-core/src/types/invitation.rs 3 team_membership
 claim crates/temper-core/src/types/machine.rs 1 machine
@@ -669,7 +672,7 @@ claim crates/temper-core/src/types/subscription.rs 1 subscription
 claim crates/temper-core/src/types/team.rs 18 team_membership,is_system_admin
 claim crates/temper-mcp/src/service.rs 7 -
 claim crates/temper-mcp/src/tools/cognitive_maps.rs 1 is_system_admin
-claim crates/temper-mcp/src/tools/contexts.rs 2 context_admin,two_sided
+claim crates/temper-mcp/src/tools/contexts.rs 4 context_admin,context_share_read,two_sided
 claim crates/temper-mcp/src/tools/reblock.rs 3 -
 claim crates/temper-mcp/src/tools/teams.rs 7 -
 claim crates/temper-services/src/services/access_service.rs 11 is_system_admin
