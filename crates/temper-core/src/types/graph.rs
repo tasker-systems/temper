@@ -5,6 +5,7 @@
 //! The `DocType`-dependent half of the graph (edge declarations, traversal
 //! rows, subgraph responses) lives in `temper_workflow::types::graph`.
 
+use chrono::SubsecRound;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -391,11 +392,13 @@ impl ConnectionsCursor {
     /// The separator between the timestamp and the edge id. RFC 3339 never contains it.
     const SEPARATOR: char = '_';
 
-    /// The position of `row`.
+    /// The position of `row`, with `created` truncated to microseconds: the precision the wire
+    /// form writes and Postgres stores. A row built in process can carry a finer clock reading;
+    /// truncating here means `parse(&of(row).encode()) == Some(of(row))` for every row.
     #[must_use]
     pub fn of(row: &GraphEdgeRow) -> Self {
         Self {
-            created: row.created,
+            created: row.created.trunc_subsecs(6),
             edge_id: row.edge_id,
         }
     }
@@ -520,8 +523,26 @@ mod resource_graph_tests {
             edge_id: EdgeId::from(Uuid::now_v7()),
         };
         let wire = cursor.encode();
-        assert!(wire.starts_with("2026-12-01T12:00:00.000001Z_"), "{wire}");
+        assert!(wire.starts_with("2026-12-01T12:00:00.000001Z_"));
         assert_eq!(ConnectionsCursor::parse(&wire), Some(cursor));
+    }
+
+    /// A row whose `created` is finer than a microsecond still names a position its own wire
+    /// form reads back to: `of` drops the nanoseconds the wire form and Postgres cannot hold.
+    #[test]
+    fn a_nanosecond_row_round_trips_through_its_cursor() {
+        let mut row = edge_row("e1");
+        row.created = chrono::DateTime::parse_from_rfc3339("2026-12-01T12:00:00.000001999Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        let cursor = ConnectionsCursor::of(&row);
+        assert_eq!(ConnectionsCursor::parse(&cursor.encode()), Some(cursor));
+        assert_eq!(
+            cursor.created,
+            chrono::DateTime::parse_from_rfc3339("2026-12-01T12:00:00.000001Z")
+                .unwrap()
+                .with_timezone(&chrono::Utc)
+        );
     }
 
     /// Anything the server did not issue in this form is not a position.
