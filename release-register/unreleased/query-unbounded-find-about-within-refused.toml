@@ -35,10 +35,6 @@ both `validate` and the offline `validate_shape`), with
 The `ActInvocation::inputs` description, the MCP `run_query` description and the querying skill
 state the rule before a call.
 
-Also in this change, pre-existing and on every reason: the MCP refusal message line names each
-reason by its wire name (`missing_bound`) where it printed the Rust variant (`MissingBound`). The
-structured `data` was already the wire name and is unchanged.
-
 Release relevance: signal-only, but name it in the release notes as a refusal of a previously
 answered plan.
 '''

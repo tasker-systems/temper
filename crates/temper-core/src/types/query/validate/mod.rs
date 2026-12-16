@@ -1058,7 +1058,7 @@ mod tests {
         }
     }
 
-    /// The bite's other half: the same stage carrying a bound — caller-supplied of every kind the
+    /// The control: the same stage carrying a bound — caller-supplied of every kind the
     /// act accepts, or piped from an upstream stage — raises no `MissingBound`, and validates.
     #[test]
     fn a_bound_find_about_within_stage_is_not_refused_for_its_bound() {
