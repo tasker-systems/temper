@@ -184,7 +184,8 @@ admin outside someone else's personal context. Anyone else is told the context
 was not found. A system admin who does not read the context should pass its
 UUID, because a `@<handle>/<slug>` or `+<team>/<slug>` ref resolves only for a
 reader. From the team's side, `temper team show <team>` lists the contexts
-shared into it, for the team's managers and for system admins.
+shared into it, for the team's managers and for system admins. A system admin
+is not shown another person's personal context there unless they read it.
 
 ### Grant a single resource
 

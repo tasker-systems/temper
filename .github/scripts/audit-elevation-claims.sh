@@ -599,11 +599,13 @@ current_gates() {
 # when `context_service::context_exists` holds, and renders every denial as `CONTEXT_REFUSAL`. It
 # holds no machine arm: its one caller, `context_service::list_shares`, takes a `HumanPrincipal`, and
 # the route is `AuthUser`, so a machine is refused at the route as on share and unshare. Seven new
-# claims, each read against it. Five say owner, owning-team manager, or a system admin outside
+# claims, each read against it. Four say owner, owning-team manager, or a system admin outside
 # someone else's personal context, with a missing id refused: the `list_shares` handler doc and
-# utoipa 404 (`handlers/contexts.rs` 6 -> 7), `context_service::list_shares`'s doc and
-# `context_exists`'s doc (16 -> 18), the `context shares` help (`cli.rs` 36 -> 37), and the
-# `context_read` view `shares` description (`service.rs` 6 -> 7). The same `service.rs` change adds
+# utoipa 404 (`handlers/contexts.rs` 6 -> 7), `context_service::list_shares`'s doc (16 -> 17), the
+# `context shares` help (`cli.rs` 36 -> 37), and the `context_read` view `shares` description
+# (`service.rs` 6 -> 7). The fifth, `context_exists`'s doc (`context_service.rs` 17 -> 18), says
+# only that a system admin's arm admits by authority alone, so a gate that admits it asks whether
+# the context row exists before acting on the id. The same `service.rs` change adds
 # `shared_contexts` to the `team_read` view `detail` description, a line already counted. The last
 # two are `types/team.rs` 16 -> 18, `TeamDetail.shared_contexts`' audience: "manages this team or is
 # a system admin (on the root or the gating team, a system admin only)" is `team_detail`'s `manages`
