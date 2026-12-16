@@ -305,11 +305,14 @@ export type RedirectCensusFields = RedirectCensusShape & {
 
 /** Why the proxy refused an authorize request. */
 export type AuthorizeRefusal =
-  "invalid_redirect_uri" | "missing_state" | "proxy_secret_unavailable";
+  | "invalid_redirect_uri"
+  | "missing_state"
+  | "proxy_secret_unavailable";
 
 /** What the proxy did with an authorize request: sent it on to Auth0, or refused it. */
 export type AuthorizeOutcome =
-  { outcome: "redirected" } | { outcome: "refused"; refusal: AuthorizeRefusal };
+  | { outcome: "redirected" }
+  | { outcome: "refused"; refusal: AuthorizeRefusal };
 
 /** One authorize census line. */
 export type AuthorizeCensusRecord = { event: typeof REDIRECT_CENSUS_EVENT } & RedirectCensusFields &
