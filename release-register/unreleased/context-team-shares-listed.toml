@@ -5,16 +5,23 @@ surfaces = ["http", "mcp", "cli-stdout", "clients"]
 status   = "signal-only"
 body = '''
 New `GET /api/contexts/{id}/teams` (operationId `list_context_shares`) answers the teams a context
-is shared into, each `team_id` and `team_slug`, ordered by slug. It is answered to the context's
-owner, a manager (owner/maintainer) of its owning team, or a system admin outside someone else's
-personal context; every other person gets the same 404 a missing context gets, a machine principal
-is refused at the route with the 403 share and unshare give it, and the read writes no ledger
-record. The same read is MCP `context_read` view
-`shares` (requires `id`), CLI `temper context shares <context>`, and `ContextClient::list_shares`
-in temperkb-client; the three SDKs gain the operation and the `ContextTeamShare` model.
-`GET /api/teams/{id}` (`TeamDetail`, `temper team show`) gains `shared_contexts`: the live contexts
-shared into the team, each `context_id`, `context_ref` and `name`, for a caller who manages the team
-or is a system admin (on the root or the gating team, a system admin only), and empty for everyone
-else; a system admin is not shown another person's personal context there unless they read it. Who observes: operators answering "how does this person read this context?". Release
-relevance: additive; no migration.
+is shared into, each `team_id` and `team_slug`, ordered by slug. A share into a deleted team is
+listed, and confers no read while the team is deleted. It is answered to the context's owner, a
+manager (owner/maintainer) of its owning team, or a system admin outside someone else's personal
+context. Every other person, and an id with no context behind it, gets the same 404 a missing
+context gets. A machine principal is refused at the route with the 403 share and unshare give it.
+The read writes no ledger record.
+
+The same read is MCP `context_read` view `shares` (requires `id`), CLI
+`temper context shares <context>`, and `ContextClient::list_shares` in temperkb-client; the three
+SDKs gain the operation and the `ContextTeamShare` model.
+
+`GET /api/teams/{id}` (`TeamDetail`, `temper team show`, MCP `team_read` view `detail`) gains
+`shared_contexts`: the live contexts shared into the team, each `context_id`, `context_ref` and
+`name`, for a caller who manages the team or is a system admin (on the root or the gating team, a
+system admin only), and empty for everyone else. A system admin is shown only the contexts they
+read, plus those that are nobody's personal space.
+
+Who observes: operators answering "how does this person read this context?".
+Release relevance: additive; no migration.
 '''

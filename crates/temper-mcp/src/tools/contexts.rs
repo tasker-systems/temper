@@ -387,8 +387,8 @@ pub enum ContextReadView {
     List,
     /// Get details of a specific context by UUID.
     Get,
-    /// List the teams a context (by UUID) is shared into. Answered to whoever may share or
-    /// unshare it; anyone else is answered as for a missing context.
+    /// List the teams a context (by UUID, in `id`) is shared into. Answered to whoever may share or
+    /// unshare it; anyone else, and an id with no context, is answered as for a missing context.
     Shares,
     /// Read the context's materialized regions (most salient first).
     Shape,
@@ -418,7 +418,7 @@ pub struct ContextReadInput {
     /// Context UUID. Required for `get` and `shares`; ignored for `list`.
     #[serde(default)]
     pub id: Option<Uuid>,
-    /// Context ref (`@me/<slug>`, `+<team>/<slug>`, or UUID). Required for `shape`, `metrics`, `analytics` and `changes`; ignored for `list` and `get`.
+    /// Context ref (`@me/<slug>`, `+<team>/<slug>`, or UUID). Required for `shape`, `metrics`, `analytics` and `changes`; ignored for `list`, `get` and `shares`.
     #[serde(default)]
     pub context: Option<String>,
     /// Optional lens ref to filter regions. Used with `shape` and `metrics`.
