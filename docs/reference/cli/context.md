@@ -16,7 +16,7 @@ Commands:
   list               List the contexts you can see on the server (with owner ref + resource counts)
   activity           When you last changed something in each context you can read, newest first. Only your own authored changes count: an agent writing under your profile counts, a machine client or a teammate does not, and nothing the system computes does
   share              Share a context into a team's read-reach. Requires that you administer the context (own it, or manage its owning team) AND manage the target team (owner/maintainer), OR that you are an instance administrator. The context ref is a UUID or the `@handle/slug` / `+team-slug/slug` form (from `context list`); `@me` shorthand is not accepted
-  shares             List the teams a context is shared into, each team's id and slug: the share half of "how does this person read this context?". Answered only to whoever may share or unshare the context (its owner, a manager of its owning team, or an instance administrator outside someone else's personal context); anyone else is told it was not found. The context ref is a UUID or the `@me/slug` / `@handle/slug` / `+team-slug/slug` form
+  shares             List the teams a context is shared into, each team's id and slug: the share half of "how does this person read this context?". Answered only to whoever may share or unshare the context (its owner, a manager of its owning team, or an instance administrator outside someone else's personal context), and it names every team the context is shared into, including teams you cannot read and deleted teams. An instance administrator stopped at someone else's personal context is told whose it is, as share and unshare tell them; anyone else is told it was not found. The context ref is a UUID or the `@me/slug` / `@handle/slug` / `+team-slug/slug` form
   unshare            Unshare a context from a team (same authority as `share`)
   transfer           Transfer a context's ownership to a team — the single path to shared authorship (read-sharing stays `share`; writing into a context requires team ownership)
   delete             Retire a context
@@ -147,7 +147,7 @@ Options:
 ### `temper context shares`
 
 ```text
-List the teams a context is shared into, each team's id and slug: the share half of "how does this person read this context?". Answered only to whoever may share or unshare the context (its owner, a manager of its owning team, or an instance administrator outside someone else's personal context); anyone else is told it was not found. The context ref is a UUID or the `@me/slug` / `@handle/slug` / `+team-slug/slug` form
+List the teams a context is shared into, each team's id and slug: the share half of "how does this person read this context?". Answered only to whoever may share or unshare the context (its owner, a manager of its owning team, or an instance administrator outside someone else's personal context), and it names every team the context is shared into, including teams you cannot read and deleted teams. An instance administrator stopped at someone else's personal context is told whose it is, as share and unshare tell them; anyone else is told it was not found. The context ref is a UUID or the `@me/slug` / `@handle/slug` / `+team-slug/slug` form
 
 Usage: temper context shares [OPTIONS] <CONTEXT>
 

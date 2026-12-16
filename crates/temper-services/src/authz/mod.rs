@@ -580,8 +580,12 @@ mod tests {
         let context = ContextAdminAuthority::AdminStoppedAtPersonalSpace(stop);
         assert!(context.is_denial());
         assert_eq!(context.personal_space_stop(), Some(stop));
+        let share_read = ContextShareReadAuthority::AdminStoppedAtPersonalSpace(stop);
+        assert!(share_read.is_denial());
+        assert_eq!(share_read.personal_space_stop(), Some(stop));
         assert_one_voice("GrantAuthority", grant);
         assert_one_voice("TwoSidedAuthority", two_sided);
+        assert_one_voice("ContextShareReadAuthority", share_read);
         assert!(matches!(context.denial_for(), ApiError::NotFound(_)));
 
         for none in [GrantAuthority::None, GrantAuthority::SystemAdmin] {
@@ -590,6 +594,13 @@ mod tests {
         assert_eq!(TwoSidedAuthority::None.personal_space_stop(), None);
         assert_eq!(ContextAdminAuthority::Invisible.personal_space_stop(), None);
         assert_eq!(ContextAdminAuthority::ReadOnly.personal_space_stop(), None);
+        for none in [
+            ContextShareReadAuthority::None,
+            ContextShareReadAuthority::Administers,
+            ContextShareReadAuthority::SystemAdmin,
+        ] {
+            assert_eq!(none.personal_space_stop(), None);
+        }
     }
 
     // `ConnectionAuthority` is the second deliberate two-dialect authority. Its behavioral guarantee

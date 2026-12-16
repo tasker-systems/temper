@@ -613,6 +613,17 @@ current_gates() {
 # `children` uses; its row rule shows a system admin only rows they read
 # (`context_readable_by_profile`) plus rows `context_personal_owner` says are nobody's personal
 # space. No existing gate moved.
+# REVIEWED 2026-12-16 (the share list's personal-space stop) — `context_share_read` dba659718a9f ->
+# b4c7e3789b00: the gate gains `AdminStoppedAtPersonalSpace`, carrying `ContextAdminAuthority`'s
+# stop, so `authorize` renders the personal-space 403 (`super::personal_space::refusal`) where it
+# rendered `CONTEXT_REFUSAL`; every other denial is unchanged. Each claim bound to it was re-read
+# against the new gate. Five new claims, each saying the list is answered to the context's
+# administrators and to system admins, names every share including teams the caller cannot read
+# and deleted teams, and gives a system admin stopped at someone else's personal context the
+# personal-space 403: the `list_shares` handler doc and its utoipa 403 (`handlers/contexts.rs`
+# 7 -> 9), `context_service::list_shares`' doc (18 -> 19), the `context shares` help (`cli.rs`
+# 37 -> 38), and `ContextTeamShare`'s doc (`types/context.rs` 0 -> 1, unbound: a type names no
+# gate). The `context_read` view `shares` description is one line already counted.
 read -r -d '' BASELINE <<'EOF' || true
 claim crates/temper-api/src/handlers/access.rs 44 is_system_admin
 claim crates/temper-api/src/handlers/admin_directory.rs 4 is_system_admin
@@ -620,7 +631,7 @@ claim crates/temper-api/src/handlers/admin_ledger.rs 2 is_system_admin,read_gate
 claim crates/temper-api/src/handlers/block_history_scrub.rs 5 is_system_admin
 claim crates/temper-api/src/handlers/cognitive_maps.rs 6 reconcile_regime,two_sided
 claim crates/temper-api/src/handlers/connections.rs 13 connection,machine,require_manage_on_team,can_manage
-claim crates/temper-api/src/handlers/contexts.rs 7 context_admin,context_share_read,two_sided
+claim crates/temper-api/src/handlers/contexts.rs 9 context_admin,context_share_read,two_sided
 claim crates/temper-api/src/handlers/embed.rs 2 is_system_admin
 claim crates/temper-api/src/handlers/erasure.rs 12 is_system_admin
 claim crates/temper-api/src/handlers/field_scrub.rs 8 is_system_admin
@@ -634,7 +645,7 @@ claim crates/temper-api/src/handlers/slack_disconnect.rs 1 -
 claim crates/temper-api/src/handlers/subscriptions.rs 7 subscription
 claim crates/temper-api/src/handlers/teams.rs 32 team_membership,is_system_admin
 claim crates/temper-api/src/openapi.rs 5 is_system_admin,machine,connection,subscription,read_gates,grant,ledger_subject
-claim crates/temper-cli/src/cli.rs 37 context_share_read,team_membership
+claim crates/temper-cli/src/cli.rs 38 context_share_read,team_membership
 claim crates/temper-cli/src/commands/admin.rs 4 -
 claim crates/temper-cli/src/commands/admin_connection.rs 2 connection
 claim crates/temper-cli/src/commands/admin_erasure.rs 1 -
@@ -649,6 +660,7 @@ claim crates/temper-cli/src/commands/warmup.rs 1 is_system_admin
 claim crates/temper-core/src/types/access_gate.rs 1 -
 claim crates/temper-core/src/types/admin.rs 5 is_system_admin,read_gates
 claim crates/temper-core/src/types/connection.rs 2 machine,connection
+claim crates/temper-core/src/types/context.rs 1 -
 claim crates/temper-core/src/types/erasure.rs 3 is_system_admin
 claim crates/temper-core/src/types/invitation.rs 3 team_membership
 claim crates/temper-core/src/types/machine.rs 1 machine
@@ -664,7 +676,7 @@ claim crates/temper-services/src/services/access_service.rs 11 is_system_admin
 claim crates/temper-services/src/services/admin_directory_service.rs 1 is_system_admin
 claim crates/temper-services/src/services/cogmap_service.rs 4 two_sided
 claim crates/temper-services/src/services/connection_service.rs 8 connection
-claim crates/temper-services/src/services/context_service.rs 18 context_admin,context_share_read
+claim crates/temper-services/src/services/context_service.rs 19 context_admin,context_share_read
 claim crates/temper-services/src/services/embed_service.rs 1 -
 claim crates/temper-services/src/services/erasure_retention_service.rs 1 is_system_admin
 claim crates/temper-services/src/services/erasure_service.rs 1 is_system_admin
@@ -683,7 +695,7 @@ claim crates/temper-services/src/services/team_service.rs 43 require_manage_on_t
 gate audit_gate 1fbda4416657
 gate connection 66c36643c716
 gate context_admin 50b450d98cd5
-gate context_share_read dba659718a9f
+gate context_share_read b4c7e3789b00
 gate grant bccea040b6cf
 gate machine 7069748d6812
 gate read_gates 6a6ce4847fbc

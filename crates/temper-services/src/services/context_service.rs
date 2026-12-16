@@ -1207,8 +1207,11 @@ async fn public_within_reach_of(
 ///
 /// **Auth before the read:** `ContextShareReadAuthority`, the context side of the share gate: own
 /// the context, manage its owning team, or be a system admin outside someone else's personal
-/// space. Every other person, and a missing context, get the same `CONTEXT_REFUSAL` not-found. It
-/// takes a person, as [`share`] and [`unshare`] do. The read writes nothing.
+/// space. The answer names every team the context is shared into, including teams the caller cannot
+/// read and soft-deleted teams. A system admin stopped at someone else's personal context gets the
+/// personal-space `403` share and unshare give there; every other person, and a missing context,
+/// get the same `CONTEXT_REFUSAL` not-found. It takes a person, as [`share`] and [`unshare`] do.
+/// The read writes nothing.
 pub async fn list_shares(
     pool: &PgPool,
     authed: &HumanPrincipal,

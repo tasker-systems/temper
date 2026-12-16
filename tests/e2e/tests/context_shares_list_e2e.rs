@@ -527,17 +527,27 @@ async fn a_team_owned_contexts_managers_list_its_shares_and_a_plain_member_is_re
 }
 
 /// A system admin outside the context's owning team lists a team-owned context's shares, is
-/// refused as for a missing context on another person's personal context, and is refused on an id
-/// that does not exist rather than told it is shared into nothing, on both doors.
+/// stopped at another person's personal context with the personal-space 403 share and unshare
+/// give there, and is refused on an id that does not exist rather than told it is shared into
+/// nothing, on both doors.
 ///
 /// FAILS IF the admin arm stops admitting a team-owned context, starts reaching someone else's
-/// personal context, or admits an id with no context behind it.
+/// personal context, renders that stop as anything but the shared personal-space sentence, or
+/// admits an id with no context behind it.
 #[sqlx::test(migrator = "temper_api::MIGRATOR")]
 async fn a_system_admin_lists_a_team_owned_context_but_not_a_personal_or_missing_one(
     pool: sqlx::PgPool,
 ) {
     let app = common::setup_relay(pool.clone()).await;
-    provision(&app, &app.token).await;
+    let owner = provision(&app, &app.token).await;
+    let owner_handle: String = sqlx::query_scalar("SELECT handle FROM kb_profiles WHERE id = $1")
+        .bind(owner)
+        .fetch_one(&pool)
+        .await
+        .expect("the owner has a handle");
+    let stopped = format!(
+        "this context is @{owner_handle}'s personal space; the admin arm does not reach it"
+    );
     let admin_token = common::generate_third_user_jwt();
     let admin = provision(&app, &admin_token).await;
     common::approved_admin(&pool, admin).await;
@@ -619,10 +629,15 @@ async fn a_system_admin_lists_a_team_owned_context_but_not_a_personal_or_missing
         &format!("/api/contexts/{}/teams", *personal.id),
     )
     .await;
-    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(
-        body, missing_body,
-        "another person's personal context is refused as a missing one"
+        body["error"]["code"],
+        temper_core::error::FORBIDDEN_DETAIL_CODE,
+        "{body}"
+    );
+    assert_eq!(
+        body["error"]["message"], stopped,
+        "another person's personal context answers the shared personal-space sentence"
     );
 
     let svc = app.mcp_relay_service().await;
@@ -655,5 +670,13 @@ async fn a_system_admin_lists_a_team_owned_context_but_not_a_personal_or_missing
     )
     .await
     .expect_err("another person's personal context is refused over MCP");
-    assert_eq!(personal_over_mcp.message, missing_over_mcp.message);
+    assert_eq!(
+        personal_over_mcp.code,
+        ErrorCode::INVALID_REQUEST,
+        "{personal_over_mcp:?}"
+    );
+    assert_eq!(
+        personal_over_mcp.message,
+        format!("context_read shares: {stopped}")
+    );
 }

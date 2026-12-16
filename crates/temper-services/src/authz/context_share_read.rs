@@ -9,17 +9,20 @@
 //! row, so it also asks `context_service::context_exists`, the probe share and unshare run after
 //! their gate: a missing id is refused here as it is there.
 //!
-//! What differs is the refusal. Every denial renders the not-found a missing context gets
-//! (`CONTEXT_REFUSAL`): the shares name teams, so even a caller who reads the context learns
-//! nothing from a refusal, and a system admin stopped at someone else's personal context is not
-//! told whose it is. Its one caller, `context_service::list_shares`, takes a person, as share and
-//! unshare do.
+//! The list names every team the context is shared into, including teams the caller cannot read
+//! and soft-deleted teams: an administrator of the context answers for all of its shares.
+//!
+//! Two refusals. A system admin stopped at someone else's personal context is told what they hit,
+//! the `403` share and unshare give there ([`super::personal_space`]). Every other denial renders
+//! the not-found a missing context gets (`CONTEXT_REFUSAL`): the shares name teams, so even a
+//! caller who reads the context learns nothing from a refusal. Its one caller,
+//! `context_service::list_shares`, takes a person, as share and unshare do.
 
 use async_trait::async_trait;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use super::{ContextAdminAuthority, Principal, ScopedAuthority};
+use super::{personal_space, ContextAdminAuthority, Principal, ScopedAuthority};
 use crate::error::{ApiError, ApiResult};
 use crate::services::context_service::{self, CONTEXT_REFUSAL};
 
@@ -30,6 +33,9 @@ pub(crate) enum ContextShareReadAuthority {
     Administers,
     /// A system admin, on any existing context but someone else's personal one.
     SystemAdmin,
+    /// A system admin who does not administer someone else's personal context → the personal-space
+    /// `403` share and unshare give there, rendered by `authorize`.
+    AdminStoppedAtPersonalSpace(personal_space::PersonalSpaceStop),
     /// Anyone else → the missing-context `404`.
     None,
 }
@@ -51,9 +57,10 @@ impl ScopedAuthority for ContextShareReadAuthority {
                         ContextShareReadAuthority::None
                     }
                 }
-                ContextAdminAuthority::ReadOnly
-                | ContextAdminAuthority::Invisible
-                | ContextAdminAuthority::AdminStoppedAtPersonalSpace(_) => {
+                ContextAdminAuthority::AdminStoppedAtPersonalSpace(stop) => {
+                    ContextShareReadAuthority::AdminStoppedAtPersonalSpace(stop)
+                }
+                ContextAdminAuthority::ReadOnly | ContextAdminAuthority::Invisible => {
                     ContextShareReadAuthority::None
                 }
             },
@@ -61,10 +68,24 @@ impl ScopedAuthority for ContextShareReadAuthority {
     }
 
     fn is_denial(&self) -> bool {
-        matches!(self, ContextShareReadAuthority::None)
+        matches!(
+            self,
+            ContextShareReadAuthority::None
+                | ContextShareReadAuthority::AdminStoppedAtPersonalSpace(_)
+        )
     }
 
-    /// The missing-context sentence, byte-identical to `get_visible`'s refusal.
+    fn personal_space_stop(&self) -> Option<personal_space::PersonalSpaceStop> {
+        match self {
+            ContextShareReadAuthority::AdminStoppedAtPersonalSpace(stop) => Some(*stop),
+            _ => None,
+        }
+    }
+
+    /// The missing-context sentence, byte-identical to `get_visible`'s refusal, for every arm. The
+    /// stop's `403` names the person's handle, which is looked up, so `authorize` renders it from
+    /// [`Self::personal_space_stop`] before a static voice is asked; a path that refuses without
+    /// `authorize` falls back to this more withholding answer, as `ContextAdminAuthority`'s does.
     fn denial() -> ApiError {
         ApiError::NotFound(CONTEXT_REFUSAL.to_string())
     }
