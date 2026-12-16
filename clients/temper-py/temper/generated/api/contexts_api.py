@@ -2393,7 +2393,7 @@ class ContextsApi:
     ) -> List[ContextTeamShare]:
         """List the teams a context is shared with
 
-        Answered to whoever may share or unshare the context: its owner, a manager (owner/maintainer) of its owning team, or a system admin outside someone else's personal space. Every other person gets the not-found a missing context gets. A machine principal is refused at the route, as on share and unshare. Ordered by team slug.
+        Answered to whoever may share or unshare the context: its owner, a manager (owner/maintainer) of its owning team, or a system admin outside someone else's personal space. It names every team the context is shared into, including teams the caller cannot read and soft-deleted teams. Ordered by team slug.  A system admin who does not administer someone else's personal context is refused with the personal-space 403 share and unshare give there, which names the context's person. Every other person gets the not-found a missing context gets. A machine principal is refused at the route, as on share and unshare.
 
         :param id: Context ID (required)
         :type id: UUID
@@ -2466,7 +2466,7 @@ class ContextsApi:
     ) -> ApiResponse[List[ContextTeamShare]]:
         """List the teams a context is shared with
 
-        Answered to whoever may share or unshare the context: its owner, a manager (owner/maintainer) of its owning team, or a system admin outside someone else's personal space. Every other person gets the not-found a missing context gets. A machine principal is refused at the route, as on share and unshare. Ordered by team slug.
+        Answered to whoever may share or unshare the context: its owner, a manager (owner/maintainer) of its owning team, or a system admin outside someone else's personal space. It names every team the context is shared into, including teams the caller cannot read and soft-deleted teams. Ordered by team slug.  A system admin who does not administer someone else's personal context is refused with the personal-space 403 share and unshare give there, which names the context's person. Every other person gets the not-found a missing context gets. A machine principal is refused at the route, as on share and unshare.
 
         :param id: Context ID (required)
         :type id: UUID
@@ -2539,7 +2539,7 @@ class ContextsApi:
     ) -> RESTResponseType:
         """List the teams a context is shared with
 
-        Answered to whoever may share or unshare the context: its owner, a manager (owner/maintainer) of its owning team, or a system admin outside someone else's personal space. Every other person gets the not-found a missing context gets. A machine principal is refused at the route, as on share and unshare. Ordered by team slug.
+        Answered to whoever may share or unshare the context: its owner, a manager (owner/maintainer) of its owning team, or a system admin outside someone else's personal space. It names every team the context is shared into, including teams the caller cannot read and soft-deleted teams. Ordered by team slug.  A system admin who does not administer someone else's personal context is refused with the personal-space 403 share and unshare give there, which names the context's person. Every other person gets the not-found a missing context gets. A machine principal is refused at the route, as on share and unshare.
 
         :param id: Context ID (required)
         :type id: UUID

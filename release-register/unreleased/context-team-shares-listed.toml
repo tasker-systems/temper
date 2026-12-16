@@ -5,11 +5,14 @@ surfaces = ["http", "mcp", "cli-stdout", "clients"]
 status   = "signal-only"
 body = '''
 New `GET /api/contexts/{id}/teams` (operationId `list_context_shares`) answers the teams a context
-is shared into, each `team_id` and `team_slug`, ordered by slug. A share into a deleted team is
-listed, and confers no read while the team is deleted. It is answered to the context's owner, a
-manager (owner/maintainer) of its owning team, or a system admin outside someone else's personal
-context. Every other person, and an id with no context behind it, gets the same 404 a missing
-context gets. A machine principal is refused at the route with the 403 share and unshare give it.
+is shared into, each `team_id` and `team_slug`, ordered by slug. It is answered to the context's
+owner, a manager (owner/maintainer) of its owning team, or a system admin outside someone else's
+personal context, and names every team the context is shared into, including teams the caller
+cannot read and deleted teams. A share into a deleted team confers no read while the team is
+deleted. A system admin stopped at someone else's personal context gets the personal-space 403
+share and unshare give there, naming whose it is. Every other person, and an id with no context
+behind it, gets the same 404 a missing context gets. A machine principal is refused at the route
+with the 403 share and unshare give it.
 The read writes no ledger record.
 
 The same read is MCP `context_read` view `shares` (requires `id`), CLI

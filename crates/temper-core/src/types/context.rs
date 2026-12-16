@@ -187,7 +187,9 @@ pub struct UnshareContextOutcome {
 /// members, and the members of the live teams beneath it, read the context. A share into a deleted
 /// team is still listed, because the row survives the delete: it confers no read while the team is
 /// deleted, confers again if the team is restored, and cannot be unshared until then. An element of
-/// the `GET /api/contexts/{id}/teams` answer.
+/// the `GET /api/contexts/{id}/teams` answer, which is given only to the context's administrators
+/// (its personal owner, or a manager of its owning team) and to system admins, and names every
+/// team the context is shared into, including teams the caller cannot read.
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "typescript", ts(export, export_to = "context.ts"))]
 #[cfg_attr(feature = "web-api", derive(utoipa::ToSchema))]

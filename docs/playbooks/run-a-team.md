@@ -180,8 +180,11 @@ temper context shares @<handle>/<slug>
 
 Each row is a team's id and slug. The list answers whoever may share or unshare
 the context: its owner, an owner or maintainer of its owning team, or a system
-admin outside someone else's personal context. Anyone else is told the context
-was not found. A system admin who does not read the context should pass its
+admin outside someone else's personal context. It names every team the context
+is shared into, including teams you cannot read and deleted teams. A system
+admin stopped at someone else's personal context is told whose it is, as share
+and unshare tell them; anyone else is told the context was not found. A system
+admin who does not read the context should pass its
 UUID, because a `@<handle>/<slug>` or `+<team>/<slug>` ref resolves only for a
 reader. From the team's side, `temper team show <team>` lists the contexts
 shared into it, for the team's managers and for system admins. A system admin

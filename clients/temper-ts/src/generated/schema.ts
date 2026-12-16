@@ -1828,9 +1828,14 @@ export interface paths {
         /**
          * List the teams a context is shared with
          * @description Answered to whoever may share or unshare the context: its owner, a manager (owner/maintainer)
-         *     of its owning team, or a system admin outside someone else's personal space. Every other person
-         *     gets the not-found a missing context gets. A machine principal is refused at the route, as on
-         *     share and unshare. Ordered by team slug.
+         *     of its owning team, or a system admin outside someone else's personal space. It names every team
+         *     the context is shared into, including teams the caller cannot read and soft-deleted teams.
+         *     Ordered by team slug.
+         *
+         *     A system admin who does not administer someone else's personal context is refused with the
+         *     personal-space 403 share and unshare give there, which names the context's person. Every other
+         *     person gets the not-found a missing context gets. A machine principal is refused at the route,
+         *     as on share and unshare.
          */
         get: operations["list_context_shares"];
         put?: never;
@@ -6384,7 +6389,9 @@ export interface components {
          *     members, and the members of the live teams beneath it, read the context. A share into a deleted
          *     team is still listed, because the row survives the delete: it confers no read while the team is
          *     deleted, confers again if the team is restored, and cannot be unshared until then. An element of
-         *     the `GET /api/contexts/{id}/teams` answer.
+         *     the `GET /api/contexts/{id}/teams` answer, which is given only to the context's administrators
+         *     (its personal owner, or a manager of its owning team) and to system admins, and names every
+         *     team the context is shared into, including teams the caller cannot read.
          */
         ContextTeamShare: {
             /** Format: uuid */
@@ -17945,7 +17952,7 @@ export interface operations {
                     "application/json": components["schemas"]["ContextTeamShare"][];
                 };
             };
-            /** @description The caller is a machine principal (`FORBIDDEN_DETAIL`: this action is not available to a machine principal) */
+            /** @description `FORBIDDEN_DETAIL`: the caller is a machine principal, or a system admin stopped at someone else's personal context (the sentence share and unshare give there, naming the context's person) */
             403: {
                 headers: {
                     [name: string]: unknown;
