@@ -135,7 +135,7 @@ read -r -d '' GATES <<'EOF' || true
 audit_gate|file:crates/temper-services/src/authz/audit_gate.rs
 connection|file:crates/temper-services/src/authz/connection.rs
 context_admin|file:crates/temper-services/src/authz/context_admin.rs
-context_share_read|file:crates/temper-services/src/authz/context_share_read.rs
+context_share_read|file:crates/temper-services/src/authz/context_share_read.rs;file:crates/temper-services/src/authz/context_admin.rs
 grant|file:crates/temper-services/src/authz/grant.rs;block:enum:GrantAuthority:crates/temper-services/src/services/access_service.rs
 machine|file:crates/temper-services/src/authz/machine.rs;block:enum:MachineRegistrationAuthority:crates/temper-services/src/services/machine_authz.rs;block:const:MAX_MACHINE_TEAM_ROLE:crates/temper-services/src/services/machine_authz.rs;block:fn:authorize_registration:crates/temper-services/src/services/machine_authz.rs;block:fn:contain_target_team:crates/temper-services/src/services/machine_authz.rs;block:fn:contain_reach:crates/temper-services/src/services/machine_authz.rs
 read_gates|file:crates/temper-services/src/authz/read_gates.rs
@@ -594,20 +594,23 @@ current_gates() {
 # "and nothing else" were corrected in the same change (auth/mod.rs, access_service.rs,
 # machine_authz.rs, authz/subscription.rs, authz/two_sided.rs, types/admin.rs, cli.rs).
 # REVIEWED 2026-12-16 (a context's team shares are listed, #1522) — new gate `context_share_read`
-# (`authz/context_share_read.rs`): it calls `ContextAdminAuthority::resolve` and admits only its
-# `Administers` and `SystemAdmin` arms and renders every denial as
-# `CONTEXT_REFUSAL`. It holds no machine arm: its one caller, `context_service::list_shares`, takes a
-# `HumanPrincipal`, and the route is `AuthUser`, so a machine is refused at the route as on share
-# and unshare. Five new claims, each read against it: the `list_shares` handler doc and
-# utoipa 404 (`handlers/contexts.rs` 6 -> 7), `context_service::list_shares`'s doc (16 -> 17), the
-# `context shares` help (`cli.rs` 36 -> 37) and the `context_read` description (`service.rs` 6 -> 7)
-# all say owner, owning-team manager, or a system admin outside someone else's personal context.
-# `types/team.rs` 16 -> 18 is `TeamDetail.shared_contexts`' audience, "manages this team or is a
-# system admin (on the root or the gating team, a system admin only)", which is `team_detail`'s
-# `manages` (`is_system_admin`, then `can_manage` by direct role off the root and gating team), the
-# same predicate `children` uses, and its row rule: a system admin is shown a row they read or one
-# `context_personal_owner` says is nobody's personal space, never someone else's personal context.
-# No existing gate moved.
+# over `authz/context_share_read.rs` and `authz/context_admin.rs`, whose arms it delegates to: it
+# calls `ContextAdminAuthority::resolve`, admits only its `Administers` arm and its `SystemAdmin` arm
+# when `context_service::context_exists` holds, and renders every denial as `CONTEXT_REFUSAL`. It
+# holds no machine arm: its one caller, `context_service::list_shares`, takes a `HumanPrincipal`, and
+# the route is `AuthUser`, so a machine is refused at the route as on share and unshare. Seven new
+# claims, each read against it. Five say owner, owning-team manager, or a system admin outside
+# someone else's personal context, with a missing id refused: the `list_shares` handler doc and
+# utoipa 404 (`handlers/contexts.rs` 6 -> 7), `context_service::list_shares`'s doc and
+# `context_exists`'s doc (16 -> 18), the `context shares` help (`cli.rs` 36 -> 37), and the
+# `context_read` view `shares` description (`service.rs` 6 -> 7). The same `service.rs` change adds
+# `shared_contexts` to the `team_read` view `detail` description, a line already counted. The last
+# two are `types/team.rs` 16 -> 18, `TeamDetail.shared_contexts`' audience: "manages this team or is
+# a system admin (on the root or the gating team, a system admin only)" is `team_detail`'s `manages`
+# (`is_system_admin`, then `can_manage` by direct role off the root and gating team), the predicate
+# `children` uses; its row rule shows a system admin only rows they read
+# (`context_readable_by_profile`) plus rows `context_personal_owner` says are nobody's personal
+# space. No existing gate moved.
 read -r -d '' BASELINE <<'EOF' || true
 claim crates/temper-api/src/handlers/access.rs 44 is_system_admin
 claim crates/temper-api/src/handlers/admin_directory.rs 4 is_system_admin
@@ -659,7 +662,7 @@ claim crates/temper-services/src/services/access_service.rs 11 is_system_admin
 claim crates/temper-services/src/services/admin_directory_service.rs 1 is_system_admin
 claim crates/temper-services/src/services/cogmap_service.rs 4 two_sided
 claim crates/temper-services/src/services/connection_service.rs 8 connection
-claim crates/temper-services/src/services/context_service.rs 17 context_admin,context_share_read
+claim crates/temper-services/src/services/context_service.rs 18 context_admin,context_share_read
 claim crates/temper-services/src/services/embed_service.rs 1 -
 claim crates/temper-services/src/services/erasure_retention_service.rs 1 is_system_admin
 claim crates/temper-services/src/services/erasure_service.rs 1 is_system_admin
@@ -678,7 +681,7 @@ claim crates/temper-services/src/services/team_service.rs 43 require_manage_on_t
 gate audit_gate 1fbda4416657
 gate connection 66c36643c716
 gate context_admin 50b450d98cd5
-gate context_share_read 624cfb262d86
+gate context_share_read dba659718a9f
 gate grant bccea040b6cf
 gate machine 7069748d6812
 gate read_gates 6a6ce4847fbc

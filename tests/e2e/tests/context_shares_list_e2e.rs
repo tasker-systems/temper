@@ -152,6 +152,13 @@ async fn the_sharing_authority_lists_the_shares_and_everyone_else_gets_not_found
     assert_eq!(missing_status, StatusCode::NOT_FOUND, "{missing_body}");
 
     let before = ledger_len(&pool).await;
+    let (status, _) = get(&app, &app.token, &path).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        ledger_len(&pool).await,
+        before,
+        "an admitted read leaves no ledger record"
+    );
     for (who, token) in [("member", &member_token), ("stranger", &stranger_token)] {
         let (status, body) = get(&app, token, &path).await;
         assert_eq!(
@@ -398,4 +405,255 @@ async fn a_machine_is_refused_the_share_list(pool: sqlx::PgPool) {
     .expect_err("a machine is refused over MCP");
     assert_eq!(err.code, ErrorCode::INVALID_REQUEST, "{err:?}");
     assert!(err.message.ends_with(refusal), "{err:?}");
+}
+
+/// The not-found a person gets for a context id that does not exist, from the list route.
+async fn missing_refusal(app: &common::E2eTestApp, token: &str) -> Value {
+    let (status, body) = get(
+        app,
+        token,
+        &format!("/api/contexts/{}/teams", Uuid::now_v7()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    body
+}
+
+/// A context owned by a team: the team's owner and a maintainer administer it and list its shares;
+/// a plain member of the owning team reads the context but is refused as for a missing one.
+///
+/// FAILS IF the owning-team manager arm (`can_manage`, direct role) stops admitting a maintainer,
+/// or widens to a plain member, on either door.
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn a_team_owned_contexts_managers_list_its_shares_and_a_plain_member_is_refused(
+    pool: sqlx::PgPool,
+) {
+    let app = common::setup_relay(pool.clone()).await;
+    provision(&app, &app.token).await;
+    let member_token = common::generate_second_user_jwt();
+    let member = provision(&app, &member_token).await;
+    let maintainer_token = common::generate_third_user_jwt();
+    let maintainer = provision(&app, &maintainer_token).await;
+
+    let owning = app
+        .client
+        .teams()
+        .create(&TeamCreateRequest {
+            slug: "owning-team".to_owned(),
+            name: None,
+            parent: None,
+            parents: None,
+            auto_join_role: None,
+        })
+        .await
+        .expect("owner creates the owning team");
+    for (profile_id, role) in [
+        (member, TeamRole::Member),
+        (maintainer, TeamRole::Maintainer),
+    ] {
+        app.client
+            .teams()
+            .add_member(owning.id, &AddMemberRequest { profile_id, role })
+            .await
+            .expect("owner seats the member and the maintainer");
+    }
+    let target = app
+        .client
+        .teams()
+        .create(&TeamCreateRequest {
+            slug: "share-target".to_owned(),
+            name: None,
+            parent: None,
+            parents: None,
+            auto_join_role: None,
+        })
+        .await
+        .expect("owner creates the target team");
+    let context = app
+        .client
+        .contexts()
+        .create(
+            "owned-by-team",
+            Some(temper_core::context_ref::ContextOwnerRef::Team(
+                "owning-team".to_owned(),
+            )),
+        )
+        .await
+        .expect("owner creates a team-owned context");
+    app.client
+        .contexts()
+        .share_team(*context.id, &ShareContextRequest { team_id: target.id })
+        .await
+        .expect("owner shares it into the target team");
+
+    let path = format!("/api/contexts/{}/teams", *context.id);
+    let expected = json!([{ "team_id": target.id, "team_slug": "share-target" }]);
+    for (who, token) in [("owner", &app.token), ("maintainer", &maintainer_token)] {
+        let (status, body) = get(&app, token, &path).await;
+        assert_eq!(status, StatusCode::OK, "{who}: {body}");
+        assert_eq!(body, expected, "{who} lists the share");
+    }
+
+    let (status, _) = get(
+        &app,
+        &member_token,
+        &format!("/api/contexts/{}", *context.id),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "the plain member reads the context");
+    let (status, body) = get(&app, &member_token, &path).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(body, missing_refusal(&app, &member_token).await);
+
+    let svc = app.mcp_relay_service().await;
+    let listed = one_json(
+        &context_read(
+            &svc,
+            &app.relay_parts_for(&maintainer_token),
+            input(json!({ "view": "shares", "id": *context.id })),
+        )
+        .await
+        .expect("the maintainer lists over MCP"),
+    );
+    assert_eq!(listed, expected);
+    let refused = context_read(
+        &svc,
+        &app.relay_parts_for(&member_token),
+        input(json!({ "view": "shares", "id": *context.id })),
+    )
+    .await
+    .expect_err("the plain member is refused over MCP");
+    assert_eq!(refused.code, ErrorCode::INVALID_PARAMS, "{refused:?}");
+}
+
+/// A system admin outside the context's owning team lists a team-owned context's shares, is
+/// refused as for a missing context on another person's personal context, and is refused on an id
+/// that does not exist rather than told it is shared into nothing, on both doors.
+///
+/// FAILS IF the admin arm stops admitting a team-owned context, starts reaching someone else's
+/// personal context, or admits an id with no context behind it.
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn a_system_admin_lists_a_team_owned_context_but_not_a_personal_or_missing_one(
+    pool: sqlx::PgPool,
+) {
+    let app = common::setup_relay(pool.clone()).await;
+    provision(&app, &app.token).await;
+    let admin_token = common::generate_third_user_jwt();
+    let admin = provision(&app, &admin_token).await;
+    common::approved_admin(&pool, admin).await;
+
+    let target = app
+        .client
+        .teams()
+        .create(&TeamCreateRequest {
+            slug: "admin-arm-team".to_owned(),
+            name: None,
+            parent: None,
+            parents: None,
+            auto_join_role: None,
+        })
+        .await
+        .expect("owner creates team T");
+    let team_owned = app
+        .client
+        .contexts()
+        .create(
+            "admin-arm-team-owned",
+            Some(temper_core::context_ref::ContextOwnerRef::Team(
+                "admin-arm-team".to_owned(),
+            )),
+        )
+        .await
+        .expect("owner creates a context owned by T");
+    let personal = app
+        .client
+        .contexts()
+        .create("admin-arm-personal", None)
+        .await
+        .expect("owner creates a personal context");
+    for id in [*team_owned.id, *personal.id] {
+        app.client
+            .contexts()
+            .share_team(id, &ShareContextRequest { team_id: target.id })
+            .await
+            .expect("owner shares it into T");
+    }
+
+    // The admin does not read the team-owned context: admission is the admin arm's alone.
+    let (status, _) = get(
+        &app,
+        &admin_token,
+        &format!("/api/contexts/{}", *team_owned.id),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "the admin does not read it");
+
+    let (status, body) = get(
+        &app,
+        &admin_token,
+        &format!("/api/contexts/{}/teams", *team_owned.id),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body,
+        json!([{ "team_id": target.id, "team_slug": "admin-arm-team" }])
+    );
+
+    let missing = Uuid::now_v7();
+    let (status, missing_body) = get(
+        &app,
+        &admin_token,
+        &format!("/api/contexts/{missing}/teams"),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "a missing id is refused, not answered as shared into nothing: {missing_body}"
+    );
+
+    let (status, body) = get(
+        &app,
+        &admin_token,
+        &format!("/api/contexts/{}/teams", *personal.id),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(
+        body, missing_body,
+        "another person's personal context is refused as a missing one"
+    );
+
+    let svc = app.mcp_relay_service().await;
+    let parts = app.relay_parts_for(&admin_token);
+    let listed = one_json(
+        &context_read(
+            &svc,
+            &parts,
+            input(json!({ "view": "shares", "id": *team_owned.id })),
+        )
+        .await
+        .expect("the admin lists over MCP"),
+    );
+    assert_eq!(
+        listed,
+        json!([{ "team_id": target.id, "team_slug": "admin-arm-team" }])
+    );
+    let missing_over_mcp = context_read(
+        &svc,
+        &parts,
+        input(json!({ "view": "shares", "id": missing })),
+    )
+    .await
+    .expect_err("a missing id is refused over MCP");
+    assert_eq!(missing_over_mcp.code, ErrorCode::INVALID_PARAMS);
+    let personal_over_mcp = context_read(
+        &svc,
+        &parts,
+        input(json!({ "view": "shares", "id": *personal.id })),
+    )
+    .await
+    .expect_err("another person's personal context is refused over MCP");
+    assert_eq!(personal_over_mcp.message, missing_over_mcp.message);
 }

@@ -5,7 +5,9 @@
 //! A list has no target team, so the context side is the whole question here, and it is asked by
 //! **calling** [`super::ContextAdminAuthority`], whose admitting arms are exactly that side: the
 //! object probe `context_service::caller_administers_context`, then the system-admin arm that stops
-//! at personal space. Nothing is restated.
+//! at personal space. Nothing is restated. The admin arm admits by authority rather than by the
+//! row, so it also asks `context_service::context_exists`, the probe share and unshare run after
+//! their gate: a missing id is refused here as it is there.
 //!
 //! What differs is the refusal. Every denial renders the not-found a missing context gets
 //! (`CONTEXT_REFUSAL`): the shares name teams, so even a caller who reads the context learns
@@ -19,14 +21,14 @@ use uuid::Uuid;
 
 use super::{ContextAdminAuthority, Principal, ScopedAuthority};
 use crate::error::{ApiError, ApiResult};
-use crate::services::context_service::CONTEXT_REFUSAL;
+use crate::services::context_service::{self, CONTEXT_REFUSAL};
 
 /// Who may list a context's team shares.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ContextShareReadAuthority {
     /// The profile owner of a personal context, or a caller who `can_manage` its owning team.
     Administers,
-    /// A system admin, on any context but someone else's personal one.
+    /// A system admin, on any existing context but someone else's personal one.
     SystemAdmin,
     /// Anyone else → the missing-context `404`.
     None,
@@ -40,7 +42,15 @@ impl ScopedAuthority for ContextShareReadAuthority {
         Ok(
             match ContextAdminAuthority::resolve(pool, principal, context_id).await? {
                 ContextAdminAuthority::Administers => ContextShareReadAuthority::Administers,
-                ContextAdminAuthority::SystemAdmin => ContextShareReadAuthority::SystemAdmin,
+                // The admin arm admits by authority, not by the row: an id with no context behind
+                // it would otherwise be answered as shared into nothing.
+                ContextAdminAuthority::SystemAdmin => {
+                    if context_service::context_exists(pool, context_id).await? {
+                        ContextShareReadAuthority::SystemAdmin
+                    } else {
+                        ContextShareReadAuthority::None
+                    }
+                }
                 ContextAdminAuthority::ReadOnly
                 | ContextAdminAuthority::Invisible
                 | ContextAdminAuthority::AdminStoppedAtPersonalSpace(_) => {

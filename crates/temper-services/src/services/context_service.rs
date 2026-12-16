@@ -729,13 +729,7 @@ async fn ensure_context_and_team_exist(
     context_id: uuid::Uuid,
     team_id: uuid::Uuid,
 ) -> ApiResult<()> {
-    let context_exists = sqlx::query_scalar!(
-        r#"SELECT EXISTS(SELECT 1 FROM kb_contexts WHERE id = $1) AS "ok!""#,
-        context_id
-    )
-    .fetch_one(pool)
-    .await?;
-    if !context_exists {
+    if !context_exists(pool, context_id).await? {
         return Err(ApiError::NotFound("context not found".to_string()));
     }
     let team_exists = sqlx::query_scalar!(
@@ -748,6 +742,17 @@ async fn ensure_context_and_team_exist(
         return Err(ApiError::NotFound("team not found".to_string()));
     }
     Ok(())
+}
+
+/// Whether a context row exists, live or retired. A system admin's arm admits by authority alone,
+/// so a gate that admits it asks this before acting on the id.
+pub(crate) async fn context_exists(pool: &PgPool, context_id: uuid::Uuid) -> ApiResult<bool> {
+    Ok(sqlx::query_scalar!(
+        r#"SELECT EXISTS(SELECT 1 FROM kb_contexts WHERE id = $1) AS "ok!""#,
+        context_id
+    )
+    .fetch_one(pool)
+    .await?)
 }
 
 /// Whether a context is someone else's personal space: owned by a profile other than `caller`, or by
@@ -1219,7 +1224,8 @@ pub async fn list_shares(
 }
 
 /// The context's `kb_team_contexts` rows, by team slug: the one query behind [`list_shares`] and a
-/// transfer's inherited shares. Ungated; each caller gates first.
+/// transfer's inherited shares. A share into a deleted team is included: it can still be unshared,
+/// and it confers again on restore. Ungated; each caller gates first.
 async fn team_shares(pool: &PgPool, context_id: uuid::Uuid) -> ApiResult<Vec<ContextTeamShare>> {
     Ok(sqlx::query!(
         r#"SELECT tc.team_id AS "team_id!", t.slug AS "slug!"
