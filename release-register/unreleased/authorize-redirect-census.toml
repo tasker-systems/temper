@@ -1,0 +1,51 @@
+title    = "The Auth0 proxy logs redirect census lines at authorize and on a successful code exchange until 2027-02-01 UTC"
+pr       = "self"
+classes  = ["behavioral"]
+surfaces = ["internal"]
+status   = "signal-only"
+body = '''
+What changed: on an instance fronted by an external IdP, the Auth0 proxy writes one-line
+`console.info` JSON records about the redirect_uris clients use. There are two events:
+
+- `oauth.authorize.redirect_census`: one line for each `GET /oauth/authorize` request the proxy
+  answers (`proxyAuthorize`), with `outcome` set to `redirected` or `refused`. A refused request
+  also carries `refusal`: `invalid_redirect_uri`, `missing_state` or `proxy_secret_unavailable`.
+- `oauth.token.redirect_census`: one line when Auth0 answers an `authorization_code` exchange at
+  `POST /oauth/token` (`proxyToken`) with 200. It is logged for the client's own redirect_uri,
+  before the loopback rewrite to the relay. Its `client_id` comes from the form body only. The
+  proxy does not forward the `Authorization` header to Auth0, so a client_id carried there is
+  never checked and never logged. `redirect_checked` is true when the request carried exactly
+  one redirect_uri and the proxy forwarded it to Auth0 unchanged, so Auth0 compared it with the
+  one the login used. It is false for a loopback redirect_uri, which Auth0 saw only as the
+  relay, for an exchange with no redirect_uri, and for a request that repeats `grant_type`,
+  `client_id`, `redirect_uri` or `code`.
+
+Both lines carry the `client_id` and the redirect_uri's shape. For a loopback redirect_uri the
+shape is the host form (`127.0.0.1`, `localhost` or `[::1]`, never the port) and the path. For any
+other redirect_uri it is the scheme, the host, and the path. A port appears only when it is not
+the scheme's default and the host is not a loopback name: `https://localhost:<port>`,
+`localhost.`, `*.localhost` and `[::ffff:127.0.0.1]` keep the host and drop the port. A
+private-use redirect_uri (RFC 8252) logs its scheme, host and path: `com.example.app:/cb` has
+`host: null`, and `com.example.app://cb` has the host and an empty path. A URI with no host whose
+path does not start with `/` (`mailto:`, `data:`, `urn:`) logs `opaque: true` and its scheme
+only. An absent or unparseable redirect_uri logs `unparseable: true`.
+
+`client_id` is capped at 128 characters, `scheme` at 32, and `host` and `path` at 256 each, with
+`truncated: true` when any is cut. All four are caller-chosen text: a redirect path or
+custom-scheme host that carries a secret is logged up to the cap.
+No query, fragment, loopback port, userinfo, state, PKCE value, code, nonce, login hint, IP or
+user agent is logged. Both lines stop at `REDIRECT_CENSUS_WINDOW_END_MS` (2027-02-01T00:00:00Z),
+and after that the census does nothing.
+
+Reading the census: authorize lines are unverified claims. `/oauth/authorize` is unauthenticated,
+so anyone can write a line that pairs any client_id with any redirect_uri. Read them as candidates
+and never apply them as a list. A token line shows that a real login completed. Only a token line
+with `redirect_checked: true` also shows that Auth0 matched its redirect_uri, so only those lines
+may seed a redirect_uri allowlist. A loopback path on a token line is what an authenticated client
+claimed.
+
+Who observes: the operator reading the deployment's function logs. Responses are unchanged: the
+status, headers, body, redirect target and state handling are identical, and a failure while
+logging is swallowed. AS-mode instances do not reach the proxy and log nothing. Release
+relevance: signal-only.
+'''
