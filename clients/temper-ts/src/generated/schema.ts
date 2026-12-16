@@ -6380,8 +6380,11 @@ export interface components {
             updated: string;
         };
         /**
-         * @description One team a context is shared into (a `kb_team_contexts` row): its members, and the members of
-         *     the teams beneath it, read the context. An element of the `GET /api/contexts/{id}/teams` answer.
+         * @description One team a context is shared into (a `kb_team_contexts` row). While the team is live, its
+         *     members, and the members of the live teams beneath it, read the context. A share into a deleted
+         *     team is still listed, since it can still be unshared and it confers again if the team is
+         *     restored, but it confers no read while the team is deleted. An element of the
+         *     `GET /api/contexts/{id}/teams` answer.
          */
         ContextTeamShare: {
             /** Format: uuid */
@@ -12547,8 +12550,8 @@ export interface components {
              * @description The live contexts shared into this team (`kb_team_contexts` rows), for a caller who manages
              *     this team or is a system admin (on the root or the gating team, a system admin only): the
              *     same audience as `children`. A manager reads each of them through the share; a system admin
-             *     is shown those they read and those that are nobody's personal space, never someone else's
-             *     personal context. Empty for everyone else.
+             *     is shown only those they read, plus those that are nobody's personal space. Empty for
+             *     everyone else.
              */
             shared_contexts?: components["schemas"]["TeamSharedContext"][];
             slug: string;

@@ -129,8 +129,11 @@ can_write: boolean,
 retired: boolean, };
 
 /**
- * One team a context is shared into (a `kb_team_contexts` row): its members, and the members of
- * the teams beneath it, read the context. An element of the `GET /api/contexts/{id}/teams` answer.
+ * One team a context is shared into (a `kb_team_contexts` row). While the team is live, its
+ * members, and the members of the live teams beneath it, read the context. A share into a deleted
+ * team is still listed, since it can still be unshared and it confers again if the team is
+ * restored, but it confers no read while the team is deleted. An element of the
+ * `GET /api/contexts/{id}/teams` answer.
  */
 export type ContextTeamShare = { team_id: string, 
 /**
