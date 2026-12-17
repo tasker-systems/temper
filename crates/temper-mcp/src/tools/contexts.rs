@@ -224,6 +224,41 @@ pub async fn get_context(
     ]))
 }
 
+/// The teams a context is shared into, through the door. Gated at the API to whoever may share or
+/// unshare the context. A system admin stopped at someone else's personal context gets the
+/// personal-space `403` share and unshare give there, naming whose it is. Any other person it
+/// refuses gets the missing-context `404`, whose sentence the agent receives unchanged, so they
+/// cannot tell a denial from a missing context. A machine principal is refused at the route, as on
+/// share and unshare.
+pub async fn list_context_shares(
+    svc: &TemperMcpService,
+    parts: &http::request::Parts,
+    context_id: Uuid,
+) -> Result<CallToolResult, rmcp::ErrorData> {
+    let shares = svc
+        .relay_client(parts)?
+        .contexts()
+        .list_shares(context_id)
+        .await
+        .across_auth(|e| match e {
+            ClientError::NotFound { message } => rmcp::ErrorData::invalid_params(message, None),
+            // A machine principal refused at the route, or a system admin stopped at someone else's
+            // personal context: the server's own sentence, as on share and unshare.
+            ClientError::ForbiddenDetail { message } => rmcp::ErrorData::new(
+                rmcp::model::ErrorCode::INVALID_REQUEST,
+                format!("context_read shares: {message}"),
+                None,
+            ),
+            other => {
+                rmcp::ErrorData::internal_error(format!("Failed to list shares: {other}"), None)
+            }
+        })?;
+
+    Ok(CallToolResult::success(vec![
+        rmcp::model::ContentBlock::text(to_text(&shares)),
+    ]))
+}
+
 pub async fn create_context(
     svc: &TemperMcpService,
     parts: &http::request::Parts,
@@ -355,6 +390,10 @@ pub enum ContextReadView {
     List,
     /// Get details of a specific context by UUID.
     Get,
+    /// List the teams a context (by UUID, in `id`) is shared into. Answered to whoever may share or
+    /// unshare it. An instance administrator stopped at someone else's personal context is told
+    /// whose it is; anyone else, and an id with no context, is answered as for a missing context.
+    Shares,
     /// Read the context's materialized regions (most salient first).
     Shape,
     /// Read per-region analytics metrics for the context.
@@ -380,10 +419,10 @@ pub enum ContextReadView {
 pub struct ContextReadInput {
     /// Which context read to perform.
     pub view: ContextReadView,
-    /// Context UUID. Required for `get`; ignored for `list`.
+    /// Context UUID. Required for `get` and `shares`; ignored for `list`.
     #[serde(default)]
     pub id: Option<Uuid>,
-    /// Context ref (`@me/<slug>`, `+<team>/<slug>`, or UUID). Required for `shape`, `metrics`, `analytics` and `changes`; ignored for `list` and `get`.
+    /// Context ref (`@me/<slug>`, `+<team>/<slug>`, or UUID). Required for `shape`, `metrics`, `analytics` and `changes`; ignored for `list`, `get` and `shares`.
     #[serde(default)]
     pub context: Option<String>,
     /// Optional lens ref to filter regions. Used with `shape` and `metrics`.
@@ -413,6 +452,12 @@ pub async fn context_read(
                 rmcp::ErrorData::invalid_params("get requires `id`".to_string(), None)
             })?;
             get_context(svc, parts, GetContextInput { id }).await
+        }
+        ContextReadView::Shares => {
+            let id = input.id.ok_or_else(|| {
+                rmcp::ErrorData::invalid_params("shares requires `id`".to_string(), None)
+            })?;
+            list_context_shares(svc, parts, id).await
         }
         ContextReadView::Shape => {
             let context = input.context.ok_or_else(|| {

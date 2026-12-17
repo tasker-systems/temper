@@ -153,6 +153,7 @@ from temper.generated.models.context_panorama import ContextPanorama
 from temper.generated.models.context_resolution import ContextResolution
 from temper.generated.models.context_row import ContextRow
 from temper.generated.models.context_row_with_counts import ContextRowWithCounts
+from temper.generated.models.context_team_share import ContextTeamShare
 from temper.generated.models.create_cogmap_outcome import CreateCogmapOutcome
 from temper.generated.models.create_cogmap_request import CreateCogmapRequest
 from temper.generated.models.create_invitation_request import CreateInvitationRequest
@@ -501,6 +502,7 @@ from temper.generated.models.team_member_source import TeamMemberSource
 from temper.generated.models.team_ref import TeamRef
 from temper.generated.models.team_role import TeamRole
 from temper.generated.models.team_row import TeamRow
+from temper.generated.models.team_shared_context import TeamSharedContext
 from temper.generated.models.team_spec import TeamSpec
 from temper.generated.models.team_update_request import TeamUpdateRequest
 from temper.generated.models.territory import Territory
