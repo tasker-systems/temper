@@ -5,6 +5,7 @@
 //! The `DocType`-dependent half of the graph (edge declarations, traversal
 //! rows, subgraph responses) lives in `temper_workflow::types::graph`.
 
+use chrono::SubsecRound;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -298,16 +299,22 @@ pub struct GraphEdgeRow {
 /// sibling of the `/edges` listing (spec D-F4: the bound lives at the read, with declared
 /// disclosure; the incumbent array endpoint is untouched).
 ///
+/// The read pages by keyset over its order, `created DESC, id`: `next` names the last row of this
+/// page, and passing it back as `after` reads the rows that follow it in that order. Rows that tie
+/// on `created` are ordered by `id`, so a walk from the first page to the one whose `next` is
+/// `null` returns every row exactly once, for a set of edges that does not change during the
+/// walk. Each page re-runs the visibility gate for the caller.
+///
 /// The envelope carries its own paging state, so a caller can tell a whole set from a bounded
-/// page without knowing what it asked for — the same property `ResourceListResponse` gives the
-/// resource list, built the same way: through [`ResourceConnections::new`], which derives
-/// `returned` and `truncated` from the page rather than trusting a caller to keep them consistent
-/// with `rows`.
+/// page without knowing what it asked for, built through [`ResourceConnections::new`], which
+/// derives `returned`, `truncated` and `next` from the page rather than trusting a caller to keep
+/// them consistent with `rows`.
 ///
 /// `total` is the FILTERED count — every incident edge the visibility gate admits, before
-/// `limit`. It rides the same `edges_visible_to` join the rows do; the service constructs the
-/// count from the listing's own predicate (see `edge_service::list_resource_connections`), so a
-/// row hidden from the listing is hidden from the denominator too.
+/// `limit` and regardless of `after`. It rides the same `edges_visible_to` join the rows do; the
+/// service constructs the count from the listing's own predicate (see
+/// `edge_service::list_resource_connections`), so a row hidden from the listing is hidden from the
+/// denominator too.
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "typescript", ts(export, export_to = "graph.ts"))]
 #[cfg_attr(feature = "web-api", derive(utoipa::ToSchema))]
@@ -316,7 +323,8 @@ pub struct ResourceConnections {
     /// The incident edges this page returns, in the same row shape the `/edges` listing
     /// answers in. A single shape for the row, two shapes for the read.
     pub rows: Vec<GraphEdgeRow>,
-    /// Every incident edge the caller can see — the filtered match count, before `limit`.
+    /// Every incident edge the caller can see — the filtered match count, before `limit` and
+    /// regardless of `after`. The same number on every page of one walk, unless edges change.
     pub total: i64,
     /// The effective limit the server applied after clamping. An echo of what ran, not
     /// of what was asked.
@@ -324,29 +332,98 @@ pub struct ResourceConnections {
     /// This page's row count. Always `rows.len()`; carried explicitly so the count
     /// survives a projection that drops or summarizes the rows.
     pub returned: i64,
-    /// Are there matching edges beyond this page? Derived as the resource-list read derives
-    /// its own: `offset + returned < total` (`ResourceListResponse::new`, echoed in the
-    /// `SeedAxis` doc in `bound.ts`). This read pages from the top — there is no offset
-    /// parameter — so the derivation collapses to `returned < total` here; it is still computed
-    /// from the page in the constructor, never trusted to a caller, and still deliberately not
-    /// spelled `total > returned`, which is the form that lies on the last page of any walk
-    /// that ever grows an offset.
+    /// Are there visible edges after this page, in the read's order? `true` exactly when
+    /// `next` is present. The read fetches one row past `limit` to answer it, so it holds on
+    /// every page of a walk, including a page read with `after`; it is not derived from
+    /// `total`, which counts the rows before this page as well as after it.
     pub truncated: bool,
+    /// The position to continue from: pass it back unchanged as `after` to read the next page.
+    /// `null` on the last page. It names a position (the last row's `created` and edge id) and
+    /// grants nothing; the next page is gated for whoever reads it.
+    pub next: Option<String>,
 }
 
 impl ResourceConnections {
-    /// Assemble the page and derive its paging state from it — the one place `returned` and
-    /// `truncated` are computed, mirroring [`crate::types::resource::ResourceListResponse::new`].
+    /// Assemble the page and derive its paging state from it — the one place `returned`,
+    /// `truncated` and `next` are computed.
+    ///
+    /// `rows` is the read fetched with one row of lookahead: up to `limit + 1` rows in the read's
+    /// order. A row past `limit` is dropped here and is the evidence that more remain; `next` is
+    /// then the position of the last row kept. `limit` is at least 1 (the handler clamps it).
     #[must_use]
-    pub fn new(rows: Vec<GraphEdgeRow>, total: i64, limit: i64) -> Self {
+    pub fn new(mut rows: Vec<GraphEdgeRow>, total: i64, limit: i64) -> Self {
+        let keep = usize::try_from(limit.max(1)).unwrap_or(usize::MAX);
+        let truncated = rows.len() > keep;
+        rows.truncate(keep);
+        let next = if truncated {
+            rows.last().map(|row| ConnectionsCursor::of(row).encode())
+        } else {
+            None
+        };
         let returned = rows.len() as i64;
         Self {
             rows,
             total,
             limit,
             returned,
-            truncated: returned < total,
+            truncated,
+            next,
         }
+    }
+}
+
+/// A position in the connections read's `created DESC, id` order: the `created` and edge id of
+/// the last row of a page. It travels as the string in [`ResourceConnections::next`] and comes
+/// back as the `after` query parameter.
+///
+/// It carries position and no authority: each page re-runs the read gate for its caller, so a
+/// cursor handed to another principal, or replayed after access is revoked, reveals nothing the
+/// read would not. That is why the string is legible rather than sealed. `created` is written at
+/// microsecond precision, Postgres's own, so the position compares equal to the row it names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConnectionsCursor {
+    /// The `created` of the last row on the previous page.
+    pub created: chrono::DateTime<chrono::Utc>,
+    /// The edge id of the last row on the previous page; breaks ties on `created`.
+    pub edge_id: EdgeId,
+}
+
+impl ConnectionsCursor {
+    /// The separator between the timestamp and the edge id. RFC 3339 never contains it.
+    const SEPARATOR: char = '_';
+
+    /// The position of `row`, with `created` truncated to microseconds: the precision the wire
+    /// form writes and Postgres stores. A row built in process can carry a finer clock reading;
+    /// truncating here means `parse(&of(row).encode()) == Some(of(row))` for every row.
+    #[must_use]
+    pub fn of(row: &GraphEdgeRow) -> Self {
+        Self {
+            created: row.created.trunc_subsecs(6),
+            edge_id: row.edge_id,
+        }
+    }
+
+    /// The wire form: `<created as RFC 3339, UTC, microseconds>_<edge id>`.
+    #[must_use]
+    pub fn encode(&self) -> String {
+        format!(
+            "{}{}{}",
+            self.created
+                .to_rfc3339_opts(chrono::SecondsFormat::Micros, true),
+            Self::SEPARATOR,
+            self.edge_id.as_uuid()
+        )
+    }
+
+    /// Read the wire form back, or `None` when `raw` is not one.
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        let (created, id) = raw.split_once(Self::SEPARATOR)?;
+        let created = chrono::DateTime::parse_from_rfc3339(created)
+            .ok()?
+            .with_timezone(&chrono::Utc);
+        let edge_id = EdgeId::from(Uuid::parse_str(id).ok()?);
+        Some(Self { created, edge_id })
     }
 }
 
@@ -389,20 +466,38 @@ mod resource_graph_tests {
         assert_eq!(page.rows.len(), 2);
     }
 
-    /// A page that hides rows is truncated — the disclosure the panel states.
+    /// A lookahead row past `limit` is dropped, and it is what makes the page truncated: more
+    /// visible edges follow, and `next` names the last row kept.
     #[test]
-    fn truncated_is_true_when_the_page_hides_rows() {
-        let page = ResourceConnections::new(vec![edge_row("e1"), edge_row("e2")], 5, 50);
+    fn a_lookahead_row_truncates_and_names_the_last_kept_row() {
+        let rows = vec![edge_row("e1"), edge_row("e2"), edge_row("e3")];
+        let kept = rows[1].clone();
+        let page = ResourceConnections::new(rows, 5, 2);
         assert!(page.truncated);
+        assert_eq!(page.returned, 2);
+        assert_eq!(page.rows.len(), 2);
+        let next = ConnectionsCursor::parse(page.next.as_deref().expect("more remain"))
+            .expect("next is a position");
+        assert_eq!(next, ConnectionsCursor::of(&kept));
     }
 
-    /// The exact boundary is NOT truncated: `returned == total` means nothing is hidden.
-    /// This is the case the `total > returned` spelling would still get right today but
-    /// must not be rewritten into — the derivation is the page's, see the field's doc.
+    /// The last page of a walk is not truncated even though `total` exceeds `returned`: the
+    /// rows before it count toward `total`, not toward "more remain".
+    #[test]
+    fn the_last_page_of_a_walk_is_not_truncated() {
+        let page = ResourceConnections::new(vec![edge_row("e3")], 3, 2);
+        assert!(!page.truncated);
+        assert_eq!(page.next, None);
+        assert!(page.returned < page.total);
+    }
+
+    /// The exact boundary is NOT truncated: a full page with no lookahead row means nothing
+    /// follows it.
     #[test]
     fn truncated_is_false_at_the_exact_boundary() {
-        let page = ResourceConnections::new(vec![edge_row("e1"), edge_row("e2")], 2, 50);
+        let page = ResourceConnections::new(vec![edge_row("e1"), edge_row("e2")], 2, 2);
         assert!(!page.truncated);
+        assert_eq!(page.next, None);
         assert_eq!(page.returned, page.total);
     }
 
@@ -411,7 +506,58 @@ mod resource_graph_tests {
     fn an_empty_page_is_complete_not_truncated() {
         let page = ResourceConnections::new(vec![], 0, 50);
         assert!(!page.truncated);
+        assert_eq!(page.next, None);
         assert_eq!(page.total, 0);
+    }
+
+    // ── ConnectionsCursor ───────────────────────────────────────────────
+
+    /// The wire form reads back to the same position, at the microsecond precision Postgres
+    /// stores `created` at.
+    #[test]
+    fn a_cursor_round_trips_through_its_wire_form() {
+        let cursor = ConnectionsCursor {
+            created: chrono::DateTime::parse_from_rfc3339("2026-12-01T12:00:00.000001Z")
+                .unwrap()
+                .with_timezone(&chrono::Utc),
+            edge_id: EdgeId::from(Uuid::now_v7()),
+        };
+        let wire = cursor.encode();
+        assert!(wire.starts_with("2026-12-01T12:00:00.000001Z_"));
+        assert_eq!(ConnectionsCursor::parse(&wire), Some(cursor));
+    }
+
+    /// A row whose `created` is finer than a microsecond still names a position its own wire
+    /// form reads back to: `of` drops the nanoseconds the wire form and Postgres cannot hold.
+    #[test]
+    fn a_nanosecond_row_round_trips_through_its_cursor() {
+        let mut row = edge_row("e1");
+        row.created = chrono::DateTime::parse_from_rfc3339("2026-12-01T12:00:00.000001999Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        let cursor = ConnectionsCursor::of(&row);
+        assert_eq!(ConnectionsCursor::parse(&cursor.encode()), Some(cursor));
+        assert_eq!(
+            cursor.created,
+            chrono::DateTime::parse_from_rfc3339("2026-12-01T12:00:00.000001Z")
+                .unwrap()
+                .with_timezone(&chrono::Utc)
+        );
+    }
+
+    /// Anything the server did not issue in this form is not a position.
+    #[test]
+    fn a_malformed_cursor_does_not_parse() {
+        for bad in [
+            "",
+            "_",
+            "not-a-cursor",
+            "2026-12-01T12:00:00Z",
+            "2026-12-01T12:00:00Z_not-a-uuid",
+            "yesterday_019d1d24-2000-7379-8f26-ae4ae87bc5c6",
+        ] {
+            assert_eq!(ConnectionsCursor::parse(bad), None, "{bad:?}");
+        }
     }
 
     /// The wire type the panel consumes; constructed here so the constructor, not a test

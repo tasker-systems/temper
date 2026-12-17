@@ -2991,7 +2991,8 @@ export interface paths {
         /**
          * List a resource's relationships, bounded, with the filtered total stated
          * @description The additive sibling of [`list`] — the same gate and the same rows under a server-side
-         *     limit, plus the denominator the panel states. The incumbent endpoint is untouched.
+         *     limit, plus the denominator the panel states. The incumbent endpoint is untouched. Pages
+         *     continue by keyset: pass the answer's `next` back as `after` until `next` is null.
          */
         get: operations["list_resource_connections"];
         put?: never;
@@ -10196,16 +10197,22 @@ export interface components {
          *     sibling of the `/edges` listing (spec D-F4: the bound lives at the read, with declared
          *     disclosure; the incumbent array endpoint is untouched).
          *
+         *     The read pages by keyset over its order, `created DESC, id`: `next` names the last row of this
+         *     page, and passing it back as `after` reads the rows that follow it in that order. Rows that tie
+         *     on `created` are ordered by `id`, so a walk from the first page to the one whose `next` is
+         *     `null` returns every row exactly once, for a set of edges that does not change during the
+         *     walk. Each page re-runs the visibility gate for the caller.
+         *
          *     The envelope carries its own paging state, so a caller can tell a whole set from a bounded
-         *     page without knowing what it asked for — the same property `ResourceListResponse` gives the
-         *     resource list, built the same way: through [`ResourceConnections::new`], which derives
-         *     `returned` and `truncated` from the page rather than trusting a caller to keep them consistent
-         *     with `rows`.
+         *     page without knowing what it asked for, built through [`ResourceConnections::new`], which
+         *     derives `returned`, `truncated` and `next` from the page rather than trusting a caller to keep
+         *     them consistent with `rows`.
          *
          *     `total` is the FILTERED count — every incident edge the visibility gate admits, before
-         *     `limit`. It rides the same `edges_visible_to` join the rows do; the service constructs the
-         *     count from the listing's own predicate (see `edge_service::list_resource_connections`), so a
-         *     row hidden from the listing is hidden from the denominator too.
+         *     `limit` and regardless of `after`. It rides the same `edges_visible_to` join the rows do; the
+         *     service constructs the count from the listing's own predicate (see
+         *     `edge_service::list_resource_connections`), so a row hidden from the listing is hidden from the
+         *     denominator too.
          */
         ResourceConnections: {
             /**
@@ -10214,6 +10221,12 @@ export interface components {
              *     of what was asked.
              */
             limit: number;
+            /**
+             * @description The position to continue from: pass it back unchanged as `after` to read the next page.
+             *     `null` on the last page. It names a position (the last row's `created` and edge id) and
+             *     grants nothing; the next page is gated for whoever reads it.
+             */
+            next?: string | null;
             /**
              * Format: int64
              * @description This page's row count. Always `rows.len()`; carried explicitly so the count
@@ -10227,17 +10240,15 @@ export interface components {
             rows: components["schemas"]["GraphEdgeRow"][];
             /**
              * Format: int64
-             * @description Every incident edge the caller can see — the filtered match count, before `limit`.
+             * @description Every incident edge the caller can see — the filtered match count, before `limit` and
+             *     regardless of `after`. The same number on every page of one walk, unless edges change.
              */
             total: number;
             /**
-             * @description Are there matching edges beyond this page? Derived as the resource-list read derives
-             *     its own: `offset + returned < total` (`ResourceListResponse::new`, echoed in the
-             *     `SeedAxis` doc in `bound.ts`). This read pages from the top — there is no offset
-             *     parameter — so the derivation collapses to `returned < total` here; it is still computed
-             *     from the page in the constructor, never trusted to a caller, and still deliberately not
-             *     spelled `total > returned`, which is the form that lies on the last page of any walk
-             *     that ever grows an offset.
+             * @description Are there visible edges after this page, in the read's order? `true` exactly when
+             *     `next` is present. The read fetches one row past `limit` to answer it, so it holds on
+             *     every page of a walk, including a page read with `after`; it is not derived from
+             *     `total`, which counts the rows before this page as well as after it.
              */
             truncated: boolean;
         };
@@ -21402,6 +21413,13 @@ export interface operations {
             query?: {
                 /** @description Max connections to return (default 50, clamped to 1..=200). */
                 limit?: number | null;
+                /**
+                 * @description Continue after this position: the previous page's `next`, passed back unchanged. Omit it
+                 *     to read the first page. A value not in `next`'s form (`<RFC 3339 instant>_<edge uuid>`) is
+                 *     refused with 400. A well-formed position only places the read and admits nothing: every
+                 *     row on the page is gated for the caller.
+                 */
+                after?: string | null;
             };
             header?: {
                 /** @description The calling surface, for event-ledger attribution. Accepted values are `cli` and `sdk`; an absent or unrecognized value attributes the write to `web`. This is provenance, never authorization — an unrecognized value degrades, it never rejects. */
@@ -21422,6 +21440,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ResourceConnections"];
+                };
+            };
+            /** @description `after` is not in `next`'s form */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             /** @description Unauthorized */

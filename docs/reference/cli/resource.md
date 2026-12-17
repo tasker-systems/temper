@@ -307,6 +307,9 @@ Options:
       --vault <VAULT>
           Path to vault (overrides TEMPER_VAULT and auto-detection)
 
+      --after <AFTER>
+          Continue after this position: the `next` of the previous page, unchanged
+
       --format <FORMAT>
           Output format: json | toon (default: toon on a TTY, json otherwise). Precedence: --format → TEMPER_FORMAT → cli.format config → TTY default
 

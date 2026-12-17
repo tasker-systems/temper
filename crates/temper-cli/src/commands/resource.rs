@@ -2349,14 +2349,16 @@ fn render_local<T: serde::Serialize>(value: &T, format: crate::format::OutputFor
     Ok(())
 }
 
-/// `temper resource connections <ref> [--limit N]` — the resource's edges, one page.
+/// `temper resource connections <ref> [--limit N] [--after NEXT]` — the resource's edges, one
+/// page. The answer's `next` is the `--after` of the page that follows; it is null on the last.
 pub fn connections(
     r#ref: &str,
     limit: Option<i32>,
+    after: Option<String>,
     format: crate::format::OutputFormat,
 ) -> Result<()> {
     let id = temper_workflow::operations::parse_ref(r#ref)?.0;
-    let query = temper_core::types::query_params::ConnectionsQuery { limit };
+    let query = temper_core::types::query_params::ConnectionsQuery { limit, after };
     crate::actions::runtime::render_read(format, move |client| {
         Box::pin(async move { client.resources().list_connections(id, &query).await })
     })

@@ -13100,7 +13100,7 @@
           "Resources"
         ],
         "summary": "List a resource's relationships, bounded, with the filtered total stated",
-        "description": "The additive sibling of [`list`] — the same gate and the same rows under a server-side\nlimit, plus the denominator the panel states. The incumbent endpoint is untouched.",
+        "description": "The additive sibling of [`list`] — the same gate and the same rows under a server-side\nlimit, plus the denominator the panel states. The incumbent endpoint is untouched. Pages\ncontinue by keyset: pass the answer's `next` back as `after` until `next` is null.",
         "operationId": "list_resource_connections",
         "parameters": [
           {
@@ -13125,6 +13125,18 @@
               ],
               "format": "int32"
             }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Continue after this position: the previous page's `next`, passed back unchanged. Omit it\nto read the first page. A value not in `next`'s form (`<RFC 3339 instant>_<edge uuid>`) is\nrefused with 400. A well-formed position only places the read and admits nothing: every\nrow on the page is gated for the caller.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           }
         ],
         "responses": {
@@ -13134,6 +13146,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ResourceConnections"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`after` is not in `next`'s form",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -27507,7 +27529,7 @@
       },
       "ResourceConnections": {
         "type": "object",
-        "description": "The bounded connections envelope — the `/connections` read's response body, the additive\nsibling of the `/edges` listing (spec D-F4: the bound lives at the read, with declared\ndisclosure; the incumbent array endpoint is untouched).\n\nThe envelope carries its own paging state, so a caller can tell a whole set from a bounded\npage without knowing what it asked for — the same property `ResourceListResponse` gives the\nresource list, built the same way: through [`ResourceConnections::new`], which derives\n`returned` and `truncated` from the page rather than trusting a caller to keep them consistent\nwith `rows`.\n\n`total` is the FILTERED count — every incident edge the visibility gate admits, before\n`limit`. It rides the same `edges_visible_to` join the rows do; the service constructs the\ncount from the listing's own predicate (see `edge_service::list_resource_connections`), so a\nrow hidden from the listing is hidden from the denominator too.",
+        "description": "The bounded connections envelope — the `/connections` read's response body, the additive\nsibling of the `/edges` listing (spec D-F4: the bound lives at the read, with declared\ndisclosure; the incumbent array endpoint is untouched).\n\nThe read pages by keyset over its order, `created DESC, id`: `next` names the last row of this\npage, and passing it back as `after` reads the rows that follow it in that order. Rows that tie\non `created` are ordered by `id`, so a walk from the first page to the one whose `next` is\n`null` returns every row exactly once, for a set of edges that does not change during the\nwalk. Each page re-runs the visibility gate for the caller.\n\nThe envelope carries its own paging state, so a caller can tell a whole set from a bounded\npage without knowing what it asked for, built through [`ResourceConnections::new`], which\nderives `returned`, `truncated` and `next` from the page rather than trusting a caller to keep\nthem consistent with `rows`.\n\n`total` is the FILTERED count — every incident edge the visibility gate admits, before\n`limit` and regardless of `after`. It rides the same `edges_visible_to` join the rows do; the\nservice constructs the count from the listing's own predicate (see\n`edge_service::list_resource_connections`), so a row hidden from the listing is hidden from the\ndenominator too.",
         "required": [
           "rows",
           "total",
@@ -27520,6 +27542,13 @@
             "type": "integer",
             "format": "int64",
             "description": "The effective limit the server applied after clamping. An echo of what ran, not\nof what was asked."
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The position to continue from: pass it back unchanged as `after` to read the next page.\n`null` on the last page. It names a position (the last row's `created` and edge id) and\ngrants nothing; the next page is gated for whoever reads it."
           },
           "returned": {
             "type": "integer",
@@ -27536,11 +27565,11 @@
           "total": {
             "type": "integer",
             "format": "int64",
-            "description": "Every incident edge the caller can see — the filtered match count, before `limit`."
+            "description": "Every incident edge the caller can see — the filtered match count, before `limit` and\nregardless of `after`. The same number on every page of one walk, unless edges change."
           },
           "truncated": {
             "type": "boolean",
-            "description": "Are there matching edges beyond this page? Derived as the resource-list read derives\nits own: `offset + returned < total` (`ResourceListResponse::new`, echoed in the\n`SeedAxis` doc in `bound.ts`). This read pages from the top — there is no offset\nparameter — so the derivation collapses to `returned < total` here; it is still computed\nfrom the page in the constructor, never trusted to a caller, and still deliberately not\nspelled `total > returned`, which is the form that lies on the last page of any walk\nthat ever grows an offset."
+            "description": "Are there visible edges after this page, in the read's order? `true` exactly when\n`next` is present. The read fetches one row past `limit` to answer it, so it holds on\nevery page of a walk, including a page read with `after`; it is not derived from\n`total`, which counts the rows before this page as well as after it."
           }
         }
       },

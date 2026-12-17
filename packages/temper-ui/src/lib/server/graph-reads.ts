@@ -39,9 +39,11 @@ export const readResourceRow = (token: string, id: string): Promise<ResourceView
 	apiGet<ResourceView>(resourceRowPath(id), token);
 
 /**
- * The bounded connections read: the incident-edge rows plus the bound the panel states —
- * the filtered `total` and the applied `limit`, from which the envelope derives `truncated`.
- * The unbounded `/edges` listing stays untouched; this is its additive sibling (spec D-F4).
+ * The bounded connections read, first page: the incident-edge rows plus the bound the panel
+ * states — the filtered `total`, the applied `limit`, and `truncated`/`next` (whether more
+ * visible edges follow, which the server reads from one row of lookahead past `limit`). On a
+ * first page `truncated` agrees with `returned < total`. The unbounded `/edges` listing stays
+ * untouched; this is its additive sibling (spec D-F4).
  */
 export const readResourceConnections = (token: string, id: string): Promise<ResourceConnections> =>
 	apiGet<ResourceConnections>(resourceConnectionsPath(id), token);
