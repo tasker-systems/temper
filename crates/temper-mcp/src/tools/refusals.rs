@@ -80,7 +80,14 @@ pub(crate) fn map_refusable_error(
                         .as_ref()
                         .map(|s| format!("stage '{}': ", s.as_str()))
                         .unwrap_or_default();
-                    format!("{}{:?} — {}", stage, r.reason, r.detail)
+                    // The reason's WIRE name (`missing_bound`), the spelling `data` carries and an
+                    // agent matches on; Debug would print the Rust variant (`MissingBound`). An
+                    // `Other` reason serializes as the bare string it arrived as.
+                    let reason = serde_json::to_value(&r.reason)
+                        .ok()
+                        .and_then(|v| v.as_str().map(str::to_string))
+                        .unwrap_or_else(|| format!("{:?}", r.reason));
+                    format!("{stage}{reason} — {}", r.detail)
                 })
                 .collect::<Vec<_>>()
                 .join("\n");
@@ -185,6 +192,30 @@ mod tests {
         assert!(data.get("details").is_none(), "{data}");
         let back: ErrorDetail = serde_json::from_value(data).expect("typed");
         assert_eq!(back.precondition, Some(failure));
+    }
+
+    /// **The message line names each reason by its wire name**, the spelling `data` carries and an
+    /// agent matches on — `page_limit_out_of_range`, never the Rust variant
+    /// `PageLimitOutOfRange`. Bites: rendering the reason with `{:?}`.
+    #[test]
+    fn a_refusal_line_carries_the_reason_s_wire_name() {
+        let err = map_refusable_error(
+            "run_query",
+            Refused::Plan,
+            ClientError::PlanRefused {
+                refusals: vec![refusal()],
+            },
+        );
+        assert!(
+            err.message.contains("page_limit_out_of_range — "),
+            "{}",
+            err.message
+        );
+        assert!(
+            !err.message.contains("PageLimitOutOfRange"),
+            "{}",
+            err.message
+        );
     }
 
     /// **An ask's refusal and an unreadable ask name the ask, never a plan**, and the refusal

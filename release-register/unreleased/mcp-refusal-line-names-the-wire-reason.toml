@@ -1,0 +1,21 @@
+title    = "MCP refusal messages name each reason by its wire name (missing_intention), not its Rust variant"
+pr       = "self"
+classes  = ["behavioral"]
+surfaces = ["mcp"]
+status   = "signal-only"
+body = '''
+What changed: when an MCP tool relays a refused plan or ask (`run_query`, `ask_data_artifacts`),
+the human-readable error message line names each refusal's reason by its wire name, e.g.
+`stage 'hits': missing_intention — …`, where it printed the Rust variant, `MissingIntention`. It
+applies to every reason. A reason this binary does not know prints the bare string it arrived as.
+
+Unchanged: the structured error `data` (`PlanRefusalDetails`: reason, detail, teaches) always
+carried the wire name and is byte-identical; the HTTP door, the CLI and every schema are untouched.
+
+Who observes: an MCP client or agent that reads the message text rather than `data`. One that
+matched the old Rust-variant spelling in the text must match the wire name instead, which is the
+same spelling `data` and `POST /api/query` already use. Witness:
+`a_refusal_line_carries_the_reason_s_wire_name` (crates/temper-mcp/src/tools/refusals.rs).
+
+Release relevance: signal-only.
+'''

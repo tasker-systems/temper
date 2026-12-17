@@ -191,6 +191,12 @@ fn the_shape_pass_emits_exactly_these_reasons() {
         // carries the difference.
         ("MalformedEmbedding", 3),
         ("MissingIntention", 1),
+        // `MissingBound` `[added — 2026-12-16]`: a `find-about-within` stage with no input in the
+        // `bound` relation. Decided by act NAME and the input's relation, consulting no
+        // declaration, and clears the bar through the variant's published description, which
+        // states the rule. No server runs that act without its set, so `--check` refusing it is
+        // right.
+        ("MissingBound", 1),
         ("MissingProvenance", 1),
         ("NoReturns", 1),
         ("NoStages", 1),

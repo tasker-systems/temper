@@ -633,6 +633,24 @@ fn emit_act_body(
                 teaches: None,
             });
         }
+        // `find-about-within` with neither a bound nor an anchor would bind `NULL::uuid[]` and run
+        // the wide core over everything the caller can see — `find-about-anywhere` under a scoped
+        // name. The shape pass refuses it as `missing_bound`; this is the same disagreement guard
+        // as the seed arm above, so a path that skips that check still cannot answer unscoped.
+        if inv.act == ActName::FindAboutWithin
+            && narrowing.bound.is_none()
+            && narrowing.anchor.is_none()
+        {
+            return Err(PlanRefusal {
+                stage: Some(inv.name.clone()),
+                reason: RefusalReason::MissingBound,
+                detail: "find-about-within searches inside a set and this stage carries none; the \
+                         validator should have refused this stage as `missing_bound` before \
+                         compilation. Name `find-about-anywhere` to ask without a bound"
+                    .to_string(),
+                teaches: None,
+            });
+        }
         Ok(narrowing.bound_expr().to_string())
     };
 
@@ -2132,6 +2150,37 @@ mod tests {
     /// read in the statement it has to be valid inside.
     fn narrowing(inputs: Vec<StageInput>, binds: &mut Vec<QueryBind>) -> StageNarrowing {
         narrowing_for(&inv(inputs), binds).unwrap().0
+    }
+
+    /// **The compiler refuses an unbounded `find-about-within` even when nothing upstream did.**
+    /// Called on [`emit_act_body`] directly, the way a path that skipped the shape pass would reach
+    /// it: with no bound and no anchor the stage would bind `NULL::uuid[]` and run the wide core
+    /// over everything the caller can see. The same stage carrying a bound compiles.
+    #[test]
+    fn an_unbounded_find_about_within_is_refused_by_the_compiler_too() {
+        let about = |inputs: Vec<StageInput>| ActInvocation {
+            act: ActName::FindAboutWithin,
+            intention: Some(temper_core::types::query::Intention {
+                query: "q".to_string(),
+                embedding: Some(vec![0.0; 768]),
+            }),
+            ..inv(inputs)
+        };
+
+        let mut refusals = vec![];
+        match emit_act_body(&about(vec![]), 0, &[], &mut vec![], &mut refusals) {
+            Ok(_) => panic!("an unbounded find-about-within must not compile to a call"),
+            Err(r) => {
+                assert_eq!(r.reason, RefusalReason::MissingBound, "{r:?}");
+                assert_eq!(r.stage, Some(StageName::parse("s").unwrap()));
+            }
+        }
+
+        let bounded = about(vec![caller(StageRelation::Bound)]);
+        assert!(
+            emit_act_body(&bounded, 0, &[], &mut vec![], &mut refusals).is_ok(),
+            "a bound find-about-within compiles"
+        );
     }
 
     fn caller(relation: StageRelation) -> StageInput {
