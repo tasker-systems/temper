@@ -21,6 +21,17 @@ describe("README", () => {
     expect(readme).not.toContain(name);
   });
 
+  // CommonMark closes a fence only on a line holding nothing but the fence: text after it leaves the
+  // block open, and everything below renders as code on npm. Every fence line is a bare fence or a
+  // fence and a language, and they pair up.
+  it("closes every code fence it opens", () => {
+    const fences = readme.split("\n").filter((line) => line.trimStart().startsWith("```"));
+    for (const line of fences) {
+      expect(line).toMatch(/^```[A-Za-z0-9_-]*$/);
+    }
+    expect(fences.length % 2).toBe(0);
+  });
+
   it("names credentialsFromEnv as the opt-in reader", () => {
     expect(readme).toContain("credentialsFromEnv");
   });

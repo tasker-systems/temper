@@ -109,17 +109,20 @@ credential. An empty `audience` is refused, which is why the snippet passes `und
 empty variable. `ClientCredentials` also takes an injectable `now` for tests.
 
 SDK code reads no environment variable unless the caller calls `credentialsFromEnv`. The snippet
-above reads them itself; `credentialsFromEnv()` is the opt-in that reads the same variables, plus `TEMPER_TOKEN` and
-`TEMPER_AUTH=ambient`, by the contract the other SDKs share, and returns `{ credentials, deviceId }`
-or throws a `TypeError` naming the variables at fault (an incomplete `TEMPER_M2M_*` set, or two
-credentials set at once). See [the integration guide](https://github.com/tasker-systems/temper/blob/main/docs/sdks/temper-ts.md#from-the-environment).
+above reads them itself; `credentialsFromEnv()` is the opt-in that reads the same variables, plus
+`TEMPER_TOKEN` and `TEMPER_AUTH=ambient`, by Temper's headless credential contract. It returns
+`{ credentials, deviceId }`, or throws a `TypeError` naming the variables at fault (an incomplete
+`TEMPER_M2M_*` set, or two credentials set at once). See
+[the integration guide](https://github.com/tasker-systems/temper/blob/main/docs/sdks/temper-ts.md#from-the-environment).
 
 ```typescript
 import { createTemperClient, credentialsFromEnv } from "@tasker-systems/temper-ts";
 
 const { credentials } = credentialsFromEnv(); // or credentialsFromEnv(myEnvMapping)
 const client = createTemperClient({ baseUrl: "https://your-instance.example.com", credentials });
-``` `BearerToken` is the other `Credentials` implementation, for a request already carrying a
+```
+
+`BearerToken` is the other `Credentials` implementation, for a request already carrying a
 token from a signed-in human; it cannot refresh, so a 401 comes back untouched rather than being
 silently swallowed.
 
