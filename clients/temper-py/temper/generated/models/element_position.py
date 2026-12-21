@@ -26,7 +26,7 @@ from pydantic_core import to_jsonable_python
 
 class ElementPosition(BaseModel):
     """
-    An element's newest event: the last event its trail (`GET /api/graph/elements/{kind}/{id}/trail`) shows the caller.
+    An element's newest event by event id: the last event its trail (`GET /api/graph/elements/{kind}/{id}/trail`) shows the caller, which orders by id too.  An event id is assigned when the event is appended, not when its transaction commits. A write that commits after this position was read can carry an older id and leave the position where it was, so an unchanged position does not prove an unchanged element.
     """ # noqa: E501
     event_id: UUID
     kind: StrictStr = Field(description="Canonical event-type name (kb_event_types.name), e.g. \"relationship_asserted\".")

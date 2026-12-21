@@ -16,7 +16,7 @@ require 'time'
 module Temper::Generated
   # A batch read of the newest event position of each named element.
   class ElementPositionsRequest < ApiModelBase
-    # The elements to read, at most [`MAX_ELEMENT_POSITIONS`] (200), duplicates counted. Each occurrence is answered, in this order; an empty list is answered with no entries.
+    # The elements to read: at most 200, duplicates counted. Each occurrence is answered, in this order; an empty list is answered with no entries.
     attr_accessor :elements
 
     # Attribute mapping from ruby-style variable name to JSON key.

@@ -29,7 +29,7 @@ class ElementPositionsRequest(BaseModel):
     """
     A batch read of the newest event position of each named element.
     """ # noqa: E501
-    elements: Annotated[List[ElementRef], Field(max_length=200)] = Field(description="The elements to read, at most [`MAX_ELEMENT_POSITIONS`] (200), duplicates counted. Each occurrence is answered, in this order; an empty list is answered with no entries.")
+    elements: Annotated[List[ElementRef], Field(max_length=200)] = Field(description="The elements to read: at most 200, duplicates counted. Each occurrence is answered, in this order; an empty list is answered with no entries.")
     __properties: ClassVar[List[str]] = ["elements"]
 
     model_config = ConfigDict(

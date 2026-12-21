@@ -32,7 +32,7 @@ class ElementPositionEntry(BaseModel):
     """ # noqa: E501
     element_id: UUID
     element_kind: ElementKind
-    newest: Optional[ElementPosition] = Field(default=None, description="The newest event, or `null` where the element's trail is empty: the element does not exist, the caller cannot read it, or it has no event the caller may see. These are one answer, as they are on the trail read.")
+    newest: Optional[ElementPosition] = Field(default=None, description="The newest event by event id, or `null` where the element's trail is empty: the element does not exist, the caller cannot read it, or it has no event the caller may see. These are one answer, as they are on the trail read.")
     __properties: ClassVar[List[str]] = ["element_id", "element_kind", "newest"]
 
     model_config = ConfigDict(

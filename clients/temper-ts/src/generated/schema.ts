@@ -2125,11 +2125,11 @@ export interface paths {
         put?: never;
         /**
          * Read many elements' newest event positions
-         * @description The newest event of each named node or edge: the last event its trail (`GET /api/graph/elements/{kind}/{id}/trail`) shows you, as `event_id`, `kind` and `occurred_at`. One entry per requested element, in request order; a duplicate is answered at each occurrence. `newest` is `null` where the trail would be empty: the element does not exist, you cannot read it, or it has no event you may see. These are one answer, as they are on the trail read.
+         * @description The newest event by event id of each named node or edge: the last event its trail (`GET /api/graph/elements/{kind}/{id}/trail`) shows you, which orders by id too, as `event_id`, `kind` and `occurred_at`. One entry per requested element, in request order; a duplicate is answered at each occurrence. `newest` is `null` where the trail would be empty: the element does not exist, you cannot read it, or it has no event you may see. These are one answer, as they are on the trail read.
          *
          *     At most 200 elements per call, duplicates counted; more is refused whole. An empty list is answered with no entries. One call spends one unit of the graph budget, however many elements it names.
          *
-         *     Read positions before the bodies they version: a position read first is never newer than the bytes read after it.
+         *     An event id is assigned when the event is appended, not when its transaction commits, so the position orders by id, as the trail does. Read positions before the bodies they version: a position read first is never newer than the bytes read after it. The converse does not hold: a write that commits after you read a position can carry an older id and leave the position where it was, so an unchanged position does not prove an unchanged element.
          */
         post: operations["element_positions"];
         delete?: never;
@@ -6913,8 +6913,12 @@ export interface components {
          */
         ElementKind: "node" | "edge";
         /**
-         * @description An element's newest event: the last event its trail
-         *     (`GET /api/graph/elements/{kind}/{id}/trail`) shows the caller.
+         * @description An element's newest event by event id: the last event its trail
+         *     (`GET /api/graph/elements/{kind}/{id}/trail`) shows the caller, which orders by id too.
+         *
+         *     An event id is assigned when the event is appended, not when its transaction commits. A write
+         *     that commits after this position was read can carry an older id and leave the position where
+         *     it was, so an unchanged position does not prove an unchanged element.
          */
         ElementPosition: {
             /** Format: uuid */
@@ -6934,8 +6938,8 @@ export interface components {
         /** @description A batch read of the newest event position of each named element. */
         ElementPositionsRequest: {
             /**
-             * @description The elements to read, at most [`MAX_ELEMENT_POSITIONS`] (200), duplicates counted. Each
-             *     occurrence is answered, in this order; an empty list is answered with no entries.
+             * @description The elements to read: at most 200, duplicates counted. Each occurrence is answered, in this
+             *     order; an empty list is answered with no entries.
              */
             elements: components["schemas"]["ElementRef"][];
         };
@@ -18686,7 +18690,7 @@ export interface operations {
                     "application/json": components["schemas"]["ElementPositionsResponse"];
                 };
             };
-            /** @description More than 200 elements */
+            /** @description More than 200 elements (an ErrorBody naming the cap), or a body that is not JSON (a plain-text rejection, not an ErrorBody) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -18703,6 +18707,20 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
+            };
+            /** @description The body is past the route's limit, sized from the 200-element cap; refused before it is parsed (a plain-text rejection, not an ErrorBody) */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The body is not sent as `application/json` (a plain-text rejection, not an ErrorBody) */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description The body is JSON but not the expected shape, e.g. an element kind other than `node` or `edge` (a plain-text rejection, not an ErrorBody) */
             422: {

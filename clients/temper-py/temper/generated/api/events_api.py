@@ -678,7 +678,7 @@ class EventsApi:
     ) -> ElementPositionsResponse:
         """Read many elements' newest event positions
 
-        The newest event of each named node or edge: the last event its trail (`GET /api/graph/elements/{kind}/{id}/trail`) shows you, as `event_id`, `kind` and `occurred_at`. One entry per requested element, in request order; a duplicate is answered at each occurrence. `newest` is `null` where the trail would be empty: the element does not exist, you cannot read it, or it has no event you may see. These are one answer, as they are on the trail read.  At most 200 elements per call, duplicates counted; more is refused whole. An empty list is answered with no entries. One call spends one unit of the graph budget, however many elements it names.  Read positions before the bodies they version: a position read first is never newer than the bytes read after it.
+        The newest event by event id of each named node or edge: the last event its trail (`GET /api/graph/elements/{kind}/{id}/trail`) shows you, which orders by id too, as `event_id`, `kind` and `occurred_at`. One entry per requested element, in request order; a duplicate is answered at each occurrence. `newest` is `null` where the trail would be empty: the element does not exist, you cannot read it, or it has no event you may see. These are one answer, as they are on the trail read.  At most 200 elements per call, duplicates counted; more is refused whole. An empty list is answered with no entries. One call spends one unit of the graph budget, however many elements it names.  An event id is assigned when the event is appended, not when its transaction commits, so the position orders by id, as the trail does. Read positions before the bodies they version: a position read first is never newer than the bytes read after it. The converse does not hold: a write that commits after you read a position can carry an older id and leave the position where it was, so an unchanged position does not prove an unchanged element.
 
         :param element_positions_request: (required)
         :type element_positions_request: ElementPositionsRequest
@@ -719,6 +719,8 @@ class EventsApi:
             '200': "ElementPositionsResponse",
             '400': "ErrorBody",
             '401': "ErrorBody",
+            '413': None,
+            '415': None,
             '422': None,
             '429': "ErrorBody",
         }
@@ -753,7 +755,7 @@ class EventsApi:
     ) -> ApiResponse[ElementPositionsResponse]:
         """Read many elements' newest event positions
 
-        The newest event of each named node or edge: the last event its trail (`GET /api/graph/elements/{kind}/{id}/trail`) shows you, as `event_id`, `kind` and `occurred_at`. One entry per requested element, in request order; a duplicate is answered at each occurrence. `newest` is `null` where the trail would be empty: the element does not exist, you cannot read it, or it has no event you may see. These are one answer, as they are on the trail read.  At most 200 elements per call, duplicates counted; more is refused whole. An empty list is answered with no entries. One call spends one unit of the graph budget, however many elements it names.  Read positions before the bodies they version: a position read first is never newer than the bytes read after it.
+        The newest event by event id of each named node or edge: the last event its trail (`GET /api/graph/elements/{kind}/{id}/trail`) shows you, which orders by id too, as `event_id`, `kind` and `occurred_at`. One entry per requested element, in request order; a duplicate is answered at each occurrence. `newest` is `null` where the trail would be empty: the element does not exist, you cannot read it, or it has no event you may see. These are one answer, as they are on the trail read.  At most 200 elements per call, duplicates counted; more is refused whole. An empty list is answered with no entries. One call spends one unit of the graph budget, however many elements it names.  An event id is assigned when the event is appended, not when its transaction commits, so the position orders by id, as the trail does. Read positions before the bodies they version: a position read first is never newer than the bytes read after it. The converse does not hold: a write that commits after you read a position can carry an older id and leave the position where it was, so an unchanged position does not prove an unchanged element.
 
         :param element_positions_request: (required)
         :type element_positions_request: ElementPositionsRequest
@@ -794,6 +796,8 @@ class EventsApi:
             '200': "ElementPositionsResponse",
             '400': "ErrorBody",
             '401': "ErrorBody",
+            '413': None,
+            '415': None,
             '422': None,
             '429': "ErrorBody",
         }
@@ -828,7 +832,7 @@ class EventsApi:
     ) -> RESTResponseType:
         """Read many elements' newest event positions
 
-        The newest event of each named node or edge: the last event its trail (`GET /api/graph/elements/{kind}/{id}/trail`) shows you, as `event_id`, `kind` and `occurred_at`. One entry per requested element, in request order; a duplicate is answered at each occurrence. `newest` is `null` where the trail would be empty: the element does not exist, you cannot read it, or it has no event you may see. These are one answer, as they are on the trail read.  At most 200 elements per call, duplicates counted; more is refused whole. An empty list is answered with no entries. One call spends one unit of the graph budget, however many elements it names.  Read positions before the bodies they version: a position read first is never newer than the bytes read after it.
+        The newest event by event id of each named node or edge: the last event its trail (`GET /api/graph/elements/{kind}/{id}/trail`) shows you, which orders by id too, as `event_id`, `kind` and `occurred_at`. One entry per requested element, in request order; a duplicate is answered at each occurrence. `newest` is `null` where the trail would be empty: the element does not exist, you cannot read it, or it has no event you may see. These are one answer, as they are on the trail read.  At most 200 elements per call, duplicates counted; more is refused whole. An empty list is answered with no entries. One call spends one unit of the graph budget, however many elements it names.  An event id is assigned when the event is appended, not when its transaction commits, so the position orders by id, as the trail does. Read positions before the bodies they version: a position read first is never newer than the bytes read after it. The converse does not hold: a write that commits after you read a position can carry an older id and leave the position where it was, so an unchanged position does not prove an unchanged element.
 
         :param element_positions_request: (required)
         :type element_positions_request: ElementPositionsRequest
@@ -869,6 +873,8 @@ class EventsApi:
             '200': "ElementPositionsResponse",
             '400': "ErrorBody",
             '401': "ErrorBody",
+            '413': None,
+            '415': None,
             '422': None,
             '429': "ErrorBody",
         }

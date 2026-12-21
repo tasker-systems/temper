@@ -45,8 +45,12 @@ payload: JsonValue, };
 export type ElementKind = "node" | "edge";
 
 /**
- * An element's newest event: the last event its trail
- * (`GET /api/graph/elements/{kind}/{id}/trail`) shows the caller.
+ * An element's newest event by event id: the last event its trail
+ * (`GET /api/graph/elements/{kind}/{id}/trail`) shows the caller, which orders by id too.
+ *
+ * An event id is assigned when the event is appended, not when its transaction commits. A write
+ * that commits after this position was read can carry an older id and leave the position where
+ * it was, so an unchanged position does not prove an unchanged element.
  */
 export type ElementPosition = { event_id: string, 
 /**
@@ -63,7 +67,7 @@ occurred_at: string, };
  */
 export type ElementPositionEntry = { element_kind: ElementKind, element_id: string, 
 /**
- * The newest event, or `null` where the element's trail is empty: the element does not
+ * The newest event by event id, or `null` where the element's trail is empty: the element does not
  * exist, the caller cannot read it, or it has no event the caller may see. These are one
  * answer, as they are on the trail read.
  */
@@ -74,8 +78,8 @@ newest: ElementPosition | null, };
  */
 export type ElementPositionsRequest = { 
 /**
- * The elements to read, at most [`MAX_ELEMENT_POSITIONS`] (200), duplicates counted. Each
- * occurrence is answered, in this order; an empty list is answered with no entries.
+ * The elements to read: at most 200, duplicates counted. Each occurrence is answered, in this
+ * order; an empty list is answered with no entries.
  */
 elements: Array<ElementRef>, };
 
