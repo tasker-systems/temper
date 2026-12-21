@@ -562,14 +562,14 @@ pub enum Commands {
     /// `resource_rehomed`, `resource_departed`, `resource_reassigned`,
     /// `resource_deleted`); a write to one of its content blocks (`block_created`,
     /// `block_mutated`, `block_provenance_annotated`, `citation_audited`); a property
-    /// write on it, an `open_meta` or managed key set or cleared or a facet set or
-    /// retracted (`property_set`, `property_unset`, `property_asserted`,
-    /// `property_retracted`); and a data artifact committed on it
-    /// (`data_artifact_committed`).
+    /// write on it, an `open_meta` or managed key set or cleared (`property_set`,
+    /// `property_unset`) or a facet set (`property_asserted`); and a data artifact
+    /// committed on it (`data_artifact_committed`).
     ///
-    /// An edge is its own element. Asserting, retyping, reweighting, faceting or
-    /// retracting an edge moves the edge's trail (`temper trail edge <id>`) and leaves
-    /// the trails of the resources it connects unchanged. Blob, context, shape and
+    /// An edge is its own element. Asserting, retyping, reweighting or retracting an
+    /// edge, or setting or retracting one of its facets (`property_retracted`), moves
+    /// the edge's trail (`temper trail edge <id>`) and leaves the trails of the
+    /// resources it connects unchanged. Blob, context, shape and
     /// cognitive-map events, administrative events and received webhooks are on no
     /// resource's trail.
     Trail {

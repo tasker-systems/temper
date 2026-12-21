@@ -165,10 +165,10 @@ the resource read's `id`:
   and the event count of {% if surface == "cli" %}`temper trail node <work-item>`{% else %}`element_trail {"kind": "node", "element": "<work item>"}`{% endif %},
   it moves only on acts that name the item: its create, update, finalize, reblock, move,
   reassignment or delete; a write to one of its blocks; a property write on it (an `open_meta` or
-  managed key set or cleared, a facet set or retracted); and a data artifact committed on it, so a
-  claim, a heartbeat and an outcome record each move it. **An edge does not count as a change to
-  the items it touches.** Asserting, faceting or retracting an edge moves only the edge's own
-  trail.
+  managed key set or cleared, or a facet set); and a data artifact committed on it, so a claim, a
+  heartbeat and an outcome record each move it. **An edge does not count as a change to the items
+  it touches.** Asserting, retyping, reweighting or retracting an edge, or setting or retracting
+  one of its facets, moves only the edge's own trail.
 - **Re-query on a timer as well.** The feed is a change hint, not a guarantee, and it never
   announces an admin act. So periodically re-read the work items you hold, and drop any your read
   now refuses. Re-read your candidate work even when nothing woke you.
