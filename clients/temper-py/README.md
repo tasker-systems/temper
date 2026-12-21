@@ -249,8 +249,39 @@ client.whoami()  # identity comes from the server
 Every request then leaves with no `Authorization` header, even inside an enclosing
 `with_token`, and one passed in `_headers` is stripped in any spelling. A 401 is the server's answer about what the proxy attached, so it comes
 back as `Unauthorized` untouched, with no refresh and no retry, and nothing reads or
-writes a credential store. This is the CLI's `TEMPER_AUTH=ambient`; this package does
-not read that variable, so selecting `Ambient` is the caller's choice.
+writes a credential store. This is the CLI's `TEMPER_AUTH=ambient`. `Client` does not
+read that variable, so selecting `Ambient` is the caller's choice, which
+`credentials_from_env` below can make for it.
+
+### From the environment, when you ask
+
+`Client` and the credential types read no environment variable. A headless process that
+wants the environment to choose calls the opt-in helper:
+
+```python
+found = temper.credentials_from_env()  # os.environ by default; pass any mapping
+temper.configure(base_url=..., device_id=found.device_id)
+client = temper.Client(found.credentials)
+```
+
+It returns a frozen `EnvCredentials` with `credentials` and `device_id` (`TEMPER_DEVICE_ID`,
+or `None`; it never mints one). An empty variable counts as unset. In order:
+
+1. `TEMPER_AUTH=ambient` gives `Ambient()`. Any other value is refused, and so is
+   `ambient` beside `TEMPER_TOKEN` or any `TEMPER_M2M_*`: two custody claims.
+2. Any `TEMPER_M2M_*` gives `ClientCredentials`. `TEMPER_M2M_CLIENT_ID`,
+   `TEMPER_M2M_CLIENT_SECRET` and `TEMPER_M2M_TOKEN_URL` are required together (the
+   refusal names the missing ones); `TEMPER_M2M_AUDIENCE` is optional, and needed by an
+   Auth0-fronted deployment. `TEMPER_TOKEN` beside them is refused.
+3. `TEMPER_TOKEN` gives `BearerToken`.
+4. Nothing set is refused: "no Temper credential in the environment".
+
+Every refusal is a `ValueError` that names variables and never echoes a token or secret.
+`TEMPER_M2M_TOKEN_URL` must be https, or plain http to a loopback host; where TLS ends
+elsewhere on a private network, build `ClientCredentials(..., allow_insecure_http=True)`
+yourself. A value that is not valid UTF-8 is refused, not read as unset. A process
+running more than one machine principal gives each its own prefix (`TEMPER_AUDITOR_M2M_*`)
+and builds those `ClientCredentials` itself; the helper reads only the names above.
 
 ## Development
 

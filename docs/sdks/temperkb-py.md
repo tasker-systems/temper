@@ -39,8 +39,9 @@ os.register_at_fork(after_in_child=temper.reset_connection)
 
 ## Authenticate
 
-The package never reads the environment: you construct the credential and hand it to
-`temper.Client`.
+You construct the credential and hand it to `temper.Client`; `Client` and the credential types
+never read the environment. The opt-in `temper.credentials_from_env()` below reads it when you call
+it.
 
 | Credential | Use it when | On a 401 |
 |---|---|---|
@@ -56,7 +57,8 @@ credentials = temper.ClientCredentials(
     token_url=os.environ["TEMPER_M2M_TOKEN_URL"],
     client_id=os.environ["TEMPER_M2M_CLIENT_ID"],
     client_secret=os.environ["TEMPER_M2M_CLIENT_SECRET"],
-    audience=os.environ.get("TEMPER_M2M_AUDIENCE"),  # Auth0 only; omit for a temper-issued tmpr_ id
+    # Auth0 only; omit for a temper-issued tmpr_ id
+    audience=os.environ.get("TEMPER_M2M_AUDIENCE") or None,
 )
 client = temper.Client(credentials)
 ```
@@ -72,6 +74,38 @@ the same from every SDK.
 
 Under `Ambient()` every request leaves with no `Authorization` header, including one you pass
 in `_headers`. It is the equivalent of the CLI's `TEMPER_AUTH=ambient`.
+
+### From the environment
+
+A headless process can let the environment choose, by asking:
+
+```python
+import temper
+
+found = temper.credentials_from_env()  # os.environ by default; pass any mapping to read another
+temper.configure(base_url="https://temperkb.io", device_id=found.device_id)
+client = temper.Client(found.credentials)
+```
+
+It returns a frozen `temper.EnvCredentials` with `credentials` and `device_id` (`TEMPER_DEVICE_ID`,
+or `None`; it never mints one). An empty variable counts as unset. The rules, in order:
+
+| Set | Gives | Refused when |
+|---|---|---|
+| `TEMPER_AUTH` | `Ambient()` | the value is not `ambient`, or `TEMPER_TOKEN` or any `TEMPER_M2M_*` is also set |
+| any `TEMPER_M2M_*` | `ClientCredentials` | `TEMPER_M2M_CLIENT_ID`, `TEMPER_M2M_CLIENT_SECRET` or `TEMPER_M2M_TOKEN_URL` is missing, or `TEMPER_TOKEN` is also set |
+| `TEMPER_TOKEN` | `BearerToken` | |
+| nothing | | always: "no Temper credential in the environment" |
+
+`TEMPER_M2M_AUDIENCE` is optional: an Auth0-fronted deployment needs it (it must equal the API's
+audience), and temper's own authorization server ignores it. Every refusal is a `ValueError` that
+names variables and never echoes a token or secret; a `TEMPER_AUTH` value is echoed only when it is
+shaped like a mode name. `TEMPER_M2M_TOKEN_URL` must be https, or plain http to a loopback host;
+where TLS ends elsewhere on a private network, construct
+`ClientCredentials(..., allow_insecure_http=True)` yourself. A value that is not valid UTF-8 is
+refused, not read as unset. A process running more than one machine principal gives each its own
+prefix (`TEMPER_AUDITOR_M2M_*`) and constructs those `ClientCredentials` itself: the helper reads
+only the names above.
 
 ## A first call
 

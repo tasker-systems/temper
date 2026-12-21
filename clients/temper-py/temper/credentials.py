@@ -1,10 +1,11 @@
 """Two credential strategies behind one interface, and one value that is not a credential.
 
 Precedence is not discovered from the environment — it is the caller's explicit
-choice. That avoids, structurally, the drift the steward's `temper-auth.ts` header
-documents: its schedules went Connect-first while its MCP connection went M2M-first,
-so on the Auth0-fronted prod instance the schedules' REST calls silently failed while
-MCP worked.
+choice. `credentials_from_env` reads the environment only when a caller calls it, and
+nothing else in this package calls it. That avoids, structurally, the drift the
+steward's `temper-auth.ts` header documents: its schedules went Connect-first while its
+MCP connection went M2M-first, so on the Auth0-fronted prod instance the schedules'
+REST calls silently failed while MCP worked.
 
 Ported from `clients/temper-rb/lib/temper/credentials.rb`, which is itself a port of
 `packages/agent-workflows/steward/agent/lib/temper-auth.ts` — the machine-principal
@@ -95,8 +96,9 @@ class Ambient:
     would go. Every request then leaves with no `Authorization` header, a 401 is the
     server's answer and comes back untouched (there is nothing here to refresh), and
     nothing is read from or written to any credential store. Identity comes from the
-    server: `Client.whoami()`. This is the CLI's `TEMPER_AUTH=ambient`; this package
-    does not read that variable, because choosing a credential is the caller's job.
+    server: `Client.whoami()`. This is the CLI's `TEMPER_AUTH=ambient`. `Client` does
+    not read that variable, because choosing a credential is the caller's job; a caller
+    who wants the environment to choose calls `credentials_from_env`.
 
     Deliberately NOT a `Credentials`. That protocol promises a token string, and
     "no token" is a statement only this value may make: a strategy whose `token()`
