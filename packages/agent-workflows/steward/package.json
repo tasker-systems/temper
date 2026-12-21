@@ -18,7 +18,7 @@
     "typecheck": "tsc"
   },
   "dependencies": {
-    "@vercel/connect": "2.9.9",
+    "@vercel/connect": "3.0.5",
     "ai": "^7.1.16",
     "eve": "^1.15.0",
     "openapi-fetch": "^0.17.0",
