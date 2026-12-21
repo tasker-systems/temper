@@ -52,9 +52,10 @@ repo changed.
 import { ClientCredentials, createTemperClient } from "@tasker-systems/temper-ts";
 
 const credentials = new ClientCredentials({
-  tokenUrl: "https://your-instance.example.com/oauth/token",
-  clientId: process.env.TEMPER_CLIENT_ID!,
-  clientSecret: process.env.TEMPER_CLIENT_SECRET!,
+  tokenUrl: process.env.TEMPER_M2M_TOKEN_URL!,
+  clientId: process.env.TEMPER_M2M_CLIENT_ID!,
+  clientSecret: process.env.TEMPER_M2M_CLIENT_SECRET!,
+  audience: process.env.TEMPER_M2M_AUDIENCE || undefined, // optional; see below
 });
 
 const client = createTemperClient({
@@ -100,9 +101,25 @@ failures **throw**: `TokenMintError` (exported from this package; carries the is
 when a credential cannot mint, and a network `TypeError` when the host is unreachable. Wrap the
 call in a `try`.
 
-`ClientCredentials` also accepts an optional `audience` (only meaningful against an Auth0-fronted
-instance — temper's own AS ignores a request-supplied audience) and an injectable `now` for
-tests. `BearerToken` is the other `Credentials` implementation, for a request already carrying a
+A machine principal's credential is four variables: `TEMPER_M2M_TOKEN_URL`,
+`TEMPER_M2M_CLIENT_ID` and `TEMPER_M2M_CLIENT_SECRET` are required together, and
+`TEMPER_M2M_AUDIENCE` is optional. An Auth0-fronted deployment needs the audience, set to its API
+audience; Temper's own authorization server ignores it, so omit it for a temper-issued (`tmpr_`)
+credential. An empty `audience` is refused, which is why the snippet passes `undefined` for an
+empty variable. `ClientCredentials` also takes an injectable `now` for tests.
+
+This package reads no environment variable unless you ask it to. The snippet above reads them
+itself; `credentialsFromEnv()` is the opt-in that reads the same variables, plus `TEMPER_TOKEN` and
+`TEMPER_AUTH=ambient`, by the contract the other SDKs share, and returns `{ credentials, deviceId }`
+or throws a `TypeError` naming the variables at fault (an incomplete `TEMPER_M2M_*` set, or two
+credentials set at once). See [the integration guide](https://github.com/tasker-systems/temper/blob/main/docs/sdks/temper-ts.md#from-the-environment).
+
+```typescript
+import { createTemperClient, credentialsFromEnv } from "@tasker-systems/temper-ts";
+
+const { credentials } = credentialsFromEnv(); // or credentialsFromEnv(myEnvMapping)
+const client = createTemperClient({ baseUrl: "https://your-instance.example.com", credentials });
+``` `BearerToken` is the other `Credentials` implementation, for a request already carrying a
 token from a signed-in human; it cannot refresh, so a 401 comes back untouched rather than being
 silently swallowed.
 
@@ -154,8 +171,8 @@ const { data: me } = await client.GET("/api/profile"); // identity comes from th
 Every request then leaves with no `Authorization` header; one passed in `headers` is stripped. A
 401 is the server's answer about what the proxy attached, so it comes back in `response` untouched,
 with no refresh and no retry, and nothing reads or writes a credential store. `createAuthedFetch`
-takes `Ambient` the same way. This is the CLI's `TEMPER_AUTH=ambient`; this package does not read
-that variable, so selecting `Ambient` is the caller's choice. `Ambient` is not a `Credentials`:
+takes `Ambient` the same way. This is the CLI's `TEMPER_AUTH=ambient`; nothing in this package reads
+that variable unless you call `credentialsFromEnv`, so selecting `Ambient` is the caller's choice. `Ambient` is not a `Credentials`:
 only it can mean "no token". A strategy whose `token()`, or whose refreshed token, is anything but a
 non-empty string is refused with a `TypeError` before the request it would have authenticated.
 
