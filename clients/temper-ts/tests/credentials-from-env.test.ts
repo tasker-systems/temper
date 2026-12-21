@@ -1,3 +1,4 @@
+import { inspect } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   Ambient,
@@ -213,6 +214,7 @@ describe("credentialsFromEnv: the machine set", () => {
     ["a query carrying the secret", `https://issuer.example/oauth/token?client_secret=${SECRET}`],
     ["a scheme that is not http(s)", `ftp://issuer.example/${SECRET}`],
     ["an unparseable value", `not-a-url-${SECRET}`],
+    ["whitespace", `https://issuer.example/oauth token-${SECRET}`],
   ])("a token URL with %s is refused naming the variable, never the URL", (_label, url) => {
     const err = refusal({ ...M2M, TEMPER_M2M_TOKEN_URL: url });
 
@@ -221,6 +223,15 @@ describe("credentialsFromEnv: the machine set", () => {
     expectAbsent(err, SECRET);
     // The helper takes no insecure-http opt-out, so its refusal must not offer one.
     expect(err.message).not.toContain("allowInsecureHttp");
+  });
+
+  it("the userinfo refusal is the helper's own sentence, pointing at the variables", () => {
+    const err = refusal({ ...M2M, TEMPER_M2M_TOKEN_URL: `https://tmpr_a:${SECRET}@issuer.example/oauth/token` });
+
+    expect(err.message).toBe(
+      "TEMPER_M2M_TOKEN_URL must not carry userinfo (user:password@); the client id and secret belong " +
+        "in TEMPER_M2M_CLIENT_ID and TEMPER_M2M_CLIENT_SECRET",
+    );
   });
 
   it("the plaintext refusal says what the variable must hold", () => {
@@ -256,6 +267,34 @@ describe("constructorRefusal", () => {
     for (const other of M2M_NAMES.filter((name) => name !== variable)) {
       expect(err.message).not.toContain(other);
     }
+  });
+
+  // A constructor refusal that someday quoted the value it refused: the helper restates only
+  // refusals it knows, word for word, so any extra text, the value included, gets the generic one.
+  it.each([
+    ["clientSecret", `clientSecret must be a non-empty string (got ${JSON.stringify(SECRET)})`],
+    ["clientSecret", `clientSecret has trailing whitespace: ${SECRET}`],
+    ["tokenUrl", `tokenUrl is not a parseable URL: https://tmpr_a:${SECRET}@issuer.example`],
+    ["audience", `audience ${SECRET} is not accepted`],
+  ])("a %s refusal carrying a value does not pass the value through", (_option, message) => {
+    const err = constructorRefusal(new TypeError(message));
+
+    expect(err.message).toBe("TEMPER_M2M_* could not build a client-credentials strategy");
+    expectAbsent(err, SECRET);
+  });
+
+  it("a refusal carrying a value is not kept as the cause either", () => {
+    const err = constructorRefusal(new TypeError(`clientSecret has trailing whitespace: ${SECRET}`));
+
+    expect(err.cause).toBeUndefined();
+    expect(inspect(err, { showHidden: true, depth: 5 })).not.toContain(SECRET);
+  });
+
+  it("a thrown value that is not an Error gets the generic text", () => {
+    const err = constructorRefusal(SECRET);
+
+    expect(err.message).toBe("TEMPER_M2M_* could not build a client-credentials strategy");
+    expectAbsent(err, SECRET);
   });
 
   it("a message that names no known option is not repeated", () => {
