@@ -824,3 +824,114 @@ async fn node_trail_carries_payload_and_actor(pool: sqlx::PgPool) {
         "the batch parity covers a readable trail"
     );
 }
+
+/// **Webhook deliveries are on no trail.** A `webhook_received` event is `domain`-category and
+/// anchored, and its payload can carry a `resource_id` or an `edge_id` (a delivery quoting the
+/// element it concerns), so only the type exclusion keeps it out. Each webhook event here is the
+/// newest by id on its element. FAILS IF the single node or edge trail reports it, or the batch
+/// position read ends on it rather than on the element's own newest event.
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn webhook_received_is_on_no_trail_and_no_batch_position(pool: sqlx::PgPool) {
+    let profile = mk_profile(&pool, "wh-tester").await;
+    let entity = mk_entity(&pool, profile, "wh-entity").await;
+    let context = mk_owned_context(&pool, profile, "wh-context").await;
+    let src = create_resource(&pool, "wh-src", "temper://wh/src").await;
+    let tgt = create_resource(&pool, "wh-tgt", "temper://wh/tgt").await;
+    home_resource(&pool, src, context, profile).await;
+    home_resource(&pool, tgt, context, profile).await;
+
+    let node_event = insert_event(
+        &pool,
+        "property_set",
+        entity,
+        context,
+        json!({"owner": {"table": "kb_resources", "id": src}, "property_key": "status"}),
+        json!({}),
+    )
+    .await;
+    let edge_id = Uuid::now_v7();
+    let edge_event = insert_event(
+        &pool,
+        "relationship_asserted",
+        entity,
+        context,
+        json!({"edge_id": edge_id, "weight": 1.0}),
+        json!({}),
+    )
+    .await;
+    insert_edge(
+        &pool,
+        edge_id,
+        src,
+        tgt,
+        "kb_contexts",
+        context,
+        edge_event,
+        false,
+    )
+    .await;
+    let node_webhook = insert_event(
+        &pool,
+        "webhook_received",
+        entity,
+        context,
+        json!({"resource_id": src}),
+        json!({}),
+    )
+    .await;
+    let edge_webhook = insert_event(
+        &pool,
+        "webhook_received",
+        entity,
+        context,
+        json!({"edge_id": edge_id}),
+        json!({}),
+    )
+    .await;
+    assert!(node_webhook > node_event && edge_webhook > edge_event);
+
+    let node_trail: Vec<Uuid> = element_trail_node(&pool, profile, src)
+        .await
+        .iter()
+        .map(|r| r.0)
+        .collect();
+    assert_eq!(
+        node_trail,
+        vec![node_event],
+        "the node trail omits the webhook"
+    );
+    let edge_trail: Vec<Uuid> = element_trail_edge(&pool, profile, edge_id)
+        .await
+        .iter()
+        .map(|r| r.0)
+        .collect();
+    assert_eq!(
+        edge_trail,
+        vec![edge_event],
+        "the edge trail omits the webhook"
+    );
+
+    let mut heads = sqlx::query_as::<_, (String, Uuid, Uuid)>(
+        "SELECT element_kind, element_id, event_id \
+           FROM element_trail_heads($1, ARRAY[$2]::uuid[], ARRAY[$3]::uuid[])",
+    )
+    .bind(profile)
+    .bind(src)
+    .bind(edge_id)
+    .fetch_all(&pool)
+    .await
+    .expect("element_trail_heads");
+    heads.sort();
+    assert_eq!(
+        heads,
+        vec![
+            ("edge".to_string(), edge_id, edge_event),
+            ("node".to_string(), src, node_event),
+        ],
+        "the batch ends on each element's own newest event, never on a webhook"
+    );
+    assert!(
+        assert_heads_match_trails(&pool).await > 0,
+        "the batch parity covers a readable trail"
+    );
+}
