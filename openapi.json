@@ -7582,6 +7582,67 @@
           }
         }
       ],
+      "get": {
+        "tags": [
+          "Contexts"
+        ],
+        "summary": "List the teams a context is shared with",
+        "description": "Answered to whoever may share or unshare the context: its owner, a manager (owner/maintainer)\nof its owning team, or a system admin outside someone else's personal space. It names every team\nthe context is shared into, including teams the caller cannot read and soft-deleted teams.\nOrdered by team slug.\n\nA system admin who does not administer someone else's personal context is refused with the\npersonal-space 403 share and unshare give there, which names the context's person. Every other\nperson gets the not-found a missing context gets. A machine principal is refused at the route,\nas on share and unshare.",
+        "operationId": "list_context_shares",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Context ID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The teams the context is shared with (empty when none)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ContextTeamShare"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`FORBIDDEN_DETAIL`: the caller is a machine principal, or a system admin stopped at someone else's personal context (the sentence share and unshare give there, naming the context's person)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Context not found, or the caller may not share it (uniform: no existence oracle)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "x-apidog-folder": "Reference/API Reference/Contexts"
+      },
       "post": {
         "tags": [
           "Contexts"
@@ -20971,6 +21032,24 @@
           }
         }
       },
+      "ContextTeamShare": {
+        "type": "object",
+        "description": "One team a context is shared into (a `kb_team_contexts` row). While the team is live, its\nmembers, and the members of the live teams beneath it, read the context. A share into a deleted\nteam is still listed, because the row survives the delete: it confers no read while the team is\ndeleted, confers again if the team is restored, and cannot be unshared until then. An element of\nthe `GET /api/contexts/{id}/teams` answer, which is given only to the context's administrators\n(its personal owner, or a manager of its owning team) and to system admins outside someone\nelse's personal context, and names every team the context is shared into, including teams the\ncaller cannot read.",
+        "required": [
+          "team_id",
+          "team_slug"
+        ],
+        "properties": {
+          "team_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "team_slug": {
+            "type": "string",
+            "description": "The team's slug, undecorated (`+` prefixes it in a ref)."
+          }
+        }
+      },
       "CorrelationId": {
         "type": "string",
         "format": "uuid",
@@ -30953,6 +31032,13 @@
             },
             "description": "The teams opened to this team's subtree (`public_within` rows with this team as the anchor),\nfor a caller who manages this team or is a system admin (on the root or the gating team, a\nsystem admin only). Empty for everyone else."
           },
+          "shared_contexts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TeamSharedContext"
+            },
+            "description": "The live contexts shared into this team (`kb_team_contexts` rows), for a caller who manages\nthis team or is a system admin (on the root or the gating team, a system admin only): the\nsame audience as `children`. A manager reads each of them through the share; a system admin\nis shown only those they read, plus those that are nobody's personal space. Empty for\neveryone else."
+          },
           "slug": {
             "type": "string"
           }
@@ -31178,6 +31264,28 @@
             ]
           },
           "slug": {
+            "type": "string"
+          }
+        }
+      },
+      "TeamSharedContext": {
+        "type": "object",
+        "description": "A context shared into a team, as listed on that team's [`TeamDetail`].",
+        "required": [
+          "context_id",
+          "context_ref",
+          "name"
+        ],
+        "properties": {
+          "context_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "context_ref": {
+            "type": "string",
+            "description": "Decorated `@handle/slug` or `+team-slug/slug` ref."
+          },
+          "name": {
             "type": "string"
           }
         }

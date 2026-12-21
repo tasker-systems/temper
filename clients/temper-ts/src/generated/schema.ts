@@ -1825,7 +1825,19 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * List the teams a context is shared with
+         * @description Answered to whoever may share or unshare the context: its owner, a manager (owner/maintainer)
+         *     of its owning team, or a system admin outside someone else's personal space. It names every team
+         *     the context is shared into, including teams the caller cannot read and soft-deleted teams.
+         *     Ordered by team slug.
+         *
+         *     A system admin who does not administer someone else's personal context is refused with the
+         *     personal-space 403 share and unshare give there, which names the context's person. Every other
+         *     person gets the not-found a missing context gets. A machine principal is refused at the route,
+         *     as on share and unshare.
+         */
+        get: operations["list_context_shares"];
         put?: never;
         /** Share a context with a team */
         post: operations["share_team"];
@@ -6403,6 +6415,22 @@ export interface components {
             slug: string;
             /** Format: date-time */
             updated: string;
+        };
+        /**
+         * @description One team a context is shared into (a `kb_team_contexts` row). While the team is live, its
+         *     members, and the members of the live teams beneath it, read the context. A share into a deleted
+         *     team is still listed, because the row survives the delete: it confers no read while the team is
+         *     deleted, confers again if the team is restored, and cannot be unshared until then. An element of
+         *     the `GET /api/contexts/{id}/teams` answer, which is given only to the context's administrators
+         *     (its personal owner, or a manager of its owning team) and to system admins outside someone
+         *     else's personal context, and names every team the context is shared into, including teams the
+         *     caller cannot read.
+         */
+        ContextTeamShare: {
+            /** Format: uuid */
+            team_id: string;
+            /** @description The team's slug, undecorated (`+` prefixes it in a ref). */
+            team_slug: string;
         };
         /**
          * Format: uuid
@@ -12612,6 +12640,14 @@ export interface components {
              *     system admin only). Empty for everyone else.
              */
             public_within_in?: components["schemas"]["PublicWithinInRef"][];
+            /**
+             * @description The live contexts shared into this team (`kb_team_contexts` rows), for a caller who manages
+             *     this team or is a system admin (on the root or the gating team, a system admin only): the
+             *     same audience as `children`. A manager reads each of them through the share; a system admin
+             *     is shown only those they read, plus those that are nobody's personal space. Empty for
+             *     everyone else.
+             */
+            shared_contexts?: components["schemas"]["TeamSharedContext"][];
             slug: string;
         };
         /**
@@ -12738,6 +12774,14 @@ export interface components {
             public_within?: components["schemas"]["PublicWithinEffects"] | null;
             public_within_in_reach?: components["schemas"]["PublicWithinReach"] | null;
             slug: string;
+        };
+        /** @description A context shared into a team, as listed on that team's [`TeamDetail`]. */
+        TeamSharedContext: {
+            /** Format: uuid */
+            context_id: string;
+            /** @description Decorated `@handle/slug` or `+team-slug/slug` ref. */
+            context_ref: string;
+            name: string;
         };
         /** @description One team the machine should be enrolled in, with its role. */
         TeamSpec: {
@@ -17961,6 +18005,50 @@ export interface operations {
                 };
             };
             /** @description Context not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_context_shares: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The calling surface, for event-ledger attribution. Accepted values are `cli` and `sdk`; an absent or unrecognized value attributes the write to `web`. This is provenance, never authorization — an unrecognized value degrades, it never rejects. */
+                "X-Temper-Surface"?: "cli" | "sdk";
+            };
+            path: {
+                /** @description Context ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The teams the context is shared with (empty when none) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContextTeamShare"][];
+                };
+            };
+            /** @description `FORBIDDEN_DETAIL`: the caller is a machine principal, or a system admin stopped at someone else's personal context (the sentence share and unshare give there, naming the context's person) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Context not found, or the caller may not share it (uniform: no existence oracle) */
             404: {
                 headers: {
                     [name: string]: unknown;

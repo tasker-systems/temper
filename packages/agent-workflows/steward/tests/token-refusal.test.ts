@@ -184,3 +184,41 @@ describe("a declared-but-empty static token is refused, naming the variable", ()
     expect(api.bearers).toEqual([]);
   });
 });
+
+/**
+ * Both MCP connections choose their `auth` by `machineCredentialSelected`, not by the client id
+ * alone. A secret set without its client id must reach the mint and its refusal: keyed on the client
+ * id, it would fall through to Connect or the static token, authenticating as something the
+ * deployment did not mean.
+ */
+describe("a partial machine set is refused at the MCP connection too", () => {
+  type Connection = { auth: { getToken: (input: unknown) => Promise<{ token: unknown }> } };
+
+  it.each([
+    [
+      "steward",
+      "../agent/connections/temper.js",
+      { TEMPER_M2M_CLIENT_SECRET: SECRET, TEMPER_CONNECT_CONNECTOR: "steward-connector", TEMPER_TOKEN: "dev-token" },
+      "TEMPER_M2M_CLIENT_ID",
+    ],
+    [
+      "auditor",
+      "../agent/subagents/auditor/connections/temper.js",
+      { TEMPER_AUDITOR_M2M_CLIENT_SECRET: SECRET, TEMPER_AUDITOR_TOKEN: "auditor-dev-token" },
+      "TEMPER_AUDITOR_M2M_CLIENT_ID",
+    ],
+  ] as const)("%s connection: a secret without the client id", async (_label, path, env, missing) => {
+    vi.stubEnv("TEMPER_MCP_URL", "https://temper.example.com/api/mcp");
+    for (const [name, value] of Object.entries(env)) {
+      vi.stubEnv(name, value);
+    }
+    eveConnectGetToken.mockResolvedValue({ token: "connect-token" });
+
+    const connection = (await import(path)).default as Connection;
+    const got = connection.auth.getToken({ principal: { type: "app" }, connection: { url: "x" } });
+
+    await expect(got).rejects.toThrow(missing);
+    await expect(got).rejects.not.toThrow(SECRET);
+    expect(eveConnectGetToken).not.toHaveBeenCalled();
+  });
+});

@@ -7,7 +7,7 @@ require 'uri'
 module Temper
   # Two strategies behind one interface, and Ambient, which is not a credential at all.
   # Precedence is not discovered from the environment -- it is the caller's explicit
-  # choice. That avoids, structurally,
+  # choice; Credentials.from_env reads it only when a caller asks. That avoids, structurally,
   # the drift the steward's temper-auth.ts header documents: its schedules went
   # Connect-first while its MCP connection went M2M-first, so on the Auth0-fronted
   # prod instance the schedules' REST calls silently failed while MCP worked.
@@ -30,6 +30,18 @@ module Temper
       def refresh!
         raise Unauthorized.new('BearerToken cannot refresh; mint a new token upstream', status: 401)
       end
+
+      # The token is the whole credential, so a rendering names the class and nothing else.
+      # #to_s and #pretty_print are pinned to it, so neither rests on Ruby's defaults.
+      def inspect = "#<#{self.class.name}>"
+      alias to_s inspect
+      def pretty_print(printer) = printer.text(inspect)
+
+      # JSON and YAML read instance variables unless told otherwise: ActiveSupport's
+      # Object#as_json serializes instance_values, and Psych dumps every ivar.
+      def as_json(*) = { 'class' => self.class.name }
+      def to_json(*args) = as_json.to_json(*args)
+      def encode_with(_coder) = nil
     end
 
     # No credential in this process: an egress proxy attaches one in transit.
@@ -39,14 +51,17 @@ module Temper
     # `credentials:`. Every request then leaves with no Authorization header, a 401 is the
     # server's answer and comes back untouched (there is nothing here to refresh), and
     # nothing reads or writes a credential store. Identity comes from the server:
-    # Client#whoami. This is the CLI's TEMPER_AUTH=ambient; the gem does not read that
-    # variable, because choosing a credential is the caller's job.
+    # Client#whoami. This is the CLI's TEMPER_AUTH=ambient; Client does not read that
+    # variable, because choosing a credential is the caller's job (Credentials.from_env
+    # reads it when the caller asks).
     #
     # Deliberately has no #token or #refresh!. Those promise a token string, and "no
     # token" is a statement only this class may make: a strategy whose #token could
     # return nil would turn a failed mint into an unauthenticated request.
     class Ambient
       def inspect = '#<Temper::Credentials::Ambient>'
+      def as_json(*) = { 'class' => self.class.name }
+      def to_json(*args) = as_json.to_json(*args)
     end
 
     # A client_credentials machine principal -- a Sidekiq worker.
@@ -107,6 +122,28 @@ module Temper
 
       def refresh!
         @mutex.synchronize { mint! }
+      end
+
+      # The fields that identify the principal, never the client_secret or a cached token.
+      # #to_s and #pretty_print are pinned to it, so neither rests on Ruby's defaults.
+      def inspect
+        "#<#{self.class.name} token_url=#{@token_url.inspect} client_id=#{@client_id.inspect} " \
+          "audience=#{@audience.inspect}>"
+      end
+      alias to_s inspect
+      def pretty_print(printer) = printer.text(inspect)
+
+      # The same fields for JSON and YAML, which otherwise read every instance variable.
+      def as_json(*)
+        { 'class' => self.class.name, 'token_url' => @token_url, 'client_id' => @client_id, 'audience' => @audience }
+      end
+
+      def to_json(*args) = as_json.to_json(*args)
+
+      def encode_with(coder)
+        coder['token_url'] = @token_url
+        coder['client_id'] = @client_id
+        coder['audience'] = @audience
       end
 
       private

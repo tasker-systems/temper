@@ -24,8 +24,9 @@ import { fetchWithRetry, type RetryOptions } from "./fetch-retry.js";
  * client.
  *
  * Ordering is **machine-identity-first**, identical to what the connection declares:
- *   1. `TEMPER_M2M_CLIENT_ID` present → mint the agent's own token via the OAuth `client_credentials`
- *      grant. This is the production path, and it works against BOTH issuers a temper instance can be
+ *   1. any `TEMPER_M2M_*` variable present → mint the agent's own token via the OAuth
+ *      `client_credentials` grant, with the client id, secret and token URL required together: a partial
+ *      set is refused, never skipped past to the next strategy (see [`selectCredentials`]). This is the production path, and it works against BOTH issuers a temper instance can be
  *      fronted by: an external IdP (`temper admin machine provision`, audience required) and temper's
  *      own AS (`temper admin machine issue`, a `tmpr_` client id, audience omitted).
  *   2. else `TEMPER_CONNECT_CONNECTOR` → a Vercel Connect app token (instances where that works).
@@ -73,8 +74,9 @@ export const STEWARD_CREDENTIALS: CredentialEnv = {
 
 /**
  * The citation auditor's credential env — a wholly disjoint name set, so there is no value of the
- * steward's env that can ever authenticate the auditor and no way to "forget" to configure it: an
- * unset `TEMPER_AUDITOR_TOKEN` with no `TEMPER_AUDITOR_M2M_CLIENT_ID` throws rather than quietly
+ * steward's env that can ever authenticate the auditor and no way to "forget" to configure it. With
+ * no `TEMPER_AUDITOR_M2M_*` variable and no `TEMPER_AUDITOR_TOKEN`, the auditor has no credential:
+ * its tick skips ([`credentialConfigured`]), and its connection and fetch throw rather than quietly
  * borrowing the steward's.
  */
 export const AUDITOR_CREDENTIALS: CredentialEnv = {
@@ -94,16 +96,36 @@ export const AUDITOR_CREDENTIALS: CredentialEnv = {
  * apart. This answers only the first question; it never relaxes the second.
  *
  * Deliberately derived from the same [`CredentialEnv`] `build` reads, and in the same order, so the
- * two cannot drift on what "configured" means. A partially-configured principal (client id present,
- * secret absent) reads as **configured** here and then throws in `build` — which is the point: that
+ * two cannot drift on what "configured" means. A partially-configured principal (any variable of its
+ * machine set present, another absent) reads as **configured** here and then throws in `build` — which is the point: that
  * is a misconfiguration, not an absence, and it must be loud.
  *
  * Empty-string env vars count as absent, matching [`requireEnv`] and `build`'s own truthiness
  * checks — Vercel surfaces a declared-but-empty variable as `""`, not `undefined`.
  */
-export function credentialConfigured(names: CredentialEnv = STEWARD_CREDENTIALS): boolean {
-  const connector = names.connector ? process.env[names.connector] : undefined;
-  return Boolean(process.env[names.clientId] || connector || process.env[names.staticToken]);
+export function credentialConfigured(names: CredentialEnv = STEWARD_CREDENTIALS, env: EnvSource = process.env): boolean {
+  const connector = names.connector ? env[names.connector] : undefined;
+  return Boolean(machineCredentialSelected(names, env) || connector || env[names.staticToken]);
+}
+
+/** An environment mapping as `process.env` shapes it. */
+export type EnvSource = Readonly<Record<string, string | undefined>>;
+
+/** This principal's machine-set variables that are set (non-empty), audience included. */
+function machineVariablesSet(names: CredentialEnv, env: EnvSource): string[] {
+  return [names.clientId, names.clientSecret, names.tokenUrl, names.audience].filter((name) => Boolean(env[name]));
+}
+
+/**
+ * Whether this principal's env selects the client-credentials mint: ANY variable of its machine set,
+ * not the client id alone. The MCP connections choose their `auth` by this too, so a partial set
+ * reaches the mint and its refusal rather than falling through to Connect or the static token.
+ */
+export function machineCredentialSelected(
+  names: CredentialEnv = STEWARD_CREDENTIALS,
+  env: EnvSource = process.env,
+): boolean {
+  return machineVariablesSet(names, env).length > 0;
 }
 
 /** One cached credential per principal, keyed by its client-id env name. */
@@ -131,26 +153,45 @@ function credentials(names: CredentialEnv = STEWARD_CREDENTIALS): Credentials {
  * [`temperToken`], the eve `getToken`s — can be handed a token that is not a non-empty string.
  */
 function build(names: CredentialEnv): Credentials {
-  const { strategy, source } = select(names);
+  const { strategy, source } = selectCredentials(names);
   return refusingUnusableTokens(strategy, source);
 }
 
-/** The strategy this principal's env selects, and the name of its source for a refusal. */
-function select(names: CredentialEnv): { strategy: Credentials; source: string } {
-  const clientId = process.env[names.clientId];
-  if (clientId) {
+/**
+ * The strategy this principal's env selects, and the name of its source for a refusal.
+ *
+ * Any variable of the machine set present selects the mint, and then the client id, secret and token
+ * URL are all required: a missing one is refused, naming every missing variable and never a value.
+ * Keying on the client id alone let a secret or token URL set without it be silently ignored, so a
+ * deployment that meant to run as its own machine principal authenticated through Connect or a static
+ * token instead. The precedence after that is unchanged: Connect (steward only), then the static token.
+ */
+export function selectCredentials(
+  names: CredentialEnv,
+  env: EnvSource = process.env,
+): { strategy: Credentials; source: string } {
+  const set = machineVariablesSet(names, env);
+  if (set.length > 0) {
+    const missing = [names.clientId, names.clientSecret, names.tokenUrl].filter((name) => !env[name]);
+    if (missing.length > 0) {
+      throw new Error(
+        `${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} missing while ` +
+          `${set.join(", ")} ${set.length === 1 ? "is" : "are"} set: a machine credential needs its client ` +
+          "id, client secret and token URL together, and a partial one is refused rather than skipped",
+      );
+    }
     return {
       source: `${names.clientId} (client-credentials mint)`,
       strategy: new ClientCredentials({
-        tokenUrl: requireEnv(names.tokenUrl),
-        clientId,
-        clientSecret: requireEnv(names.clientSecret),
-        audience: process.env[names.audience] || undefined,
+        tokenUrl: requireEnv(names.tokenUrl, env),
+        clientId: requireEnv(names.clientId, env),
+        clientSecret: requireEnv(names.clientSecret, env),
+        audience: env[names.audience] || undefined,
       }),
     };
   }
 
-  const connector = names.connector ? process.env[names.connector] : undefined;
+  const connector = names.connector ? env[names.connector] : undefined;
   if (names.connector && connector) {
     return {
       source: connectSource(names.connector),
@@ -170,7 +211,7 @@ function select(names: CredentialEnv): { strategy: Credentials; source: string }
     };
   }
 
-  return { source: names.staticToken, strategy: new BearerToken(requireEnv(names.staticToken)) };
+  return { source: names.staticToken, strategy: new BearerToken(requireEnv(names.staticToken, env)) };
 }
 
 /**
@@ -313,8 +354,8 @@ async function fetchAs(
   return fetchWithRetry(url, { ...init, headers }, opts);
 }
 
-export function requireEnv(name: string): string {
-  const value = process.env[name];
+export function requireEnv(name: string, env: EnvSource = process.env): string {
+  const value = env[name];
   if (!value) {
     throw new Error(`${name} is required — this agent's targets/credentials are never hardcoded`);
   }

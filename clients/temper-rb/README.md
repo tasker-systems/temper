@@ -96,7 +96,8 @@ Every request then leaves with no `Authorization` header, even inside an enclosi
 `Temper.with_token`, and one passed in `header_params` is stripped in any spelling. A 401 is the server's answer about what the proxy attached, so it
 comes back as `Temper::Unauthorized` untouched, with no refresh and no retry, and
 nothing reads or writes a credential store. This is the CLI's `TEMPER_AUTH=ambient`;
-the gem does not read that variable, so selecting `Ambient` is the caller's choice.
+`Temper::Client` does not read that variable, so selecting `Ambient` is the caller's
+choice — directly, or by asking `Temper::Credentials.from_env` (below).
 
 `Ambient` is the only way to send no token. `Temper.with_token` refuses anything but a
 non-empty String: nothing else is a token. A strategy whose `#token` returns anything but
@@ -108,6 +109,32 @@ Temper.with_token`) before it is sent, unless the request carries its own `Autho
 header or is `health_check`, which needs no auth. This holds on `Temper.api_client` only:
 a generated class built with no argument uses the generator's own `ApiClient.default`,
 which the gem never configures.
+
+## From the environment
+
+For a headless host whose credential arrives in environment variables, ask the gem to
+read them. It is opt-in: nothing else in the gem reads the environment, and `Client`
+and the credential classes are unchanged.
+
+```ruby
+resolved = Temper::Credentials.from_env          # reads ENV; pass a Hash to read that instead
+Temper.configure { |c| c.device_id = resolved.device_id }   # TEMPER_DEVICE_ID, or nil
+client = Temper::Client.new(credentials: resolved.credentials)
+```
+
+| Set | Resolves to |
+|---|---|
+| `TEMPER_AUTH=ambient` | `Temper::Credentials::Ambient` |
+| `TEMPER_M2M_CLIENT_ID`, `TEMPER_M2M_CLIENT_SECRET`, `TEMPER_M2M_TOKEN_URL`, optional `TEMPER_M2M_AUDIENCE` | `Temper::Credentials::ClientCredentials` |
+| `TEMPER_TOKEN` | `Temper::Credentials::BearerToken` |
+
+Checked in that order; an empty variable counts as unset, and an empty
+`TEMPER_M2M_AUDIENCE` means no audience. It raises `ArgumentError`, never returning a
+missing credential, when nothing is set, when `TEMPER_AUTH` is anything but `ambient`,
+when two of these claim custody at once (`ambient` beside `TEMPER_TOKEN` or any
+`TEMPER_M2M_*`, or the machine set beside `TEMPER_TOKEN`), and when the machine set is
+partial, naming each missing variable. No message carries a token or secret. The result
+is frozen.
 
 ## Correlation across the enqueue boundary
 

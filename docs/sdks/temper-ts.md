@@ -18,8 +18,8 @@ generated `paths`, `components` and `operations` types), and `@tasker-systems/te
 
 ## Authenticate
 
-The package never reads the environment: you construct the credential and pass it to
-`createTemperClient`.
+You construct the credential and pass it to `createTemperClient`. The client and the credential
+classes never read the environment; `credentialsFromEnv` (below) reads it only when you call it.
 
 | Credential | Use it when | On a 401 |
 |---|---|---|
@@ -34,7 +34,7 @@ const credentials = new ClientCredentials({
   tokenUrl: process.env.TEMPER_M2M_TOKEN_URL!,
   clientId: process.env.TEMPER_M2M_CLIENT_ID!,
   clientSecret: process.env.TEMPER_M2M_CLIENT_SECRET!,
-  audience: process.env.TEMPER_M2M_AUDIENCE, // Auth0 only; omit for a temper-issued tmpr_ id
+  audience: process.env.TEMPER_M2M_AUDIENCE || undefined, // Auth0 only; empty is refused, so pass undefined
 });
 
 const client = createTemperClient({ baseUrl: "https://temperkb.io", credentials });
@@ -52,6 +52,46 @@ SDK.
 `allowInsecureHttp: true` where TLS terminates elsewhere. Every request carries
 `X-Temper-Surface: sdk`. Under `Ambient` no request carries an `Authorization` header,
 including one you pass. It is the equivalent of the CLI's `TEMPER_AUTH=ambient`.
+
+### From the environment
+
+From 0.6.7, `credentialsFromEnv(env = process.env)` chooses the credential by Temper's
+headless credential contract, and returns `{ credentials, deviceId }`:
+
+```typescript
+import { createTemperClient, credentialsFromEnv } from "@tasker-systems/temper-ts";
+
+const { credentials } = credentialsFromEnv();
+const client = createTemperClient({ baseUrl: "https://temperkb.io", credentials });
+```
+
+| Variables set | Result |
+|---|---|
+| `TEMPER_AUTH=ambient` | `Ambient` |
+| `TEMPER_M2M_CLIENT_ID`, `TEMPER_M2M_CLIENT_SECRET`, `TEMPER_M2M_TOKEN_URL`, optionally `TEMPER_M2M_AUDIENCE` | `ClientCredentials` |
+| `TEMPER_TOKEN` | `BearerToken` |
+| none of them | thrown |
+
+`deviceId` is `TEMPER_DEVICE_ID`, or `undefined` when it is unset; the helper never mints one. An
+empty variable counts as unset. Set `TEMPER_M2M_AUDIENCE` against an Auth0-fronted instance, to
+its API audience; temper's own authorization server ignores it.
+
+It throws a `TypeError` naming variables, never a secret or token value, when:
+
+- `TEMPER_AUTH` holds anything but `ambient`. The value is echoed only when it looks like a mode
+  name (up to 32 characters of `a-z`, `0-9`, `-`, `_`).
+- `TEMPER_AUTH=ambient` is set beside `TEMPER_TOKEN` or any `TEMPER_M2M_*` variable, or the
+  `TEMPER_M2M_*` set beside `TEMPER_TOKEN`: two credentials claim the process.
+- Any `TEMPER_M2M_*` variable is set but the client id, secret or token URL is missing. Every
+  missing one is named.
+- `TEMPER_M2M_TOKEN_URL` is not an `https` URL (plaintext `http` is accepted only to a loopback
+  host; the helper has no insecure-http opt-out, so construct `ClientCredentials` yourself for
+  that), or carries userinfo, a query or a fragment. The refusal names the variable, never the URL.
+- A value is not well-formed text.
+
+Pass a mapping of your own as `env` to read from somewhere other than the process environment. A
+process running more than one machine principal gives each its own prefix, such as
+`TEMPER_AUDITOR_M2M_*`, and builds those credentials itself: the helper reads the names above only.
 
 ## A first call
 

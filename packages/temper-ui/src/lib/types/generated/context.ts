@@ -129,6 +129,22 @@ can_write: boolean,
 retired: boolean, };
 
 /**
+ * One team a context is shared into (a `kb_team_contexts` row). While the team is live, its
+ * members, and the members of the live teams beneath it, read the context. A share into a deleted
+ * team is still listed, because the row survives the delete: it confers no read while the team is
+ * deleted, confers again if the team is restored, and cannot be unshared until then. An element of
+ * the `GET /api/contexts/{id}/teams` answer, which is given only to the context's administrators
+ * (its personal owner, or a manager of its owning team) and to system admins outside someone
+ * else's personal context, and names every team the context is shared into, including teams the
+ * caller cannot read.
+ */
+export type ContextTeamShare = { team_id: string, 
+/**
+ * The team's slug, undecorated (`+` prefixes it in a ref).
+ */
+team_slug: string, };
+
+/**
  * A `public_within` row the context's new owning team holds: while the row confers, the people
  * under `anchor_ref` read the context. `teams` and `principals` count them (the anchor's live
  * subtree, and the people on it), as on the team's detail.

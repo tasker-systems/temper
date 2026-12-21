@@ -134,7 +134,7 @@ Sources: [Self-hosting Temper](./self-host-temper.md),
 | `TEMPER_M2M_CLIENT_SECRET` | — | — | Production | The one-time secret from `issue`. Never in code; rotate with `rotate-secret` |
 | `TEMPER_M2M_TOKEN_URL` | — | — | Production | The issuer's token endpoint. **On this install that is your own instance's `/oauth/token`** — Temper *is* the Authorization Server (`AS_ISSUER` set) |
 | `TEMPER_M2M_AUDIENCE` | — | — | External IdP only | **Omit it here.** Auth0 requires an audience; Temper's own AS ignores a request-supplied one entirely and mints with `AS_AUDIENCE` |
-| `TEMPER_CONNECT_CONNECTOR` | — | — | Fallback | Vercel Connect connector id. Used only when `TEMPER_M2M_CLIENT_ID` is unset, and it **cannot mint an app token against an Auth0-fronted instance** |
+| `TEMPER_CONNECT_CONNECTOR` | — | — | Fallback | Vercel Connect connector id. Used only when no `TEMPER_M2M_*` variable is set: any one of them selects the mint, which then requires the client id, secret and token URL together and refuses a partial set rather than falling back here. It **cannot mint an app token against an Auth0-fronted instance** |
 | `TEMPER_TOKEN` | — | — | Dev only | Pre-obtained token; drives `eve dev`. Not for production |
 | `STEWARD_MODEL` | — | — | Optional | The agent's primary model (default `minimax/minimax-m3`). Resolved at **build** time, so a change needs a **redeploy**; an unknown id fails the build |
 | `STEWARD_MODEL_FALLBACKS` | — | — | Optional | Comma-separated, tried in order after the primary fails. Covers **availability** (5xx, rate limit), never quality |

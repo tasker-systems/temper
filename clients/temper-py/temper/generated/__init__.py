@@ -198,6 +198,7 @@ __all__ = [
     "ContextResolution",
     "ContextRow",
     "ContextRowWithCounts",
+    "ContextTeamShare",
     "CreateCogmapOutcome",
     "CreateCogmapRequest",
     "CreateInvitationRequest",
@@ -551,6 +552,7 @@ __all__ = [
     "TeamRef",
     "TeamRole",
     "TeamRow",
+    "TeamSharedContext",
     "TeamSpec",
     "TeamUpdateRequest",
     "Territory",
@@ -756,6 +758,7 @@ from temper.generated.models.context_panorama import ContextPanorama as ContextP
 from temper.generated.models.context_resolution import ContextResolution as ContextResolution
 from temper.generated.models.context_row import ContextRow as ContextRow
 from temper.generated.models.context_row_with_counts import ContextRowWithCounts as ContextRowWithCounts
+from temper.generated.models.context_team_share import ContextTeamShare as ContextTeamShare
 from temper.generated.models.create_cogmap_outcome import CreateCogmapOutcome as CreateCogmapOutcome
 from temper.generated.models.create_cogmap_request import CreateCogmapRequest as CreateCogmapRequest
 from temper.generated.models.create_invitation_request import CreateInvitationRequest as CreateInvitationRequest
@@ -1109,6 +1112,7 @@ from temper.generated.models.team_member_source import TeamMemberSource as TeamM
 from temper.generated.models.team_ref import TeamRef as TeamRef
 from temper.generated.models.team_role import TeamRole as TeamRole
 from temper.generated.models.team_row import TeamRow as TeamRow
+from temper.generated.models.team_shared_context import TeamSharedContext as TeamSharedContext
 from temper.generated.models.team_spec import TeamSpec as TeamSpec
 from temper.generated.models.team_update_request import TeamUpdateRequest as TeamUpdateRequest
 from temper.generated.models.territory import Territory as Territory

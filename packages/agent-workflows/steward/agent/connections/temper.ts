@@ -2,7 +2,15 @@ import { connect } from "@vercel/connect/eve";
 import { defineMcpClientConnection } from "eve/connections";
 import { never } from "eve/tools/approval";
 
-import { connectSource, mintM2mToken, requireEndpointEnv, requireEnv, requiringToken } from "../lib/temper-auth.js";
+import {
+  connectSource,
+  machineCredentialSelected,
+  mintM2mToken,
+  requireEndpointEnv,
+  requireEnv,
+  requiringToken,
+  STEWARD_CREDENTIALS,
+} from "../lib/temper-auth.js";
 import { makeTraceparent, otlpExportConfigured } from "../lib/trace.js";
 import { STEWARD_TOOLS } from "../lib/tool-allowlists.js";
 
@@ -28,9 +36,10 @@ function connectAuth(connector: string) {
  *   (`mintM2mToken`), keyed on the `TEMPER_M2M_*` env — a distinct machine principal,
  *   never a proxied human. This is the path for the Auth0-fronted instance, where the
  *   Vercel Connect connector has no Auth0 M2M app behind it and so cannot mint an app
- *   token. If `TEMPER_M2M_CLIENT_ID` is absent, fall back to a Vercel Connect connector
- *   (`connect()`, for instances where that works), then to a static `TEMPER_TOKEN`
- *   (`eve dev`). `expiresAt` (ms since epoch) lets eve refresh ahead of 401; the mint
+ *   token. Any `TEMPER_M2M_*` variable selects the mint, which then requires the client
+ *   id, secret and token URL together (`machineCredentialSelected`). With none of them set,
+ *   fall back to a Vercel Connect connector (`connect()`, for instances where that works),
+ *   then to a static `TEMPER_TOKEN` (`eve dev`). `expiresAt` (ms since epoch) lets eve refresh ahead of 401; the mint
  *   is cached until ~60s before expiry.
  * - **Approval is `never()`** — the MVP steward is fully autonomous + audited (no
  *   HITL): a single team self-cogmap with no cross-map promotion (design D8).
@@ -51,7 +60,7 @@ export default defineMcpClientConnection({
   url: requireEndpointEnv("TEMPER_MCP_URL"),
   description:
     "Temper knowledge base: the team's own resources (the steward's ingest source) and the team cognitive map it tends. Authored-4 writes, the invocation envelope, and the steward ingest-delta live here.",
-  auth: process.env.TEMPER_M2M_CLIENT_ID
+  auth: machineCredentialSelected(STEWARD_CREDENTIALS)
     ? { getToken: mintM2mToken }
     : process.env.TEMPER_CONNECT_CONNECTOR
       ? connectAuth(process.env.TEMPER_CONNECT_CONNECTOR)

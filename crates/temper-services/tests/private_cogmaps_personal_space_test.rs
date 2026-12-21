@@ -341,8 +341,8 @@ async fn a_system_admins_own_personal_map_is_theirs(pool: PgPool) {
     .expect("and binds it to their own personal team");
 }
 
-/// The context doors from #1275 say the same sentence: share and rename of someone else's personal
-/// context answer a 403 that names it, where share was a bare 403 and rename a 404.
+/// The context doors say the same sentence: share, the share list, rename and retire of someone
+/// else's personal context answer a 403 that names it.
 #[sqlx::test(migrator = "temper_services::MIGRATOR")]
 async fn the_context_doors_tell_an_admin_what_they_hit(pool: PgPool) {
     let pat = person(&pool, "pat").await;
@@ -371,6 +371,10 @@ async fn the_context_doors_tell_an_admin_what_they_hit(pool: PgPool) {
     )
     .await
     .expect_err("share");
+    assert!(says_personal_space(&refused, context), "{refused:?}");
+    let refused = context_service::list_shares(&pool, &as_admin, ctx)
+        .await
+        .expect_err("list shares");
     assert!(says_personal_space(&refused, context), "{refused:?}");
     let refused = context_service::rename(&pool, &admin_caller, ctx, "x")
         .await

@@ -20,6 +20,7 @@ committed copy has fallen behind the contract.
     client.call(lambda api: ResourcesApi(api).get_resource(uuid), idempotent=True)
 """
 
+from temper._credentials_from_env import EnvCredentials, credentials_from_env
 from temper.act import Act
 from temper.client import MAX_READ_ATTEMPTS, Client, default_backoff
 from temper.connection import (
@@ -74,6 +75,7 @@ __all__ = [
     "Conflict",
     "Connection",
     "Credentials",
+    "EnvCredentials",
     "Forbidden",
     "NotFound",
     "PermanentError",
@@ -88,6 +90,7 @@ __all__ = [
     "__version__",
     "api_client",
     "configure",
+    "credentials_from_env",
     "current_connection",
     "current_token",
     "default_backoff",

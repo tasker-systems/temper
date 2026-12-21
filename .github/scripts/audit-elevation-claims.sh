@@ -135,6 +135,7 @@ read -r -d '' GATES <<'EOF' || true
 audit_gate|file:crates/temper-services/src/authz/audit_gate.rs
 connection|file:crates/temper-services/src/authz/connection.rs
 context_admin|file:crates/temper-services/src/authz/context_admin.rs
+context_share_read|file:crates/temper-services/src/authz/context_share_read.rs;file:crates/temper-services/src/authz/context_admin.rs
 grant|file:crates/temper-services/src/authz/grant.rs;block:enum:GrantAuthority:crates/temper-services/src/services/access_service.rs
 machine|file:crates/temper-services/src/authz/machine.rs;block:enum:MachineRegistrationAuthority:crates/temper-services/src/services/machine_authz.rs;block:const:MAX_MACHINE_TEAM_ROLE:crates/temper-services/src/services/machine_authz.rs;block:fn:authorize_registration:crates/temper-services/src/services/machine_authz.rs;block:fn:contain_target_team:crates/temper-services/src/services/machine_authz.rs;block:fn:contain_reach:crates/temper-services/src/services/machine_authz.rs
 read_gates|file:crates/temper-services/src/authz/read_gates.rs
@@ -592,6 +593,40 @@ current_gates() {
 # call one, so each still describes its gate. Doc comments that said the predicate reads governance
 # "and nothing else" were corrected in the same change (auth/mod.rs, access_service.rs,
 # machine_authz.rs, authz/subscription.rs, authz/two_sided.rs, types/admin.rs, cli.rs).
+# REVIEWED 2026-12-16 (a context's team shares are listed, #1522) — new gate `context_share_read`
+# over `authz/context_share_read.rs` and `authz/context_admin.rs`, whose arms it delegates to: it
+# calls `ContextAdminAuthority::resolve`, admits only its `Administers` arm and its `SystemAdmin` arm
+# when `context_service::context_exists` holds, and renders every denial as `CONTEXT_REFUSAL`. It
+# holds no machine arm: its one caller, `context_service::list_shares`, takes a `HumanPrincipal`, and
+# the route is `AuthUser`, so a machine is refused at the route as on share and unshare. Seven new
+# claims, each read against it. Four say owner, owning-team manager, or a system admin outside
+# someone else's personal context, with a missing id refused: the `list_shares` handler doc and
+# utoipa 404 (`handlers/contexts.rs` 6 -> 7), `context_service::list_shares`'s doc (16 -> 17), the
+# `context shares` help (`cli.rs` 36 -> 37), and the `context_read` view `shares` description
+# (`service.rs` 6 -> 7). The fifth, `context_exists`'s doc (`context_service.rs` 17 -> 18), says
+# only that a system admin's arm admits by authority alone, so a gate that admits it asks whether
+# the context row exists before acting on the id. The same `service.rs` change adds
+# `shared_contexts` to the `team_read` view `detail` description, a line already counted. The last
+# two are `types/team.rs` 16 -> 18, `TeamDetail.shared_contexts`' audience: "manages this team or is
+# a system admin (on the root or the gating team, a system admin only)" is `team_detail`'s `manages`
+# (`is_system_admin`, then `can_manage` by direct role off the root and gating team), the predicate
+# `children` uses; its row rule shows a system admin only rows they read
+# (`context_readable_by_profile`) plus rows `context_personal_owner` says are nobody's personal
+# space. No existing gate moved.
+# REVIEWED 2026-12-16 (the share list's personal-space stop) — `context_share_read` dba659718a9f ->
+# b4c7e3789b00: the gate gains `AdminStoppedAtPersonalSpace`, carrying `ContextAdminAuthority`'s
+# stop, so `authorize` renders the personal-space 403 (`super::personal_space::refusal`) where it
+# rendered `CONTEXT_REFUSAL`; every other denial is unchanged. Each claim bound to it was re-read
+# against the new gate. Five new claims, each saying the list is answered to the context's
+# administrators and to system admins, names every share including teams the caller cannot read
+# and deleted teams, and gives a system admin stopped at someone else's personal context the
+# personal-space 403: the `list_shares` handler doc and its utoipa 403 (`handlers/contexts.rs`
+# 7 -> 9), `context_service::list_shares`' doc (18 -> 19), the `context shares` help (`cli.rs`
+# 37 -> 38), and `ContextTeamShare`'s doc (`types/context.rs` 0 -> 1, bound to
+# `context_share_read`). The `context_read` view `shares` description is one line already counted.
+# Two more say the same stop in `tools/contexts.rs` (2 -> 4, now bound to `context_share_read` as
+# well): `list_context_shares`' doc and the `ContextReadView::Shares` doc, which reaches the tool's
+# input schema in `tools_list.json`.
 read -r -d '' BASELINE <<'EOF' || true
 claim crates/temper-api/src/handlers/access.rs 44 is_system_admin
 claim crates/temper-api/src/handlers/admin_directory.rs 4 is_system_admin
@@ -599,7 +634,7 @@ claim crates/temper-api/src/handlers/admin_ledger.rs 2 is_system_admin,read_gate
 claim crates/temper-api/src/handlers/block_history_scrub.rs 5 is_system_admin
 claim crates/temper-api/src/handlers/cognitive_maps.rs 6 reconcile_regime,two_sided
 claim crates/temper-api/src/handlers/connections.rs 13 connection,machine,require_manage_on_team,can_manage
-claim crates/temper-api/src/handlers/contexts.rs 6 context_admin,two_sided
+claim crates/temper-api/src/handlers/contexts.rs 9 context_admin,context_share_read,two_sided
 claim crates/temper-api/src/handlers/embed.rs 2 is_system_admin
 claim crates/temper-api/src/handlers/erasure.rs 12 is_system_admin
 claim crates/temper-api/src/handlers/field_scrub.rs 8 is_system_admin
@@ -613,7 +648,7 @@ claim crates/temper-api/src/handlers/slack_disconnect.rs 1 -
 claim crates/temper-api/src/handlers/subscriptions.rs 7 subscription
 claim crates/temper-api/src/handlers/teams.rs 32 team_membership,is_system_admin
 claim crates/temper-api/src/openapi.rs 5 is_system_admin,machine,connection,subscription,read_gates,grant,ledger_subject
-claim crates/temper-cli/src/cli.rs 36 team_membership
+claim crates/temper-cli/src/cli.rs 38 context_share_read,team_membership
 claim crates/temper-cli/src/commands/admin.rs 4 -
 claim crates/temper-cli/src/commands/admin_connection.rs 2 connection
 claim crates/temper-cli/src/commands/admin_erasure.rs 1 -
@@ -628,22 +663,23 @@ claim crates/temper-cli/src/commands/warmup.rs 1 is_system_admin
 claim crates/temper-core/src/types/access_gate.rs 1 -
 claim crates/temper-core/src/types/admin.rs 5 is_system_admin,read_gates
 claim crates/temper-core/src/types/connection.rs 2 machine,connection
+claim crates/temper-core/src/types/context.rs 1 context_share_read
 claim crates/temper-core/src/types/erasure.rs 3 is_system_admin
 claim crates/temper-core/src/types/invitation.rs 3 team_membership
 claim crates/temper-core/src/types/machine.rs 1 machine
 claim crates/temper-core/src/types/saml_mapping.rs 2 is_system_admin
 claim crates/temper-core/src/types/subscription.rs 1 subscription
-claim crates/temper-core/src/types/team.rs 16 team_membership,is_system_admin
-claim crates/temper-mcp/src/service.rs 6 -
+claim crates/temper-core/src/types/team.rs 18 team_membership,is_system_admin
+claim crates/temper-mcp/src/service.rs 7 -
 claim crates/temper-mcp/src/tools/cognitive_maps.rs 1 is_system_admin
-claim crates/temper-mcp/src/tools/contexts.rs 2 context_admin,two_sided
+claim crates/temper-mcp/src/tools/contexts.rs 4 context_admin,context_share_read,two_sided
 claim crates/temper-mcp/src/tools/reblock.rs 3 -
 claim crates/temper-mcp/src/tools/teams.rs 7 -
 claim crates/temper-services/src/services/access_service.rs 11 is_system_admin
 claim crates/temper-services/src/services/admin_directory_service.rs 1 is_system_admin
 claim crates/temper-services/src/services/cogmap_service.rs 4 two_sided
 claim crates/temper-services/src/services/connection_service.rs 8 connection
-claim crates/temper-services/src/services/context_service.rs 16 context_admin
+claim crates/temper-services/src/services/context_service.rs 19 context_admin,context_share_read
 claim crates/temper-services/src/services/embed_service.rs 1 -
 claim crates/temper-services/src/services/erasure_retention_service.rs 1 is_system_admin
 claim crates/temper-services/src/services/erasure_service.rs 1 is_system_admin
@@ -662,6 +698,7 @@ claim crates/temper-services/src/services/team_service.rs 43 require_manage_on_t
 gate audit_gate 1fbda4416657
 gate connection 66c36643c716
 gate context_admin 50b450d98cd5
+gate context_share_read b4c7e3789b00
 gate grant bccea040b6cf
 gate machine 7069748d6812
 gate read_gates 6a6ce4847fbc

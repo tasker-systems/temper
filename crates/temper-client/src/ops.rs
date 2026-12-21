@@ -259,6 +259,7 @@ registry! {
         CONTEXT_SHAPE = Get "/api/contexts/{id}/shape" => "context_shape";
         DECLARE_SHAPE = Post "/api/contexts/{id}/shapes" => "declare_shape";
         LIST_SHAPES = Get "/api/contexts/{id}/shapes" => "list_shapes";
+        LIST_CONTEXT_SHARES = Get "/api/contexts/{id}/teams" => "list_context_shares";
         SHARE_TEAM = Post "/api/contexts/{id}/teams" => "share_team";
         UNSHARE_TEAM = Delete "/api/contexts/{id}/teams/{team_id}" => "unshare_team";
         RESOLVE_CONTEXT = Get "/api/contexts/resolve" => "resolve_context";

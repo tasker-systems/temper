@@ -28,6 +28,7 @@
 mod audit_gate;
 mod connection;
 mod context_admin;
+mod context_share_read;
 mod grant;
 mod machine;
 pub(crate) mod personal_space;
@@ -64,6 +65,9 @@ pub(crate) use machine::MachineClientControlAuthority;
 // `ScopedAuthority::denial_for` (`ConnectionAuthority` is the second). Wired by Task 6:
 // `context_service::rename` is its single gate.
 pub(crate) use context_admin::ContextAdminAuthority;
+// The list of a context's team shares: `ContextAdminAuthority`'s admitting arms, every denial the
+// missing-context `404`. `context_service::list_shares` is its single gate.
+pub(crate) use context_share_read::ContextShareReadAuthority;
 pub(crate) use grant::{wire_subject, BornSubject, GrantWarrant, RevokeWarrant};
 pub(crate) use read_gates::{ActorHistoryAuthority, TeamReadAuthority, ACTOR_HISTORY_REFUSAL};
 pub(crate) use subscription::{SubscriptionAuthority, SubscriptionControlAuthority};
@@ -439,6 +443,21 @@ mod tests {
     }
 
     #[test]
+    fn context_share_read_authority_denies_in_one_voice() {
+        assert_one_voice("ContextShareReadAuthority", ContextShareReadAuthority::None);
+    }
+
+    /// The share list refuses with the missing-context sentence, so a refusal discloses nothing a
+    /// missing context would not.
+    #[test]
+    fn context_share_read_authority_refuses_as_a_missing_context() {
+        match ContextShareReadAuthority::None.denial_for() {
+            ApiError::NotFound(message) => assert_eq!(message, CONTEXT_REFUSAL),
+            other => panic!("ContextShareReadAuthority must refuse NotFound, got {other:?}"),
+        }
+    }
+
+    #[test]
     fn two_sided_authority_denies_in_one_voice() {
         assert_one_voice("TwoSidedAuthority", TwoSidedAuthority::None);
     }
@@ -561,8 +580,12 @@ mod tests {
         let context = ContextAdminAuthority::AdminStoppedAtPersonalSpace(stop);
         assert!(context.is_denial());
         assert_eq!(context.personal_space_stop(), Some(stop));
+        let share_read = ContextShareReadAuthority::AdminStoppedAtPersonalSpace(stop);
+        assert!(share_read.is_denial());
+        assert_eq!(share_read.personal_space_stop(), Some(stop));
         assert_one_voice("GrantAuthority", grant);
         assert_one_voice("TwoSidedAuthority", two_sided);
+        assert_one_voice("ContextShareReadAuthority", share_read);
         assert!(matches!(context.denial_for(), ApiError::NotFound(_)));
 
         for none in [GrantAuthority::None, GrantAuthority::SystemAdmin] {
@@ -571,6 +594,13 @@ mod tests {
         assert_eq!(TwoSidedAuthority::None.personal_space_stop(), None);
         assert_eq!(ContextAdminAuthority::Invisible.personal_space_stop(), None);
         assert_eq!(ContextAdminAuthority::ReadOnly.personal_space_stop(), None);
+        for none in [
+            ContextShareReadAuthority::None,
+            ContextShareReadAuthority::Administers,
+            ContextShareReadAuthority::SystemAdmin,
+        ] {
+            assert_eq!(none.personal_space_stop(), None);
+        }
     }
 
     // `ConnectionAuthority` is the second deliberate two-dialect authority. Its behavioral guarantee

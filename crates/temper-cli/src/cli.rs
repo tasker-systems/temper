@@ -1545,6 +1545,18 @@ pub enum ContextAction {
         /// Team to share into: a team slug (optionally `+`-prefixed) or a team UUID.
         team: String,
     },
+    /// List the teams a context is shared into, each team's id and slug: the share half of "how
+    /// does this person read this context?". Answered only to whoever may share or unshare the
+    /// context (its owner, a manager of its owning team, or an instance administrator outside
+    /// someone else's personal context), and it names every team the context is shared into,
+    /// including teams you cannot read and deleted teams. An instance administrator stopped at
+    /// someone else's personal context is told whose it is, as share and unshare tell them; anyone
+    /// else is told it was not found. The context ref is a UUID or the `@me/slug` /
+    /// `@handle/slug` / `+team-slug/slug` form.
+    Shares {
+        /// Context ref: a UUID or `@me/slug` / `@handle/slug` / `+team-slug/slug`.
+        context: String,
+    },
     /// Unshare a context from a team (same authority as `share`).
     Unshare {
         /// Context ref: a UUID or `@handle/slug` / `+team-slug/slug`.

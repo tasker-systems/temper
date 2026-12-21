@@ -142,3 +142,139 @@ describe("temperFetch", () => {
     expect(issuer.requests).toHaveLength(1);
   });
 });
+
+/**
+ * Any variable of a principal's machine set present means the whole set is required. Before, only the
+ * client id selected the mint, so a secret or token URL set without it was silently ignored and the
+ * selection fell through to Connect or the static token: a deployment that meant to run as a machine
+ * principal authenticated as something else. Each test passes its own env mapping.
+ */
+describe("a partial machine set is refused, never skipped past", () => {
+  const SECRET = "s3cr3t-VALUE-that-must-never-appear";
+  const FALLBACKS = { TEMPER_CONNECT_CONNECTOR: "steward-connector", TEMPER_TOKEN: "dev-token" };
+
+  async function refusal(names: "steward" | "auditor", env: Record<string, string>): Promise<Error> {
+    const mod = await import("../agent/lib/temper-auth.js");
+    const set = names === "steward" ? mod.STEWARD_CREDENTIALS : mod.AUDITOR_CREDENTIALS;
+    try {
+      mod.selectCredentials(set, env);
+    } catch (err) {
+      return err as Error;
+    }
+    throw new Error("selectCredentials chose a credential where a refusal was expected");
+  }
+
+  it("the steward's secret without its client id is refused, though Connect and TEMPER_TOKEN could serve", async () => {
+    const err = await refusal("steward", { ...FALLBACKS, TEMPER_M2M_CLIENT_SECRET: SECRET });
+
+    expect(err.message).toContain("TEMPER_M2M_CLIENT_ID");
+    expect(err.message).toContain("TEMPER_M2M_TOKEN_URL");
+    expect(err.message).not.toContain(SECRET);
+    expect(String(err)).not.toContain(SECRET);
+  });
+
+  it("the steward's token URL without its client id is refused", async () => {
+    const err = await refusal("steward", {
+      ...FALLBACKS,
+      TEMPER_M2M_TOKEN_URL: "https://issuer.example/oauth/token",
+    });
+
+    expect(err.message).toContain("TEMPER_M2M_CLIENT_ID");
+    expect(err.message).toContain("TEMPER_M2M_CLIENT_SECRET");
+  });
+
+  it("the steward's audience alone is a partial set", async () => {
+    const err = await refusal("steward", { ...FALLBACKS, TEMPER_M2M_AUDIENCE: "https://temperkb.io/api" });
+
+    expect(err.message).toContain("TEMPER_M2M_CLIENT_ID");
+    expect(err.message).toContain("TEMPER_M2M_CLIENT_SECRET");
+    expect(err.message).toContain("TEMPER_M2M_TOKEN_URL");
+  });
+
+  it("the auditor's secret without its client id is refused, though TEMPER_AUDITOR_TOKEN could serve", async () => {
+    const err = await refusal("auditor", {
+      TEMPER_AUDITOR_TOKEN: "auditor-dev-token",
+      TEMPER_AUDITOR_M2M_CLIENT_SECRET: SECRET,
+    });
+
+    expect(err.message).toContain("TEMPER_AUDITOR_M2M_CLIENT_ID");
+    expect(err.message).toContain("TEMPER_AUDITOR_M2M_TOKEN_URL");
+    expect(err.message).not.toContain(SECRET);
+    expect(String(err)).not.toContain(SECRET);
+  });
+
+  it("the auditor's token URL without its client id is refused", async () => {
+    const err = await refusal("auditor", {
+      TEMPER_AUDITOR_TOKEN: "auditor-dev-token",
+      TEMPER_AUDITOR_M2M_TOKEN_URL: "https://issuer.example/oauth/token",
+    });
+
+    expect(err.message).toContain("TEMPER_AUDITOR_M2M_CLIENT_ID");
+    expect(err.message).toContain("TEMPER_AUDITOR_M2M_CLIENT_SECRET");
+  });
+
+  it("a partial auditor set reads as configured, so its tick fails loudly instead of skipping", async () => {
+    const { credentialConfigured, machineCredentialSelected, AUDITOR_CREDENTIALS } = await import(
+      "../agent/lib/temper-auth.js"
+    );
+    const env = { TEMPER_AUDITOR_M2M_CLIENT_SECRET: SECRET };
+
+    expect(credentialConfigured(AUDITOR_CREDENTIALS, env)).toBe(true);
+    expect(machineCredentialSelected(AUDITOR_CREDENTIALS, env)).toBe(true);
+  });
+
+  it("a partial steward set selects the mint for the MCP connection, whose mint then refuses", async () => {
+    const { machineCredentialSelected, STEWARD_CREDENTIALS } = await import("../agent/lib/temper-auth.js");
+
+    expect(machineCredentialSelected(STEWARD_CREDENTIALS, { ...FALLBACKS, TEMPER_M2M_CLIENT_SECRET: SECRET })).toBe(
+      true,
+    );
+    expect(machineCredentialSelected(STEWARD_CREDENTIALS, FALLBACKS)).toBe(false);
+  });
+});
+
+describe("the steward's precedence is unchanged: M2M, then Connect, then TEMPER_TOKEN", () => {
+  const M2M = {
+    TEMPER_M2M_CLIENT_ID: "tmpr_a",
+    TEMPER_M2M_CLIENT_SECRET: "s3cr3t",
+    TEMPER_M2M_TOKEN_URL: "https://issuer.example/oauth/token",
+  };
+
+  it("a complete machine set wins over Connect and TEMPER_TOKEN", async () => {
+    const { selectCredentials, STEWARD_CREDENTIALS } = await import("../agent/lib/temper-auth.js");
+    const { source } = selectCredentials(STEWARD_CREDENTIALS, {
+      ...M2M,
+      TEMPER_CONNECT_CONNECTOR: "steward-connector",
+      TEMPER_TOKEN: "dev-token",
+    });
+
+    expect(source).toContain("client-credentials");
+  });
+
+  it("with no machine variable, Connect wins over TEMPER_TOKEN", async () => {
+    const { connectSource, selectCredentials, STEWARD_CREDENTIALS } = await import("../agent/lib/temper-auth.js");
+    const { source } = selectCredentials(STEWARD_CREDENTIALS, {
+      TEMPER_CONNECT_CONNECTOR: "steward-connector",
+      TEMPER_TOKEN: "dev-token",
+    });
+
+    expect(source).toBe(connectSource("TEMPER_CONNECT_CONNECTOR"));
+  });
+
+  it("TEMPER_TOKEN alone is the static token", async () => {
+    const { selectCredentials, STEWARD_CREDENTIALS } = await import("../agent/lib/temper-auth.js");
+    const { source } = selectCredentials(STEWARD_CREDENTIALS, { TEMPER_TOKEN: "dev-token" });
+
+    expect(source).toBe("TEMPER_TOKEN");
+  });
+
+  it("the auditor never selects Connect, even with a connector in the env", async () => {
+    const { selectCredentials, AUDITOR_CREDENTIALS } = await import("../agent/lib/temper-auth.js");
+    const { source } = selectCredentials(AUDITOR_CREDENTIALS, {
+      TEMPER_CONNECT_CONNECTOR: "steward-connector",
+      TEMPER_AUDITOR_TOKEN: "auditor-dev-token",
+    });
+
+    expect(source).toBe("TEMPER_AUDITOR_TOKEN");
+  });
+});

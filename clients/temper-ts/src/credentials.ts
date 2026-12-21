@@ -2,7 +2,8 @@
  * Two strategies behind one interface, and `Ambient`, which is not a credential at all. Precedence is the CALLER's explicit choice, never discovered
  * from the environment — that is how the steward's schedules went Connect-first while its MCP
  * connection went M2M-first, so on the Auth0-fronted instance the schedules' REST calls silently
- * failed while MCP worked.
+ * failed while MCP worked. `credentialsFromEnv` (`credentials-from-env.ts`) is that choice made
+ * once, by one documented contract, and only for a caller that asks for it.
  *
  * This is `Temper::Credentials` (clients/temper-rb/lib/temper/credentials.rb) transliterated. That
  * Ruby module was itself ported FROM the steward's hand-rolled mint, and fixed two bugs in the
@@ -67,8 +68,8 @@ export class TokenMintError extends Error {
  * `createAuthedFetch`. Every request then leaves with no Authorization header (one the caller
  * supplied is stripped), a 401 is the server's answer and comes back untouched (there is nothing
  * here to refresh), and nothing reads or writes a credential store. Identity comes from the server:
- * `GET /api/profile`. This is the CLI's `TEMPER_AUTH=ambient`; this package does not read that
- * variable, because choosing a credential is the caller's job.
+ * `GET /api/profile`. This is the CLI's `TEMPER_AUTH=ambient`; nothing here reads that variable
+ * unless the caller asks `credentialsFromEnv` to, because choosing a credential is the caller's job.
  *
  * Deliberately NOT a `Credentials`. That interface promises a token string, and "no token" is a
  * statement only this value may make: a strategy whose `token()` could resolve to nothing would

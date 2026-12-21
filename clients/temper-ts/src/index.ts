@@ -13,6 +13,7 @@ export {
   TokenMintError,
   type TokenResult,
 } from "./credentials.js";
+export { credentialsFromEnv, type CredentialsFromEnv, type EnvSource } from "./credentials-from-env.js";
 
 /**
  * The wire contract, generated from the repo-root `openapi.json` — itself a product of the Axum

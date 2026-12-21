@@ -128,7 +128,10 @@ pub(super) fn gated_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::contexts::resolve))
         .routes(routes!(handlers::contexts::get, handlers::contexts::delete))
         .routes(routes!(handlers::contexts::restore))
-        .routes(routes!(handlers::contexts::share_team))
+        .routes(routes!(
+            handlers::contexts::list_shares,
+            handlers::contexts::share_team
+        ))
         .routes(routes!(handlers::contexts::unshare_team))
         .routes(routes!(handlers::contexts::reassign))
         .routes(routes!(handlers::contexts::rename))

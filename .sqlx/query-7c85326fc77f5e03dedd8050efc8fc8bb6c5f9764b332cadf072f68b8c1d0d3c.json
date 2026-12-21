@@ -1,0 +1,36 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT c.id AS \"context_id!\", c.name AS \"name!\",\n                      CASE c.owner_table\n                        WHEN 'kb_teams' THEN '+' || (SELECT slug   FROM kb_teams    WHERE id = c.owner_id)\n                        ELSE                   '@' || (SELECT handle FROM kb_profiles WHERE id = c.owner_id)\n                      END || '/' || c.slug AS \"context_ref!\"\n                 FROM kb_team_contexts tc\n                 JOIN kb_contexts c ON c.id = tc.context_id AND c.is_active\n                WHERE tc.team_id = $1\n                  AND ( context_readable_by_profile($2, c.id)\n                        OR ($3 AND context_personal_owner(c.id) IS NULL) )\n                ORDER BY 3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "context_id!",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "name!",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "context_ref!",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "7c85326fc77f5e03dedd8050efc8fc8bb6c5f9764b332cadf072f68b8c1d0d3c"
+}
