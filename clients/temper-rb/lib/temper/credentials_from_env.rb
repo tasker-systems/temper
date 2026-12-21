@@ -8,7 +8,10 @@ module Temper
     # What Credentials.from_env resolved: the credential, and TEMPER_DEVICE_ID or nil.
     # Frozen. Renders through the credential's own #inspect, which withholds its secrets.
     EnvCredentials = Struct.new(:credentials, :device_id, keyword_init: true) do
-      def initialize(**)
+      # The helper never returns a null credential, so the type cannot hold one either.
+      def initialize(credentials:, device_id: nil)
+        raise ArgumentError, 'credentials must not be nil' if credentials.nil?
+
         super
         freeze
       end
@@ -30,6 +33,9 @@ module Temper
     # The CLI's `looks_like_a_mode_name`: short and identifier-shaped is safe to echo.
     # Anything else may be a secret pasted into the wrong variable.
     MODE_NAME = /\A[a-z0-9_-]{1,32}\z/
+    # The helper's own vocabulary, not part of the gem's surface: 0.6.8 may reshape it.
+    private_constant :AUTH_VAR, :TOKEN_VAR, :DEVICE_ID_VAR, :M2M_REQUIRED_VARS, :M2M_TOKEN_URL_VAR,
+                     :M2M_AUDIENCE_VAR, :M2M_VARS, :ENV_VARS, :AMBIENT_MODE, :MODE_NAME
 
     # The headless credential contract, read from `env` -- the one place the gem reads an
     # environment, and only when a caller asks. Nothing else in the gem calls this.

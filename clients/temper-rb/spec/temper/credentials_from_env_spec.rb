@@ -223,7 +223,22 @@ RSpec.describe Temper::Credentials, '.from_env' do
     end
   end
 
+  describe 'the public surface' do
+    # The helper's variable names and mode pattern are its own; a caller that built on them
+    # would break when 0.6.8 reshapes them, so they are not reachable.
+    it 'adds only from_env and EnvCredentials to Temper::Credentials' do
+      expect(described_class.constants.sort).to eq(%i[Ambient BearerToken ClientCredentials EnvCredentials])
+      expect { Temper::Credentials::MODE_NAME }.to raise_error(NameError, /private constant/)
+    end
+  end
+
   describe 'the result' do
+    it 'cannot be built without a credential' do
+      expect { described_class::EnvCredentials.new }.to raise_error(ArgumentError)
+      expect { described_class::EnvCredentials.new(credentials: nil) }.to raise_error(ArgumentError)
+      expect { described_class::EnvCredentials.new(device_id: 'dev-1') }.to raise_error(ArgumentError)
+    end
+
     it 'is frozen' do
       result = resolve('TEMPER_TOKEN' => token)
       expect(result).to be_frozen
