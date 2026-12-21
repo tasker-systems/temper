@@ -4,7 +4,9 @@ use crate::error::Result;
 use crate::http::HttpClient;
 use crate::ops;
 use temper_core::types::api::{ContextChangesResponse, EventCursorResponse};
-use temper_core::types::element_trail::{ElementKind, EventTrail};
+use temper_core::types::element_trail::{
+    ElementKind, ElementPositionsRequest, ElementPositionsResponse, ElementRef, EventTrail,
+};
 use temper_core::types::query_params::ContextChangesQuery;
 use uuid::Uuid;
 
@@ -76,6 +78,28 @@ impl<'a> EventClient<'a> {
         let op = &ops::ELEMENT_TRAIL;
         let path = op.path(&[&kind_seg, &element_id])?;
         let req = self.http.request(op, &path);
+        self.http
+            .send_json(&op.method(), &path, req, token.as_deref())
+            .await
+    }
+
+    /// POST /api/graph/elements/positions — the newest event position of each element, one entry
+    /// per element in request order (a duplicate is answered at each occurrence), each the last
+    /// event that element's trail shows the caller, or `newest: None` where that trail is empty
+    /// (absent, unreadable, or nothing the caller may see — one answer). At most
+    /// [`temper_core::types::element_trail::MAX_ELEMENT_POSITIONS`] elements; more is a bad request.
+    /// One call spends one unit of the graph budget.
+    pub async fn element_positions(
+        &self,
+        elements: &[ElementRef],
+    ) -> Result<ElementPositionsResponse> {
+        let token = self.http.resolve_token()?;
+        let op = &ops::ELEMENT_POSITIONS;
+        let path = op.path(&[])?;
+        let body = ElementPositionsRequest {
+            elements: elements.to_vec(),
+        };
+        let req = self.http.request(op, &path).json(&body);
         self.http
             .send_json(&op.method(), &path, req, token.as_deref())
             .await

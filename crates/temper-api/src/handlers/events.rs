@@ -4,7 +4,9 @@ use uuid::Uuid;
 
 use crate::middleware::auth::AnyPrincipal;
 use temper_core::types::api::{ContextChangesResponse, EventCursorResponse};
-use temper_core::types::element_trail::{ElementKind, EventTrail};
+use temper_core::types::element_trail::{
+    ElementKind, ElementPositionsRequest, ElementPositionsResponse, EventTrail,
+};
 use temper_core::types::ids::{ContextId, ProfileId};
 use temper_core::types::query_params::ContextChangesQuery;
 use temper_services::error::{ApiError, ApiResult, ErrorBody};
@@ -114,4 +116,36 @@ pub async fn element_trail(
     )
     .await
     .map(Json)
+}
+
+/// Read many elements' newest event positions
+#[utoipa::path(
+    post,
+    operation_id = "element_positions",
+    summary = "Read many elements' newest event positions",
+    description = "The newest event of each named node or edge: the last event its trail (`GET /api/graph/elements/{kind}/{id}/trail`) shows you, as `event_id`, `kind` and `occurred_at`. One entry per requested element, in request order; a duplicate is answered at each occurrence. `newest` is `null` where the trail would be empty: the element does not exist, you cannot read it, or it has no event you may see. These are one answer, as they are on the trail read.\n\nAt most 200 elements per call, duplicates counted; more is refused whole. An empty list is answered with no entries. One call spends one unit of the graph budget, however many elements it names.\n\nRead positions before the bodies they version: a position read first is never newer than the bytes read after it.",
+    path = "/api/graph/elements/positions",
+    tag = "Events",
+    request_body = ElementPositionsRequest,
+    security(("bearer_auth" = [])),
+    responses(
+        (status = 200, description = "Each requested element's newest position, in request order", body = ElementPositionsResponse),
+        (status = 400, description = "More than 200 elements", body = ErrorBody),
+        (status = 401, description = "Unauthorized", body = ErrorBody),
+        (status = 422, description = "The body is JSON but not the expected shape, e.g. an element kind other than `node` or `edge` (a plain-text rejection, not an ErrorBody)"),
+        (status = 429, description = "Too many graph requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited)", body = ErrorBody),
+    )
+)]
+pub async fn element_positions(
+    State(state): State<AppState>,
+    auth: AnyPrincipal,
+    Json(request): Json<ElementPositionsRequest>,
+) -> ApiResult<Json<ElementPositionsResponse>> {
+    let positions = event_service::element_positions(
+        &state.pool,
+        ProfileId::from(auth.0.profile().id),
+        &request.elements,
+    )
+    .await?;
+    Ok(Json(ElementPositionsResponse { positions }))
 }

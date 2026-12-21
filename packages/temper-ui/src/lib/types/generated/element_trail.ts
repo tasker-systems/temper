@@ -45,6 +45,60 @@ payload: JsonValue, };
 export type ElementKind = "node" | "edge";
 
 /**
+ * An element's newest event: the last event its trail
+ * (`GET /api/graph/elements/{kind}/{id}/trail`) shows the caller.
+ */
+export type ElementPosition = { event_id: string, 
+/**
+ * Canonical event-type name (kb_event_types.name), e.g. "relationship_asserted".
+ */
+kind: string, 
+/**
+ * ISO-8601 emission time (kb_events.occurred_at).
+ */
+occurred_at: string, };
+
+/**
+ * One requested element and its newest position.
+ */
+export type ElementPositionEntry = { element_kind: ElementKind, element_id: string, 
+/**
+ * The newest event, or `null` where the element's trail is empty: the element does not
+ * exist, the caller cannot read it, or it has no event the caller may see. These are one
+ * answer, as they are on the trail read.
+ */
+newest: ElementPosition | null, };
+
+/**
+ * A batch read of the newest event position of each named element.
+ */
+export type ElementPositionsRequest = { 
+/**
+ * The elements to read, at most [`MAX_ELEMENT_POSITIONS`] (200), duplicates counted. Each
+ * occurrence is answered, in this order; an empty list is answered with no entries.
+ */
+elements: Array<ElementRef>, };
+
+/**
+ * The newest position of each requested element, one entry per requested element in request
+ * order.
+ */
+export type ElementPositionsResponse = { positions: Array<ElementPositionEntry>, };
+
+/**
+ * One graph element, by kind and id.
+ */
+export type ElementRef = { 
+/**
+ * `node` (a resource) or `edge` (a relationship).
+ */
+kind: ElementKind, 
+/**
+ * The resource id (node) or edge id.
+ */
+id: string, };
+
+/**
  * A time-ordered event trail for one node or edge.
  */
 export type EventTrail = { element_kind: ElementKind, element_id: string, events: Array<ElementEvent>, };

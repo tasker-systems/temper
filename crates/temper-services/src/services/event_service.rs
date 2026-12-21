@@ -1,8 +1,13 @@
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::error::ApiResult;
-use temper_core::types::element_trail::{ElementEvent, ElementKind, EventTrail};
+use std::collections::HashMap;
+
+use crate::error::{ApiError, ApiResult};
+use temper_core::types::element_trail::{
+    ElementEvent, ElementKind, ElementPosition, ElementPositionEntry, ElementRef, EventTrail,
+    MAX_ELEMENT_POSITIONS,
+};
 use temper_core::types::ids::{ContextId, ProfileId};
 
 /// The most recent event id produced against a context the profile can read. Returns `None` when the
@@ -135,4 +140,82 @@ pub async fn element_trail(
         element_id,
         events,
     })
+}
+
+/// The newest event position of each requested element: one entry per requested element, in
+/// request order, each the last event [`element_trail`] would show this profile for it, or `None`
+/// where that trail is empty (absent, unreadable, or no event the reader may see — one answer, as
+/// on the single read). A duplicate is answered at each occurrence.
+///
+/// One statement for the whole batch (`element_trail_heads`, migration
+/// 20261221000010): the reader's visible set is computed once, not once per element, under the
+/// same gates as `element_trail_node` / `element_trail_edge`.
+///
+/// More than [`MAX_ELEMENT_POSITIONS`] elements is a bad request, refused before any read.
+pub async fn element_positions(
+    pool: &PgPool,
+    profile_id: ProfileId,
+    elements: &[ElementRef],
+) -> ApiResult<Vec<ElementPositionEntry>> {
+    if elements.len() > MAX_ELEMENT_POSITIONS {
+        return Err(ApiError::BadRequest(format!(
+            "elements may name at most {MAX_ELEMENT_POSITIONS} elements; this names {}",
+            elements.len()
+        )));
+    }
+    if elements.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut nodes = Vec::new();
+    let mut edges = Vec::new();
+    for e in elements {
+        match e.kind {
+            ElementKind::Node => nodes.push(e.id),
+            ElementKind::Edge => edges.push(e.id),
+        }
+    }
+
+    let rows = sqlx::query!(
+        r#"SELECT element_kind AS "element_kind!", element_id AS "element_id!",
+                  event_id AS "event_id!", kind AS "kind!", occurred_at AS "occurred_at!"
+             FROM element_trail_heads($1, $2, $3)"#,
+        *profile_id,
+        &nodes,
+        &edges,
+    )
+    .fetch_all(pool)
+    .await?;
+
+    let mut heads: HashMap<ElementRef, ElementPosition> = HashMap::with_capacity(rows.len());
+    for row in rows {
+        let kind = match row.element_kind.as_str() {
+            "node" => ElementKind::Node,
+            "edge" => ElementKind::Edge,
+            other => {
+                return Err(ApiError::Internal(format!(
+                    "element_trail_heads answered an unknown element kind {other:?}"
+                )))
+            }
+        };
+        heads.insert(
+            ElementRef {
+                kind,
+                id: row.element_id,
+            },
+            ElementPosition {
+                event_id: row.event_id,
+                kind: row.kind,
+                occurred_at: row.occurred_at.to_rfc3339(),
+            },
+        );
+    }
+
+    Ok(elements
+        .iter()
+        .map(|e| ElementPositionEntry {
+            element_kind: e.kind,
+            element_id: e.id,
+            newest: heads.get(e).cloned(),
+        })
+        .collect())
 }

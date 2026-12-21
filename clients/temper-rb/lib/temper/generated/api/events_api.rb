@@ -168,6 +168,81 @@ module Temper::Generated
       return data, status_code, headers
     end
 
+    # Read many elements' newest event positions
+    # The newest event of each named node or edge: the last event its trail (`GET /api/graph/elements/{kind}/{id}/trail`) shows you, as `event_id`, `kind` and `occurred_at`. One entry per requested element, in request order; a duplicate is answered at each occurrence. `newest` is `null` where the trail would be empty: the element does not exist, you cannot read it, or it has no event you may see. These are one answer, as they are on the trail read.  At most 200 elements per call, duplicates counted; more is refused whole. An empty list is answered with no entries. One call spends one unit of the graph budget, however many elements it names.  Read positions before the bodies they version: a position read first is never newer than the bytes read after it.
+    # @param element_positions_request [ElementPositionsRequest] 
+    # @param [Hash] opts the optional parameters
+    # @option opts [String] :x_temper_surface The calling surface, for event-ledger attribution. Accepted values are &#x60;cli&#x60; and &#x60;sdk&#x60;; an absent or unrecognized value attributes the write to &#x60;web&#x60;. This is provenance, never authorization — an unrecognized value degrades, it never rejects.
+    # @return [ElementPositionsResponse]
+    def element_positions(element_positions_request, opts = {})
+      data, _status_code, _headers = element_positions_with_http_info(element_positions_request, opts)
+      data
+    end
+
+    # Read many elements&#39; newest event positions
+    # The newest event of each named node or edge: the last event its trail (&#x60;GET /api/graph/elements/{kind}/{id}/trail&#x60;) shows you, as &#x60;event_id&#x60;, &#x60;kind&#x60; and &#x60;occurred_at&#x60;. One entry per requested element, in request order; a duplicate is answered at each occurrence. &#x60;newest&#x60; is &#x60;null&#x60; where the trail would be empty: the element does not exist, you cannot read it, or it has no event you may see. These are one answer, as they are on the trail read.  At most 200 elements per call, duplicates counted; more is refused whole. An empty list is answered with no entries. One call spends one unit of the graph budget, however many elements it names.  Read positions before the bodies they version: a position read first is never newer than the bytes read after it.
+    # @param element_positions_request [ElementPositionsRequest] 
+    # @param [Hash] opts the optional parameters
+    # @option opts [String] :x_temper_surface The calling surface, for event-ledger attribution. Accepted values are &#x60;cli&#x60; and &#x60;sdk&#x60;; an absent or unrecognized value attributes the write to &#x60;web&#x60;. This is provenance, never authorization — an unrecognized value degrades, it never rejects.
+    # @return [Array<(ElementPositionsResponse, Integer, Hash)>] ElementPositionsResponse data, response status code and response headers
+    def element_positions_with_http_info(element_positions_request, opts = {})
+      if @api_client.config.debugging
+        @api_client.config.logger.debug 'Calling API: EventsApi.element_positions ...'
+      end
+      # verify the required parameter 'element_positions_request' is set
+      if @api_client.config.client_side_validation && element_positions_request.nil?
+        fail ArgumentError, "Missing the required parameter 'element_positions_request' when calling EventsApi.element_positions"
+      end
+      allowable_values = ["cli", "sdk"]
+      if @api_client.config.client_side_validation && opts[:'x_temper_surface'] && !allowable_values.include?(opts[:'x_temper_surface'])
+        fail ArgumentError, "invalid value for \"x_temper_surface\", must be one of #{allowable_values}"
+      end
+      # resource path
+      local_var_path = '/api/graph/elements/positions'
+
+      # query parameters
+      query_params = opts[:query_params] || {}
+
+      # header parameters
+      header_params = opts[:header_params] || {}
+      # HTTP header 'Accept' (if needed)
+      header_params['Accept'] = @api_client.select_header_accept(['application/json']) unless header_params['Accept']
+      # HTTP header 'Content-Type'
+      content_type = @api_client.select_header_content_type(['application/json'])
+      if !content_type.nil?
+          header_params['Content-Type'] = content_type
+      end
+      header_params[:'X-Temper-Surface'] = opts[:'x_temper_surface'] if !opts[:'x_temper_surface'].nil?
+
+      # form parameters
+      form_params = opts[:form_params] || {}
+
+      # http body (model)
+      post_body = opts[:debug_body] || @api_client.object_to_http_body(element_positions_request)
+
+      # return_type
+      return_type = opts[:debug_return_type] || 'ElementPositionsResponse'
+
+      # auth_names
+      auth_names = opts[:debug_auth_names] || ['bearer_auth']
+
+      new_options = opts.merge(
+        :operation => :"EventsApi.element_positions",
+        :header_params => header_params,
+        :query_params => query_params,
+        :form_params => form_params,
+        :body => post_body,
+        :auth_names => auth_names,
+        :return_type => return_type
+      )
+
+      data, status_code, headers = @api_client.call_api(:POST, local_var_path, new_options)
+      if @api_client.config.debugging
+        @api_client.config.logger.debug "API called: EventsApi#element_positions\nData: #{data.inspect}\nStatus code: #{status_code}\nHeaders: #{headers}"
+      end
+      return data, status_code, headers
+    end
+
     # Read a node or edge's event trail
     # @param kind [String] node | edge
     # @param id [String] resource id (node) or edge id

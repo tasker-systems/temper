@@ -8620,6 +8620,92 @@
         "x-apidog-folder": "Reference/API Reference/Graph"
       }
     },
+    "/api/graph/elements/positions": {
+      "parameters": [
+        {
+          "name": "X-Temper-Surface",
+          "in": "header",
+          "description": "The calling surface, for event-ledger attribution. Accepted values are `cli` and `sdk`; an absent or unrecognized value attributes the write to `web`. This is provenance, never authorization — an unrecognized value degrades, it never rejects.",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": [
+              "cli",
+              "sdk"
+            ]
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "Events"
+        ],
+        "summary": "Read many elements' newest event positions",
+        "description": "The newest event of each named node or edge: the last event its trail (`GET /api/graph/elements/{kind}/{id}/trail`) shows you, as `event_id`, `kind` and `occurred_at`. One entry per requested element, in request order; a duplicate is answered at each occurrence. `newest` is `null` where the trail would be empty: the element does not exist, you cannot read it, or it has no event you may see. These are one answer, as they are on the trail read.\n\nAt most 200 elements per call, duplicates counted; more is refused whole. An empty list is answered with no entries. One call spends one unit of the graph budget, however many elements it names.\n\nRead positions before the bodies they version: a position read first is never newer than the bytes read after it.",
+        "operationId": "element_positions",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ElementPositionsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Each requested element's newest position, in request order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ElementPositionsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "More than 200 elements",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The body is JSON but not the expected shape, e.g. an element kind other than `node` or `edge` (a plain-text rejection, not an ErrorBody)"
+          },
+          "429": {
+            "description": "Too many graph requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "x-apidog-folder": "Reference/API Reference/Events"
+      }
+    },
     "/api/graph/elements/{kind}/{id}/trail": {
       "parameters": [
         {
@@ -21588,6 +21674,108 @@
           "node",
           "edge"
         ]
+      },
+      "ElementPosition": {
+        "type": "object",
+        "description": "An element's newest event: the last event its trail\n(`GET /api/graph/elements/{kind}/{id}/trail`) shows the caller.",
+        "required": [
+          "event_id",
+          "kind",
+          "occurred_at"
+        ],
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string",
+            "description": "Canonical event-type name (kb_event_types.name), e.g. \"relationship_asserted\"."
+          },
+          "occurred_at": {
+            "type": "string",
+            "description": "ISO-8601 emission time (kb_events.occurred_at)."
+          }
+        }
+      },
+      "ElementPositionEntry": {
+        "type": "object",
+        "description": "One requested element and its newest position.",
+        "required": [
+          "element_kind",
+          "element_id"
+        ],
+        "properties": {
+          "element_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "element_kind": {
+            "$ref": "#/components/schemas/ElementKind"
+          },
+          "newest": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ElementPosition",
+                "description": "The newest event, or `null` where the element's trail is empty: the element does not\nexist, the caller cannot read it, or it has no event the caller may see. These are one\nanswer, as they are on the trail read."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ElementPositionsRequest": {
+        "type": "object",
+        "description": "A batch read of the newest event position of each named element.",
+        "required": [
+          "elements"
+        ],
+        "properties": {
+          "elements": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ElementRef"
+            },
+            "description": "The elements to read, at most [`MAX_ELEMENT_POSITIONS`] (200), duplicates counted. Each\noccurrence is answered, in this order; an empty list is answered with no entries.",
+            "maxItems": 200
+          }
+        }
+      },
+      "ElementPositionsResponse": {
+        "type": "object",
+        "description": "The newest position of each requested element, one entry per requested element in request\norder.",
+        "required": [
+          "positions"
+        ],
+        "properties": {
+          "positions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ElementPositionEntry"
+            }
+          }
+        }
+      },
+      "ElementRef": {
+        "type": "object",
+        "description": "One graph element, by kind and id.",
+        "required": [
+          "kind",
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The resource id (node) or edge id."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ElementKind",
+            "description": "`node` (a resource) or `edge` (a relationship)."
+          }
+        }
       },
       "EmbedDispatchSummary": {
         "type": "object",

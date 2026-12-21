@@ -9,7 +9,7 @@ use uuid::Uuid;
 /// Which element a trail belongs to.
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "typescript", ts(export, export_to = "element_trail.ts"))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "web-api", derive(utoipa::ToSchema))]
 #[cfg_attr(feature = "mcp", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "mcp", schemars(inline))]
@@ -60,4 +60,74 @@ pub struct EventTrail {
     pub element_kind: ElementKind,
     pub element_id: Uuid,
     pub events: Vec<ElementEvent>,
+}
+
+/// The most elements one [`ElementPositionsRequest`] may name, duplicates counted. A request over
+/// it is refused whole (`400`), never truncated.
+pub const MAX_ELEMENT_POSITIONS: usize = 200;
+
+/// One graph element, by kind and id.
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "typescript", ts(export, export_to = "element_trail.ts"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "web-api", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "mcp", derive(schemars::JsonSchema))]
+pub struct ElementRef {
+    /// `node` (a resource) or `edge` (a relationship).
+    pub kind: ElementKind,
+    /// The resource id (node) or edge id.
+    pub id: Uuid,
+}
+
+/// A batch read of the newest event position of each named element.
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "typescript", ts(export, export_to = "element_trail.ts"))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "web-api", derive(utoipa::ToSchema))]
+pub struct ElementPositionsRequest {
+    /// The elements to read, at most [`MAX_ELEMENT_POSITIONS`] (200), duplicates counted. Each
+    /// occurrence is answered, in this order; an empty list is answered with no entries.
+    #[cfg_attr(feature = "web-api", schema(max_items = 200))]
+    pub elements: Vec<ElementRef>,
+}
+
+/// An element's newest event: the last event its trail
+/// (`GET /api/graph/elements/{kind}/{id}/trail`) shows the caller.
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "typescript", ts(export, export_to = "element_trail.ts"))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "web-api", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "mcp", derive(schemars::JsonSchema))]
+pub struct ElementPosition {
+    pub event_id: Uuid,
+    /// Canonical event-type name (kb_event_types.name), e.g. "relationship_asserted".
+    pub kind: String,
+    /// ISO-8601 emission time (kb_events.occurred_at).
+    pub occurred_at: String,
+}
+
+/// One requested element and its newest position.
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "typescript", ts(export, export_to = "element_trail.ts"))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "web-api", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "mcp", derive(schemars::JsonSchema))]
+pub struct ElementPositionEntry {
+    pub element_kind: ElementKind,
+    pub element_id: Uuid,
+    /// The newest event, or `null` where the element's trail is empty: the element does not
+    /// exist, the caller cannot read it, or it has no event the caller may see. These are one
+    /// answer, as they are on the trail read.
+    pub newest: Option<ElementPosition>,
+}
+
+/// The newest position of each requested element, one entry per requested element in request
+/// order.
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+#[cfg_attr(feature = "typescript", ts(export, export_to = "element_trail.ts"))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "web-api", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "mcp", derive(schemars::JsonSchema))]
+pub struct ElementPositionsResponse {
+    pub positions: Vec<ElementPositionEntry>,
 }

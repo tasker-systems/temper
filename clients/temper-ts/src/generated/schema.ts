@@ -2099,6 +2099,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/graph/elements/positions": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The calling surface, for event-ledger attribution. Accepted values are `cli` and `sdk`; an absent or unrecognized value attributes the write to `web`. This is provenance, never authorization — an unrecognized value degrades, it never rejects. */
+                "X-Temper-Surface"?: "cli" | "sdk";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Read many elements' newest event positions
+         * @description The newest event of each named node or edge: the last event its trail (`GET /api/graph/elements/{kind}/{id}/trail`) shows you, as `event_id`, `kind` and `occurred_at`. One entry per requested element, in request order; a duplicate is answered at each occurrence. `newest` is `null` where the trail would be empty: the element does not exist, you cannot read it, or it has no event you may see. These are one answer, as they are on the trail read.
+         *
+         *     At most 200 elements per call, duplicates counted; more is refused whole. An empty list is answered with no entries. One call spends one unit of the graph budget, however many elements it names.
+         *
+         *     Read positions before the bodies they version: a position read first is never newer than the bytes read after it.
+         */
+        post: operations["element_positions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/graph/elements/{kind}/{id}/trail": {
         parameters: {
             query?: never;
@@ -6857,6 +6884,50 @@ export interface components {
          * @enum {string}
          */
         ElementKind: "node" | "edge";
+        /**
+         * @description An element's newest event: the last event its trail
+         *     (`GET /api/graph/elements/{kind}/{id}/trail`) shows the caller.
+         */
+        ElementPosition: {
+            /** Format: uuid */
+            event_id: string;
+            /** @description Canonical event-type name (kb_event_types.name), e.g. "relationship_asserted". */
+            kind: string;
+            /** @description ISO-8601 emission time (kb_events.occurred_at). */
+            occurred_at: string;
+        };
+        /** @description One requested element and its newest position. */
+        ElementPositionEntry: {
+            /** Format: uuid */
+            element_id: string;
+            element_kind: components["schemas"]["ElementKind"];
+            newest?: components["schemas"]["ElementPosition"] | null;
+        };
+        /** @description A batch read of the newest event position of each named element. */
+        ElementPositionsRequest: {
+            /**
+             * @description The elements to read, at most [`MAX_ELEMENT_POSITIONS`] (200), duplicates counted. Each
+             *     occurrence is answered, in this order; an empty list is answered with no entries.
+             */
+            elements: components["schemas"]["ElementRef"][];
+        };
+        /**
+         * @description The newest position of each requested element, one entry per requested element in request
+         *     order.
+         */
+        ElementPositionsResponse: {
+            positions: components["schemas"]["ElementPositionEntry"][];
+        };
+        /** @description One graph element, by kind and id. */
+        ElementRef: {
+            /**
+             * Format: uuid
+             * @description The resource id (node) or edge id.
+             */
+            id: string;
+            /** @description `node` (a resource) or `edge` (a relationship). */
+            kind: components["schemas"]["ElementKind"];
+        };
         /**
          * @description Outcome of one embed-dispatch invocation (issue #299): across the invocation's claim loop, how
          *     many resource-keyed embed jobs were claimed, how many completed cleanly, how many failed (left for
@@ -18490,6 +18561,67 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
+            };
+            /** @description Too many graph requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    element_positions: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The calling surface, for event-ledger attribution. Accepted values are `cli` and `sdk`; an absent or unrecognized value attributes the write to `web`. This is provenance, never authorization — an unrecognized value degrades, it never rejects. */
+                "X-Temper-Surface"?: "cli" | "sdk";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ElementPositionsRequest"];
+            };
+        };
+        responses: {
+            /** @description Each requested element's newest position, in request order */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ElementPositionsResponse"];
+                };
+            };
+            /** @description More than 200 elements */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The body is JSON but not the expected shape, e.g. an element kind other than `node` or `edge` (a plain-text rejection, not an ErrorBody) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Too many graph requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited) */
             429: {
