@@ -281,29 +281,47 @@ Set these on the Vercel project (dashboard, or `vercel env add <NAME>`) **before
 |----------|----------|-----------------|
 | `TEMPER_MCP_URL` | yes | The temper-mcp endpoint, e.g. `https://<instance>/mcp`. The agent's sole model-facing seam to Temper. Points at your instance by this value alone. |
 | `TEMPER_API_URL` | yes | The temper REST base, e.g. `https://<instance>`. Distinct from `TEMPER_MCP_URL`; used by the code schedules' direct `POST /api/steward/dispatch`, `GET /api/steward/candidates`, and `POST /api/cognitive-maps/{id}/materialize`. |
-| `TEMPER_M2M_CLIENT_ID` | prod | The machine client id — the Auth0 M2M app's id, or the `tmpr_…` id from `machine issue`. **When set, the agent mints its own `client_credentials` token** and this strategy wins over Connect and `TEMPER_TOKEN`. |
+| `TEMPER_M2M_CLIENT_ID` | prod | The machine client id — the Auth0 M2M app's id, or the `tmpr_…` id from `machine issue`. **Any `TEMPER_M2M_*` variable set makes the agent mint its own `client_credentials` token**, which needs this, the secret and the token URL together; this strategy wins over Connect and `TEMPER_TOKEN`. |
 | `TEMPER_M2M_CLIENT_SECRET` | prod | The client secret. A Vercel env var only — never in code, never seen by the model. |
 | `TEMPER_M2M_TOKEN_URL` | prod | The issuer's token endpoint: `https://<tenant>.auth0.com/oauth/token` for `provision`, or **your own instance's** `https://<instance>/oauth/token` for `issue`. |
 | `TEMPER_M2M_AUDIENCE` | **only for an external IdP** | The API audience the minted token targets (must equal the API's `AUTH_AUDIENCE`). **OMIT it for a temper-issued (`tmpr_`) credential** — Temper's AS ignores a request-supplied audience entirely and mints with its server-side `AS_AUDIENCE`. |
 | `STEWARD_MODEL` | optional | The primary model, as an AI Gateway model id (same form as the default, `minimax/minimax-m3`). A change needs a **redeploy**, and a typo fails the **build**. |
 | `STEWARD_MODEL_FALLBACKS` | optional | Comma-separated AI Gateway model ids, tried in order after the primary fails. Defaults to `anthropic/claude-haiku-4.5`. Deduped, and the primary is dropped from the list if repeated there. |
-| `TEMPER_CONNECT_CONNECTOR` | fallback | Vercel Connect connector id. Used **only** when `TEMPER_M2M_CLIENT_ID` is unset. **On an Auth0-fronted instance this cannot mint an app token** — see below. **Steward only** — a connector is deployment-scoped, so it can never identify the auditor. |
+| `TEMPER_CONNECT_CONNECTOR` | fallback | Vercel Connect connector id. Used **only** when no `TEMPER_M2M_*` variable is set. **On an Auth0-fronted instance this cannot mint an app token** — see below. **Steward only** — a connector is deployment-scoped, so it can never identify the auditor. |
 | `TEMPER_TOKEN` | dev only | An already-OAuth-obtained temper token. Drives `eve dev`. Cannot re-mint, so a 401 on it is terminal. |
 | `TEMPER_AUDITOR_M2M_CLIENT_ID` | auditor, prod | The **auditor's own** machine client id — a second Auth0 M2M app, or a second `tmpr_…`. Never the steward's. |
 | `TEMPER_AUDITOR_M2M_CLIENT_SECRET` | auditor, prod | The auditor's client secret. Vercel env only. |
 | `TEMPER_AUDITOR_M2M_TOKEN_URL` | auditor, prod | Same issuer as the steward's — one instance, one issuer. Only the credential differs. |
 | `TEMPER_AUDITOR_M2M_AUDIENCE` | **external IdP only** | Same rule as `TEMPER_M2M_AUDIENCE`: required for Auth0, **omitted** for a `tmpr_` credential. |
-| `TEMPER_AUDITOR_TOKEN` | dev only | Static auditor bearer for `eve dev`. The unset-with-no-`CLIENT_ID` case **throws** rather than silently falling back to the steward's identity. |
+| `TEMPER_AUDITOR_TOKEN` | dev only | Static auditor bearer for `eve dev`. With this unset and no `TEMPER_AUDITOR_M2M_*` variable set, the auditor has no credential: its tick skips, and nothing ever falls back to the steward's identity. |
 | `TEMPER_AUDITOR_ENABLED` | optional | **Opt-OUT.** Turns agent maintenance off on a deployment that holds auditor credentials and still wants the cron idle. **Absence means ENABLED**, as does a declared-but-empty value. Only `0`/`false`/`off`/`no` turn it off; `1`/`true`/`on`/`yes` turn it on explicitly and say nothing. Any OTHER value runs the auditor and logs a warning naming the variable — a typo must not be read as an instruction to stop. Deliberately the inverse polarity of every other variable here: a merge may not turn a production cron off any more than on. |
 | `AUDITOR_MODEL` | optional | The auditor's primary model. Defaults to `anthropic/claude-haiku-4.5` — deliberately **not** the steward's default. Same build-time freeze and redeploy-to-change semantics. |
 | `AUDITOR_MODEL_FALLBACKS` | optional | Defaults to `minimax/minimax-m3` (the steward's primary — a documented availability trade). Set to `""` to make the tick fail rather than collapse the two personas onto one model. |
 
-The auth strategy is resolved once, in `temper-auth.ts`, and is **machine-identity-first**:
+The auth strategy is resolved once, in `temper-auth.ts` (`selectCredentials`), and is
+**machine-identity-first**. The steward's precedence:
 
-1. `TEMPER_M2M_CLIENT_ID` present → mint via the OAuth `client_credentials` grant
-   (`ClientCredentials` from `temper-ts`). The production path.
+1. Any `TEMPER_M2M_*` variable set (`CLIENT_ID`, `CLIENT_SECRET`, `TOKEN_URL` or `AUDIENCE`) →
+   mint via the OAuth `client_credentials` grant (`ClientCredentials` from `temper-ts`). The
+   production path.
 2. else `TEMPER_CONNECT_CONNECTOR` → a Vercel Connect app token.
 3. else `TEMPER_TOKEN` → a static bearer.
+
+The auditor resolves the same way from its own names: any `TEMPER_AUDITOR_M2M_*` variable set →
+the mint, else `TEMPER_AUDITOR_TOKEN`, with no Connect step.
+
+**A partial machine set is refused, for both principals.** Once any variable of a set is present,
+its client id, client secret and token URL are all required; a missing one fails the tick with an
+error that names every missing variable and never a value. A secret, token URL or audience set
+without its client id is not skipped past to Connect or the static token, and a partial
+`TEMPER_AUDITOR_M2M_*` set counts as a configured auditor, so its tick fails loudly instead of
+skipping. Keep each principal's `*_M2M_*` variables either complete or entirely unset: a
+`TEMPER_M2M_AUDIENCE` left beside a Connect setup is a partial set.
+
+> **This precedence is the steward's own.** A complete `TEMPER_M2M_*` set here wins over
+> `TEMPER_TOKEN`, so a deployment that also carries a dev token runs as its machine principal. The
+> SDK helpers (`credentialsFromEnv` in temper-ts, and its temper-py and temper-rb siblings) refuse
+> that pair as two credentials claiming one process. The steward does not use them.
 
 The **same** helper serves both the MCP connection (which hands `mintM2mToken` to eve as
 `auth.getToken`) and the code schedules (via `temperFetch`), so the two can never drift on how
@@ -345,8 +363,8 @@ no credential to set. You only need a gateway key for **local** `eve dev`; after
 
 ## Vercel Connect (the fallback path, and its dead end on Auth0)
 
-`TEMPER_CONNECT_CONNECTOR` is still a live strategy in the code, used when
-`TEMPER_M2M_CLIENT_ID` is unset. temper-mcp is a full OAuth 2.0 server and serves the
+`TEMPER_CONNECT_CONNECTOR` is still a live strategy in the code, used when no
+`TEMPER_M2M_*` variable is set. temper-mcp is a full OAuth 2.0 server and serves the
 discovery endpoints (RFC 8414/9728), so Connect discovers what it needs from the MCP URL —
 you do not hand it a client id/secret:
 
