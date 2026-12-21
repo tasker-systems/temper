@@ -610,6 +610,69 @@ async fn edge_trail_denied_when_an_endpoint_is_private(pool: sqlx::PgPool) {
     assert_heads_match_trails(&pool).await;
 }
 
+/// Each conjunct of the edge gate denies on its own: a private SOURCE (target readable, home
+/// readable) and an unreadable HOME (both endpoints readable) each empty the trail, while an edge
+/// with all three readable shows it. Held for the batch by [`assert_heads_match_trails`], one
+/// witness per conjunct (the private-target witness is the test above).
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn edge_trail_denied_by_a_private_source_or_an_unreadable_home(pool: sqlx::PgPool) {
+    let reader = mk_profile(&pool, "ett-conj-reader").await;
+    let other = mk_profile(&pool, "ett-conj-other").await;
+    let entity = mk_entity(&pool, reader, "ett-conj-entity").await;
+    let ctx = mk_owned_context(&pool, reader, "ett-conj-ctx").await;
+    let other_ctx = mk_owned_context(&pool, other, "ett-conj-other-ctx").await;
+
+    let a1 = create_resource(&pool, "conj a1", "temper://ett/conj/a1").await;
+    let a2 = create_resource(&pool, "conj a2", "temper://ett/conj/a2").await;
+    home_resource(&pool, a1, ctx, reader).await;
+    home_resource(&pool, a2, ctx, reader).await;
+    let private = create_resource(&pool, "conj private", "temper://ett/conj/p").await;
+    home_resource(&pool, private, other_ctx, other).await;
+
+    let edge = |source: Uuid, target: Uuid, home: Uuid| {
+        let pool = pool.clone();
+        async move {
+            let id = Uuid::now_v7();
+            let asserted = insert_event(
+                &pool,
+                "relationship_asserted",
+                entity,
+                home,
+                json!({"edge_id": id, "weight": 1.0}),
+                json!({}),
+            )
+            .await;
+            insert_edge(
+                &pool,
+                id,
+                source,
+                target,
+                "kb_contexts",
+                home,
+                asserted,
+                false,
+            )
+            .await;
+            id
+        }
+    };
+    let private_source = edge(private, a1, ctx).await;
+    let unreadable_home = edge(a1, a2, other_ctx).await;
+    let readable = edge(a1, a2, ctx).await;
+
+    assert!(element_trail_edge(&pool, reader, private_source)
+        .await
+        .is_empty());
+    assert!(element_trail_edge(&pool, reader, unreadable_home)
+        .await
+        .is_empty());
+    assert!(!element_trail_edge(&pool, reader, readable).await.is_empty());
+    assert!(
+        assert_heads_match_trails(&pool).await > 0,
+        "the batch parity covers a readable trail"
+    );
+}
+
 /// A soft-deleted endpoint denies the edge's trail — its property events too. This is what keeps
 /// an erased resource's edge-owned facets out of every trail while resource erasure cut 1 leaves
 /// the ledger untouched (`20260929040730`, D12): the husk is `is_active = false`, which
