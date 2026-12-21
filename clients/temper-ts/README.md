@@ -108,8 +108,8 @@ audience; Temper's own authorization server ignores it, so omit it for a temper-
 credential. An empty `audience` is refused, which is why the snippet passes `undefined` for an
 empty variable. `ClientCredentials` also takes an injectable `now` for tests.
 
-This package reads no environment variable unless you ask it to. The snippet above reads them
-itself; `credentialsFromEnv()` is the opt-in that reads the same variables, plus `TEMPER_TOKEN` and
+SDK code reads no environment variable unless the caller calls `credentialsFromEnv`. The snippet
+above reads them itself; `credentialsFromEnv()` is the opt-in that reads the same variables, plus `TEMPER_TOKEN` and
 `TEMPER_AUTH=ambient`, by the contract the other SDKs share, and returns `{ credentials, deviceId }`
 or throws a `TypeError` naming the variables at fault (an incomplete `TEMPER_M2M_*` set, or two
 credentials set at once). See [the integration guide](https://github.com/tasker-systems/temper/blob/main/docs/sdks/temper-ts.md#from-the-environment).
@@ -171,9 +171,9 @@ const { data: me } = await client.GET("/api/profile"); // identity comes from th
 Every request then leaves with no `Authorization` header; one passed in `headers` is stripped. A
 401 is the server's answer about what the proxy attached, so it comes back in `response` untouched,
 with no refresh and no retry, and nothing reads or writes a credential store. `createAuthedFetch`
-takes `Ambient` the same way. This is the CLI's `TEMPER_AUTH=ambient`; nothing in this package reads
-that variable unless you call `credentialsFromEnv`, so selecting `Ambient` is the caller's choice. `Ambient` is not a `Credentials`:
-only it can mean "no token". A strategy whose `token()`, or whose refreshed token, is anything but a
+takes `Ambient` the same way. This is the CLI's `TEMPER_AUTH=ambient`. SDK code reads no environment
+variable, that one included, unless the caller calls `credentialsFromEnv`, so selecting `Ambient` is
+the caller's choice. `Ambient` is not a `Credentials`: only it can mean "no token". A strategy whose `token()`, or whose refreshed token, is anything but a
 non-empty string is refused with a `TypeError` before the request it would have authenticated.
 
 ## The `@tasker-systems/temper-ts/schema` export, and the temper-ui exit
