@@ -79,3 +79,22 @@ pub(super) fn resource_write_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::resources::update))
         .routes(routes!(handlers::meta::update_meta))
 }
+
+#[cfg(test)]
+mod tests {
+    use temper_core::types::element_trail::MAX_ELEMENT_POSITIONS;
+
+    /// FAILS IF the published `maxItems` of the batch position request drifts from the cap the
+    /// service enforces: `schema(max_items = ...)` takes a literal, so this ties the two.
+    #[test]
+    fn the_published_element_cap_is_the_enforced_one() {
+        let spec = serde_json::to_value(crate::routes::openapi_spec()).expect("spec as JSON");
+        let max_items = &spec["components"]["schemas"]["ElementPositionsRequest"]["properties"]
+            ["elements"]["maxItems"];
+        assert_eq!(
+            max_items.as_u64(),
+            Some(MAX_ELEMENT_POSITIONS as u64),
+            "ElementPositionsRequest.elements maxItems: {max_items}"
+        );
+    }
+}

@@ -226,6 +226,76 @@ mod tests {
         assert_eq!(mapped.code, rmcp::model::ErrorCode::INVALID_PARAMS);
     }
 
+    /// A service that cannot relay: a call that reaches `relay_client` answers this refusal, so
+    /// a test seeing any other message knows the tool refused before the request went out.
+    fn offline() -> TemperMcpService {
+        TemperMcpService::unavailable(
+            crate::BlobDoor::Closed {
+                refusal: "no blob store".into(),
+            },
+            "the relay is not configured",
+        )
+    }
+
+    fn positions_input(elements: Vec<serde_json::Value>) -> ElementPositionsInput {
+        serde_json::from_value(serde_json::json!({ "elements": elements })).unwrap()
+    }
+
+    fn node(element: &str) -> serde_json::Value {
+        serde_json::json!({ "kind": "node", "element": element })
+    }
+
+    /// FAILS IF more than the cap is sent on rather than refused here, naming the cap and the
+    /// count, or if exactly the cap is refused.
+    #[tokio::test]
+    async fn element_positions_refuses_past_the_cap_before_relaying() {
+        let parts = http::Request::new(()).into_parts().0;
+        let id = uuid::Uuid::now_v7().to_string();
+
+        let over = positions_input(vec![node(&id); MAX_ELEMENT_POSITIONS + 1]);
+        let err = element_positions(&offline(), &parts, over)
+            .await
+            .expect_err("one past the cap is refused");
+        assert_eq!(err.code, rmcp::model::ErrorCode::INVALID_PARAMS);
+        assert_eq!(
+            err.message,
+            format!(
+                "`elements` may name at most {MAX_ELEMENT_POSITIONS} elements; this names {}",
+                MAX_ELEMENT_POSITIONS + 1
+            )
+        );
+
+        let at = positions_input(vec![node(&id); MAX_ELEMENT_POSITIONS]);
+        let err = element_positions(&offline(), &parts, at)
+            .await
+            .expect_err("the offline relay refuses");
+        assert!(
+            err.message.contains("the relay is not configured"),
+            "exactly the cap passes the local check and reaches the relay: {}",
+            err.message
+        );
+    }
+
+    /// FAILS IF a bad ref is sent on rather than refused here, or the refusal does not name the
+    /// position of the bad element.
+    #[tokio::test]
+    async fn element_positions_names_the_position_of_a_bad_ref() {
+        let parts = http::Request::new(()).into_parts().0;
+        let input = positions_input(vec![
+            node(&uuid::Uuid::now_v7().to_string()),
+            node("not-a-ref"),
+        ]);
+        let err = element_positions(&offline(), &parts, input)
+            .await
+            .expect_err("a bad ref is refused");
+        assert_eq!(err.code, rmcp::model::ErrorCode::INVALID_PARAMS);
+        assert!(
+            err.message.starts_with("bad element ref at elements[1]: "),
+            "{}",
+            err.message
+        );
+    }
+
     /// Generate the tool input schema the same way rmcp does at runtime. Asserts `ElementKind`
     /// inlines as an enum (not a `$ref` the model layer cannot resolve) — the same property the
     /// citation-audit schema guard holds for `ProvenanceSource`.
