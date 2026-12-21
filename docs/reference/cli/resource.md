@@ -667,7 +667,7 @@ Options:
 ```text
 Read or replace a resource's frontmatter without touching the body — the dedicated metadata-only door (`GET/PUT /api/resources/{id}/meta`).
 
-Distinct from `resource update`: that PATCHes frontmatter from typed flags and can carry a body revise; this door names both tiers at once and merges per key.
+Distinct from `resource update`: that PATCHes frontmatter from typed flags and can carry a body revise; this door writes the tiers as JSON objects, the open tier and optionally the managed one, and merges per key.
 
 Usage: temper resource meta [OPTIONS] <COMMAND>
 

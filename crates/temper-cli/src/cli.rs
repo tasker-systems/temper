@@ -1123,7 +1123,8 @@ pub enum ResourceAction {
     /// dedicated metadata-only door (`GET/PUT /api/resources/{id}/meta`).
     ///
     /// Distinct from `resource update`: that PATCHes frontmatter from typed flags and
-    /// can carry a body revise; this door names both tiers at once and merges per key.
+    /// can carry a body revise; this door writes the tiers as JSON objects, the open tier and
+    /// optionally the managed one, and merges per key.
     Meta {
         #[command(subcommand)]
         action: ResourceMetaAction,
