@@ -78,9 +78,10 @@ budgets, and `additionalProperties` stays open, so you can add your own fields. 
 2^53 − 1.
 
 **Every id in these shapes is a bare lowercase UUID**, `subject` included. A decorated
-`slug-<uuid>` ref, the form other commands print, is refused by the pattern. Get the bare id from
-the resource read's `id`:
-`get_resource {"id": "<ref>"}` answers with the resource, and its `id` is the bare UUID.
+`slug-<uuid>` ref, the form other commands print, fails the pattern: the enforcing claim and
+outcome shapes refuse the commit, and the advisory agent shape lands it as
+`declared_not_satisfied`. Get the bare id from the resource read's `id`:
+`get_resource {"id": "<ref>", "fields": ["id"]}` answers `{"id": "<uuid>"}`.
 
 ```json
 {"kind": "coordination-claim", "enforcement": "enforcing", "schema": {
