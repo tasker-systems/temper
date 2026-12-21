@@ -324,31 +324,78 @@ registered ahead of time. The authentication path is the same Bearer JWT, minted
 issuer, validated by the same two gates. What differs is how the token is obtained — a
 machine credential exchange, not a browser login.
 
-A headless CLI session (a cloud agent, a CI pipeline) can authenticate without browser OAuth
-by setting environment variables:
+A headless session (a cloud agent, a CI pipeline, a service) authenticates without browser OAuth
+from environment variables. Their names are a contract: the `temper` CLI reads some of them, and
+from 0.6.7 each SDK's opt-in helper reads the credential ones. Temper reads the machine-credential
+set under no other spelling than `TEMPER_M2M_*` and the role prefix below.
 
-| Variable | Purpose | Required? |
+| Variable | Purpose | Read by |
 |---|---|---|
-| `TEMPER_TOKEN` | JWT access token for the API | **Yes** |
-| `TEMPER_API_URL` | API base URL (e.g. `https://temperkb.io/api`) | **Yes** — without it the client has no endpoint and fails at send time |
-| `TEMPER_PROVIDER` | Auth provider name that issued the token | No — defaults to `auth0` |
-| `TEMPER_DEVICE_ID` | Stable device id for this session | No — a fresh UUIDv7 is generated if unset |
+| `TEMPER_API_URL` | API base URL (e.g. `https://temperkb.io/api`) | The CLI, which has no endpoint without it and fails at send time |
+| `TEMPER_AUTH` | Credential mode. `ambient`, the only value, says the credential is held outside the process | The CLI, and the SDK helpers from 0.6.7 |
+| `TEMPER_TOKEN` | A bearer token (JWT) for the API | The CLI, and the SDK helpers from 0.6.7 |
+| `TEMPER_M2M_TOKEN_URL` | The issuer's token endpoint, for a machine principal's `client_credentials` grant | The SDK helpers from 0.6.7. Required together with the next two |
+| `TEMPER_M2M_CLIENT_ID` | The machine principal's client id | The SDK helpers from 0.6.7. Required together with the token URL and secret |
+| `TEMPER_M2M_CLIENT_SECRET` | The machine principal's client secret | The SDK helpers from 0.6.7. Required together with the token URL and client id |
+| `TEMPER_M2M_AUDIENCE` | The audience to request a token for. An Auth0-fronted deployment needs it, equal to its API audience; Temper's own authorization server ignores it | The SDK helpers from 0.6.7. Optional: unset, no audience is sent |
+| `TEMPER_PROVIDER` | Auth provider name that issued the token | The CLI. Defaults to `auth0` |
+| `TEMPER_DEVICE_ID` | Stable device id for this session | The CLI, which generates a fresh UUIDv7 for a `TEMPER_TOKEN` session when it is unset. The SDK helpers from 0.6.7 return it beside the credential, and none when it is unset: they never mint one |
+
+An empty value in any credential variable is unset. The SDK helpers refuse a value that is not
+valid text rather than treat it as unset, as the CLI does for `TEMPER_AUTH`.
+
+**Which credential the environment names.** The SDK helpers, from 0.6.7, apply these rules in
+order. Each refusal is an error, and no refusal message carries a secret or a token.
+
+1. **`TEMPER_AUTH` is set.** Any value but `ambient` is refused. The refusal echoes the value
+   only when it looks like a mode name (at most 32 characters of `a-z`, `0-9`, `_` and `-`), and
+   withholds it otherwise. `ambient` beside a `TEMPER_TOKEN` is refused, and so is `ambient`
+   beside any `TEMPER_M2M_*` variable: each is two custody claims. Otherwise the credential is
+   ambient.
+2. **Any `TEMPER_M2M_*` variable is set.** This is the machine set. If `TEMPER_M2M_TOKEN_URL`,
+   `TEMPER_M2M_CLIENT_ID` or `TEMPER_M2M_CLIENT_SECRET` is missing, it is refused, and the refusal
+   names every missing variable. A `TEMPER_TOKEN` beside the set is refused as two custody claims.
+   Otherwise the credential is client credentials, with `TEMPER_M2M_AUDIENCE` as its audience when
+   that is set. The token URL is always required: the helpers do not discover it from the API URL.
+3. **`TEMPER_TOKEN` is set.** The credential is that bearer token.
+4. **Nothing is set.** Refused: there is no Temper credential in the environment. A helper never
+   returns an empty credential.
+
+The `temper` CLI applies rule 1 without its `TEMPER_M2M_*` clause, then rule 3. It does not read
+`TEMPER_M2M_*` and does not mint a `client_credentials` token: its headless credential is ambient
+or `TEMPER_TOKEN`, and with neither set it falls back to its on-disk token store. A machine
+principal that drives the CLI mints its token first and passes it as `TEMPER_TOKEN`.
+
+These precedence and refusal rules are the SDK helpers' contract. The steward agent selects its
+credential by its own documented precedence, in
+[Deploy a steward agent](../playbooks/deploy-a-steward-agent.md#environment-contract).
+
+A process that runs more than one machine principal keeps the bare `TEMPER_M2M_*` names for one
+of them and gives each other principal its own prefix, `TEMPER_<ROLE>_M2M_*`; no two principals
+share names. The steward agent does this: its own principal reads `TEMPER_M2M_*`, and its
+auditor reads `TEMPER_AUDITOR_M2M_*`, with `TEMPER_AUDITOR_TOKEN` as its token. The SDK helpers
+take no prefix: such a process reads each prefixed set itself and builds each credential
+directly.
 
 Some hosts keep the credential out of the session entirely: an egress proxy attaches it to
 requests bound for the API host, so no token is ever in the environment. For those, set
 `TEMPER_AUTH=ambient` instead of `TEMPER_TOKEN`. The CLI then sends requests without an
 `Authorization` header for the proxy to add, never reads or writes `auth.json`, and learns who
 it is from `GET /api/profile`.
-The validation is unchanged: whatever the proxy attaches passes the same two gates. Setting
-both `TEMPER_AUTH=ambient` and `TEMPER_TOKEN` is refused as a configuration error, and so is
-any other `TEMPER_AUTH` value.
+The validation is unchanged: whatever the proxy attaches passes the same two gates.
 
 The SDKs support ambient auth as well. A caller passes temper-py's `Ambient()`, temper-rb's
 `Temper::Credentials::Ambient` or temper-ts's `Ambient` where a credential would go. Requests
 then carry no `Authorization` header, one the caller supplied included, and a 401 comes back
 unrepaired. Only that value means "no token": a credential that produces none is refused before
-the request it would have authenticated is sent. The SDKs' own code reads no environment variable,
-`TEMPER_AUTH` included, so choosing ambient mode is the caller's decision.
+the request it would have authenticated is sent.
+
+The SDKs read no environment variable unless the caller calls the opt-in helper, which from 0.6.7
+is temper-py's `temper.credentials_from_env()`, temper-ts's `credentialsFromEnv()` or temper-rb's
+`Temper::Credentials.from_env`. Each takes the environment as a parameter, defaulting to the
+process environment, and returns the credential with the device id beside it. No other SDK code
+calls it, and the clients and credential types read nothing themselves, so choosing a credential
+from the environment, ambient mode included, is the caller's decision.
 
 Such a session needs no `temper init` either. Set `TEMPER_VAULT` to a directory for the local
 projection, and commands that resolve a vault read the absent `~/.config/temper/config.toml` as
