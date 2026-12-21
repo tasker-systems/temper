@@ -9,6 +9,10 @@ Read the event trail (append-only history) of a graph element — a resource nod
 
 Wraps the same access-gated ledger read the web UI's trail rail uses (`GET /api/graph/elements/{kind}/{id}/trail`): a time-ordered list of the events that produced and mutated the element, each with its actor, timestamp, confidence, and replay-sufficient payload. An element you cannot read (or that does not exist) yields an empty trail, never an error.
 
+A resource's trail holds the events that name the resource itself, so its last event id and its event count move only on: the resource's create, update, finalize, reblock, move, reassignment and delete (`resource_created`, `resource_updated`, `resource_finalized`, `resource_reblocked`, `resource_rehomed`, `resource_departed`, `resource_reassigned`, `resource_deleted`); a write to one of its content blocks (`block_created`, `block_mutated`, `block_provenance_annotated`, `citation_audited`); a property write on it, an `open_meta` or managed key set or cleared or a facet set or retracted (`property_set`, `property_unset`, `property_asserted`, `property_retracted`); and a data artifact committed on it (`data_artifact_committed`).
+
+An edge is its own element. Asserting, retyping, reweighting, faceting or retracting an edge moves the edge's trail (`temper trail edge <id>`) and leaves the trails of the resources it connects unchanged. Blob, context, shape and cognitive-map events, administrative events and received webhooks are on no resource's trail.
+
 Usage: temper trail [OPTIONS] <KIND> <REF>
 
 Arguments:

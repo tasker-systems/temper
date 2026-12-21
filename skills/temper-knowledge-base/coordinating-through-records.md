@@ -156,6 +156,14 @@ the resource read's `id`:
   content-block change), actor, time and `act`, and never authorship. It carries no position of its
   own: the page's `through` is the only position, so resume from a page, never from an entry. On a
   relevant entry, re-read the subject.
+- **If you record the version of a work item you read as its trail position**, the last event id
+  and the event count of `element_trail {"kind": "node", "element": "<work item>"}`,
+  it moves only on acts that name the item: its create, update, finalize, reblock, move,
+  reassignment or delete; a write to one of its blocks; a property write on it (an `open_meta` or
+  managed key set or cleared, a facet set or retracted); and a data artifact committed on it, so a
+  claim, a heartbeat and an outcome record each move it. **An edge does not count as a change to
+  the items it touches.** Asserting, faceting or retracting an edge moves only the edge's own
+  trail.
 - **Re-query on a timer as well.** The feed is a change hint, not a guarantee, and it never
   announces an admin act. So periodically re-read the work items you hold, and drop any your read
   now refuses. Re-read your candidate work even when nothing woke you.
