@@ -325,26 +325,27 @@ issuer, validated by the same two gates. What differs is how the token is obtain
 machine credential exchange, not a browser login.
 
 A headless session (a cloud agent, a CI pipeline, a service) authenticates without browser OAuth
-from environment variables. Their names are a contract: the `temper` CLI reads some of them, each
-SDK's opt-in helper reads the credential ones, and Temper reads no other spelling of any of them.
+from environment variables. Their names are a contract: the `temper` CLI reads some of them, and
+from 0.6.7 each SDK's opt-in helper reads the credential ones. Temper reads the machine-credential
+set under no other spelling than `TEMPER_M2M_*` and the role prefix below.
 
 | Variable | Purpose | Read by |
 |---|---|---|
 | `TEMPER_API_URL` | API base URL (e.g. `https://temperkb.io/api`) | The CLI, which has no endpoint without it and fails at send time |
-| `TEMPER_AUTH` | Credential mode. `ambient`, the only value, says the credential is held outside the process | The CLI and the SDK helpers |
-| `TEMPER_TOKEN` | A bearer token (JWT) for the API | The CLI and the SDK helpers |
-| `TEMPER_M2M_TOKEN_URL` | The issuer's token endpoint, for a machine principal's `client_credentials` grant | The SDK helpers. Required together with the next two |
-| `TEMPER_M2M_CLIENT_ID` | The machine principal's client id | The SDK helpers. Required together with the token URL and secret |
-| `TEMPER_M2M_CLIENT_SECRET` | The machine principal's client secret | The SDK helpers. Required together with the token URL and client id |
-| `TEMPER_M2M_AUDIENCE` | The audience to request a token for. An Auth0-fronted deployment needs it, equal to its API audience; Temper's own authorization server ignores it | The SDK helpers. Optional: unset, no audience is sent |
+| `TEMPER_AUTH` | Credential mode. `ambient`, the only value, says the credential is held outside the process | The CLI, and the SDK helpers from 0.6.7 |
+| `TEMPER_TOKEN` | A bearer token (JWT) for the API | The CLI, and the SDK helpers from 0.6.7 |
+| `TEMPER_M2M_TOKEN_URL` | The issuer's token endpoint, for a machine principal's `client_credentials` grant | The SDK helpers from 0.6.7. Required together with the next two |
+| `TEMPER_M2M_CLIENT_ID` | The machine principal's client id | The SDK helpers from 0.6.7. Required together with the token URL and secret |
+| `TEMPER_M2M_CLIENT_SECRET` | The machine principal's client secret | The SDK helpers from 0.6.7. Required together with the token URL and client id |
+| `TEMPER_M2M_AUDIENCE` | The audience to request a token for. An Auth0-fronted deployment needs it, equal to its API audience; Temper's own authorization server ignores it | The SDK helpers from 0.6.7. Optional: unset, no audience is sent |
 | `TEMPER_PROVIDER` | Auth provider name that issued the token | The CLI. Defaults to `auth0` |
-| `TEMPER_DEVICE_ID` | Stable device id for this session | The CLI, which generates a fresh UUIDv7 for a `TEMPER_TOKEN` session when it is unset. The SDK helpers return it beside the credential, and none when it is unset: they never mint one |
+| `TEMPER_DEVICE_ID` | Stable device id for this session | The CLI, which generates a fresh UUIDv7 for a `TEMPER_TOKEN` session when it is unset. The SDK helpers from 0.6.7 return it beside the credential, and none when it is unset: they never mint one |
 
 An empty value in any credential variable is unset. The SDK helpers refuse a value that is not
 valid text rather than treat it as unset, as the CLI does for `TEMPER_AUTH`.
 
-**Which credential the environment names.** The SDK helpers apply these rules in order. Each
-refusal is an error, and no refusal message carries a secret or a token.
+**Which credential the environment names.** The SDK helpers, from 0.6.7, apply these rules in
+order. Each refusal is an error, and no refusal message carries a secret or a token.
 
 1. **`TEMPER_AUTH` is set.** Any value but `ambient` is refused. The refusal echoes the value
    only when it looks like a mode name (at most 32 characters of `a-z`, `0-9`, `_` and `-`), and
@@ -369,10 +370,12 @@ These precedence and refusal rules are the SDK helpers' contract. The steward ag
 credential by its own documented precedence, in
 [Deploy a steward agent](../playbooks/deploy-a-steward-agent.md#environment-contract).
 
-A process that runs more than one machine principal, such as a steward and its auditor, gives
-each its own prefix, `TEMPER_<ROLE>_M2M_*` (`TEMPER_AUDITOR_M2M_CLIENT_ID` and its siblings), and
-never shares names between them. The SDK helpers take no prefix: such a process reads each
-prefixed set itself and builds each credential directly.
+A process that runs more than one machine principal keeps the bare `TEMPER_M2M_*` names for one
+of them and gives each other principal its own prefix, `TEMPER_<ROLE>_M2M_*`; no two principals
+share names. The steward agent does this: its own principal reads `TEMPER_M2M_*`, and its
+auditor reads `TEMPER_AUDITOR_M2M_*`, with `TEMPER_AUDITOR_TOKEN` as its token. The SDK helpers
+take no prefix: such a process reads each prefixed set itself and builds each credential
+directly.
 
 Some hosts keep the credential out of the session entirely: an egress proxy attaches it to
 requests bound for the API host, so no token is ever in the environment. For those, set

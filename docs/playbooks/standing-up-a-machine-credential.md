@@ -87,10 +87,13 @@ lists `client_credentials` in `grant_types_supported` and names the
 In the environment these are `TEMPER_M2M_TOKEN_URL`, `TEMPER_M2M_CLIENT_ID`,
 `TEMPER_M2M_CLIENT_SECRET`, and (external IdP only) `TEMPER_M2M_AUDIENCE`, the
 names of Temper's
-[headless machine-credential contract](../concepts/trust-boundary.md#machine-principals-and-headless-sessions):
-which of them must be set together, what wins when more than one credential is
-set, and what is refused. Each SDK's opt-in environment helper and the steward
-runtime read these names; the `temper` CLI does not.
+[headless machine-credential contract](../concepts/trust-boundary.md#machine-principals-and-headless-sessions).
+From 0.6.7 each SDK's opt-in environment helper reads them by that contract's
+rules: which of them must be set together, what wins when more than one
+credential is set, and what is refused. The steward agent reads the same names
+under its own documented precedence, in
+[Deploy a steward agent](./deploy-a-steward-agent.md#environment-contract). The
+`temper` CLI does not read them.
 
 An audience is not part of the `client_credentials` protocol — it is Auth0's.
 Temper's AS never reads one off the request, so a request-supplied audience is
