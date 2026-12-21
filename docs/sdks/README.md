@@ -24,10 +24,14 @@ contract and how a caller authenticates, which every SDK below inherits.
   and fails when the committed copy disagrees with the contract.
 - **The caller chooses the credential.** Every SDK takes a bearer token you already hold, mints
   machine tokens from client credentials (Python, TypeScript and Ruby), or sends no token at all
-  for a host whose egress proxy attaches one. None of the constructors these guides use reads an
-  environment variable to decide: the `TEMPER_M2M_*` names in these guides are a convention for
-  your own configuration. (`temperkb-client` also offers opt-in `from_env` helpers, which the
-  `temper` CLI uses.)
+  for a host whose egress proxy attaches one. The SDKs read no environment variable unless the
+  caller calls the opt-in helper, which from 0.6.7 is `temper.credentials_from_env()`,
+  `credentialsFromEnv()` or `Temper::Credentials.from_env`; no constructor these guides use reads
+  one. The `TEMPER_M2M_*` names those helpers read are Temper's headless machine-credential
+  contract, set out with its precedence and refusals in
+  [The Trust Boundary](../concepts/trust-boundary.md#machine-principals-and-headless-sessions).
+  (`temperkb-client` also offers opt-in `from_env` helpers, which the `temper` CLI uses; they read
+  `TEMPER_AUTH` and `TEMPER_TOKEN`, not `TEMPER_M2M_*`.)
 - **What is re-sent for you.** The Python and Ruby clients retry a read on a 5xx or a transport
   failure; TypeScript retries nothing but a 401. None of the three re-sends a write. From 0.6.7 none
   re-sends a 429 either: Python and Ruby raise it as `RateLimited`, carrying the wait its

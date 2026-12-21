@@ -84,12 +84,13 @@ this rather than hard-code it — `GET /.well-known/oauth-authorization-server`
 lists `client_credentials` in `grant_types_supported` and names the
 `token_endpoint`.
 
-Temper's own clients read these from `TEMPER_M2M_TOKEN_URL`,
-`TEMPER_M2M_CLIENT_ID`, `TEMPER_M2M_CLIENT_SECRET`, and (external IdP only)
-`TEMPER_M2M_AUDIENCE` — the same four names in the Ruby gem
-(`Temper::Credentials`), the TypeScript client (`temper-ts`'s
-`ClientCredentials`), and the steward runtime, which composes the TypeScript
-one. Follow the convention; it is one less thing to translate.
+In the environment these are `TEMPER_M2M_TOKEN_URL`, `TEMPER_M2M_CLIENT_ID`,
+`TEMPER_M2M_CLIENT_SECRET`, and (external IdP only) `TEMPER_M2M_AUDIENCE`, the
+names of Temper's
+[headless machine-credential contract](../concepts/trust-boundary.md#machine-principals-and-headless-sessions):
+which of them must be set together, what wins when more than one credential is
+set, and what is refused. Each SDK's opt-in environment helper and the steward
+runtime read these names; the `temper` CLI does not.
 
 An audience is not part of the `client_credentials` protocol — it is Auth0's.
 Temper's AS never reads one off the request, so a request-supplied audience is
