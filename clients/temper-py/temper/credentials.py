@@ -2,10 +2,10 @@
 
 Precedence is not discovered from the environment — it is the caller's explicit
 choice. `credentials_from_env` reads the environment only when a caller calls it, and
-nothing else in this package calls it. That avoids, structurally, the drift the steward's `temper-auth.ts` header
-documents: its schedules went Connect-first while its MCP connection went M2M-first,
-so on the Auth0-fronted prod instance the schedules' REST calls silently failed while
-MCP worked.
+nothing else in this package calls it. That avoids, structurally, the drift the
+steward's `temper-auth.ts` header documents: its schedules went Connect-first while its
+MCP connection went M2M-first, so on the Auth0-fronted prod instance the schedules'
+REST calls silently failed while MCP worked.
 
 Ported from `clients/temper-rb/lib/temper/credentials.rb`, which is itself a port of
 `packages/agent-workflows/steward/agent/lib/temper-auth.ts` — the machine-principal
