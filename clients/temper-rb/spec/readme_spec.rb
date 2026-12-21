@@ -137,6 +137,31 @@ RSpec.describe 'README' do
     end
   end
 
+  # The opt-in environment reader (#1563, #1564). Both docs must name it and every
+  # variable it reads, and neither may still claim the gem never reads the environment:
+  # that was true before the helper and would now hide it from a reader looking for it.
+  describe 'Temper::Credentials.from_env' do
+    it 'is named in both docs' do
+      expect(docs).to all(include('Temper::Credentials.from_env'))
+    end
+
+    it 'documents every variable it reads by its real name' do
+      %w[TEMPER_AUTH TEMPER_TOKEN TEMPER_DEVICE_ID TEMPER_M2M_CLIENT_ID TEMPER_M2M_CLIENT_SECRET
+         TEMPER_M2M_TOKEN_URL TEMPER_M2M_AUDIENCE].each { |var| expect(docs).to all(include(var)) }
+    end
+
+    it 'never claims the gem does not read the environment at all' do
+      docs.each do |doc|
+        expect(doc).not_to match(/gem never reads the environment/i)
+        expect(doc).not_to match(/the gem does not read that variable/i)
+      end
+    end
+
+    it 'says the helper takes no prefix, so a second principal is built by hand' do
+      expect(guide).to include('TEMPER_<ROLE>_M2M_*')
+    end
+  end
+
   # The guide is the one with room to explain, so it carries the claims the README
   # only gestures at. Each of these is backed by a spec elsewhere in this suite.
   describe 'the guide' do

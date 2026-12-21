@@ -27,8 +27,9 @@ gem 'temper-rb'
 Ruby >= 3.1. There is no native extension — one source gem, no compiler on the install box. The
 gem is published to [rubygems.org](https://rubygems.org/gems/temper-rb) as `temper-rb`, and its
 runtime dependencies are Faraday 2 with its multipart, persistent-connection and gzip adapters,
-`marcel` and `connection_pool`. The gem never reads the environment: the `ENV` reads below are
-your application's.
+`marcel` and `connection_pool`. The gem reads the environment only when you ask it to, through
+[`Temper::Credentials.from_env`](#from-the-environment); the `ENV` reads below are your
+application's.
 
 ```ruby
 # config/initializers/temper.rb — process-wide settings, set once at boot
@@ -64,7 +65,8 @@ generator's own `ApiClient.default`, which the gem never configures.
 ## The two callers
 
 Which credential you construct is determined by **who is acting**, and it is your explicit choice —
-the gem never sniffs the environment to decide.
+the gem never sniffs the environment to decide unless you call
+[`Temper::Credentials.from_env`](#from-the-environment).
 
 | | Puma request | Sidekiq / ActiveJob worker |
 |---|---|---|
@@ -125,12 +127,54 @@ Every request leaves with no `Authorization` header: none is bound, an enclosing
 `Temper.with_token` does not leak in, and one passed in `header_params` is stripped, in any
 spelling. A 401 is the server's answer about what the proxy attached, so it comes back as
 `Temper::Unauthorized` untouched, after one request, and nothing reads or writes a credential
-store. This is the CLI's `TEMPER_AUTH=ambient`; the gem does not read that variable.
+store. This is the CLI's `TEMPER_AUTH=ambient`; `Temper::Client` does not read that variable, and
+`Temper::Credentials.from_env` reads it only when you call it.
 
 `Ambient` is not a credential: it has no `#token` and no `#refresh!`. It is the only way to send a
 request without a token. A strategy whose `#token` returns anything but a non-empty String raises
 `ArgumentError`, and a `ClientCredentials` mint that answers without a usable `access_token` raises
 `Temper::Unauthorized`, both before any request reaches the API.
+
+### From the environment
+
+A headless host — a container, a CI job, a worker whose platform injects its secrets as environment
+variables — can ask the gem to resolve its credential from them. It is opt-in and the only code in
+the gem that reads the environment: `Temper::Client` and the credential classes never do, and nothing
+else in the gem calls it.
+
+```ruby
+# config/initializers/temper.rb
+resolved = Temper::Credentials.from_env   # reads ENV; pass any Hash to read that instead
+Temper.configure do |c|
+  c.base_url  = ENV.fetch('TEMPER_API_URL')
+  c.device_id = resolved.device_id        # TEMPER_DEVICE_ID, or nil; the helper never mints one
+end
+TEMPER_CREDENTIALS = resolved.credentials
+```
+
+The rules, in order:
+
+1. **`TEMPER_AUTH`** set → it must be `ambient`, which resolves to `Ambient`. Any other value is
+   refused, and is echoed in the message only if it is shaped like a mode name (at most 32 of
+   `[a-z0-9_-]`) — a secret pasted into the wrong variable is withheld. `ambient` beside a
+   `TEMPER_TOKEN` or any `TEMPER_M2M_*` is refused: two custody claims, and the gem will not pick one.
+2. **Any `TEMPER_M2M_*`** set → the machine set. `TEMPER_M2M_CLIENT_ID`, `TEMPER_M2M_CLIENT_SECRET`
+   and `TEMPER_M2M_TOKEN_URL` are required together, and a partial set is refused naming every
+   missing variable. `TEMPER_M2M_AUDIENCE` is optional: set it to the API's `AUTH_AUDIENCE` for an
+   Auth0-issued credential, and omit it for a temper-issued one. The machine set beside a
+   `TEMPER_TOKEN` is refused. Otherwise it resolves to `ClientCredentials`.
+3. **`TEMPER_TOKEN`** set → `BearerToken`.
+4. **Nothing set** → refused: no Temper credential in the environment.
+
+An empty variable counts as unset everywhere, so an empty `TEMPER_M2M_AUDIENCE` means no audience,
+never an empty string. A value that is not valid text is refused, not treated as unset. Every refusal
+is an `ArgumentError` whose message names variables, never a token or secret value. The result is a
+frozen `Temper::Credentials::EnvCredentials` with `#credentials` and `#device_id`, and its `#inspect`
+names the credential's class without printing it.
+
+The helper reads exactly these names and takes no prefix. A process that runs two machine
+principals (a worker and its auditor, say) gives each its own disjoint variables,
+`TEMPER_<ROLE>_M2M_*`, and builds the second `ClientCredentials` itself.
 
 ## The two mint paths
 
