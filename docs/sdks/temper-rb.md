@@ -168,7 +168,10 @@ The rules, in order:
 
 An empty variable counts as unset everywhere, so an empty `TEMPER_M2M_AUDIENCE` means no audience,
 never an empty string. A value that is not valid text is refused, not treated as unset. Every refusal
-is an `ArgumentError` whose message names variables, never a token or secret value. The result is a
+is an `ArgumentError` whose message names variables, never a token or secret value: a bad
+`TEMPER_M2M_TOKEN_URL` is refused as `TEMPER_M2M_TOKEN_URL`, not by the constructor's keyword. The
+helper accepts an `https` token URL, or `http` to a loopback host; for plaintext `http` to anything
+else, construct `ClientCredentials` yourself with `allow_insecure_http: true`. The result is a
 frozen `Temper::Credentials::EnvCredentials` with `#credentials` and `#device_id`. Like every
 credential object in the gem, it renders (`inspect`, `to_s`, `pp`) without a token or secret: a
 `BearerToken` shows its class name only, and a `ClientCredentials` its `token_url`, `client_id` and

@@ -22,6 +22,7 @@ module Temper
     TOKEN_VAR = 'TEMPER_TOKEN'
     DEVICE_ID_VAR = 'TEMPER_DEVICE_ID'
     M2M_REQUIRED_VARS = %w[TEMPER_M2M_CLIENT_ID TEMPER_M2M_CLIENT_SECRET TEMPER_M2M_TOKEN_URL].freeze
+    M2M_TOKEN_URL_VAR = 'TEMPER_M2M_TOKEN_URL'
     M2M_AUDIENCE_VAR = 'TEMPER_M2M_AUDIENCE'
     M2M_VARS = (M2M_REQUIRED_VARS + [M2M_AUDIENCE_VAR]).freeze
     ENV_VARS = ([AUTH_VAR, TOKEN_VAR, DEVICE_ID_VAR] + M2M_VARS).freeze
@@ -100,8 +101,22 @@ module Temper
         end
 
         client_id, client_secret, token_url = vars.values_at(*M2M_REQUIRED_VARS)
-        ClientCredentials.new(token_url: token_url, client_id: client_id, client_secret: client_secret,
-                              audience: vars[M2M_AUDIENCE_VAR])
+        ClientCredentials.new(token_url: usable_token_url(token_url), client_id: client_id,
+                              client_secret: client_secret, audience: vars[M2M_AUDIENCE_VAR])
+      end
+
+      # The endpoint check ClientCredentials would run, done first so a refusal names the
+      # variable rather than the constructor's keyword. Plaintext http off loopback is refused
+      # here with no opt-out: from_env takes no allow_insecure_http, so a caller who means it
+      # builds ClientCredentials directly. The other three fields are already non-empty
+      # Strings, which is all the constructor asks of them.
+      def usable_token_url(token_url)
+        uri = Validate.require_endpoint(token_url, name: M2M_TOKEN_URL_VAR, allow_insecure_http: true)
+        return token_url unless uri.scheme == 'http' && !Validate.loopback?(uri.host)
+
+        raise ArgumentError,
+              "#{M2M_TOKEN_URL_VAR} must be an https URL (or http to a loopback host): the client_secret " \
+              'is sent to it; to accept plaintext http deliberately, construct ClientCredentials directly'
       end
     end
     private_constant :EnvReader

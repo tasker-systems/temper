@@ -132,6 +132,36 @@ RSpec.describe Temper::Credentials, '.from_env' do
       expect(error.message).to include('TEMPER_M2M_CLIENT_SECRET')
     end
 
+    # The token URL's own refusals come from the endpoint check ClientCredentials runs. Through
+    # from_env they name the variable, not the constructor's keyword, and never offer the
+    # allow_insecure_http keyword, which from_env does not take.
+    {
+      'whitespace' => ->(s) { "https://auth.test/oauth/token #{s}" },
+      'an unparseable URL' => ->(s) { "https://[#{s}" },
+      'a scheme other than http(s)' => ->(s) { "ftp://auth.test/#{s}" },
+      'userinfo' => ->(s) { "https://id:#{s}@auth.test/oauth/token" },
+      'a query' => ->(s) { "https://auth.test/oauth/token?k=#{s}" },
+      'plaintext http off loopback' => ->(s) { "http://auth-#{s.downcase}.internal/oauth/token" }
+    }.each do |what, url_with|
+      it "refuses a TEMPER_M2M_TOKEN_URL with #{what}, naming the variable, never the value" do
+        url = url_with.call(secret)
+        error = refusal(m2m.merge('TEMPER_M2M_TOKEN_URL' => url), url, secret, secret.downcase)
+        expect(error.message).to start_with('TEMPER_M2M_TOKEN_URL ')
+        expect(error.message).not_to match(/\btoken_url\b|allow_insecure_http/)
+      end
+    end
+
+    it 'says an http token URL must be https or loopback' do
+      error = refusal(m2m.merge('TEMPER_M2M_TOKEN_URL' => 'http://auth.internal/oauth/token'))
+      expect(error.message).to include('TEMPER_M2M_TOKEN_URL must be an https URL (or http to a loopback host)')
+    end
+
+    it 'accepts plaintext http to a loopback host' do
+      url = 'http://localhost:8080/oauth/token'
+      creds = resolve(m2m.merge('TEMPER_M2M_TOKEN_URL' => url)).credentials
+      expect(creds.instance_variable_get(:@token_url)).to eq(url)
+    end
+
     it 'refuses the full set beside a TEMPER_TOKEN, two custody claims, echoing neither' do
       error = refusal(m2m.merge('TEMPER_TOKEN' => token), secret, token)
       expect(error.message).to include('TEMPER_TOKEN')
