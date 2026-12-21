@@ -425,7 +425,7 @@ fn run(cli: Cli, output_format: OutputFormat) -> temper_cli::error::Result<()> {
                     } => temper_cli::commands::resource::meta_set(
                         temper_cli::commands::resource::MetaSetParams {
                             r#ref: &r#ref,
-                            managed: &managed,
+                            managed: managed.as_deref(),
                             open: &open,
                             expect: expect.into_meta_expect()?,
                             act: act.into_act_input()?,
