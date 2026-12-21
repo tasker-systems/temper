@@ -14,8 +14,9 @@
 # entry point may import it. For each SDK: the helper's read passes in the helper's file and fails
 # in any other file, a file of the helper's name in another directory included; the entry point's
 # import passes, and the same import from any other file fails, an entry point's name in another
-# directory included. These cases feed their file on a here-string, never a pipe: a pipe would run
-# them in a subshell and drop their failures from the count.
+# directory included, and the helper's full path nested deeper in the tree. No file calls a helper,
+# the entry point included. These cases feed their file on a here-string, never a pipe: a pipe
+# would run them in a subshell and drop their failures from the count.
 #
 #   bash .github/scripts/test-audit-sdk-env-reads.sh
 
@@ -237,6 +238,12 @@ EOF
 bite "ts: a .mts file is scanned" temper-ts/src/x.mts <<'EOF'
 use(process.env.A);
 EOF
+bite "ts process alias: = globalThis.process" temper-ts/src/x.ts <<'EOF'
+const p = globalThis.process;
+EOF
+bite "ts process alias: destructured from globalThis.process" temper-ts/src/x.ts <<'EOF'
+const { env } = globalThis.process;
+EOF
 
 # --- any language ---
 bite "literal: TEMPER_AUTH as a ts string" temper-ts/src/x.ts <<'EOF'
@@ -265,6 +272,12 @@ bite "ts helper: the same read in another file fails" \
     temper-ts/src/credentials.ts <<< "$TS_HELPER_READ"
 bite "ts helper: the helper's name in another directory fails" \
     temper-ts/src/sub/credentials-from-env.ts <<< "$TS_HELPER_READ"
+bite "py helper: the helper's full path nested deeper fails" \
+    temper-py/temper/vendor/temper-py/temper/_credentials_from_env.py <<< "$PY_HELPER_READ"
+bite "rb helper: the helper's full path nested deeper fails" \
+    temper-rb/lib/vendor/temper-rb/lib/temper/credentials_from_env.rb <<< "$RB_HELPER_READ"
+bite "ts helper: the helper's full path nested deeper fails" \
+    temper-ts/src/vendor/temper-ts/src/credentials-from-env.ts <<< "$TS_HELPER_READ"
 
 # --- only the package entry point may import a helper ---
 allowed "py entry: __init__.py may import the helper" temper-py/temper/__init__.py <<'EOF'
@@ -292,6 +305,18 @@ from temper import (
 EOF
 bite "py import: the module named in a string" temper-py/temper/client.py <<'EOF'
 helper = importlib.import_module("temper._credentials_from_env")
+EOF
+bite "py import: the relative module named in a string" temper-py/temper/client.py <<'EOF'
+helper = importlib.import_module("._credentials_from_env", "temper")
+EOF
+bite "py import: a bare name with as in a parenthesised list" temper-py/temper/client.py <<'EOF'
+from temper import (
+    _credentials_from_env as helper,
+)
+EOF
+bite "py import: a bare name closing a parenthesised list" temper-py/temper/client.py <<'EOF'
+from temper import (
+    _credentials_from_env)
 EOF
 bite "py import: a subpackage's __init__.py is not the entry point" temper-py/temper/sub/__init__.py <<'EOF'
 from temper._credentials_from_env import credentials_from_env
@@ -325,6 +350,37 @@ const helper = await import(`../src/credentials-from-env.ts`);
 EOF
 bite "ts import: an index.ts below src is not the entry point" temper-ts/src/sub/index.ts <<'EOF'
 export { credentialsFromEnv } from "../credentials-from-env.js";
+EOF
+
+# --- no file calls a helper, the entry point included ---
+bite "py call: the entry point calls the helper at import" temper-py/temper/__init__.py <<'EOF'
+from temper._credentials_from_env import credentials_from_env
+_DEFAULT = credentials_from_env()
+EOF
+bite "py call: through the private module's attribute" temper-py/temper/client.py <<'EOF'
+import temper
+X = temper._credentials_from_env.credentials_from_env()
+EOF
+bite "ts call: the entry point calls the helper at load" temper-ts/src/index.ts <<'EOF'
+export { credentialsFromEnv } from "./credentials-from-env.js";
+export const defaultCredentials = credentialsFromEnv();
+EOF
+bite "ts call: through the entry point's re-export" temper-ts/src/client.ts <<'EOF'
+import { credentialsFromEnv } from "./index.js";
+const c = credentialsFromEnv();
+EOF
+bite "rb call: the entry point calls the helper at load" temper-rb/lib/temper.rb <<'EOF'
+require 'temper/credentials_from_env'
+Temper::DEFAULT = Temper::Credentials.from_env
+EOF
+bite "rb call: another gem file calls .from_env with no require" temper-rb/lib/temper/client.rb <<'EOF'
+creds = Credentials.from_env({})
+EOF
+bite "rb call: ::from_env" temper-rb/lib/temper/client.rb <<'EOF'
+creds = Temper::Credentials::from_env({})
+EOF
+bite "rb call: send(:from_env)" temper-rb/lib/temper/client.rb <<'EOF'
+creds = Temper::Credentials.public_send(:from_env, {})
 EOF
 
 # --- scope ---
