@@ -1,5 +1,8 @@
 # frozen_string_literal: true
 
+require 'json'
+require 'yaml'
+
 RSpec.describe Temper::Credentials do
   describe Temper::Credentials::BearerToken do
     it 'returns the token it was constructed with, with no I/O' do
@@ -184,6 +187,79 @@ RSpec.describe Temper::Credentials do
       threads = Array.new(8) { Thread.new { c.token } }
       expect(threads.map(&:value).uniq).to eq(['tok-1'])
       expect(a_request(:post, token_url)).to have_been_made.once
+    end
+  end
+
+  # What a log line, an error tracker or a console prints of a credential: inspect, to_s,
+  # pp, interpolation into an exception, JSON (as_json, to_json, JSON.generate) and YAML
+  # (to_yaml). Marshal is serialization, not rendering, and is not covered.
+  describe 'rendering' do
+    let(:sentinel_token) { 'SENTINEL-TOKEN-7f3a9c' }
+    let(:sentinel_secret) { 'SENTINEL-SECRET-2b8e4d' }
+    let(:token_url) { 'https://auth.test/oauth/token' }
+
+    def renderings(obj)
+      error = RuntimeError.new("could not use #{obj}")
+      {
+        inspect: obj.inspect,
+        to_s: obj.to_s,
+        pretty_inspect: obj.pretty_inspect,
+        interpolated_inspect: "credential was #{obj.inspect}",
+        exception_message: error.message,
+        exception_full_message: error.full_message,
+        as_json: JSON.generate(obj.as_json),
+        to_json: obj.to_json,
+        json_generate: JSON.generate(obj),
+        to_yaml: obj.to_yaml
+      }
+    end
+
+    def expect_absent(obj, *values)
+      renderings(obj).each do |how, text|
+        values.each { |value| expect(text).not_to include(value), "#{how} rendered a secret: #{text}" }
+      end
+    end
+
+    it 'never renders a BearerToken\'s token' do
+      creds = Temper::Credentials::BearerToken.new(sentinel_token)
+      expect_absent(creds, sentinel_token)
+      expect(creds.inspect).to eq('#<Temper::Credentials::BearerToken>')
+    end
+
+    it 'never renders a ClientCredentials\' secret or its cached token' do
+      stub_request(:post, token_url).to_return(
+        status: 200, body: JSON.generate(access_token: sentinel_token, expires_in: 3600),
+        headers: { 'Content-Type' => 'application/json' }
+      )
+      creds = Temper::Credentials::ClientCredentials.new(
+        token_url: token_url, client_id: 'tmpr_abc', client_secret: sentinel_secret, audience: 'https://api.test'
+      )
+      expect(creds.token).to eq(sentinel_token)
+
+      expect_absent(creds, sentinel_secret, sentinel_token)
+    end
+
+    it 'names a ClientCredentials\' non-secret fields' do
+      creds = Temper::Credentials::ClientCredentials.new(
+        token_url: token_url, client_id: 'tmpr_abc', client_secret: sentinel_secret
+      )
+      expect(creds.inspect).to eq('#<Temper::Credentials::ClientCredentials ' \
+                                  'token_url="https://auth.test/oauth/token" client_id="tmpr_abc" audience=nil>')
+      expect(creds.as_json).to eq('class' => 'Temper::Credentials::ClientCredentials', 'token_url' => token_url,
+                                  'client_id' => 'tmpr_abc', 'audience' => nil)
+      dumped = YAML.unsafe_load(creds.to_yaml)
+      expect(dumped.instance_variables).to contain_exactly(:@token_url, :@client_id, :@audience)
+    end
+
+    # ActiveSupport's Object#as_json serializes instance_values, which carry the token and the
+    # secret. Each type answers as_json itself, so that fallback is never reached.
+    it 'answers as_json from each credential type itself, not from an Object fallback' do
+      [Temper::Credentials::BearerToken, Temper::Credentials::ClientCredentials,
+       Temper::Credentials::Ambient].each do |klass|
+        expect(klass.instance_method(:as_json).owner).to eq(klass)
+        expect(klass.instance_method(:to_json).owner).to eq(klass)
+      end
+      expect(Temper::Credentials::Ambient.new.as_json).to eq('class' => 'Temper::Credentials::Ambient')
     end
   end
 end
