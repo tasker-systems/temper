@@ -17,8 +17,8 @@
     "typecheck": "tsc"
   },
   "dependencies": {
-    "ai": "^7.0.128",
-    "eve": "^1.10.0",
+    "ai": "^7.1.16",
+    "eve": "^1.15.0",
     "@tasker-systems/temper-telemetry-ts": "file:../../../clients/temper-telemetry-ts",
     "@tasker-systems/temper-ts": "file:../../../clients/temper-ts",
     "zod": "4.6.7"
@@ -29,7 +29,7 @@
     "vitest": "^5.1.2"
   },
   "overrides": {
-    "ai": "^7.0.128"
+    "ai": "^7.1.16"
   },
   "engines": {
     "node": "24.x"
