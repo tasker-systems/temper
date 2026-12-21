@@ -7,6 +7,7 @@ import {
   credentialsFromEnv,
   isAmbient,
 } from "../src/index.js";
+import { constructorRefusal } from "../src/credentials-from-env.js";
 import { type MockApi, type MockIssuer, startMockApi, startMockIssuer } from "../src/testing/index.js";
 
 let issuer: MockIssuer | undefined;
@@ -61,6 +62,22 @@ function expectAbsent(err: Error, value: string): void {
 }
 
 describe("credentialsFromEnv: TEMPER_AUTH", () => {
+  it("ambient with a device id gives Ambient: the device id is not a custody claim", () => {
+    const { credentials, deviceId } = credentialsFromEnv({ TEMPER_AUTH: "ambient", TEMPER_DEVICE_ID: "d" });
+
+    expect(credentials).toBeInstanceOf(Ambient);
+    expect(deviceId).toBe("d");
+  });
+
+  it.each([
+    ["a 32-character name, the longest echoed", "abcdefghijklmnopqrstuvwxyz012345"],
+    ["a name with digits, an underscore and a hyphen", "ambient_v2-x"],
+  ])("an unknown mode shaped like a mode name (%s) is echoed", (_label, value) => {
+    const err = refusal({ TEMPER_AUTH: value });
+
+    expect(err.message).toContain(JSON.stringify(value));
+  });
+
   it("ambient alone gives Ambient", () => {
     const { credentials, deviceId } = credentialsFromEnv({ TEMPER_AUTH: "ambient" });
 
@@ -96,6 +113,7 @@ describe("credentialsFromEnv: TEMPER_AUTH", () => {
   it.each([
     ["a mixed-case token", "tmpr_SecretLooking_ABC123"],
     ["a value with a separator a mode name never has", "Bearer.eyJhbGciOi"],
+    ["a lowercase value of 33 characters", "abcdefghijklmnopqrstuvwxyz0123456"],
     ["a lowercase value longer than 32 characters", "abcdefghijklmnopqrstuvwxyz0123456789"],
   ])("an unknown value shaped like a secret (%s) is withheld from every rendering", (_label, value) => {
     const err = refusal({ TEMPER_AUTH: value });
@@ -189,10 +207,61 @@ describe("credentialsFromEnv: the machine set", () => {
     expectAbsent(err, TOKEN);
   });
 
-  it("a plaintext token URL off loopback is refused naming the variable", () => {
-    const err = refusal({ ...M2M, TEMPER_M2M_TOKEN_URL: "http://issuer.example/oauth/token" });
+  it.each([
+    ["plaintext http off loopback", "http://issuer.example/oauth/token"],
+    ["userinfo carrying the secret", `https://tmpr_a:${SECRET}@issuer.example/oauth/token`],
+    ["a query carrying the secret", `https://issuer.example/oauth/token?client_secret=${SECRET}`],
+    ["a scheme that is not http(s)", `ftp://issuer.example/${SECRET}`],
+    ["an unparseable value", `not-a-url-${SECRET}`],
+  ])("a token URL with %s is refused naming the variable, never the URL", (_label, url) => {
+    const err = refusal({ ...M2M, TEMPER_M2M_TOKEN_URL: url });
 
     expect(err.message).toContain("TEMPER_M2M_TOKEN_URL");
+    expectAbsent(err, url);
+    expectAbsent(err, SECRET);
+    // The helper takes no insecure-http opt-out, so its refusal must not offer one.
+    expect(err.message).not.toContain("allowInsecureHttp");
+  });
+
+  it("the plaintext refusal says what the variable must hold", () => {
+    const err = refusal({ ...M2M, TEMPER_M2M_TOKEN_URL: "http://issuer.example/oauth/token" });
+
+    expect(err.message).toContain("https");
+    expect(err.message).toContain("loopback");
+  });
+
+  it("an empty TEMPER_TOKEN beside a full set is unset, not a second custody claim", () => {
+    const { credentials } = credentialsFromEnv({ ...M2M, TEMPER_TOKEN: "" });
+
+    expect(credentials).toBeInstanceOf(ClientCredentials);
+  });
+});
+
+/**
+ * Every constructor refusal is restated against the variable that carried the value. Only the token
+ * URL can be refused today (the helper hands the constructor non-empty values only), so the other
+ * options are driven through the mapping directly, with the message shape the constructor uses.
+ */
+describe("constructorRefusal", () => {
+  it.each([
+    ["tokenUrl", "TEMPER_M2M_TOKEN_URL"],
+    ["clientId", "TEMPER_M2M_CLIENT_ID"],
+    ["clientSecret", "TEMPER_M2M_CLIENT_SECRET"],
+    ["audience", "TEMPER_M2M_AUDIENCE"],
+  ])("a refusal of %s names %s and never the value", (option, variable) => {
+    const err = constructorRefusal(new TypeError(`${option} must be a non-empty string`));
+
+    expect(err).toBeInstanceOf(TypeError);
+    expect(err.message).toBe(`${variable} must be a non-empty string`);
+    for (const other of M2M_NAMES.filter((name) => name !== variable)) {
+      expect(err.message).not.toContain(other);
+    }
+  });
+
+  it("a message that names no known option is not repeated", () => {
+    const err = constructorRefusal(new TypeError(`unexpected ${SECRET}`));
+
+    expect(err.message).toContain("TEMPER_M2M_");
     expectAbsent(err, SECRET);
   });
 });
@@ -231,11 +300,26 @@ describe("credentialsFromEnv: TEMPER_TOKEN and nothing", () => {
     expect(err.message).toContain("no Temper credential in the environment");
   });
 
-  it("a value that is not valid text is refused, not read as unset", () => {
-    const err = refusal({ TEMPER_TOKEN: "abc\uD800def" });
+  it.each([
+    ["a lone high surrogate", "abc\uD800def"],
+    ["a lone low surrogate", "abc\uDC00def"],
+  ])("a value with %s is not valid text: refused, not read as unset", (_label, value) => {
+    const err = refusal({ TEMPER_TOKEN: value });
 
     expect(err.message).toContain("TEMPER_TOKEN");
     expect(err.message).not.toContain("abc");
+  });
+
+  it("a value that is not a string is refused, not read as unset", () => {
+    const err = refusal({ TEMPER_TOKEN: 42 as unknown as string });
+
+    expect(err.message).toContain("TEMPER_TOKEN");
+  });
+
+  it("a valid surrogate pair is text", () => {
+    const { deviceId } = credentialsFromEnv({ TEMPER_TOKEN: TOKEN, TEMPER_DEVICE_ID: "dev-\u{1F600}" });
+
+    expect(deviceId).toBe("dev-\u{1F600}");
   });
 
   it("the result is frozen", () => {
@@ -250,7 +334,14 @@ describe("credentialsFromEnv: TEMPER_TOKEN and nothing", () => {
  * client handed a credential explicitly must not consult TEMPER_AUTH or TEMPER_M2M_* on its own.
  */
 describe("a client built with an explicit credential", () => {
-  const NAMES = ["TEMPER_AUTH", ...M2M_NAMES] as const;
+  const NAMES = ["TEMPER_AUTH", "TEMPER_TOKEN", "TEMPER_DEVICE_ID", ...M2M_NAMES] as const;
+
+  function saveAndClear(): void {
+    for (const name of NAMES) {
+      saved.set(name, process.env[name]);
+      delete process.env[name];
+    }
+  }
   const saved = new Map<string, string | undefined>();
 
   afterEach(() => {
@@ -267,9 +358,7 @@ describe("a client built with an explicit credential", () => {
   it("ignores TEMPER_AUTH and TEMPER_M2M_* in process.env", async () => {
     issuer = await startMockIssuer({ flavor: "temper-as", clientId: "tmpr_a", clientSecret: SECRET });
     api = await startMockApi();
-    for (const name of NAMES) {
-      saved.set(name, process.env[name]);
-    }
+    saveAndClear();
     process.env.TEMPER_AUTH = "ambient";
     process.env.TEMPER_M2M_CLIENT_ID = "tmpr_a";
     process.env.TEMPER_M2M_CLIENT_SECRET = SECRET;
@@ -284,5 +373,19 @@ describe("a client built with an explicit credential", () => {
 
     expect(api.authorizations).toEqual(["Bearer held-token"]);
     expect(issuer.requests).toHaveLength(0);
+  });
+
+  // The default `env` is the process environment, read at the call: the variable is set here, after
+  // this module and the helper's were imported, so a default captured at import would miss it.
+  it("credentialsFromEnv() with no argument reads process.env at the call", async () => {
+    saveAndClear();
+    process.env.TEMPER_TOKEN = "process-env-token";
+    process.env.TEMPER_DEVICE_ID = "process-env-device";
+
+    const { credentials, deviceId } = credentialsFromEnv();
+
+    expect(credentials).toBeInstanceOf(BearerToken);
+    expect(await (credentials as BearerToken).token()).toBe("process-env-token");
+    expect(deviceId).toBe("process-env-device");
   });
 });

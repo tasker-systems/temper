@@ -91,10 +91,7 @@ export function credentialsFromEnv(env: EnvSource = processEnv()): CredentialsFr
         audience: read("TEMPER_M2M_AUDIENCE"),
       });
     } catch (err) {
-      // The token URL is the one value the constructor can still refuse; its message names the
-      // option and never the value. Say which variable carried it.
-      const detail = err instanceof Error ? err.message : "refused";
-      throw new TypeError(`TEMPER_M2M_TOKEN_URL is not a usable token URL: ${detail}`);
+      throw constructorRefusal(err);
     }
     return Object.freeze({ credentials, deviceId });
   }
@@ -107,6 +104,45 @@ export function credentialsFromEnv(env: EnvSource = processEnv()): CredentialsFr
     "no Temper credential in the environment: set TEMPER_M2M_CLIENT_ID, TEMPER_M2M_CLIENT_SECRET " +
       "and TEMPER_M2M_TOKEN_URL, or TEMPER_TOKEN, or TEMPER_AUTH=ambient",
   );
+}
+
+/** Each `ClientCredentials` option, and the variable that carried it. */
+const OPTION_VARIABLES: Readonly<Record<string, string>> = {
+  tokenUrl: "TEMPER_M2M_TOKEN_URL",
+  clientId: "TEMPER_M2M_CLIENT_ID",
+  clientSecret: "TEMPER_M2M_CLIENT_SECRET",
+  audience: "TEMPER_M2M_AUDIENCE",
+};
+
+/**
+ * A `ClientCredentials` constructor refusal, restated in terms of the variable that carried the
+ * refused value. Exported for its tests; the package root does not re-export it.
+ *
+ * The constructor's messages open with the option name and never echo a value
+ * (`requireEndpoint`, `requireNonEmpty`), so the rest of the message is kept. Two exceptions: a
+ * message that names no known option is not repeated, since nothing vouches for what it carries;
+ * and the plaintext-http and userinfo refusals are replaced, because they point at constructor
+ * arguments (an insecure-http opt-out, passing credentials directly) this helper does not take.
+ */
+export function constructorRefusal(err: unknown): TypeError {
+  const message = err instanceof Error ? err.message : "";
+  const option = Object.keys(OPTION_VARIABLES).find((name) => message.startsWith(`${name} `));
+  if (option === undefined) {
+    return new TypeError("TEMPER_M2M_* could not build a client-credentials strategy");
+  }
+  const variable = OPTION_VARIABLES[option] as string;
+  if (message.includes("allowInsecureHttp")) {
+    return new TypeError(
+      `${variable} must be an https URL; plaintext http is accepted only to a loopback host`,
+    );
+  }
+  if (message.includes("userinfo")) {
+    return new TypeError(
+      `${variable} must not carry userinfo (user:password@); the client id and secret belong in ` +
+        "TEMPER_M2M_CLIENT_ID and TEMPER_M2M_CLIENT_SECRET",
+    );
+  }
+  return new TypeError(`${variable}${message.slice(option.length)}`);
 }
 
 function processEnv(): EnvSource {
