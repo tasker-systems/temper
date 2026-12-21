@@ -21802,7 +21802,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/ElementPosition",
-                "description": "The newest event by event id, or `null` where the element's trail is empty: the element does not\nexist, the caller cannot read it, or it has no event the caller may see. These are one\nanswer, as they are on the trail read."
+                "description": "The newest event by event id, or `null` where the element's trail is empty: the element\ndoes not exist, the caller cannot read it, or it has no event the caller may see. These\nare one answer, as they are on the trail read."
               },
               {
                 "type": "null"

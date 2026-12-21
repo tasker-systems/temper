@@ -67,9 +67,9 @@ occurred_at: string, };
  */
 export type ElementPositionEntry = { element_kind: ElementKind, element_id: string, 
 /**
- * The newest event by event id, or `null` where the element's trail is empty: the element does not
- * exist, the caller cannot read it, or it has no event the caller may see. These are one
- * answer, as they are on the trail read.
+ * The newest event by event id, or `null` where the element's trail is empty: the element
+ * does not exist, the caller cannot read it, or it has no event the caller may see. These
+ * are one answer, as they are on the trail read.
  */
 newest: ElementPosition | null, };
 
