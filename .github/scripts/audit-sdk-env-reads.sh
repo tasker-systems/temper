@@ -41,14 +41,24 @@
 #   rb: a string literal naming credentials_from_env as a path, with or without a directory or
 #       .rb: require, require_relative, load or autoload.
 #
+# WHO MAY CALL A HELPER — no scanned file, the entry point included: the entry point imports and
+# re-exports the helper and never calls it, so nothing in an SDK reads the environment at load or
+# on the caller's behalf. A call is the helper's name followed by an argument list:
+#   py: `credentials_from_env(`, however the name arrived (a direct import, the package's
+#       re-export, `temper._credentials_from_env.credentials_from_env(`).
+#   ts: `credentialsFromEnv(`.
+#   rb: `.from_env`, `::from_env` or `:from_env` (a `send`), the gem's only from_env being the
+#       helper's: the gem's entry point requires the helper, so any gem file could otherwise call
+#       it without a require of its own.
+#
 # WHAT IT FORBIDS — keyed on the import or the identifier, not on one spelling of the read
 #   py: importing os, posix or nt at all (`import os`, `import os.path`, `import sys, os`,
 #       `from os import ...` on one line or several), __import__ or import_module of one of them,
 #       importing dotenv, any `os.environ`, `os.environb`, `os.getenv` or `os.putenv`, and a
 #       call to `getenv(` however it arrived. The hand-written package imports none of these.
 #   rb: the ENV constant, as a word (`ENV.fetch`, `ENV[...]`, `const_get(:ENV)`).
-#   ts: `process` followed by `.`, `?.` or `[`; `= process`; an import or require of
-#       "process" or "node:process"; import.meta.env, Deno.env and Bun.env.
+#   ts: `process` followed by `.`, `?.` or `[`; `= process` or `= globalThis.process`; an import
+#       or require of "process" or "node:process"; import.meta.env, Deno.env and Bun.env.
 #   any: TEMPER_AUTH inside a string literal, quoted on both sides.
 #
 # COMMENTS. A line that is wholly a comment is skipped: `#` in py and rb; `//`, and a line that
@@ -71,9 +81,11 @@
 #   - tests, which may set the environment to prove the libraries ignore it.
 #   - what a helper reads. An exempt file is exempt from every clause; that it reads only the
 #     contract's variables is review's and the SDK's own tests' to hold.
-#   - a call through the entry point's re-export (`temper.credentials_from_env`, the public name of
-#     the private module's function, reached from inside the package, `Temper::Credentials.from_env` called from another gem file): the import clauses
-#     see where the module is loaded, not every name it is reached by.
+#   - a helper reached without its name and an argument list: bound to another name first
+#     (`f = credentials_from_env; f()`), looked up by a string (getattr, `obj[name]`), or passed as
+#     a value. The call clauses see the name called, not every route to the function.
+#   - process taken from globalThis by destructuring (`const { process: p } = globalThis`) or
+#     passed as an argument (`use(process)`): matching either would also match ordinary code.
 #
 # USAGE
 #   bash .github/scripts/audit-sdk-env-reads.sh
@@ -101,13 +113,24 @@ the ENV constant	\bENV\b
 EOF
 read -r -d '' TS_CLAUSES <<'EOF' || true
 process member	\bprocess[[:space:]]*(\.|\?\.|\[)
-process alias	=[[:space:]]*process\b
+process alias	=[[:space:]]*(globalThis\.)?process\b
 process import	(from[[:space:]]*|require[[:space:]]*\([[:space:]]*)["'](node:)?process["']
 import.meta.env	\bimport\.meta\.env\b
 Deno.env	\bDeno\.env\b
 Bun.env	\bBun\.env\b
 EOF
 LITERAL_CLAUSE="TEMPER_AUTH literal	[\"'\`]TEMPER_AUTH[\"'\`]"
+
+# Calling the opt-in helper, run on every scanned file, the package entry point included.
+read -r -d '' PY_CALL_CLAUSES <<'EOF' || true
+helper call	\bcredentials_from_env[[:space:]]*\(
+EOF
+read -r -d '' RB_CALL_CLAUSES <<'EOF' || true
+helper call	(\.|:)from_env\b
+EOF
+read -r -d '' TS_CALL_CLAUSES <<'EOF' || true
+helper call	\bcredentialsFromEnv[[:space:]]*\(
+EOF
 
 # Importing the opt-in helper, run on every scanned file but the package entry point.
 read -r -d '' PY_IMPORT_CLAUSES <<'EOF' || true
@@ -176,10 +199,10 @@ run_clauses() {
     done <<< "$clauses"
 }
 
-# scan LANG TREE CLAUSES IMPORT_CLAUSES ENTRY_POINT -- NAME_PATTERNS... -- EXCLUDED_PATHS...
+# scan LANG TREE CLAUSES CALL_CLAUSES IMPORT_CLAUSES ENTRY_POINT -- NAMES... -- EXCLUDED_PATHS...
 scan() {
-    local lang="$1" tree="$2" clauses="$3" import_clauses="$4" entry="$5"
-    shift 5
+    local lang="$1" tree="$2" clauses="$3" call_clauses="$4" import_clauses="$5" entry="$6"
+    shift 6
     local names=() excluded=()
     [[ "$1" == "--" ]] && shift
     while [[ $# -gt 0 && "$1" != "--" ]]; do names+=("$1"); shift; done
@@ -218,7 +241,7 @@ scan() {
         return
     fi
 
-    run_clauses "$lang" "${clauses}"$'\n'"${LITERAL_CLAUSE}" "${files[@]}"
+    run_clauses "$lang" "${clauses}"$'\n'"${LITERAL_CLAUSE}"$'\n'"${call_clauses}" "${files[@]}"
 
     local importers=()
     for path in "${files[@]}"; do
@@ -230,15 +253,15 @@ scan() {
     fi
 }
 
-scan py "${SCAN_ROOT}/temper-py/temper" "$PY_CLAUSES" "$PY_IMPORT_CLAUSES" \
+scan py "${SCAN_ROOT}/temper-py/temper" "$PY_CLAUSES" "$PY_CALL_CLAUSES" "$PY_IMPORT_CLAUSES" \
     "${SCAN_ROOT}/temper-py/temper/__init__.py" \
     -- '*.py' '*.pyi' \
     -- "${SCAN_ROOT}/temper-py/temper/generated"
-scan rb "${SCAN_ROOT}/temper-rb/lib" "$RB_CLAUSES" "$RB_IMPORT_CLAUSES" \
+scan rb "${SCAN_ROOT}/temper-rb/lib" "$RB_CLAUSES" "$RB_CALL_CLAUSES" "$RB_IMPORT_CLAUSES" \
     "${SCAN_ROOT}/temper-rb/lib/temper.rb" \
     -- '*.rb' \
     -- "${SCAN_ROOT}/temper-rb/lib/temper/generated" "${SCAN_ROOT}/temper-rb/lib/temper/generated.rb"
-scan ts "${SCAN_ROOT}/temper-ts/src" "$TS_CLAUSES" "$TS_IMPORT_CLAUSES" \
+scan ts "${SCAN_ROOT}/temper-ts/src" "$TS_CLAUSES" "$TS_CALL_CLAUSES" "$TS_IMPORT_CLAUSES" \
     "${SCAN_ROOT}/temper-ts/src/index.ts" \
     -- '*.ts' '*.mts' '*.cts' '*.tsx' \
     -- "${SCAN_ROOT}/temper-ts/src/generated"
@@ -249,9 +272,9 @@ audit-sdk-env-reads: FAIL — an SDK's own source reaches for the process enviro
 
 The SDKs take their credential from the caller: a variable set for another process must not change
 what a client sends. The one exception per SDK is its opt-in environment helper, which the caller
-calls; no other SDK file reads the environment, and only the package entry point imports the helper
-to re-export it. Remove the import or the read; if a setting must be configurable, take it as an
-argument and let the caller read its own environment.
+calls; no other SDK file reads the environment, only the package entry point imports the helper to
+re-export it, and no SDK file calls it. Remove the import, the read or the call; if a setting must
+be configurable, take it as an argument and let the caller read its own environment.
 
 MSG
     printf '%s' "$hits" >&2
@@ -261,4 +284,4 @@ fi
 if [[ "$fail" -ne 0 ]]; then
     exit 1
 fi
-echo "audit-sdk-env-reads: OK — temper-py, temper-rb and temper-ts source reaches for no environment variable outside the opt-in helpers."
+echo "audit-sdk-env-reads: OK — no SDK source outside the opt-in helpers reads the environment."
