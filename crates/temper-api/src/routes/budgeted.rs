@@ -10,10 +10,12 @@
 //!
 //! `/api/query` is its own group too, in `query.rs`, beside its body limit.
 
+use axum::extract::DefaultBodyLimit;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::handlers;
+use temper_core::types::element_trail::MAX_ELEMENT_POSITIONS;
 use temper_services::state::AppState;
 
 /// `POST /api/search` — `PrincipalDoor::Search`.
@@ -31,11 +33,18 @@ pub(super) fn ingest_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::ingest::update))
 }
 
-/// Every graph read — `PrincipalDoor::Graph`: every `/api/graph/*` route (the element event trail
-/// and the batch position read among them) and the cognitive map slice, one budget across the family. `audit-route-auth.sh`
-/// fails a `/api/graph/` route mounted in any other group.
+/// Every graph read, `PrincipalDoor::Graph`: every `/api/graph/*` route (the element event trail
+/// and the batch position read among them) and the cognitive map slice, one budget across the
+/// family. `audit-route-auth.sh` fails a `/api/graph/` route mounted in any other group.
+///
+/// The batch position read is mounted first, under its own body limit
+/// ([`ELEMENT_POSITIONS_MAX_BODY_BYTES`]): axum applies a `layer` only to the routes already
+/// added, so the limit binds that one route and no other graph read inherits it. It is the
+/// innermost `DefaultBodyLimit` on the route, so it wins over the gated tier's 25 MiB.
 pub(super) fn graph_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
+        .routes(routes!(handlers::events::element_positions))
+        .layer(DefaultBodyLimit::max(ELEMENT_POSITIONS_MAX_BODY_BYTES))
         .routes(routes!(handlers::graph::cogmap_neighborhood_slice))
         .routes(routes!(handlers::graph::region_composition))
         .routes(routes!(handlers::graph::context_panorama))
@@ -45,8 +54,16 @@ pub(super) fn graph_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::graph::atlas_home))
         .routes(routes!(handlers::graph::cogmap_panorama))
         .routes(routes!(handlers::events::element_trail))
-        .routes(routes!(handlers::events::element_positions))
 }
+
+/// The body limit of `POST /api/graph/elements/positions`, sized from the element cap.
+///
+/// One element written compactly is at most 60 bytes: `{"kind":"node","id":"` (21), a hyphenated
+/// uuid (36), `"}` (2) and a separating comma (1). At the cap that is 200 × 60 = 12,000 bytes,
+/// inside a 15-byte `{"elements":[]}` envelope. The limit allows four times that per element plus
+/// 1 KiB, so 200 × 240 + 1,024 = 49,024 bytes: room for indented JSON (a two-space pretty print
+/// is under 90 bytes an element), and a body past it is refused `413` before it is parsed.
+pub const ELEMENT_POSITIONS_MAX_BODY_BYTES: usize = MAX_ELEMENT_POSITIONS * 60 * 4 + 1024;
 
 /// `GET /api/resources` — `PrincipalDoor::List`. Create shares the path and stays in
 /// `gated_routes`.

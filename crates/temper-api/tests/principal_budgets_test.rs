@@ -325,6 +325,74 @@ async fn a_batch_position_read_spends_one_graph_unit(pool: PgPool) {
     assert_refused(resp, "the second batch, past the budget").await;
 }
 
+/// **The position read's body limit, and what it costs.** The route carries its own
+/// `DefaultBodyLimit` (`ELEMENT_POSITIONS_MAX_BODY_BYTES`), not the gated tier's 25 MiB:
+///
+/// - a body one byte past it is refused `413`, and the body is not JSON at all, so a `413` rather
+///   than a `400` shows the refusal comes before parsing;
+/// - the full 200 elements pretty-printed still fit, so the limit is not tighter than the cap;
+/// - the refusal spends one unit of the graph budget. The budget layer wraps the handler, and the
+///   limit is enforced by the handler's `Json` extractor, so the budget runs first: with a burst
+///   of two, the `413` and the admitted batch spend both units and the next batch is refused.
+///
+/// Fails if the route inherits the tier's ceiling (the oversized body is a `400`), if the limit
+/// is below a legal indented batch (that batch is a `413`), or if the order of the budget and the
+/// limit flips (the third call is admitted).
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn an_oversized_position_body_is_refused_before_parsing_and_spends_one_unit(pool: PgPool) {
+    use temper_api::routes::ELEMENT_POSITIONS_MAX_BODY_BYTES;
+    use temper_core::types::element_trail::MAX_ELEMENT_POSITIONS;
+
+    let app = app_with(pool, per_hour(2, 2), RateLimitMode::Enforce).await;
+    let who = caller(&app.pool).await;
+    let positions = "/api/graph/elements/positions";
+
+    let oversized = "x".repeat(ELEMENT_POSITIONS_MAX_BODY_BYTES + 1);
+    let resp = app
+        .client
+        .post(app.url(positions))
+        .header("Authorization", format!("Bearer {}", who.token))
+        .header("Content-Type", "application/json")
+        .body(oversized)
+        .send()
+        .await
+        .expect("request failed");
+    assert_eq!(
+        resp.status().as_u16(),
+        413,
+        "a body past the route's limit is refused before it is parsed"
+    );
+
+    let batch = json!({
+        "elements": (0..MAX_ELEMENT_POSITIONS)
+            .map(|_| json!({"kind": "node", "id": Uuid::now_v7()}))
+            .collect::<Vec<_>>(),
+    });
+    let pretty = serde_json::to_string_pretty(&batch).expect("serialize");
+    assert!(
+        pretty.len() < ELEMENT_POSITIONS_MAX_BODY_BYTES,
+        "an indented full batch is {} bytes",
+        pretty.len()
+    );
+    let resp = app
+        .client
+        .post(app.url(positions))
+        .header("Authorization", format!("Bearer {}", who.token))
+        .header("Content-Type", "application/json")
+        .body(pretty)
+        .send()
+        .await
+        .expect("request failed");
+    assert_eq!(
+        resp.status().as_u16(),
+        200,
+        "the full batch, indented, is inside the limit"
+    );
+
+    let resp = send(&app, &who, reqwest::Method::POST, positions, batch).await;
+    assert_refused(resp, "the batch after a 413 and an admitted batch").await;
+}
+
 /// **GCRA witness.** From idle a door admits its burst at once, then refuses; the refusal names
 /// the moment the next call fits (one emission interval at the sustained rate, here one second),
 /// and a refusal never moves the door's state, so calling into a refusal does not push the
