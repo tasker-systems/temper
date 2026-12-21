@@ -34,7 +34,7 @@ const credentials = new ClientCredentials({
   tokenUrl: process.env.TEMPER_M2M_TOKEN_URL!,
   clientId: process.env.TEMPER_M2M_CLIENT_ID!,
   clientSecret: process.env.TEMPER_M2M_CLIENT_SECRET!,
-  audience: process.env.TEMPER_M2M_AUDIENCE, // Auth0 only; omit for a temper-issued tmpr_ id
+  audience: process.env.TEMPER_M2M_AUDIENCE || undefined, // Auth0 only; empty is refused, so pass undefined
 });
 
 const client = createTemperClient({ baseUrl: "https://temperkb.io", credentials });
@@ -55,8 +55,8 @@ including one you pass. It is the equivalent of the CLI's `TEMPER_AUTH=ambient`.
 
 ### From the environment
 
-From 0.6.7, `credentialsFromEnv(env = process.env)` chooses the credential by the headless
-contract the other SDKs share, and returns `{ credentials, deviceId }`:
+From 0.6.7, `credentialsFromEnv(env = process.env)` chooses the credential by Temper's
+headless credential contract, and returns `{ credentials, deviceId }`:
 
 ```typescript
 import { createTemperClient, credentialsFromEnv } from "@tasker-systems/temper-ts";
@@ -76,7 +76,7 @@ const client = createTemperClient({ baseUrl: "https://temperkb.io", credentials 
 empty variable counts as unset. Set `TEMPER_M2M_AUDIENCE` against an Auth0-fronted instance, to
 its API audience; temper's own authorization server ignores it.
 
-It throws a `TypeError` naming variables, never a value, when:
+It throws a `TypeError` naming variables, never a secret or token value, when:
 
 - `TEMPER_AUTH` holds anything but `ambient`. The value is echoed only when it looks like a mode
   name (up to 32 characters of `a-z`, `0-9`, `-`, `_`).
@@ -84,7 +84,9 @@ It throws a `TypeError` naming variables, never a value, when:
   `TEMPER_M2M_*` set beside `TEMPER_TOKEN`: two credentials claim the process.
 - Any `TEMPER_M2M_*` variable is set but the client id, secret or token URL is missing. Every
   missing one is named.
-- The token URL fails the `https` rule above.
+- `TEMPER_M2M_TOKEN_URL` is not an `https` URL (plaintext `http` is accepted only to a loopback
+  host; the helper has no insecure-http opt-out, so construct `ClientCredentials` yourself for
+  that), or carries userinfo, a query or a fragment. The refusal names the variable, never the URL.
 - A value is not well-formed text.
 
 Pass a mapping of your own as `env` to read from somewhere other than the process environment. A
