@@ -259,7 +259,7 @@ read that variable, so selecting `Ambient` is the caller's choice, which
 wants the environment to choose calls the opt-in helper:
 
 ```python
-found = temper.credentials_from_env()   # os.environ by default; pass any mapping
+found = temper.credentials_from_env()  # os.environ by default; pass any mapping
 temper.configure(base_url=..., device_id=found.device_id)
 client = temper.Client(found.credentials)
 ```
