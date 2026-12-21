@@ -99,9 +99,12 @@ or `None`; it never mints one). An empty variable counts as unset. The rules, in
 `TEMPER_M2M_AUDIENCE` is optional: an Auth0-fronted deployment needs it (it must equal the API's
 audience), and temper's own authorization server ignores it. Every refusal is a `ValueError` that
 names variables and never echoes a token or secret; a `TEMPER_AUTH` value is echoed only when it is
-shaped like a mode name. A value that is not valid UTF-8 is refused, not read as unset. A process
-running more than one machine principal gives each its own prefix (`TEMPER_AUDITOR_M2M_*`) and
-constructs those `ClientCredentials` itself: the helper reads only the names above.
+shaped like a mode name. `TEMPER_M2M_TOKEN_URL` must be https, or plain http to a loopback host;
+where TLS ends elsewhere on a private network, construct
+`ClientCredentials(..., allow_insecure_http=True)` yourself. A value that is not valid UTF-8 is
+refused, not read as unset. A process running more than one machine principal gives each its own
+prefix (`TEMPER_AUDITOR_M2M_*`) and constructs those `ClientCredentials` itself: the helper reads
+only the names above.
 
 ## A first call
 
