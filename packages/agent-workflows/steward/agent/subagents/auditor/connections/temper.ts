@@ -3,6 +3,7 @@ import { never } from "eve/tools/approval";
 
 import {
   AUDITOR_CREDENTIALS,
+  machineCredentialSelected,
   mintAuditorM2mToken,
   requireEndpointEnv,
   requireEnv,
@@ -25,9 +26,10 @@ import { AUDITOR_TOOLS } from "../../../lib/tool-allowlists.js";
  *
  * There is no Vercel Connect branch here, unlike the root's connection. A Connect connector is
  * scoped to the DEPLOYMENT, not to a principal, so falling back to it would authenticate the auditor
- * as the deployment — i.e. as the steward — silently reintroducing the collapse above. If
- * `TEMPER_AUDITOR_M2M_CLIENT_ID` is absent, this falls to a static `TEMPER_AUDITOR_TOKEN` (`eve dev`)
- * and otherwise throws.
+ * as the deployment — i.e. as the steward — silently reintroducing the collapse above. Any
+ * `TEMPER_AUDITOR_M2M_*` variable selects the mint, which requires the client id, secret and token URL
+ * together; with none of them set, this falls to a static `TEMPER_AUDITOR_TOKEN` (`eve dev`) and
+ * otherwise throws.
  *
  * The auditor's principal is provisioned with team membership and **read-only** cogmap reach:
  * `--cogmap <ref>` defaults to WRITE, which makes `cogmap_authorable_by_profile` true for every
@@ -47,7 +49,7 @@ export default defineMcpClientConnection({
   url: requireEndpointEnv("TEMPER_MCP_URL"),
   description:
     "Temper knowledge base: a finding's citations (get_block_provenance), the cited sources themselves, and the append-only citation-audit trail this agent writes its verdicts to.",
-  auth: process.env[AUDITOR_CREDENTIALS.clientId]
+  auth: machineCredentialSelected(AUDITOR_CREDENTIALS)
     ? { getToken: mintAuditorM2mToken }
     : { getToken: async () => ({ token: requireEnv(AUDITOR_CREDENTIALS.staticToken) }) },
   // Trace propagation, under the auditor's own credential. When OTLP export is configured,
