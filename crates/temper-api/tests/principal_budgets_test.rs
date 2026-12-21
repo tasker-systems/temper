@@ -57,6 +57,7 @@ fn doors() -> Vec<(PrincipalDoor, Vec<(reqwest::Method, String)>)> {
                 (Method::GET, format!("/api/graph/cogmaps/{id}/panorama")),
                 (Method::POST, format!("/api/cogmaps/{id}/graph/slice")),
                 (Method::GET, format!("/api/graph/elements/node/{id}/trail")),
+                (Method::POST, "/api/graph/elements/positions".into()),
             ],
         ),
         (
@@ -284,6 +285,40 @@ async fn a_refused_conditional_write_spends_the_budget(pool: PgPool) {
     assert_eq!(resp.status().as_u16(), 412, "the claim is held: refused");
     let resp = send(&app, &who, reqwest::Method::PUT, &meta, claim).await;
     assert_refused(resp, "the third conditional write").await;
+}
+
+/// **One unit per batch.** A position read naming the full 200 elements spends exactly one unit
+/// of the graph budget: with a burst of two, a 200-element batch and a single trail read are both
+/// admitted, and the next batch is refused. Fails if the batch spends nothing (the third call is
+/// admitted) or more than one unit, one per element or otherwise (the trail read is refused).
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn a_batch_position_read_spends_one_graph_unit(pool: PgPool) {
+    let app = app_with(pool, per_hour(2, 2), RateLimitMode::Enforce).await;
+    let who = caller(&app.pool).await;
+    let batch = json!({
+        "elements": (0..temper_core::types::element_trail::MAX_ELEMENT_POSITIONS)
+            .map(|_| json!({"kind": "node", "id": Uuid::now_v7()}))
+            .collect::<Vec<_>>(),
+    });
+    let positions = "/api/graph/elements/positions";
+
+    let resp = send(&app, &who, reqwest::Method::POST, positions, batch.clone()).await;
+    assert_eq!(resp.status().as_u16(), 200, "the batch is inside the budget");
+    let resp = send(
+        &app,
+        &who,
+        reqwest::Method::GET,
+        &format!("/api/graph/elements/node/{}/trail", Uuid::now_v7()),
+        json!({}),
+    )
+    .await;
+    assert_eq!(
+        resp.status().as_u16(),
+        200,
+        "the batch left one unit: the trail read is admitted"
+    );
+    let resp = send(&app, &who, reqwest::Method::POST, positions, batch).await;
+    assert_refused(resp, "the second batch, past the budget").await;
 }
 
 /// **GCRA witness.** From idle a door admits its burst at once, then refuses; the refusal names
