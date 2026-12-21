@@ -32,7 +32,14 @@ from temper.connection import (
     reset_connection,
     with_token,
 )
-from temper.credentials import Ambient, BearerToken, ClientCredentials, Credentials
+from temper.credentials import (
+    Ambient,
+    BearerToken,
+    ClientCredentials,
+    Credentials,
+    EnvCredentials,
+    credentials_from_env,
+)
 from temper.errors import (
     BadRequest,
     Conflict,
@@ -74,6 +81,7 @@ __all__ = [
     "Conflict",
     "Connection",
     "Credentials",
+    "EnvCredentials",
     "Forbidden",
     "NotFound",
     "PermanentError",
@@ -88,6 +96,7 @@ __all__ = [
     "__version__",
     "api_client",
     "configure",
+    "credentials_from_env",
     "current_connection",
     "current_token",
     "default_backoff",
