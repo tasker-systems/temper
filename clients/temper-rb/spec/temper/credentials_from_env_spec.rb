@@ -178,11 +178,12 @@ RSpec.describe Temper::Credentials, '.from_env' do
       expect { result.device_id = 'x' }.to raise_error(FrozenError)
     end
 
-    it 'does not print the credential it carries' do
+    it 'renders through the credential\'s own inspect, never its secret' do
       result = resolve(m2m.merge('TEMPER_DEVICE_ID' => 'dev-1'))
-      expect(result.inspect).not_to include(secret)
-      expect(result.to_s).not_to include(secret)
-      expect(resolve('TEMPER_TOKEN' => token).inspect).not_to include(token)
+      expect(result.inspect).to include(result.credentials.inspect)
+      [result.inspect, result.to_s, result.pretty_inspect].each { |text| expect(text).not_to include(secret) }
+      bearer = resolve('TEMPER_TOKEN' => token)
+      [bearer.inspect, bearer.to_s, bearer.pretty_inspect].each { |text| expect(text).not_to include(token) }
     end
   end
 

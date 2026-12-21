@@ -6,16 +6,16 @@ module Temper
   # that keeps the rest of the gem off the environment can name this file exactly.
   module Credentials
     # What Credentials.from_env resolved: the credential, and TEMPER_DEVICE_ID or nil.
-    # Frozen. #inspect names the credential's class only, because the credential types'
-    # own #inspect prints their token or secret.
+    # Frozen. Renders through the credential's own #inspect, which withholds its secrets.
     EnvCredentials = Struct.new(:credentials, :device_id, keyword_init: true) do
       def initialize(**)
         super
         freeze
       end
 
-      def inspect = "#<#{self.class.name} credentials=#{credentials.class.name} device_id=#{device_id.inspect}>"
+      def inspect = "#<#{self.class.name} credentials=#{credentials.inspect} device_id=#{device_id.inspect}>"
       alias_method :to_s, :inspect
+      def pretty_print(printer) = printer.text(inspect)
     end
 
     AUTH_VAR = 'TEMPER_AUTH'

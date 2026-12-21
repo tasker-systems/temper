@@ -186,4 +186,57 @@ RSpec.describe Temper::Credentials do
       expect(a_request(:post, token_url)).to have_been_made.once
     end
   end
+
+  # What a log line, an error tracker or a console prints of a credential. Every
+  # rendering is checked, because each has its own fallback to the instance variables.
+  describe 'rendering' do
+    let(:sentinel_token) { 'SENTINEL-TOKEN-7f3a9c' }
+    let(:sentinel_secret) { 'SENTINEL-SECRET-2b8e4d' }
+    let(:token_url) { 'https://auth.test/oauth/token' }
+
+    def renderings(obj)
+      error = RuntimeError.new("could not use #{obj}")
+      {
+        inspect: obj.inspect,
+        to_s: obj.to_s,
+        pretty_inspect: obj.pretty_inspect,
+        interpolated_inspect: "credential was #{obj.inspect}",
+        exception_message: error.message,
+        exception_full_message: error.full_message
+      }
+    end
+
+    def expect_absent(obj, *values)
+      renderings(obj).each do |how, text|
+        values.each { |value| expect(text).not_to include(value), "#{how} rendered a secret: #{text}" }
+      end
+    end
+
+    it 'never renders a BearerToken\'s token' do
+      creds = Temper::Credentials::BearerToken.new(sentinel_token)
+      expect_absent(creds, sentinel_token)
+      expect(creds.inspect).to eq('#<Temper::Credentials::BearerToken>')
+    end
+
+    it 'never renders a ClientCredentials\' secret or its cached token' do
+      stub_request(:post, token_url).to_return(
+        status: 200, body: JSON.generate(access_token: sentinel_token, expires_in: 3600),
+        headers: { 'Content-Type' => 'application/json' }
+      )
+      creds = Temper::Credentials::ClientCredentials.new(
+        token_url: token_url, client_id: 'tmpr_abc', client_secret: sentinel_secret, audience: 'https://api.test'
+      )
+      expect(creds.token).to eq(sentinel_token)
+
+      expect_absent(creds, sentinel_secret, sentinel_token)
+    end
+
+    it 'names a ClientCredentials\' non-secret fields' do
+      creds = Temper::Credentials::ClientCredentials.new(
+        token_url: token_url, client_id: 'tmpr_abc', client_secret: sentinel_secret
+      )
+      expect(creds.inspect).to eq('#<Temper::Credentials::ClientCredentials ' \
+                                  'token_url="https://auth.test/oauth/token" client_id="tmpr_abc" audience=nil>')
+    end
+  end
 end

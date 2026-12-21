@@ -30,6 +30,12 @@ module Temper
       def refresh!
         raise Unauthorized.new('BearerToken cannot refresh; mint a new token upstream', status: 401)
       end
+
+      # The token is the whole credential, so a rendering names the class and nothing else.
+      # #to_s and #pretty_print are pinned to it, so neither rests on Ruby's defaults.
+      def inspect = "#<#{self.class.name}>"
+      alias to_s inspect
+      def pretty_print(printer) = printer.text(inspect)
     end
 
     # No credential in this process: an egress proxy attaches one in transit.
@@ -109,6 +115,15 @@ module Temper
       def refresh!
         @mutex.synchronize { mint! }
       end
+
+      # The fields that identify the principal, never the client_secret or a cached token.
+      # #to_s and #pretty_print are pinned to it, so neither rests on Ruby's defaults.
+      def inspect
+        "#<#{self.class.name} token_url=#{@token_url.inspect} client_id=#{@client_id.inspect} " \
+          "audience=#{@audience.inspect}>"
+      end
+      alias to_s inspect
+      def pretty_print(printer) = printer.text(inspect)
 
       private
 
