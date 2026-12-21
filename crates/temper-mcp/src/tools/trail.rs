@@ -114,6 +114,7 @@ pub async fn element_trail(
 /// One element of an `element_positions` call: a kind and a ref, exactly as `element_trail` takes
 /// them.
 #[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct ElementPositionsItem {
     /// `node` (a resource) or `edge` (a relationship).
     pub kind: ElementKind,
@@ -282,13 +283,12 @@ mod tests {
             Some(MAX_ELEMENT_POSITIONS as u64),
             "the published cap is the API's: {elements}"
         );
-        let item = elements["items"].clone();
-        let item = if let Some(r) = item.get("$ref").and_then(|r| r.as_str()) {
-            let name = r.rsplit('/').next().expect("ref name");
-            schema["$defs"][name].clone()
-        } else {
-            item
-        };
+        assert!(
+            schema.get("$defs").is_none(),
+            "the declaration is self-contained, no $defs: {schema}"
+        );
+        let item = &elements["items"];
+        assert!(item.get("$ref").is_none(), "items are inlined: {item}");
         assert!(
             item["properties"]["kind"].get("$ref").is_none(),
             "kind must be inlined, not a $ref: {item}"

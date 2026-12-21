@@ -158,6 +158,10 @@ const CLASSIFIED: &[(&str, Class)] = &[
         Class::History("the_edge_trail_admits_only_a_visible_edge"),
     ),
     (
+        "element_trail_heads/3",
+        Class::History("the_batch_position_read_admits_only_a_visible_edge"),
+    ),
+    (
         "resource_lineage/4",
         Class::History("lineage_walks_only_visible_edges"),
     ),
@@ -973,6 +977,37 @@ async fn the_edge_trail_admits_only_a_visible_edge(pool: PgPool) {
         "element_trail_edge, folded",
         &w,
         &trail_seen(&pool, &w).await,
+    );
+}
+
+/// The edges the batch position read answers a position for, asked about every edge at once.
+async fn heads_seen(pool: &PgPool, w: &World) -> BTreeSet<Uuid> {
+    let edges: Vec<Uuid> = std::iter::once(w.e_ok)
+        .chain(w.probes.iter().map(|(_, e)| *e))
+        .collect();
+    sqlx::query_scalar::<_, Uuid>(
+        "SELECT element_id FROM element_trail_heads($1, '{}'::uuid[], $2)",
+    )
+    .bind(w.reader)
+    .bind(&edges)
+    .fetch_all(pool)
+    .await
+    .unwrap()
+    .into_iter()
+    .collect()
+}
+
+/// The batch position read admits an edge only under the trail's conjunction, live and folded, as
+/// the single trail does: every probe edge is asked in the same call as the control.
+#[sqlx::test(migrator = "temper_services::MIGRATOR")]
+async fn the_batch_position_read_admits_only_a_visible_edge(pool: PgPool) {
+    let w = world(&pool).await;
+    assert_conjunction("element_trail_heads", &w, &heads_seen(&pool, &w).await);
+    fold_all(&pool, &w).await;
+    assert_conjunction(
+        "element_trail_heads, folded",
+        &w,
+        &heads_seen(&pool, &w).await,
     );
 }
 
