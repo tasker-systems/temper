@@ -553,7 +553,8 @@ pub enum Commands {
     /// (`GET /api/graph/elements/{kind}/{id}/trail`): a time-ordered list of the
     /// events that produced and mutated the element, each with its actor, timestamp,
     /// confidence, and replay-sufficient payload. An element you cannot read (or that
-    /// does not exist) yields an empty trail, never an error.
+    /// does not exist) yields an empty trail, never an error. For the newest position of
+    /// many elements in one call, use `temper graph positions`.
     Trail {
         /// Which element to trail: `node` (a resource) or `edge` (a relationship).
         kind: CliElementKind,
@@ -3633,6 +3634,20 @@ pub enum GraphCmd {
         /// Edge kind to walk, repeatable (snake_case, e.g. `leads_to`); none walks every kind
         #[arg(long = "edge-kind")]
         edge_kinds: Vec<String>,
+    },
+    /// The newest event position of many nodes and edges, in one call.
+    ///
+    /// For each element, the last event its trail (`temper trail`) shows you — event id, kind
+    /// and time — or `newest: null` where the trail would be empty: the element does not exist,
+    /// you cannot read it, or it has no event you may see. One entry per element, in the order
+    /// given; a repeated element is answered each time.
+    ///
+    /// Wraps `POST /api/graph/elements/positions`.
+    Positions {
+        /// Element as `node:<resource ref>` or `edge:<edge uuid>`; at least one and at most
+        /// 200. Only a ref's trailing UUID is used.
+        #[arg(required = true)]
+        elements: Vec<String>,
     },
 }
 

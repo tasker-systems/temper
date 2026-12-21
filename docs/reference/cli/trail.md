@@ -7,7 +7,7 @@ Read the event trail (append-only history) of a graph element — a resource nod
 ```text
 Read the event trail (append-only history) of a graph element — a resource node or a relationship edge.
 
-Wraps the same access-gated ledger read the web UI's trail rail uses (`GET /api/graph/elements/{kind}/{id}/trail`): a time-ordered list of the events that produced and mutated the element, each with its actor, timestamp, confidence, and replay-sufficient payload. An element you cannot read (or that does not exist) yields an empty trail, never an error.
+Wraps the same access-gated ledger read the web UI's trail rail uses (`GET /api/graph/elements/{kind}/{id}/trail`): a time-ordered list of the events that produced and mutated the element, each with its actor, timestamp, confidence, and replay-sufficient payload. An element you cannot read (or that does not exist) yields an empty trail, never an error. For the newest position of many elements in one call, use `temper graph positions`.
 
 Usage: temper trail [OPTIONS] <KIND> <REF>
 

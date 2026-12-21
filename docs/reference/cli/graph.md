@@ -20,6 +20,7 @@ Commands:
   region-composition   The subgraph composing one or more regions
   cogmap-panorama      A cognitive map's territory overview: territories, orphan nodes, and bridges
   cogmap-slice         The neighborhood of focus resources inside one cognitive map
+  positions            The newest event position of many nodes and edges, in one call
   help                 Print this message or the help of the given subcommand(s)
 
 Options:
@@ -316,6 +317,38 @@ Options:
 
       --edge-kind <EDGE_KINDS>
           Edge kind to walk, repeatable (snake_case, e.g. `leads_to`); none walks every kind
+
+      --embed-threads <N>
+          ONNX intra-op threads for embedding. `0` = let ONNX Runtime decide. Default: this machine's performance-core count (NOT its total core count — efficiency cores measurably slow the batch down). Precedence: --embed-threads → TEMPER_ONNX_INTRA_THREADS → detected → 1
+
+      --color <COLOR>
+          Color output: auto | always | never (default: auto). Precedence: --color → TEMPER_COLOR → cli.color config → NO_COLOR → auto
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+### `temper graph positions`
+
+```text
+The newest event position of many nodes and edges, in one call.
+
+For each element, the last event its trail (`temper trail`) shows you — event id, kind and time — or `newest: null` where the trail would be empty: the element does not exist, you cannot read it, or it has no event you may see. One entry per element, in the order given; a repeated element is answered each time.
+
+Wraps `POST /api/graph/elements/positions`.
+
+Usage: temper graph positions [OPTIONS] <ELEMENTS>...
+
+Arguments:
+  <ELEMENTS>...
+          Element as `node:<resource ref>` or `edge:<edge uuid>`; at least one and at most 200. Only a ref's trailing UUID is used
+
+Options:
+      --vault <VAULT>
+          Path to vault (overrides TEMPER_VAULT and auto-detection)
+
+      --format <FORMAT>
+          Output format: json | toon (default: toon on a TTY, json otherwise). Precedence: --format → TEMPER_FORMAT → cli.format config → TTY default
 
       --embed-threads <N>
           ONNX intra-op threads for embedding. `0` = let ONNX Runtime decide. Default: this machine's performance-core count (NOT its total core count — efficiency cores measurably slow the batch down). Precedence: --embed-threads → TEMPER_ONNX_INTRA_THREADS → detected → 1
