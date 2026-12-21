@@ -1,19 +1,45 @@
 #!/usr/bin/env bash
-# audit-sdk-env-reads.sh — the SDKs' own source never reads the process environment.
+# audit-sdk-env-reads.sh — SDK code reads no environment variable, except each SDK's one opt-in
+# helper, which a caller must call.
 #
 # WHY THIS EXISTS
 # ---------------
 # temper-py, temper-rb and temper-ts take their credential from the caller: a BearerToken, a
-# ClientCredentials, or Ambient for a host whose egress proxy attaches the token. None of them reads
-# TEMPER_AUTH, which is the CLI's switch, because an SDK that chose a credential from the
-# environment would let a variable set for some other process quietly turn a BearerToken client
-# into one that sends no Authorization header — and behind an egress proxy that request runs as the
-# proxy's identity. The steward's history is the cost of precedence discovered from the environment:
-# its schedules and its MCP connection picked different credentials from the same variables.
+# ClientCredentials, or Ambient for a host whose egress proxy attaches the token. The headless
+# machine-credential contract (docs/concepts/trust-boundary.md, "Machine principals and headless
+# sessions") gives each SDK exactly one place that reads the environment: an opt-in helper the
+# caller calls, which takes the environment as a parameter and resolves TEMPER_AUTH, TEMPER_TOKEN
+# and TEMPER_M2M_* by the contract's rules. Nothing else in an SDK reads it, because a client that
+# chose a credential from the environment on its own would let a variable set for some other
+# process quietly turn a BearerToken client into one that sends no Authorization header — and
+# behind an egress proxy that request runs as the proxy's identity. The steward's history is the
+# cost of precedence discovered from the environment: its schedules and its MCP connection picked
+# different credentials from the same variables.
 #
 # Each library has a call-time test that sets TEMPER_AUTH=ambient and checks a BearerToken client
 # still sends its bearer. Those cannot see a read at module load, or at configure time, or one taken
 # before the test set the variable. This reads the source instead.
+#
+# THE HELPERS — exempt from every clause below, by exact path under SCAN_ROOT, and nothing else:
+#   temper-py/temper/_credentials_from_env.py
+#   temper-rb/lib/temper/credentials_from_env.rb
+#   temper-ts/src/credentials-from-env.ts
+# A path is compared as a whole string: no glob, no basename match, no directory allowance. A file
+# of the same name anywhere else is scanned. A helper that does not exist yet exempts nothing.
+#
+# WHO MAY IMPORT A HELPER — only the package entry point, which re-exports it for the caller:
+#   temper-py/temper/__init__.py, temper-ts/src/index.ts, temper-rb/lib/temper.rb
+# Any other scanned file that imports the helper module fails, so no SDK code reaches it on the
+# caller's behalf:
+#   py: the private module _credentials_from_env: `from temper._credentials_from_env` or
+#       `from ._credentials_from_env`, `import temper._credentials_from_env`, `from temper import
+#       ... _credentials_from_env` (or `from .`) on one line, a line in a parenthesised import
+#       list that is the bare name, and the dotted module name in a string (import_module,
+#       __import__).
+#   ts: a string literal naming a path that ends in /credentials-from-env, with or without an
+#       extension: an import, an export-from, a dynamic import() or a require.
+#   rb: a string literal naming credentials_from_env as a path, with or without a directory or
+#       .rb: require, require_relative, load or autoload.
 #
 # WHAT IT FORBIDS — keyed on the import or the identifier, not on one spelling of the read
 #   py: importing os, posix or nt at all (`import os`, `import os.path`, `import sys, os`,
@@ -43,6 +69,11 @@
 #   - what a dependency reads. Faraday honours the proxy variables (http_proxy and friends), and
 #     so would requests; temper-py uses urllib3, which does not.
 #   - tests, which may set the environment to prove the libraries ignore it.
+#   - what a helper reads. An exempt file is exempt from every clause; that it reads only the
+#     contract's variables is review's and the SDK's own tests' to hold.
+#   - a call through the entry point's re-export (`temper.credentials_from_env`, the public name of
+#     the private module's function, reached from inside the package, `Temper::Credentials.from_env` called from another gem file): the import clauses
+#     see where the module is loaded, not every name it is reached by.
 #
 # USAGE
 #   bash .github/scripts/audit-sdk-env-reads.sh
@@ -78,6 +109,36 @@ Bun.env	\bBun\.env\b
 EOF
 LITERAL_CLAUSE="TEMPER_AUTH literal	[\"'\`]TEMPER_AUTH[\"'\`]"
 
+# Importing the opt-in helper, run on every scanned file but the package entry point.
+read -r -d '' PY_IMPORT_CLAUSES <<'EOF' || true
+helper import: from the helper module	^[[:space:]]*from[[:space:]]+(temper)?\.+_credentials_from_env([.[:space:]]|$)
+helper import: import the helper module	^[[:space:]]*import[[:space:]]+([^#]*[[:space:],])?temper\._credentials_from_env([.[:space:],]|$)
+helper import: from the package, one line	^[[:space:]]*from[[:space:]]+(temper|\.+)[[:space:]]+import[[:space:]].*\b_credentials_from_env\b
+helper import: a bare name in an import list	^[[:space:]]*_credentials_from_env[[:space:]]*(as[[:space:]]+[A-Za-z_][A-Za-z0-9_]*[[:space:]]*)?,?[[:space:]]*\)?[[:space:]]*$
+helper import: the module named in a string	["'](temper)?\._credentials_from_env["']
+EOF
+read -r -d '' RB_IMPORT_CLAUSES <<'EOF' || true
+helper import: the helper path in a string	["']([^"']*/)?credentials_from_env(\.rb)?["']
+EOF
+read -r -d '' TS_IMPORT_CLAUSES <<'EOF' || true
+helper import: the helper path in a string	["'`][^"'`]*/credentials-from-env(\.[cm]?[jt]s)?["'`]
+EOF
+
+# The opt-in helpers, one per SDK, relative to SCAN_ROOT. Compared as exact strings by is_helper.
+HELPERS=(
+    "temper-py/temper/_credentials_from_env.py"
+    "temper-rb/lib/temper/credentials_from_env.rb"
+    "temper-ts/src/credentials-from-env.ts"
+)
+
+is_helper() {
+    local candidate="$1" helper
+    for helper in "${HELPERS[@]}"; do
+        [[ "$candidate" == "${SCAN_ROOT}/${helper}" ]] && return 0
+    done
+    return 1
+}
+
 fail=0
 hits=""
 
@@ -101,10 +162,24 @@ drop_comments() {
     }'
 }
 
-# scan LANG TREE CLAUSES -- NAME_PATTERNS... -- EXCLUDED_PATHS...
+# run_clauses LANG CLAUSES FILES... — grep each clause over FILES, appending named hits.
+run_clauses() {
+    local lang="$1" clauses="$2" clause re found
+    shift 2
+    [[ $# -gt 0 ]] || return 0
+    while IFS=$'\t' read -r clause re; do
+        [[ -n "$clause" ]] || continue
+        found="$( (grep -nHE -e "$re" -- "$@" || true) | drop_comments "$lang" )"
+        if [[ -n "$found" ]]; then
+            hits="${hits}[${clause}]"$'\n'"${found}"$'\n'
+        fi
+    done <<< "$clauses"
+}
+
+# scan LANG TREE CLAUSES IMPORT_CLAUSES ENTRY_POINT -- NAME_PATTERNS... -- EXCLUDED_PATHS...
 scan() {
-    local lang="$1" tree="$2" clauses="$3"
-    shift 3
+    local lang="$1" tree="$2" clauses="$3" import_clauses="$4" entry="$5"
+    shift 5
     local names=() excluded=()
     [[ "$1" == "--" ]] && shift
     while [[ $# -gt 0 && "$1" != "--" ]]; do names+=("$1"); shift; done
@@ -132,6 +207,7 @@ scan() {
 
     local files=()
     while IFS= read -r path; do
+        is_helper "$path" && continue
         files+=("$path")
     done < <(find "${find_args[@]}" | sort)
 
@@ -142,23 +218,28 @@ scan() {
         return
     fi
 
-    local clause re found
-    while IFS=$'\t' read -r clause re; do
-        [[ -n "$clause" ]] || continue
-        found="$( (grep -nHE -e "$re" -- "${files[@]}" || true) | drop_comments "$lang" )"
-        if [[ -n "$found" ]]; then
-            hits="${hits}[${clause}]"$'\n'"${found}"$'\n'
-        fi
-    done <<< "${clauses}"$'\n'"${LITERAL_CLAUSE}"
+    run_clauses "$lang" "${clauses}"$'\n'"${LITERAL_CLAUSE}" "${files[@]}"
+
+    local importers=()
+    for path in "${files[@]}"; do
+        [[ "$path" == "$entry" ]] && continue
+        importers+=("$path")
+    done
+    if [[ "${#importers[@]}" -gt 0 ]]; then
+        run_clauses "$lang" "$import_clauses" "${importers[@]}"
+    fi
 }
 
-scan py "${SCAN_ROOT}/temper-py/temper" "$PY_CLAUSES" \
+scan py "${SCAN_ROOT}/temper-py/temper" "$PY_CLAUSES" "$PY_IMPORT_CLAUSES" \
+    "${SCAN_ROOT}/temper-py/temper/__init__.py" \
     -- '*.py' '*.pyi' \
     -- "${SCAN_ROOT}/temper-py/temper/generated"
-scan rb "${SCAN_ROOT}/temper-rb/lib" "$RB_CLAUSES" \
+scan rb "${SCAN_ROOT}/temper-rb/lib" "$RB_CLAUSES" "$RB_IMPORT_CLAUSES" \
+    "${SCAN_ROOT}/temper-rb/lib/temper.rb" \
     -- '*.rb' \
     -- "${SCAN_ROOT}/temper-rb/lib/temper/generated" "${SCAN_ROOT}/temper-rb/lib/temper/generated.rb"
-scan ts "${SCAN_ROOT}/temper-ts/src" "$TS_CLAUSES" \
+scan ts "${SCAN_ROOT}/temper-ts/src" "$TS_CLAUSES" "$TS_IMPORT_CLAUSES" \
+    "${SCAN_ROOT}/temper-ts/src/index.ts" \
     -- '*.ts' '*.mts' '*.cts' '*.tsx' \
     -- "${SCAN_ROOT}/temper-ts/src/generated"
 
@@ -166,10 +247,11 @@ if [[ -n "$hits" ]]; then
     cat >&2 <<'MSG'
 audit-sdk-env-reads: FAIL — an SDK's own source reaches for the process environment.
 
-The SDKs take their credential from the caller and never from the environment: a variable set for
-another process must not change what a client sends. TEMPER_AUTH is the CLI's switch, and an SDK
-caller selects Ambient by passing it. Remove the import or the read; if a setting must be
-configurable, take it as an argument and let the caller read its own environment.
+The SDKs take their credential from the caller: a variable set for another process must not change
+what a client sends. The one exception per SDK is its opt-in environment helper, which the caller
+calls; no other SDK file reads the environment, and only the package entry point imports the helper
+to re-export it. Remove the import or the read; if a setting must be configurable, take it as an
+argument and let the caller read its own environment.
 
 MSG
     printf '%s' "$hits" >&2
@@ -179,4 +261,4 @@ fi
 if [[ "$fail" -ne 0 ]]; then
     exit 1
 fi
-echo "audit-sdk-env-reads: OK — temper-py, temper-rb and temper-ts source reaches for no environment variable."
+echo "audit-sdk-env-reads: OK — temper-py, temper-rb and temper-ts source reaches for no environment variable outside the opt-in helpers."

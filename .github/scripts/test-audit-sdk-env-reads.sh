@@ -10,6 +10,13 @@
 # clean fixture carries what must NOT trip it: prose in comments, names that merely contain a
 # forbidden word, and reads inside the three generated trees.
 #
+# THE HELPERS. Each SDK's opt-in environment helper is exempt by exact path, and only the package
+# entry point may import it. For each SDK: the helper's read passes in the helper's file and fails
+# in any other file, a file of the helper's name in another directory included; the entry point's
+# import passes, and the same import from any other file fails, an entry point's name in another
+# directory included. These cases feed their file on a here-string, never a pipe: a pipe would run
+# them in a subshell and drop their failures from the count.
+#
 #   bash .github/scripts/test-audit-sdk-env-reads.sh
 
 set -euo pipefail
@@ -97,6 +104,32 @@ bite() {
     cat > "${tree}/${rel}"
     run_test "$name" "$tree" 1 "$rel"
 }
+
+# allowed NAME RELATIVE_PATH — a clean tree plus one file, read from stdin, that must PASS the audit.
+allowed() {
+    local name="$1" rel="$2" tree
+    N=$((N + 1))
+    tree="$(clean_tree "allowed-${N}")"
+    mkdir -p "$(dirname "${tree}/${rel}")"
+    cat > "${tree}/${rel}"
+    run_test "$name" "$tree" 0
+}
+
+# The reads each SDK's opt-in helper makes, written once so the allowed case and its bites carry
+# the same text: only the path differs.
+PY_HELPER_READ='import os
+
+def credentials_from_env(env=os.environ):
+    return env.get("TEMPER_AUTH")
+'
+RB_HELPER_READ="def from_env(env = ENV)
+  env['TEMPER_AUTH']
+end
+"
+TS_HELPER_READ='export function credentialsFromEnv(env = process.env) {
+  return env["TEMPER_AUTH"];
+}
+'
 
 echo "Running audit-sdk-env-reads.sh tests..."
 echo ""
@@ -211,6 +244,87 @@ use("TEMPER_AUTH");
 EOF
 bite "literal: TEMPER_AUTH as a py string" temper-py/temper/x.py <<'EOF'
 NAME = 'TEMPER_AUTH'
+EOF
+
+# --- the opt-in helpers: exactly one file per SDK may read the environment ---
+allowed "py helper: the helper file may read the environment" \
+    temper-py/temper/_credentials_from_env.py <<< "$PY_HELPER_READ"
+bite "py helper: the same read in the public name's file fails" \
+    temper-py/temper/credentials_from_env.py <<< "$PY_HELPER_READ"
+bite "py helper: the helper's name in another directory fails" \
+    temper-py/temper/sub/_credentials_from_env.py <<< "$PY_HELPER_READ"
+allowed "rb helper: the helper file may read the environment" \
+    temper-rb/lib/temper/credentials_from_env.rb <<< "$RB_HELPER_READ"
+bite "rb helper: the same read in another file fails" \
+    temper-rb/lib/temper/credentials.rb <<< "$RB_HELPER_READ"
+bite "rb helper: the helper's name in another directory fails" \
+    temper-rb/lib/credentials_from_env.rb <<< "$RB_HELPER_READ"
+allowed "ts helper: the helper file may read the environment" \
+    temper-ts/src/credentials-from-env.ts <<< "$TS_HELPER_READ"
+bite "ts helper: the same read in another file fails" \
+    temper-ts/src/credentials.ts <<< "$TS_HELPER_READ"
+bite "ts helper: the helper's name in another directory fails" \
+    temper-ts/src/sub/credentials-from-env.ts <<< "$TS_HELPER_READ"
+
+# --- only the package entry point may import a helper ---
+allowed "py entry: __init__.py may import the helper" temper-py/temper/__init__.py <<'EOF'
+from temper._credentials_from_env import credentials_from_env
+EOF
+bite "py import: from temper._credentials_from_env" temper-py/temper/client.py <<'EOF'
+from temper._credentials_from_env import credentials_from_env
+EOF
+bite "py import: from ._credentials_from_env" temper-py/temper/client.py <<'EOF'
+from ._credentials_from_env import credentials_from_env
+EOF
+bite "py import: import temper._credentials_from_env" temper-py/temper/client.py <<'EOF'
+import json, temper._credentials_from_env
+EOF
+bite "py import: from temper import it, one line" temper-py/temper/client.py <<'EOF'
+from temper import Client, _credentials_from_env
+EOF
+bite "py import: from . import it, one line" temper-py/temper/client.py <<'EOF'
+from . import _credentials_from_env
+EOF
+bite "py import: a bare name in a parenthesised list" temper-py/temper/client.py <<'EOF'
+from temper import (
+    _credentials_from_env,
+)
+EOF
+bite "py import: the module named in a string" temper-py/temper/client.py <<'EOF'
+helper = importlib.import_module("temper._credentials_from_env")
+EOF
+bite "py import: a subpackage's __init__.py is not the entry point" temper-py/temper/sub/__init__.py <<'EOF'
+from temper._credentials_from_env import credentials_from_env
+EOF
+allowed "rb entry: lib/temper.rb may require the helper" temper-rb/lib/temper.rb <<'EOF'
+require 'temper/credentials_from_env'
+EOF
+bite "rb import: require of the helper" temper-rb/lib/temper/client.rb <<'EOF'
+require 'temper/credentials_from_env'
+EOF
+bite "rb import: require_relative with .rb" temper-rb/lib/temper/client.rb <<'EOF'
+require_relative "credentials_from_env.rb"
+EOF
+bite "rb import: autoload" temper-rb/lib/temper/client.rb <<'EOF'
+autoload :FromEnv, 'temper/credentials_from_env'
+EOF
+bite "rb import: a temper.rb below lib is not the entry point" temper-rb/lib/temper/temper.rb <<'EOF'
+require 'temper/credentials_from_env'
+EOF
+allowed "ts entry: src/index.ts may import the helper" temper-ts/src/index.ts <<'EOF'
+export { credentialsFromEnv } from "./credentials-from-env.js";
+EOF
+bite "ts import: import of the helper" temper-ts/src/client.ts <<'EOF'
+import { credentialsFromEnv } from "./credentials-from-env.js";
+EOF
+bite "ts import: an extensionless export-from" temper-ts/src/client.ts <<'EOF'
+export * from './credentials-from-env';
+EOF
+bite "ts import: a dynamic import" temper-ts/src/client.ts <<'EOF'
+const helper = await import(`../src/credentials-from-env.ts`);
+EOF
+bite "ts import: an index.ts below src is not the entry point" temper-ts/src/sub/index.ts <<'EOF'
+export { credentialsFromEnv } from "../credentials-from-env.js";
 EOF
 
 # --- scope ---
