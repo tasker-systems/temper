@@ -74,8 +74,13 @@ Temper does not stop you, but an enforcing new version would refuse older agents
 ## The three shapes
 
 Copy these as they are. They carry no workflow policy: no states, attempt numbers, deadlines or
-budgets, and `additionalProperties` stays open, so you can add your own fields. Ids are lowercase
-UUIDs. Integers stay within 2^53 − 1.
+budgets, and `additionalProperties` stays open, so you can add your own fields. Integers stay within
+2^53 − 1.
+
+**Every id in these shapes is a bare lowercase UUID**, `subject` included. A decorated
+`slug-<uuid>` ref, the form other commands print, is refused by the pattern. Get the bare id from
+the resource read's `id`:
+`get_resource {"id": "<ref>"}` answers with the resource, and its `id` is the bare UUID.
 
 ```json
 {"kind": "coordination-claim", "enforcement": "enforcing", "schema": {
@@ -254,7 +259,7 @@ an `invalid_params` error whose `data.refusals` carries them.
 (opaque) and `claimed_at` (an ISO-8601 UTC string). Any key works the same way. The names are only
 a default, so that participants and operators all know where to look.
 
-1. **Mint a claim value `C`:** a fresh lowercase UUIDv7 for every attempt. Never reuse one.
+1. **Mint a claim value `C`:** any fresh lowercase UUID for every attempt. Never reuse one.
 2. **Write the claim keys, expecting `claim_id` to be absent:**
 
    ```json
@@ -272,7 +277,7 @@ a default, so that participants and operators all know where to look.
      section).
 4. **Record the claim.** Commit a `coordination-claim` artifact,
    `{"claim_id": "<C>", "subject": "<work item>", "model": "<model>"}`, with intent `member` and
-   `correlation_id` `C`.
+   `correlation_id` `C`. `subject` is the work item's bare UUID, never its `slug-<uuid>` ref.
    - The record is not what decides the claim; the guarded write is.
    - A commit takes no idempotency key, so a retried commit can leave two records with one
      `claim_id`. Readers dedupe by `claim_id`.
