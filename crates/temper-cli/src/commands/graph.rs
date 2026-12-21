@@ -238,7 +238,7 @@ mod tests {
         for bad in [id.to_string(), format!("resource:{id}")] {
             assert!(
                 matches!(
-                    parse_elements(&[bad.clone()]),
+                    parse_elements(std::slice::from_ref(&bad)),
                     Err(TemperError::BadRequest(_))
                 ),
                 "{bad} is refused"
