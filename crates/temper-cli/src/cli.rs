@@ -569,9 +569,14 @@ pub enum Commands {
     /// An edge is its own element. Asserting, retyping, reweighting or retracting an
     /// edge, or setting or retracting one of its facets (`property_retracted`), moves
     /// the edge's trail (`temper trail edge <id>`) and leaves the trails of the
-    /// resources it connects unchanged. Blob, context, shape and
-    /// cognitive-map events, administrative events and received webhooks are on no
-    /// resource's trail.
+    /// resources it connects unchanged.
+    ///
+    /// Blob, context, shape and cognitive-map events, administrative events and
+    /// received webhooks are on no resource's trail. So a cognitive map's charter
+    /// resource, which cognitive-map events create and rewrite, shows neither act on
+    /// its trail. Of the administrative acts, only a field scrub moves a resource's
+    /// trail: it clears the field with the ordinary `resource_updated`, `property_set`
+    /// and `property_unset` events.
     Trail {
         /// Which element to trail: `node` (a resource) or `edge` (a relationship).
         kind: CliElementKind,

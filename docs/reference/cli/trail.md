@@ -11,7 +11,9 @@ Wraps the same access-gated ledger read the web UI's trail rail uses (`GET /api/
 
 A resource's trail holds the events that name the resource itself, so its last event id and its event count move only on: the resource's create, update, finalize, reblock, move, reassignment and delete (`resource_created`, `resource_updated`, `resource_finalized`, `resource_reblocked`, `resource_rehomed`, `resource_departed`, `resource_reassigned`, `resource_deleted`); a write to one of its content blocks (`block_created`, `block_mutated`, `block_provenance_annotated`, `citation_audited`); a property write on it, an `open_meta` or managed key set or cleared (`property_set`, `property_unset`) or a facet set (`property_asserted`); and a data artifact committed on it (`data_artifact_committed`).
 
-An edge is its own element. Asserting, retyping, reweighting or retracting an edge, or setting or retracting one of its facets (`property_retracted`), moves the edge's trail (`temper trail edge <id>`) and leaves the trails of the resources it connects unchanged. Blob, context, shape and cognitive-map events, administrative events and received webhooks are on no resource's trail.
+An edge is its own element. Asserting, retyping, reweighting or retracting an edge, or setting or retracting one of its facets (`property_retracted`), moves the edge's trail (`temper trail edge <id>`) and leaves the trails of the resources it connects unchanged.
+
+Blob, context, shape and cognitive-map events, administrative events and received webhooks are on no resource's trail. So a cognitive map's charter resource, which cognitive-map events create and rewrite, shows neither act on its trail. Of the administrative acts, only a field scrub moves a resource's trail: it clears the field with the ordinary `resource_updated`, `property_set` and `property_unset` events.
 
 Usage: temper trail [OPTIONS] <KIND> <REF>
 
