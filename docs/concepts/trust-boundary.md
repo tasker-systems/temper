@@ -365,6 +365,10 @@ The `temper` CLI applies rule 1 without its `TEMPER_M2M_*` clause, then rule 3. 
 or `TEMPER_TOKEN`, and with neither set it falls back to its on-disk token store. A machine
 principal that drives the CLI mints its token first and passes it as `TEMPER_TOKEN`.
 
+These precedence and refusal rules are the SDK helpers' contract. The steward agent selects its
+credential by its own documented precedence, in
+[Deploy a steward agent](../playbooks/deploy-a-steward-agent.md#environment-contract).
+
 A process that runs more than one machine principal, such as a steward and its auditor, gives
 each its own prefix, `TEMPER_<ROLE>_M2M_*` (`TEMPER_AUDITOR_M2M_CLIENT_ID` and its siblings), and
 never shares names between them. The SDK helpers take no prefix: such a process reads each
