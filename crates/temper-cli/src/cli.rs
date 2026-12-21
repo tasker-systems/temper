@@ -1264,7 +1264,8 @@ pub enum ResourceMetaAction {
         /// Resource ref: a UUID or the decorated `slug-<uuid>` form
         r#ref: String,
     },
-    /// Replace a resource's frontmatter — the metadata-only PUT, both tiers named at once.
+    /// Replace a resource's frontmatter — the metadata-only PUT, over the open tier and, with
+    /// `--managed`, the managed one.
     ///
     /// Merge semantics (observed at the backend, not inherited from the route's
     /// comment): every key you name is overwritten, every key you omit is preserved —

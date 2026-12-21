@@ -260,7 +260,7 @@ a default, so that participants and operators all know where to look.
 {%- if surface == "cli" %}
 
    ```bash
-   temper resource meta set <work-item> --managed '{}' \
+   temper resource meta set <work-item> \
      --open '{"claim_id": "<C>", "claimed_at": "<now>"}' \
      --expect-absent open:claim_id \
      --correlation <C> --model <model> --persona <role> --confidence probable --format json
@@ -388,7 +388,7 @@ works the same way.
 {%- if surface == "cli" %}
 
   ```bash
-  temper resource meta set <work-item> --managed '{}' \
+  temper resource meta set <work-item> \
     --open '{"depends_on": ["<a>", "<b>"], "depends-on": null}' \
     --expect '{"open": {"depends_on": ["<a>"], "depends-on": ["<b>"]}}' \
     --correlation <C> --format json
