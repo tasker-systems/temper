@@ -1,0 +1,226 @@
+# frozen_string_literal: true
+
+# The headless credential contract (#1563, #1564), read from an explicit mapping.
+#
+# Every example but the last passes its own Hash: none reads or writes the process
+# environment, so a variable set on the machine running the suite cannot decide a case.
+RSpec.describe Temper::Credentials, '.from_env' do
+  # Shaped like a credential, so a message or inspect that leaks it is caught.
+  let(:secret) { 'Q7xZp2Lw9Rv4Nt8Ks3Hd6Yf1-fake-secret' }
+  let(:token) { 'eyJhbGciOiJSUzI1NiJ9.payload.sig' }
+  let(:token_url) { 'https://auth.test/oauth/token' }
+
+  let(:m2m) do
+    {
+      'TEMPER_M2M_CLIENT_ID' => 'tmpr_abc',
+      'TEMPER_M2M_CLIENT_SECRET' => secret,
+      'TEMPER_M2M_TOKEN_URL' => token_url
+    }
+  end
+
+  def resolve(env) = described_class.from_env(env)
+
+  # The refusal, with the assertion every refusal owes: no secret in what a log would print.
+  def refusal(env, *withheld)
+    error = nil
+    expect { resolve(env) }.to raise_error(ArgumentError) { |e| error = e }
+    withheld.each { |value| expect_withheld(error, value) }
+    error
+  end
+
+  def expect_withheld(error, value)
+    expect(error.message).not_to include(value)
+    expect(error.inspect).not_to include(value)
+    expect(error.full_message).not_to include(value)
+  end
+
+  describe 'TEMPER_AUTH' do
+    it 'resolves ambient to Ambient' do
+      result = resolve('TEMPER_AUTH' => 'ambient')
+      expect(result.credentials).to be_a(Temper::Credentials::Ambient)
+      expect(result.device_id).to be_nil
+    end
+
+    it 'refuses ambient beside a TEMPER_TOKEN, two custody claims, without echoing the token' do
+      error = refusal({ 'TEMPER_AUTH' => 'ambient', 'TEMPER_TOKEN' => token }, token)
+      expect(error.message).to include('TEMPER_TOKEN')
+    end
+
+    %w[TEMPER_M2M_CLIENT_ID TEMPER_M2M_CLIENT_SECRET TEMPER_M2M_TOKEN_URL TEMPER_M2M_AUDIENCE].each do |var|
+      it "refuses ambient beside #{var}, two custody claims, without echoing its value" do
+        error = refusal({ 'TEMPER_AUTH' => 'ambient', var => secret }, secret)
+        expect(error.message).to include(var)
+      end
+    end
+
+    it 'refuses an unknown mode-shaped value and echoes it' do
+      error = refusal('TEMPER_AUTH' => 'ambeint')
+      expect(error.message).to include('ambeint')
+      expect(error.message).to include('ambient')
+    end
+
+    it 'echoes a mode-shaped value of exactly 32 characters' do
+      mode = "a#{'b' * 31}"
+      expect(refusal('TEMPER_AUTH' => mode).message).to include(mode)
+    end
+
+    it 'withholds a 33-character value, which is past the mode-name length' do
+      long = 'c' * 33
+      expect(refusal({ 'TEMPER_AUTH' => long }, long).message).to include('withheld')
+    end
+
+    it 'withholds a secret-shaped value from the message and inspect' do
+      error = refusal({ 'TEMPER_AUTH' => secret }, secret)
+      expect(error.message).to include('TEMPER_AUTH')
+    end
+
+    it 'withholds an uppercase value, which is not mode-shaped' do
+      expect(refusal({ 'TEMPER_AUTH' => 'Ambient' }, 'Ambient').message).to include('withheld')
+    end
+
+    it 'checks the TEMPER_AUTH rule before the machine set: a typo beside M2M is still refused' do
+      expect(refusal(m2m.merge('TEMPER_AUTH' => 'm2m')).message).to include('TEMPER_AUTH=m2m is not a credential mode')
+    end
+  end
+
+  describe 'the TEMPER_M2M_* machine set' do
+    it 'resolves the full set without an audience to ClientCredentials with none' do
+      result = resolve(m2m)
+      creds = result.credentials
+      expect(creds).to be_a(Temper::Credentials::ClientCredentials)
+      expect(creds.instance_variable_get(:@token_url)).to eq(token_url)
+      expect(creds.instance_variable_get(:@client_id)).to eq('tmpr_abc')
+      expect(creds.instance_variable_get(:@client_secret)).to eq(secret)
+      expect(creds.instance_variable_get(:@audience)).to be_nil
+    end
+
+    it 'resolves the full set with an audience to ClientCredentials carrying it' do
+      creds = resolve(m2m.merge('TEMPER_M2M_AUDIENCE' => 'https://api.test')).credentials
+      expect(creds).to be_a(Temper::Credentials::ClientCredentials)
+      expect(creds.instance_variable_get(:@audience)).to eq('https://api.test')
+    end
+
+    it 'treats an empty TEMPER_M2M_AUDIENCE as no audience, never an empty string' do
+      creds = resolve(m2m.merge('TEMPER_M2M_AUDIENCE' => '')).credentials
+      expect(creds.instance_variable_get(:@audience)).to be_nil
+    end
+
+    %w[TEMPER_M2M_CLIENT_ID TEMPER_M2M_CLIENT_SECRET TEMPER_M2M_TOKEN_URL].each do |missing|
+      it "refuses the set without #{missing}, naming it and only it, never the secret" do
+        present = m2m.except(missing)
+        error = refusal(present, secret)
+        expect(error.message).to include(missing)
+        present.each_key { |name| expect(error.message).not_to include(name) }
+      end
+    end
+
+    it 'names every missing variable when only the audience is set' do
+      error = refusal({ 'TEMPER_M2M_AUDIENCE' => 'https://api.test' }, 'https://api.test')
+      %w[TEMPER_M2M_CLIENT_ID TEMPER_M2M_CLIENT_SECRET TEMPER_M2M_TOKEN_URL].each do |name|
+        expect(error.message).to include(name)
+      end
+    end
+
+    it 'counts an empty variable as missing' do
+      error = refusal(m2m.merge('TEMPER_M2M_CLIENT_SECRET' => ''))
+      expect(error.message).to include('TEMPER_M2M_CLIENT_SECRET')
+    end
+
+    it 'refuses the full set beside a TEMPER_TOKEN, two custody claims, echoing neither' do
+      error = refusal(m2m.merge('TEMPER_TOKEN' => token), secret, token)
+      expect(error.message).to include('TEMPER_TOKEN')
+    end
+  end
+
+  describe 'TEMPER_TOKEN' do
+    it 'resolves a token alone to BearerToken' do
+      result = resolve('TEMPER_TOKEN' => token)
+      expect(result.credentials).to be_a(Temper::Credentials::BearerToken)
+      expect(result.credentials.token).to eq(token)
+    end
+  end
+
+  describe 'nothing set' do
+    it 'raises rather than returning a null credential' do
+      error = refusal({})
+      expect(error.message).to include('no Temper credential in the environment')
+    end
+
+    it 'treats every variable set but empty the same as nothing set' do
+      all_empty = %w[TEMPER_AUTH TEMPER_TOKEN TEMPER_DEVICE_ID TEMPER_M2M_CLIENT_ID TEMPER_M2M_CLIENT_SECRET
+                     TEMPER_M2M_TOKEN_URL TEMPER_M2M_AUDIENCE].to_h { |name| [name, ''] }
+      expect(refusal(all_empty).message).to eq(refusal({}).message)
+    end
+  end
+
+  describe 'TEMPER_DEVICE_ID' do
+    it 'is returned alongside the credential' do
+      expect(resolve('TEMPER_TOKEN' => token, 'TEMPER_DEVICE_ID' => 'dev-1').device_id).to eq('dev-1')
+    end
+
+    it 'is nil when empty: the helper never mints one' do
+      expect(resolve('TEMPER_TOKEN' => token, 'TEMPER_DEVICE_ID' => '').device_id).to be_nil
+    end
+  end
+
+  describe 'a value that is not valid text' do
+    it 'is refused, naming the variable, rather than treated as unset' do
+      bad = (+"tok\xFF").force_encoding(Encoding::UTF_8)
+      error = refusal({ 'TEMPER_TOKEN' => bad }, bad)
+      expect(error.message).to include('TEMPER_TOKEN')
+    end
+  end
+
+  describe 'the result' do
+    it 'is frozen' do
+      result = resolve('TEMPER_TOKEN' => token)
+      expect(result).to be_frozen
+      expect { result.device_id = 'x' }.to raise_error(FrozenError)
+    end
+
+    it 'does not print the credential it carries' do
+      result = resolve(m2m.merge('TEMPER_DEVICE_ID' => 'dev-1'))
+      expect(result.inspect).not_to include(secret)
+      expect(result.to_s).not_to include(secret)
+      expect(resolve('TEMPER_TOKEN' => token).inspect).not_to include(token)
+    end
+  end
+
+  # The one example that touches the process environment: the contract says the SDK's
+  # own code reads none, so a client handed a BearerToken must send that token whatever
+  # TEMPER_AUTH and TEMPER_M2M_* say -- no mint, no ambient, no refusal.
+  describe 'Temper::Client' do
+    let(:planted) do
+      {
+        'TEMPER_AUTH' => 'ambient',
+        'TEMPER_TOKEN' => 'planted-token',
+        'TEMPER_M2M_CLIENT_ID' => 'planted-id',
+        'TEMPER_M2M_CLIENT_SECRET' => 'planted-secret',
+        'TEMPER_M2M_TOKEN_URL' => 'https://planted.test/oauth/token',
+        'TEMPER_M2M_AUDIENCE' => 'https://planted.test'
+      }
+    end
+
+    around do |example|
+      saved = planted.keys.to_h { |name| [name, ENV.fetch(name, nil)] }
+      planted.each { |name, value| ENV[name] = value }
+      Temper.reset_connection!
+      Temper.configure { |c| c.base_url = 'https://api.test' }
+      example.run
+    ensure
+      saved.each { |name, value| ENV[name] = value }
+      Temper.reset_connection!
+    end
+
+    it 'sends the BearerToken it was given and ignores TEMPER_AUTH and TEMPER_M2M_* in ENV' do
+      stub_request(:get, 'https://api.test/api/profile').to_return(status: 401, body: '')
+      client = Temper::Client.new(credentials: Temper::Credentials::BearerToken.new('given-token'),
+                                  backoff: ->(_attempt) {})
+
+      expect { client.whoami }.to raise_error(Temper::Unauthorized)
+      expect(a_request(:get, 'https://api.test/api/profile')
+        .with(headers: { 'Authorization' => 'Bearer given-token' })).to have_been_made.once
+      expect(a_request(:post, 'https://planted.test/oauth/token')).not_to have_been_made
+    end
+  end
+end
