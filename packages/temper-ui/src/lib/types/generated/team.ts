@@ -310,7 +310,15 @@ public_within: Array<PublicWithinRef>,
  * for a caller who manages this team or is a system admin (on the root or the gating team, a
  * system admin only). Empty for everyone else.
  */
-public_within_in: Array<PublicWithinInRef>, };
+public_within_in: Array<PublicWithinInRef>, 
+/**
+ * The live contexts shared into this team (`kb_team_contexts` rows), for a caller who manages
+ * this team or is a system admin (on the root or the gating team, a system admin only): the
+ * same audience as `children`. A manager reads each of them through the share; a system admin
+ * is shown only those they read, plus those that are nobody's personal space. Empty for
+ * everyone else.
+ */
+shared_contexts: Array<TeamSharedContext>, };
 
 /**
  * A team member enriched with the profile handle and provenance — the row
@@ -378,6 +386,15 @@ public_within_in_reach?: PublicWithinReach,
  * `?answer=effects`; the records are written either way.
  */
 elevated_mappings?: Array<SamlGroupMapping>, };
+
+/**
+ * A context shared into a team, as listed on that team's [`TeamDetail`].
+ */
+export type TeamSharedContext = { context_id: string, 
+/**
+ * Decorated `@handle/slug` or `+team-slug/slug` ref.
+ */
+context_ref: string, name: string, };
 
 /**
  * Request body for `PATCH /api/teams/{id}` — update team metadata.

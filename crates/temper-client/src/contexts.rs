@@ -8,7 +8,7 @@ use crate::ops;
 use temper_core::context_ref::ContextOwnerRef;
 use temper_core::types::cognitive_maps::{AnchorShape, CogmapRegionMetricsRow, CogmapStaleness};
 use temper_core::types::context::{
-    ContextCreateRequest, ContextResolution, ContextRow, ContextRowWithCounts,
+    ContextCreateRequest, ContextResolution, ContextRow, ContextRowWithCounts, ContextTeamShare,
     ReassignContextOutcome, ReassignContextRequest, RenameContextOutcome, RenameContextRequest,
     RestoreContextOutcome, RetireContextOutcome, ShareContextOutcome, ShareContextRequest,
     UnshareContextOutcome,
@@ -123,6 +123,18 @@ impl<'a> ContextClient<'a> {
     pub async fn restore(&self, context_id: Uuid) -> Result<RestoreContextOutcome> {
         let token = self.http.resolve_token()?;
         let op = &ops::RESTORE_CONTEXT;
+        let path = op.path(&[&context_id])?;
+        let req = self.http.request(op, &path);
+        self.http
+            .send_json(&op.method(), &path, req, token.as_deref())
+            .await
+    }
+
+    /// GET /api/contexts/{id}/teams — the teams the context is shared into, for whoever may share
+    /// or unshare it; anyone else is answered as for a missing context.
+    pub async fn list_shares(&self, context_id: Uuid) -> Result<Vec<ContextTeamShare>> {
+        let token = self.http.resolve_token()?;
+        let op = &ops::LIST_CONTEXT_SHARES;
         let path = op.path(&[&context_id])?;
         let req = self.http.request(op, &path);
         self.http

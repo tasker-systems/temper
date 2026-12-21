@@ -176,6 +176,7 @@ temper/generated/models/context_panorama.py
 temper/generated/models/context_resolution.py
 temper/generated/models/context_row.py
 temper/generated/models/context_row_with_counts.py
+temper/generated/models/context_team_share.py
 temper/generated/models/create_cogmap_outcome.py
 temper/generated/models/create_cogmap_request.py
 temper/generated/models/create_invitation_request.py
@@ -524,6 +525,7 @@ temper/generated/models/team_member_source.py
 temper/generated/models/team_ref.py
 temper/generated/models/team_role.py
 temper/generated/models/team_row.py
+temper/generated/models/team_shared_context.py
 temper/generated/models/team_spec.py
 temper/generated/models/team_update_request.py
 temper/generated/models/territory.py
