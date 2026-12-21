@@ -74,6 +74,12 @@ RSpec.describe Temper::Credentials, '.from_env' do
       expect(error.message).to include('TEMPER_AUTH')
     end
 
+    # `^...$` would match the first line alone and echo the whole value, secret included.
+    it 'withholds a value whose first line is mode-shaped but which carries a second line' do
+      multi = "ambeint\n#{secret}"
+      expect(refusal({ 'TEMPER_AUTH' => multi }, secret).message).to include('withheld')
+    end
+
     it 'withholds an uppercase value, which is not mode-shaped' do
       expect(refusal({ 'TEMPER_AUTH' => 'Ambient' }, 'Ambient').message).to include('withheld')
     end
@@ -163,11 +169,27 @@ RSpec.describe Temper::Credentials, '.from_env' do
     end
   end
 
+  # Each example puts a valid lower-precedence credential beside the unreadable value, so
+  # treating it as unset would resolve that credential instead of refusing.
   describe 'a value that is not valid text' do
     it 'is refused, naming the variable, rather than treated as unset' do
-      bad = (+"tok\xFF").force_encoding(Encoding::UTF_8)
-      error = refusal({ 'TEMPER_TOKEN' => bad }, bad)
-      expect(error.message).to include('TEMPER_TOKEN')
+      bad = (+"ambient\xFF").force_encoding(Encoding::UTF_8)
+      error = refusal({ 'TEMPER_AUTH' => bad, 'TEMPER_TOKEN' => token }, bad, token)
+      expect(error.message).to include('TEMPER_AUTH is set but is not valid text')
+    end
+
+    # Under LANG=C, or with no locale at all, Ruby tags ENV values BINARY, and every byte
+    # sequence is valid BINARY. The bytes are what must be UTF-8, whatever the tag says.
+    it 'is refused when the string is tagged BINARY, as ENV values are under the C locale' do
+      bad = "secret\xFF".b
+      error = refusal({ 'TEMPER_M2M_CLIENT_SECRET' => bad }.merge(m2m.except('TEMPER_M2M_CLIENT_SECRET')), bad)
+      expect(error.message).to include('TEMPER_M2M_CLIENT_SECRET is set but is not valid text')
+    end
+
+    it 'accepts valid UTF-8 tagged BINARY, and hands the credential a UTF-8 string' do
+      creds = resolve('TEMPER_TOKEN' => token.b).credentials
+      expect(creds.token).to eq(token)
+      expect(creds.token.encoding).to eq(Encoding::UTF_8)
     end
   end
 
@@ -211,6 +233,16 @@ RSpec.describe Temper::Credentials, '.from_env' do
     ensure
       saved.each { |name, value| ENV[name] = value }
       Temper.reset_connection!
+    end
+
+    # The default argument is the process environment: the planted ambient-beside-token pair
+    # is refused by name, which only happens if ENV was read.
+    it 'reads ENV when called with no argument' do
+      expect { described_class.from_env }.to raise_error(ArgumentError, /TEMPER_TOKEN/)
+      ENV['TEMPER_AUTH'] = nil
+      %w[TEMPER_M2M_CLIENT_ID TEMPER_M2M_CLIENT_SECRET TEMPER_M2M_TOKEN_URL TEMPER_M2M_AUDIENCE]
+        .each { |name| ENV[name] = nil }
+      expect(described_class.from_env.credentials.token).to eq('planted-token')
     end
 
     it 'sends the BearerToken it was given and ignores TEMPER_AUTH and TEMPER_M2M_* in ENV' do

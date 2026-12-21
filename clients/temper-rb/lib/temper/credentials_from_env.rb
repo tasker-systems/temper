@@ -51,15 +51,17 @@ module Temper
       module_function
 
       # nil when unset or empty. A value that is not valid text is refused, not treated as
-      # unset, as the CLI's `read_env_var` does: it is set, just unreadable.
+      # unset, as the CLI's `read_env_var` does: it is set, just unreadable. The bytes are
+      # checked as UTF-8 whatever the string's tag says: under the C locale, or with none,
+      # Ruby tags ENV values BINARY, which every byte sequence satisfies.
       def read(env, name)
         value = env[name]
         return nil if value.nil?
-        unless value.is_a?(String) && value.valid_encoding?
-          raise ArgumentError, "#{name} is set but is not valid text; fix or unset it"
-        end
 
-        value.empty? ? nil : value
+        text = value.is_a?(String) ? value.dup.force_encoding(Encoding::UTF_8) : nil
+        raise ArgumentError, "#{name} is set but is not valid text; fix or unset it" unless text&.valid_encoding?
+
+        text.empty? ? nil : text
       end
 
       def credential(vars)
