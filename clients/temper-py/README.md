@@ -279,9 +279,9 @@ or `None`; it never mints one). An empty variable counts as unset. In order:
 Every refusal is a `ValueError` that names variables and never echoes a token or secret.
 `TEMPER_M2M_TOKEN_URL` must be https, or plain http to a loopback host; where TLS ends
 elsewhere on a private network, build `ClientCredentials(..., allow_insecure_http=True)`
-yourself. A value that is not valid UTF-8 is refused, not read as unset. A process running more than
-one machine principal gives each its own prefix (`TEMPER_AUDITOR_M2M_*`) and builds those
-`ClientCredentials` itself; the helper reads only the names above.
+yourself. A value that is not valid UTF-8 is refused, not read as unset. A process
+running more than one machine principal gives each its own prefix (`TEMPER_AUDITOR_M2M_*`)
+and builds those `ClientCredentials` itself; the helper reads only the names above.
 
 ## Development
 

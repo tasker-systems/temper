@@ -239,8 +239,23 @@ def test_a_refused_m2m_value_names_its_variable_and_never_its_value(override, va
 def test_a_token_url_carrying_userinfo_echoes_neither_half():
     url = f"https://userinfo-id:{SECRET}@auth.test/oauth/token"
     err = refusal({**M2M, "TEMPER_M2M_TOKEN_URL": url})
-    assert "TEMPER_M2M_TOKEN_URL" in str(err)
+    # The same sentence temper-ts and temper-rb give: it points at the helper's own
+    # variables, not at a constructor the caller of this helper never wrote.
+    assert str(err) == (
+        "TEMPER_M2M_TOKEN_URL must not carry userinfo (user:password@); the client id and "
+        "secret belong in TEMPER_M2M_CLIENT_ID and TEMPER_M2M_CLIENT_SECRET"
+    )
     assert_withheld(err, "userinfo-id", SECRET, url)
+    assert_chains_nothing(err)
+
+
+def test_a_token_url_with_a_trailing_newline_is_told_about_the_whitespace():
+    # `TEMPER_M2M_TOKEN_URL="$(cat token_url.txt)"` keeps the newline; the refusal must
+    # say so rather than describe a URL shape the value already has.
+    err = refusal({**M2M, "TEMPER_M2M_TOKEN_URL": "https://auth.test/oauth/token\n"})
+    assert "TEMPER_M2M_TOKEN_URL" in str(err)
+    assert "whitespace or control characters" in str(err)
+    assert_withheld(err, "auth.test")
     assert_chains_nothing(err)
 
 

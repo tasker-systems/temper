@@ -12,6 +12,7 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import final
+from urllib.parse import urlsplit
 
 from temper._validate import require_endpoint, require_opaque
 from temper.credentials import (
@@ -73,9 +74,9 @@ def credentials_from_env(env: Mapping[str, str] = os.environ) -> EnvCredentials:
     parameter, and no message carries a token or secret: a value is never echoed, except
     a ``TEMPER_AUTH`` value shaped like a mode name. A ``TEMPER_M2M_TOKEN_URL`` must be
     https, or plain http to a loopback host; for anything else construct
-    `ClientCredentials` yourself. A
-    value that is not valid text (a lone surrogate, which is how `os.environ` carries a
-    non-UTF-8 byte) is refused rather than read as unset, as the CLI does.
+    `ClientCredentials` yourself. A value that is not valid text (a lone surrogate, which
+    is how `os.environ` carries a non-UTF-8 byte) is refused rather than read as unset, as
+    the CLI does.
     """
     values = {name: _read(env, name) for name in _CONTRACT}
     device_id = values[_TEMPER_DEVICE_ID]
@@ -151,10 +152,20 @@ def _read(env: Mapping[str, str], name: str) -> str | None:
 def _check_token_url(value: str) -> None:
     """The constructor's endpoint rule, reported under the variable's name.
 
-    Its own refusals name `token_url`, and the plaintext one offers `allow_insecure_http`,
-    which this helper does not take. Raised outside the `except`, so nothing is chained:
-    a parser's message can quote part of the URL.
+    Every refusal but two is `require_endpoint`'s own: given the variable as its name, it
+    names it and never echoes the value. The two it would phrase for a constructor caller
+    are replaced: userinfo, whose message points at `ClientCredentials` rather than at this
+    helper's variables, and plaintext http to a host that is not loopback, whose message
+    offers `allow_insecure_http`, a keyword this helper does not take. Each is raised
+    outside any `except`, so nothing is chained.
     """
+    if value.isprintable() and _carries_userinfo(value):
+        raise ValueError(
+            f"{_M2M_TOKEN_URL} must not carry userinfo (user:password@); the client id and "
+            f"secret belong in {_M2M_CLIENT_ID} and {_M2M_CLIENT_SECRET}"
+        )
+    # Every rule except the plaintext one, with its own message.
+    require_endpoint(value, name=_M2M_TOKEN_URL, allow_insecure_http=True)
     try:
         require_endpoint(value, name=_M2M_TOKEN_URL)
     except ValueError:
@@ -162,25 +173,38 @@ def _check_token_url(value: str) -> None:
     else:
         return
     raise ValueError(
-        f"{_M2M_TOKEN_URL} must be an absolute https URL with no userinfo, query or "
-        f"fragment; plain http is accepted only to a loopback host"
+        f"{_M2M_TOKEN_URL} is plaintext http to a host that is not loopback, which would "
+        f"send the client secret in the clear; use https"
     )
+
+
+def _carries_userinfo(value: str) -> bool:
+    # `urlsplit` silently drops tab, CR and LF, so the caller passes only printable text;
+    # a value it cannot parse is left to `require_endpoint` to refuse in its own words.
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        return False
+    return parts.username is not None or parts.password is not None
 
 
 def _check_client_secret(value: str) -> None:
     """The constructor's secret rule, reported under the variables' names."""
     require_opaque(value, _M2M_CLIENT_SECRET)
+    if value.startswith("tmpr_"):
+        raise ValueError(
+            f"{_M2M_CLIENT_SECRET} starts with `tmpr_`, the prefix on a temper client id; "
+            f"{_M2M_CLIENT_ID} and {_M2M_CLIENT_SECRET} look swapped"
+        )
     try:
-        # Past `require_opaque`, its one remaining refusal is a `tmpr_` prefix.
         _require_secret(value)
-    except ValueError:
-        pass
+    except ValueError as exc:
+        # A rule `_require_secret` gains later: its message names the parameter and
+        # carries no value, so it is reported under the variable, chaining nothing.
+        reason = str(exc)
     else:
         return
-    raise ValueError(
-        f"{_M2M_CLIENT_SECRET} starts with `tmpr_`, the prefix on a temper client id; "
-        f"{_M2M_CLIENT_ID} and {_M2M_CLIENT_SECRET} look swapped"
-    )
+    raise ValueError(f"{_M2M_CLIENT_SECRET} was refused: {reason}")
 
 
 def _shown_mode(value: str) -> str:
