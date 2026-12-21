@@ -519,7 +519,7 @@ async fn a_refused_plan_carries_every_refusal_verbatim(pool: PgPool) {
     assert!(msg.contains("stage 'one'"), "names the first stage: {msg}");
     assert!(msg.contains("stage 'two'"), "names the second stage: {msg}");
     assert!(
-        msg.matches("MissingIntention").count() >= 2,
+        msg.matches("missing_intention").count() >= 2,
         "every refusal's reason rides, not just the first: {msg}"
     );
     assert!(
@@ -547,7 +547,7 @@ async fn a_composition_level_refusal_omits_the_empty_stage_prefix(pool: PgPool) 
         !msg.contains("stage ''"),
         "no empty stage prefix on a composition-level refusal: {msg}"
     );
-    assert!(msg.contains("NoReturns"), "the reason is named: {msg}");
+    assert!(msg.contains("no_returns"), "the reason is named: {msg}");
 }
 
 // ── query: the shared refusal arms ──────────────────────────────────

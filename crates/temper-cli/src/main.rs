@@ -288,8 +288,12 @@ fn run(cli: Cli, output_format: OutputFormat) -> temper_cli::error::Result<()> {
                 ResourceAction::DescribeType { name, local } => {
                     temper_cli::commands::resource::describe_type(&name, local, output_format)
                 }
-                ResourceAction::Connections { r#ref, limit } => {
-                    temper_cli::commands::resource::connections(&r#ref, limit, output_format)
+                ResourceAction::Connections {
+                    r#ref,
+                    limit,
+                    after,
+                } => {
+                    temper_cli::commands::resource::connections(&r#ref, limit, after, output_format)
                 }
                 ResourceAction::CitationAudits { r#ref } => {
                     temper_cli::commands::resource::citation_audits(&r#ref, output_format)

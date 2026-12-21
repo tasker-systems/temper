@@ -1535,9 +1535,11 @@ mod tests {
     /// inexpressible plan from paying ONNX.
     #[tokio::test]
     async fn a_shape_refusal_does_not_cost_the_caller_the_rest_of_its_refusals() {
-        // `find-about-within` with no intention: a shape refusal (`MissingIntention`). Returning
-        // an unknown stage: a capability refusal, raised by `validate_returns`.
-        let mut node = act_node("hits", ActName::FindAboutWithin, None);
+        // `find-about-anywhere` with no intention: one shape refusal (`MissingIntention`). Asking
+        // the `body` section back, which this door does not hydrate: one capability refusal
+        // (`SectionNotAvailable`). The act takes no bound, so the shape pass raises exactly one
+        // thing here and the capability refusal can only arrive from the capability pass.
+        let mut node = act_node("hits", ActName::FindAboutAnywhere, None);
         if let StageNode::Act(a) = &mut node {
             a.intention = None;
         }
@@ -1561,8 +1563,11 @@ mod tests {
             "the shape refusal: {refusals:?}"
         );
         assert!(
-            refusals.len() > 1,
-            "every refusal in one round trip, not just the one the gate saw: {refusals:?}"
+            refusals
+                .iter()
+                .any(|r| r.reason == RefusalReason::SectionNotAvailable),
+            "every refusal in one round trip, not just the one the gate saw — the capability \
+             refusal must survive the shape refusal: {refusals:?}"
         );
     }
 

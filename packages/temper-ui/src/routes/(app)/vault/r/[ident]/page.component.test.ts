@@ -75,7 +75,8 @@ const trailOf = (count: number): EventTrail => ({
 });
 
 const edge = (n: number): GraphEdgeRow => ({
-	edge_id: `edge-${n}`,
+	// A UUID-shaped id, so the fixture's `next` is in the wire form the server sends.
+	edge_id: `00000000-0000-7000-8000-${String(n).padStart(12, '0')}`,
 	peer_table: 'kb_resources',
 	peer_id: `peer-${n}`,
 	peer_title: `A peer ${n}`,
@@ -89,26 +90,39 @@ const edge = (n: number): GraphEdgeRow => ({
 });
 
 /**
- * The envelope the bounded connections read returns. `truncated` derives from the page
- * exactly as the server's constructor derives it — `returned < total` — so a fixture that
- * hides rows reads truncated for the same reason the wire one does.
+ * `next` in the server's wire form, `<created as RFC 3339, UTC, microseconds>_<edge uuid>`
+ * (`ConnectionsCursor::encode`). `toISOString` writes milliseconds (`.sssZ`); the three
+ * trailing zeros make them microseconds.
+ */
+const cursorOf = (row: GraphEdgeRow): string =>
+	`${new Date(row.created).toISOString().replace(/Z$/, '000Z')}_${row.edge_id}`;
+
+/**
+ * The envelope the bounded connections read returns, as its first page. On a first page more
+ * rows follow exactly when `returned < total`, so a fixture that hides rows reads truncated for
+ * the same reason the wire one does, and carries a `next` in the wire's form. The page never
+ * reads `next`.
  */
 const connectionsOf = (
 	rows: GraphEdgeRow[],
 	total: number = rows.length,
 	limit = 50,
-): ResourceConnections =>
+): ResourceConnections => {
+	const last = rows.at(-1);
+	const truncated = rows.length < total;
 	// The fixture models the WIRE — JSON, so numbers at runtime — while ts-rs types the i64
 	// columns `bigint` at the type level. The double cast is the honest spelling of that
 	// known mismatch; the vault-list.test.ts idiom sidesteps it by minting BigInt fixtures,
 	// which would make these witnesses lie about what actually crosses the fetch boundary.
-	({
+	return {
 		rows,
 		total,
 		limit,
 		returned: rows.length,
-		truncated: rows.length < total,
-	}) as unknown as ResourceConnections;
+		truncated,
+		next: truncated && last ? cursorOf(last) : null,
+	} as unknown as ResourceConnections;
+};
 
 /**
  * The four fields this page reads, cast to `PageData` at the one place it is handed over.

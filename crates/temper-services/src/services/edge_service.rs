@@ -15,7 +15,7 @@ use temper_core::types::facet_requests::{
     AnchorAddress, AnchorAddressResolution, AnchorVerdict, AnchoredAtEndpoint, EdgeFacetRow,
     ANCHORED_AT_PROPERTY_KEY,
 };
-use temper_core::types::graph::{EdgeKind, Polarity};
+use temper_core::types::graph::{ConnectionsCursor, EdgeKind, Polarity};
 use temper_core::types::ids::{EdgeId, ProfileId};
 use temper_core::types::provenance::{BlockProvenanceRow, BlockRead};
 use temper_workflow::types::graph::{GraphEdgeRow, ResourceConnections};
@@ -155,12 +155,36 @@ pub async fn list_resource_edges(
 ///
 /// Ordering is the sibling's own contract: newest first, `id` as the tiebreaker, so a bounded
 /// page is a deterministic slice rather than whatever the planner handed back that day.
+///
+/// **Paging is a keyset over that order.** `after` is a [`ConnectionsCursor`] in its wire form
+/// (the previous page's `next`); the page is the rows strictly after it in `created DESC, id`
+/// order: an older `created`, or the same `created` and a greater `id`. The keyset is one more
+/// conjunct on the page query's WHERE, so the gate still decides every row; a cursor positions
+/// the read and admits nothing. The page fetches `limit + 1` rows, and
+/// [`ResourceConnections::new`] reads the extra row as "more remain". `total` stays the whole
+/// filtered count, so the count query takes no cursor. An `after` that does not parse as a
+/// cursor is refused as a bad request rather than read as the first page, which would hand a
+/// walking caller page one again. A well-formed cursor the server never issued is accepted: it
+/// only places the read.
 pub async fn list_resource_connections(
     pool: &PgPool,
     profile_id: Uuid,
     resource_id: Uuid,
     limit: i64,
+    after: Option<&str>,
 ) -> ApiResult<ResourceConnections> {
+    let after = after
+        .map(|raw| {
+            ConnectionsCursor::parse(raw).ok_or_else(|| {
+                ApiError::BadRequest(
+                    "`after` is not in `next`'s form (`<RFC 3339 instant>_<edge uuid>`); pass \
+                     back the previous page's `next` unchanged"
+                        .to_string(),
+                )
+            })
+        })
+        .transpose()?;
+
     // 404 parity: identical gate, identical message, before the count — an invisible
     // resource must not be distinguishable from an absent one through either face.
     // `visible!`: `EXISTS` yields TRUE or FALSE and never NULL (see `list_resource_edges`).
@@ -197,8 +221,10 @@ pub async fn list_resource_connections(
     .fetch_one(pool)
     .await?;
 
-    // The page: the incumbent listing verbatim, plus ORDER BY and LIMIT. Any edit to one
-    // query's FROM/JOIN/WHERE is an edit to the other's — see the function doc.
+    // The page: the incumbent listing verbatim, plus the keyset conjunct, ORDER BY and LIMIT.
+    // Any edit to one query's FROM/JOIN/WHERE is an edit to the other's — see the function doc.
+    // The keyset is the order's own: `created DESC` then `id` ascending, so "after" is an older
+    // `created`, or an equal one with a greater id. `$4`/`$5` are both NULL on a first page.
     let edges = sqlx::query!(
         r#"SELECT
             e.id AS edge_id,
@@ -224,11 +250,16 @@ pub async fn list_resource_connections(
          WHERE (e.source_id = $2 OR e.target_id = $2)
            AND (CASE WHEN e.source_id = $2 THEN e.target_table ELSE e.source_table END)
                  IN ('kb_resources', 'kb_blobs')
+           AND ($4::timestamptz IS NULL
+                OR e.created < $4
+                OR (e.created = $4 AND e.id > $5::uuid))
          ORDER BY e.created DESC, e.id
          LIMIT $3"#,
         profile_id,
         resource_id,
-        limit,
+        limit + 1,
+        after.map(|cursor| cursor.created),
+        after.map(|cursor| *cursor.edge_id.as_uuid()),
     )
     .fetch_all(pool)
     .await?

@@ -235,7 +235,7 @@ mod tests {
             "names the second stage: {msg}"
         );
         assert!(
-            msg.contains("MissingIntention") || msg.contains("missing_intention"),
+            msg.contains("missing_intention"),
             "carries the reason: {msg}"
         );
         assert!(
@@ -348,7 +348,7 @@ mod tests {
         let err = map_query_error("run_query", ClientError::PlanRefused { refusals });
         let msg = err.message.as_ref();
         assert!(!msg.contains("stage ''"), "no empty stage prefix: {msg}");
-        assert!(msg.contains("NoReturns") || msg.contains("no_returns"));
+        assert!(msg.contains("no_returns"), "{msg}");
         assert!(msg.contains("outcome.returns is empty"));
     }
 

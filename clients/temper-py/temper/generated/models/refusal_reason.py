@@ -141,7 +141,9 @@ class RefusalReason(BaseModel):
     # data type: str
     anyof_schema_55_validator: Optional[StrictStr] = Field(default=None, description="A batch read's `limit` is 0, or above the page ceiling `MAX_ARTIFACT_PAGE_ROWS` (200). Refused, never clamped, with no stage, and beside the ask's own refusals: a caller asking for more than a page holds is told so rather than handed a short page it might read as the end. The detail names the body field.")
     # data type: str
-    anyof_schema_56_validator: Optional[StrictStr] = Field(default=None, description="A reason outside the declared vocabulary.  `[corrected — 2026-08-09]` This said \"Never constructed by this crate — only by deserializing a producer newer than this consumer.\" **That was false at the time**: `validate` constructed it for twelve topology and vocabulary refusals, kebab-case, while every declared variant was snake_case — a client's vocabulary was two conventions at once. Found in review; recorded rather than repaired then, because promoting twelve strings to variants is a wire change and nothing consumed them yet — `/api/query` did not exist, so the change was free and the door was the moment it would stop being free.  `[promoted — 2026-08-12]` That moment arrived first: the twelve are now the variants above, and this crate no longer constructs `Other` for anything. What `Other` is FOR now is exactly what its original doc said — a reason from a producer newer than this consumer, one this binary has never been taught to name. Deserializing it never fails; `is_known` answers `false`; a caller degrades gracefully instead of losing the whole response to a parse error.")
+    anyof_schema_56_validator: Optional[StrictStr] = Field(default=None, description="A `find-about-within` stage carries no bound — no input in the `bound` relation.  The act is \"a concept, plus a set to search inside\", and without the set it would draw from everything the caller can see, answering a wider question than the plan names. Refused rather than run and disclosed: `find-about-anywhere` is the exact unbounded equivalent, so the repair is one of two — rename the act to `find-about-anywhere`, or add a bound (a caller id set, or an upstream stage) to search inside.")
+    # data type: str
+    anyof_schema_57_validator: Optional[StrictStr] = Field(default=None, description="A reason outside the declared vocabulary.  `[corrected — 2026-08-09]` This said \"Never constructed by this crate — only by deserializing a producer newer than this consumer.\" **That was false at the time**: `validate` constructed it for twelve topology and vocabulary refusals, kebab-case, while every declared variant was snake_case — a client's vocabulary was two conventions at once. Found in review; recorded rather than repaired then, because promoting twelve strings to variants is a wire change and nothing consumed them yet — `/api/query` did not exist, so the change was free and the door was the moment it would stop being free.  `[promoted — 2026-08-12]` That moment arrived first: the twelve are now the variants above, and this crate no longer constructs `Other` for anything. What `Other` is FOR now is exactly what its original doc said — a reason from a producer newer than this consumer, one this binary has never been taught to name. Deserializing it never fails; `is_known` answers `false`; a caller degrades gracefully instead of losing the whole response to a parse error.")
     if TYPE_CHECKING:
         actual_instance: Optional[Union[str]] = None
     else:
@@ -500,6 +502,12 @@ class RefusalReason(BaseModel):
         # validate data type: str
         try:
             instance.anyof_schema_56_validator = v
+            return v
+        except (ValidationError, ValueError) as e:
+            error_messages.append(str(e))
+        # validate data type: str
+        try:
+            instance.anyof_schema_57_validator = v
             return v
         except (ValidationError, ValueError) as e:
             error_messages.append(str(e))
@@ -1019,6 +1027,15 @@ class RefusalReason(BaseModel):
             instance.anyof_schema_56_validator = json.loads(json_str)
             # assign value to actual_instance
             instance.actual_instance = instance.anyof_schema_56_validator
+            return instance
+        except (ValidationError, ValueError) as e:
+            error_messages.append(str(e))
+        # deserialize data into str
+        try:
+            # validation
+            instance.anyof_schema_57_validator = json.loads(json_str)
+            # assign value to actual_instance
+            instance.actual_instance = instance.anyof_schema_57_validator
             return instance
         except (ValidationError, ValueError) as e:
             error_messages.append(str(e))

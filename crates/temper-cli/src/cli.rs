@@ -858,6 +858,9 @@ pub enum ResourceAction {
         /// Max connections (the service defaults to 50 and clamps to 1..=200)
         #[arg(long)]
         limit: Option<i32>,
+        /// Continue after this position: the `next` of the previous page, unchanged
+        #[arg(long)]
+        after: Option<String>,
     },
     /// List the signed audit verdicts recorded against a finding's citations.
     ///

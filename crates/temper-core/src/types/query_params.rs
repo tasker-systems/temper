@@ -144,12 +144,18 @@ pub struct ContextChangesQuery {
     pub kinds: Option<String>,
 }
 
-/// Query params for the bounded connections read — an optional limit on the page.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Query params for the bounded connections read — an optional limit on the page and an
+/// optional position to continue from.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "web-api", derive(utoipa::IntoParams))]
 pub struct ConnectionsQuery {
     /// Max connections to return (default 50, clamped to 1..=200).
     pub limit: Option<i32>,
+    /// Continue after this position: the previous page's `next`, passed back unchanged. Omit it
+    /// to read the first page. A value not in `next`'s form (`<RFC 3339 instant>_<edge uuid>`) is
+    /// refused with 400. A well-formed position only places the read and admits nothing: every
+    /// row on the page is gated for the caller.
+    pub after: Option<String>,
 }
 
 /// Query params for the lineage read — an optional depth bound on the walk.

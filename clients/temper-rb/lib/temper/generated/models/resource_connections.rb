@@ -14,10 +14,13 @@ require 'date'
 require 'time'
 
 module Temper::Generated
-  # The bounded connections envelope — the `/connections` read's response body, the additive sibling of the `/edges` listing (spec D-F4: the bound lives at the read, with declared disclosure; the incumbent array endpoint is untouched).  The envelope carries its own paging state, so a caller can tell a whole set from a bounded page without knowing what it asked for — the same property `ResourceListResponse` gives the resource list, built the same way: through [`ResourceConnections::new`], which derives `returned` and `truncated` from the page rather than trusting a caller to keep them consistent with `rows`.  `total` is the FILTERED count — every incident edge the visibility gate admits, before `limit`. It rides the same `edges_visible_to` join the rows do; the service constructs the count from the listing's own predicate (see `edge_service::list_resource_connections`), so a row hidden from the listing is hidden from the denominator too.
+  # The bounded connections envelope — the `/connections` read's response body, the additive sibling of the `/edges` listing (spec D-F4: the bound lives at the read, with declared disclosure; the incumbent array endpoint is untouched).  The read pages by keyset over its order, `created DESC, id`: `next` names the last row of this page, and passing it back as `after` reads the rows that follow it in that order. Rows that tie on `created` are ordered by `id`, so a walk from the first page to the one whose `next` is `null` returns every row exactly once, for a set of edges that does not change during the walk. Each page re-runs the visibility gate for the caller.  The envelope carries its own paging state, so a caller can tell a whole set from a bounded page without knowing what it asked for, built through [`ResourceConnections::new`], which derives `returned`, `truncated` and `next` from the page rather than trusting a caller to keep them consistent with `rows`.  `total` is the FILTERED count — every incident edge the visibility gate admits, before `limit` and regardless of `after`. It rides the same `edges_visible_to` join the rows do; the service constructs the count from the listing's own predicate (see `edge_service::list_resource_connections`), so a row hidden from the listing is hidden from the denominator too.
   class ResourceConnections < ApiModelBase
     # The effective limit the server applied after clamping. An echo of what ran, not of what was asked.
     attr_accessor :limit
+
+    # The position to continue from: pass it back unchanged as `after` to read the next page. `null` on the last page. It names a position (the last row's `created` and edge id) and grants nothing; the next page is gated for whoever reads it.
+    attr_accessor :_next
 
     # This page's row count. Always `rows.len()`; carried explicitly so the count survives a projection that drops or summarizes the rows.
     attr_accessor :returned
@@ -25,16 +28,17 @@ module Temper::Generated
     # The incident edges this page returns, in the same row shape the `/edges` listing answers in. A single shape for the row, two shapes for the read.
     attr_accessor :rows
 
-    # Every incident edge the caller can see — the filtered match count, before `limit`.
+    # Every incident edge the caller can see — the filtered match count, before `limit` and regardless of `after`. The same number on every page of one walk, unless edges change.
     attr_accessor :total
 
-    # Are there matching edges beyond this page? Derived as the resource-list read derives its own: `offset + returned < total` (`ResourceListResponse::new`, echoed in the `SeedAxis` doc in `bound.ts`). This read pages from the top — there is no offset parameter — so the derivation collapses to `returned < total` here; it is still computed from the page in the constructor, never trusted to a caller, and still deliberately not spelled `total > returned`, which is the form that lies on the last page of any walk that ever grows an offset.
+    # Are there visible edges after this page, in the read's order? `true` exactly when `next` is present. The read fetches one row past `limit` to answer it, so it holds on every page of a walk, including a page read with `after`; it is not derived from `total`, which counts the rows before this page as well as after it.
     attr_accessor :truncated
 
     # Attribute mapping from ruby-style variable name to JSON key.
     def self.attribute_map
       {
         :'limit' => :'limit',
+        :'_next' => :'next',
         :'returned' => :'returned',
         :'rows' => :'rows',
         :'total' => :'total',
@@ -56,6 +60,7 @@ module Temper::Generated
     def self.openapi_types
       {
         :'limit' => :'Integer',
+        :'_next' => :'String',
         :'returned' => :'Integer',
         :'rows' => :'Array<GraphEdgeRow>',
         :'total' => :'Integer',
@@ -66,6 +71,7 @@ module Temper::Generated
     # List of attributes with nullable: true
     def self.openapi_nullable
       Set.new([
+        :'_next',
       ])
     end
 
@@ -89,6 +95,10 @@ module Temper::Generated
         self.limit = attributes[:'limit']
       else
         self.limit = nil
+      end
+
+      if attributes.key?(:'_next')
+        self._next = attributes[:'_next']
       end
 
       if attributes.key?(:'returned')
@@ -214,6 +224,7 @@ module Temper::Generated
       return true if self.equal?(o)
       self.class == o.class &&
           limit == o.limit &&
+          _next == o._next &&
           returned == o.returned &&
           rows == o.rows &&
           total == o.total &&
@@ -229,7 +240,7 @@ module Temper::Generated
     # Calculates hash code according to all attributes.
     # @return [Integer] Hash code
     def hash
-      [limit, returned, rows, total, truncated].hash
+      [limit, _next, returned, rows, total, truncated].hash
     end
 
     # Builds the object from hash
