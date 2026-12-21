@@ -35,7 +35,9 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 
 use temper_client::error::ClientError;
-use temper_core::types::element_trail::{ElementKind, EventTrail};
+use temper_core::types::element_trail::{
+    ElementKind, ElementPositionsResponse, ElementRef, EventTrail, MAX_ELEMENT_POSITIONS,
+};
 
 use crate::service::{api_error_cause, AcrossAuth, TemperMcpService};
 
@@ -106,6 +108,78 @@ pub async fn element_trail(
 
     Ok(CallToolResult::success(vec![
         rmcp::model::ContentBlock::text(to_text(&trail)),
+    ]))
+}
+
+/// One element of an `element_positions` call: a kind and a ref, exactly as `element_trail` takes
+/// them.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ElementPositionsItem {
+    /// `node` (a resource) or `edge` (a relationship).
+    pub kind: ElementKind,
+
+    /// The element ref: a resource ref (UUID or decorated `slug-<uuid>`) for a node, or the
+    /// edge's UUID for an edge. Resolved trailing-UUID-only.
+    pub element: String,
+}
+
+/// MCP input for `element_positions`: the elements whose newest event positions are read.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ElementPositionsInput {
+    /// The elements, at most 200, duplicates counted. Each occurrence is answered, in this order.
+    #[schemars(length(max = 200))]
+    pub elements: Vec<ElementPositionsItem>,
+}
+
+/// Read the newest event position of many elements in one call: for each, the last event its
+/// trail shows the caller (`event_id`, `kind`, `occurred_at`), or `newest: null` where that trail
+/// would be empty.
+///
+/// Forwards to `POST /api/graph/elements/positions` on the caller's own bearer. Each ref is parsed
+/// MCP-locally, and a list over [`MAX_ELEMENT_POSITIONS`] is refused before the wire, as the API
+/// would refuse it; a bad ref names its position in the list.
+pub async fn element_positions(
+    svc: &TemperMcpService,
+    parts: &http::request::Parts,
+    input: ElementPositionsInput,
+) -> Result<CallToolResult, rmcp::ErrorData> {
+    if input.elements.len() > MAX_ELEMENT_POSITIONS {
+        return Err(rmcp::ErrorData::invalid_params(
+            format!(
+                "`elements` may name at most {MAX_ELEMENT_POSITIONS} elements; this names {}",
+                input.elements.len()
+            ),
+            None,
+        ));
+    }
+    let elements = input
+        .elements
+        .iter()
+        .enumerate()
+        .map(|(i, item)| {
+            temper_workflow::operations::parse_ref(&item.element)
+                .map(|r| ElementRef {
+                    kind: item.kind,
+                    id: r.uuid(),
+                })
+                .map_err(|e| {
+                    rmcp::ErrorData::invalid_params(
+                        format!("bad element ref at elements[{i}]: {e}"),
+                        None,
+                    )
+                })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let client = svc.relay_client(parts)?;
+    let positions: ElementPositionsResponse = client
+        .events()
+        .element_positions(&elements)
+        .await
+        .across_auth(|e| map_err(e, "element_positions"))?;
+
+    Ok(CallToolResult::success(vec![
+        rmcp::model::ContentBlock::text(to_text(&positions)),
     ]))
 }
 
@@ -196,6 +270,28 @@ mod tests {
         assert!(
             names.contains(&"element"),
             "element must be required: {names:?}"
+        );
+    }
+
+    #[test]
+    fn element_positions_schema_caps_the_list_and_inlines_element_kind() {
+        let schema = rmcp_schema_for::<ElementPositionsInput>();
+        let elements = &schema["properties"]["elements"];
+        assert_eq!(
+            elements["maxItems"].as_u64(),
+            Some(MAX_ELEMENT_POSITIONS as u64),
+            "the published cap is the API's: {elements}"
+        );
+        let item = elements["items"].clone();
+        let item = if let Some(r) = item.get("$ref").and_then(|r| r.as_str()) {
+            let name = r.rsplit('/').next().expect("ref name");
+            schema["$defs"][name].clone()
+        } else {
+            item
+        };
+        assert!(
+            item["properties"]["kind"].get("$ref").is_none(),
+            "kind must be inlined, not a $ref: {item}"
         );
     }
 }
