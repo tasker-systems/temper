@@ -173,9 +173,9 @@ is an `ArgumentError` whose message names variables, never a token or secret val
 helper accepts an `https` token URL, or `http` to a loopback host; for plaintext `http` to anything
 else, construct `ClientCredentials` yourself with `allow_insecure_http: true`. The result is a
 frozen `Temper::Credentials::EnvCredentials` with `#credentials` and `#device_id`. Like every
-credential object in the gem, it renders (`inspect`, `to_s`, `pp`) without a token or secret: a
-`BearerToken` shows its class name only, and a `ClientCredentials` its `token_url`, `client_id` and
-`audience`.
+credential object in the gem, it renders (`inspect`, `to_s`, `pp`) and serializes (`as_json`,
+`to_json`, `to_yaml`) without a token or secret: a `BearerToken` shows its class name only, and a
+`ClientCredentials` its `token_url`, `client_id` and `audience`.
 
 The helper reads exactly these names and takes no prefix. A process that runs two machine
 principals (a worker and its auditor, say) gives each its own disjoint variables,

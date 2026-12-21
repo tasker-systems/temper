@@ -36,6 +36,12 @@ module Temper
       def inspect = "#<#{self.class.name}>"
       alias to_s inspect
       def pretty_print(printer) = printer.text(inspect)
+
+      # JSON and YAML read instance variables unless told otherwise: ActiveSupport's
+      # Object#as_json serializes instance_values, and Psych dumps every ivar.
+      def as_json(*) = { 'class' => self.class.name }
+      def to_json(*args) = as_json.to_json(*args)
+      def encode_with(_coder) = nil
     end
 
     # No credential in this process: an egress proxy attaches one in transit.
@@ -54,6 +60,8 @@ module Temper
     # return nil would turn a failed mint into an unauthenticated request.
     class Ambient
       def inspect = '#<Temper::Credentials::Ambient>'
+      def as_json(*) = { 'class' => self.class.name }
+      def to_json(*args) = as_json.to_json(*args)
     end
 
     # A client_credentials machine principal -- a Sidekiq worker.
@@ -124,6 +132,19 @@ module Temper
       end
       alias to_s inspect
       def pretty_print(printer) = printer.text(inspect)
+
+      # The same fields for JSON and YAML, which otherwise read every instance variable.
+      def as_json(*)
+        { 'class' => self.class.name, 'token_url' => @token_url, 'client_id' => @client_id, 'audience' => @audience }
+      end
+
+      def to_json(*args) = as_json.to_json(*args)
+
+      def encode_with(coder)
+        coder['token_url'] = @token_url
+        coder['client_id'] = @client_id
+        coder['audience'] = @audience
+      end
 
       private
 

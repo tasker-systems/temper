@@ -252,6 +252,18 @@ RSpec.describe Temper::Credentials, '.from_env' do
       bearer = resolve('TEMPER_TOKEN' => token)
       [bearer.inspect, bearer.to_s, bearer.pretty_inspect].each { |text| expect(text).not_to include(token) }
     end
+
+    it 'serializes to JSON and YAML through the credential\'s own safe fields' do
+      require 'yaml'
+      result = resolve(m2m.merge('TEMPER_DEVICE_ID' => 'dev-1'))
+      expect(result.as_json).to eq('credentials' => result.credentials.as_json, 'device_id' => 'dev-1')
+      [JSON.generate(result.as_json), result.to_json, JSON.generate(result), result.to_yaml].each do |text|
+        expect(text).not_to include(secret)
+      end
+      bearer = resolve('TEMPER_TOKEN' => token)
+      [bearer.to_json, bearer.to_yaml].each { |text| expect(text).not_to include(token) }
+      expect(described_class::EnvCredentials.instance_method(:as_json).owner).to eq(described_class::EnvCredentials)
+    end
   end
 
   # The one example that touches the process environment: the contract says the SDK's

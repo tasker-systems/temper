@@ -1,5 +1,8 @@
 # frozen_string_literal: true
 
+require 'json'
+require 'yaml'
+
 RSpec.describe Temper::Credentials do
   describe Temper::Credentials::BearerToken do
     it 'returns the token it was constructed with, with no I/O' do
@@ -187,8 +190,9 @@ RSpec.describe Temper::Credentials do
     end
   end
 
-  # What a log line, an error tracker or a console prints of a credential. Every
-  # rendering is checked, because each has its own fallback to the instance variables.
+  # What a log line, an error tracker or a console prints of a credential: inspect, to_s,
+  # pp, interpolation into an exception, JSON (as_json, to_json, JSON.generate) and YAML
+  # (to_yaml). Marshal is serialization, not rendering, and is not covered.
   describe 'rendering' do
     let(:sentinel_token) { 'SENTINEL-TOKEN-7f3a9c' }
     let(:sentinel_secret) { 'SENTINEL-SECRET-2b8e4d' }
@@ -202,7 +206,11 @@ RSpec.describe Temper::Credentials do
         pretty_inspect: obj.pretty_inspect,
         interpolated_inspect: "credential was #{obj.inspect}",
         exception_message: error.message,
-        exception_full_message: error.full_message
+        exception_full_message: error.full_message,
+        as_json: JSON.generate(obj.as_json),
+        to_json: obj.to_json,
+        json_generate: JSON.generate(obj),
+        to_yaml: obj.to_yaml
       }
     end
 
@@ -237,6 +245,21 @@ RSpec.describe Temper::Credentials do
       )
       expect(creds.inspect).to eq('#<Temper::Credentials::ClientCredentials ' \
                                   'token_url="https://auth.test/oauth/token" client_id="tmpr_abc" audience=nil>')
+      expect(creds.as_json).to eq('class' => 'Temper::Credentials::ClientCredentials', 'token_url' => token_url,
+                                  'client_id' => 'tmpr_abc', 'audience' => nil)
+      dumped = YAML.unsafe_load(creds.to_yaml)
+      expect(dumped.instance_variables).to contain_exactly(:@token_url, :@client_id, :@audience)
+    end
+
+    # ActiveSupport's Object#as_json serializes instance_values, which carry the token and the
+    # secret. Each type answers as_json itself, so that fallback is never reached.
+    it 'answers as_json from each credential type itself, not from an Object fallback' do
+      [Temper::Credentials::BearerToken, Temper::Credentials::ClientCredentials,
+       Temper::Credentials::Ambient].each do |klass|
+        expect(klass.instance_method(:as_json).owner).to eq(klass)
+        expect(klass.instance_method(:to_json).owner).to eq(klass)
+      end
+      expect(Temper::Credentials::Ambient.new.as_json).to eq('class' => 'Temper::Credentials::Ambient')
     end
   end
 end

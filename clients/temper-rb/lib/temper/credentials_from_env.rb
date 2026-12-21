@@ -6,7 +6,8 @@ module Temper
   # that keeps the rest of the gem off the environment can name this file exactly.
   module Credentials
     # What Credentials.from_env resolved: the credential, and TEMPER_DEVICE_ID or nil.
-    # Frozen. Renders through the credential's own #inspect, which withholds its secrets.
+    # Frozen. Renders (inspect, pp, JSON, YAML) through the credential's own rendering, which
+    # withholds its secrets.
     EnvCredentials = Struct.new(:credentials, :device_id, keyword_init: true) do
       # The helper never returns a null credential, so the type cannot hold one either.
       def initialize(credentials:, device_id: nil)
@@ -19,6 +20,13 @@ module Temper
       def inspect = "#<#{self.class.name} credentials=#{credentials.inspect} device_id=#{device_id.inspect}>"
       alias_method :to_s, :inspect
       def pretty_print(printer) = printer.text(inspect)
+      def as_json(*) = { 'credentials' => credentials.as_json, 'device_id' => device_id }
+      def to_json(*args) = as_json.to_json(*args)
+
+      def encode_with(coder)
+        coder['credentials'] = credentials
+        coder['device_id'] = device_id
+      end
     end
 
     AUTH_VAR = 'TEMPER_AUTH'
