@@ -320,8 +320,8 @@ skipping. Keep each principal's `*_M2M_*` variables either complete or entirely 
 
 > **This precedence is the steward's own.** A complete `TEMPER_M2M_*` set here wins over
 > `TEMPER_TOKEN`, so a deployment that also carries a dev token runs as its machine principal. The
-> SDK helpers (`credentialsFromEnv` in temper-ts, and its temper-py and temper-rb siblings) refuse
-> that pair as two credentials claiming one process. The steward does not use them.
+> SDK helper (`credentialsFromEnv` in temper-ts) refuses that pair as two credentials claiming one
+> process. The steward does not use it.
 
 The **same** helper serves both the MCP connection (which hands `mintM2mToken` to eve as
 `auth.getToken`) and the code schedules (via `temperFetch`), so the two can never drift on how

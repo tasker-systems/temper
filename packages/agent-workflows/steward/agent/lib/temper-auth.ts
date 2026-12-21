@@ -74,8 +74,9 @@ export const STEWARD_CREDENTIALS: CredentialEnv = {
 
 /**
  * The citation auditor's credential env — a wholly disjoint name set, so there is no value of the
- * steward's env that can ever authenticate the auditor and no way to "forget" to configure it: an
- * unset `TEMPER_AUDITOR_TOKEN` with no `TEMPER_AUDITOR_M2M_CLIENT_ID` throws rather than quietly
+ * steward's env that can ever authenticate the auditor and no way to "forget" to configure it. With
+ * no `TEMPER_AUDITOR_M2M_*` variable and no `TEMPER_AUDITOR_TOKEN`, the auditor has no credential:
+ * its tick skips ([`credentialConfigured`]), and its connection and fetch throw rather than quietly
  * borrowing the steward's.
  */
 export const AUDITOR_CREDENTIALS: CredentialEnv = {
