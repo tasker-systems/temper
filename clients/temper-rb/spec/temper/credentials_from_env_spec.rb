@@ -151,6 +151,15 @@ RSpec.describe Temper::Credentials, '.from_env' do
       end
     end
 
+    # The same sentence the temper-py and temper-ts helpers use: it points at the variables a
+    # from_env caller actually sets, not at the constructor.
+    it 'says userinfo in TEMPER_M2M_TOKEN_URL belongs in the client id and secret variables' do
+      url = "https://id:#{secret}@auth.test/oauth/token"
+      error = refusal(m2m.merge('TEMPER_M2M_TOKEN_URL' => url), url, secret)
+      expect(error.message).to eq('TEMPER_M2M_TOKEN_URL must not carry userinfo (user:password@); the client id ' \
+                                  'and secret belong in TEMPER_M2M_CLIENT_ID and TEMPER_M2M_CLIENT_SECRET')
+    end
+
     it 'says an http token URL must be https or loopback' do
       error = refusal(m2m.merge('TEMPER_M2M_TOKEN_URL' => 'http://auth.internal/oauth/token'))
       expect(error.message).to include('TEMPER_M2M_TOKEN_URL must be an https URL (or http to a loopback host)')
@@ -293,9 +302,9 @@ RSpec.describe Temper::Credentials, '.from_env' do
     end
 
     # The default argument is the process environment: the planted ambient-beside-token pair
-    # is refused by name, which only happens if ENV was read.
+    # is refused as two custody claims, which only happens if ENV was read.
     it 'reads ENV when called with no argument' do
-      expect { described_class.from_env }.to raise_error(ArgumentError, /TEMPER_TOKEN/)
+      expect { described_class.from_env }.to raise_error(ArgumentError, /TEMPER_TOKEN.*also claims one/)
       ENV['TEMPER_AUTH'] = nil
       %w[TEMPER_M2M_CLIENT_ID TEMPER_M2M_CLIENT_SECRET TEMPER_M2M_TOKEN_URL TEMPER_M2M_AUDIENCE]
         .each { |name| ENV[name] = nil }

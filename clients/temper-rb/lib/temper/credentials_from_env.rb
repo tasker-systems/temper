@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'uri'
+
 module Temper
   # The one file in the gem that reads an environment, and only when a caller asks:
   # Temper::Credentials.from_env. Kept apart from the credential types so the source audit
@@ -125,12 +127,29 @@ module Temper
       # builds ClientCredentials directly. The other three fields are already non-empty
       # Strings, which is all the constructor asks of them.
       def usable_token_url(token_url)
+        refuse_userinfo(token_url)
         uri = Validate.require_endpoint(token_url, name: M2M_TOKEN_URL_VAR, allow_insecure_http: true)
         return token_url unless uri.scheme == 'http' && !Validate.loopback?(uri.host)
 
         raise ArgumentError,
               "#{M2M_TOKEN_URL_VAR} must be an https URL (or http to a loopback host): the client_secret " \
               'is sent to it; to accept plaintext http deliberately, construct ClientCredentials directly'
+      end
+
+      # Checked before the shared endpoint check, whose wording points at the constructor: a
+      # from_env caller's id and secret live in their own variables. A URL that does not parse
+      # is left to the endpoint check, which refuses it without echoing it.
+      def refuse_userinfo(token_url)
+        uri = begin
+          URI.parse(token_url)
+        rescue URI::Error
+          nil
+        end
+        return unless uri&.userinfo
+
+        raise ArgumentError,
+              "#{M2M_TOKEN_URL_VAR} must not carry userinfo (user:password@); the client id and secret belong in " \
+              "#{M2M_REQUIRED_VARS[0]} and #{M2M_REQUIRED_VARS[1]}"
       end
     end
     private_constant :EnvReader
