@@ -32,14 +32,8 @@ from temper.connection import (
     reset_connection,
     with_token,
 )
-from temper.credentials import (
-    Ambient,
-    BearerToken,
-    ClientCredentials,
-    Credentials,
-    EnvCredentials,
-    credentials_from_env,
-)
+from temper.credentials import Ambient, BearerToken, ClientCredentials, Credentials
+from temper.credentials_from_env import EnvCredentials, credentials_from_env
 from temper.errors import (
     BadRequest,
     Conflict,
