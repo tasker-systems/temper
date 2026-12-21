@@ -1,7 +1,7 @@
 #![cfg(feature = "test-db")]
 //! Which acts move a resource's event trail: an edge is its own element, so asserting,
-//! faceting and retracting an edge that touches a resource leave that resource's trail where it
-//! was, and move the edge's.
+//! retyping, reweighting, faceting and retracting an edge that touches a resource leave that
+//! resource's trail where it was, and move the edge's.
 //!
 //! `element_trail_node` gathers a resource's events by payload key (`resource_id`, an `owner`
 //! naming the resource, or a `block_id` of one of its blocks). An edge's events carry `edge_id`,
@@ -20,6 +20,10 @@ use uuid::Uuid;
 use temper_core::types::element_trail::{ElementKind, EventTrail};
 use temper_core::types::ids::ProfileId;
 use temper_services::services::event_service;
+use temper_substrate::affinity::EdgeKind;
+use temper_substrate::events::{fire, SeedAction};
+use temper_substrate::ids::{EdgeId, EntityId};
+use temper_substrate::payloads::EdgePolarity;
 
 use edge_erasure::{authored, edge, facet, fold, resource, world, World};
 
@@ -38,8 +42,33 @@ fn kinds(t: &EventTrail) -> Vec<&str> {
     t.events.iter().map(|e| e.kind.as_str()).collect()
 }
 
-/// FAILS IF an edge's assert, facet or retract lands on either endpoint's trail, or if the edge's
-/// own trail does not move with each of them.
+/// Fire one edge act through the real write path.
+async fn edge_act(pool: &PgPool, act: SeedAction<'_>) {
+    let mut conn = pool.acquire().await.expect("acquire");
+    fire(&mut conn, act).await.expect("the edge act");
+}
+
+async fn retype(pool: &PgPool, w: &World, e: EdgeId) {
+    let act = SeedAction::RelationshipRetype {
+        edge: e,
+        kind: EdgeKind::Near,
+        polarity: EdgePolarity::Forward,
+        emitter: EntityId::from(w.emitter),
+    };
+    edge_act(pool, act).await;
+}
+
+async fn reweight(pool: &PgPool, w: &World, e: EdgeId) {
+    let act = SeedAction::RelationshipReweight {
+        edge: e,
+        weight: 0.5,
+        emitter: EntityId::from(w.emitter),
+    };
+    edge_act(pool, act).await;
+}
+
+/// FAILS IF an edge's assert, retype, reweight, facet or retract lands on either endpoint's trail,
+/// or if the edge's own trail does not move with each of them.
 #[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
 async fn an_edge_act_moves_the_edge_trail_and_leaves_its_endpoints_trails(pool: PgPool) {
     let w = world(&pool).await;
@@ -54,6 +83,8 @@ async fn an_edge_act_moves_the_edge_trail_and_leaves_its_endpoints_trails(pool: 
     );
 
     let e = edge(&pool, &w, a, b, "a leads to b", authored("fixture")).await;
+    retype(&pool, &w, e).await;
+    reweight(&pool, &w, e).await;
     facet(&pool, &w, e, json!({ "status": "checked" })).await;
     fold(&pool, &w, e).await;
 
@@ -77,9 +108,11 @@ async fn an_edge_act_moves_the_edge_trail_and_leaves_its_endpoints_trails(pool: 
         kinds(&edge_trail),
         [
             "relationship_asserted",
+            "relationship_retyped",
+            "relationship_reweighted",
             "property_asserted",
             "relationship_folded"
         ],
-        "the edge's own trail moves with its assert, its facet and its retract"
+        "the edge's own trail moves with each of its acts"
     );
 }
