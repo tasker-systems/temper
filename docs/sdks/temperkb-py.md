@@ -57,7 +57,8 @@ credentials = temper.ClientCredentials(
     token_url=os.environ["TEMPER_M2M_TOKEN_URL"],
     client_id=os.environ["TEMPER_M2M_CLIENT_ID"],
     client_secret=os.environ["TEMPER_M2M_CLIENT_SECRET"],
-    audience=os.environ.get("TEMPER_M2M_AUDIENCE") or None,  # Auth0 only; omit for a temper-issued tmpr_ id
+    # Auth0 only; omit for a temper-issued tmpr_ id
+    audience=os.environ.get("TEMPER_M2M_AUDIENCE") or None,
 )
 client = temper.Client(credentials)
 ```
