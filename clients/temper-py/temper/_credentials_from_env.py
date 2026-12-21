@@ -13,7 +13,14 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import final
 
-from temper.credentials import Ambient, BearerToken, ClientCredentials, Credentials
+from temper._validate import require_endpoint, require_opaque
+from temper.credentials import (
+    Ambient,
+    BearerToken,
+    ClientCredentials,
+    Credentials,
+    _require_secret,
+)
 
 _TEMPER_AUTH = "TEMPER_AUTH"
 _TEMPER_TOKEN = "TEMPER_TOKEN"
@@ -62,8 +69,11 @@ def credentials_from_env(env: Mapping[str, str] = os.environ) -> EnvCredentials:
     3. ``TEMPER_TOKEN`` set: returns `BearerToken`.
     4. Nothing set: refused.
 
-    Every refusal is a `ValueError`, and no message carries a token or secret: a variable
-    is named, never echoed, except a ``TEMPER_AUTH`` value shaped like a mode name. A
+    Every refusal is a `ValueError` that names the variable, never the credential type's
+    parameter, and no message carries a token or secret: a value is never echoed, except
+    a ``TEMPER_AUTH`` value shaped like a mode name. A ``TEMPER_M2M_TOKEN_URL`` must be
+    https, or plain http to a loopback host; for anything else construct
+    `ClientCredentials` yourself. A
     value that is not valid text (a lone surrogate, which is how `os.environ` carries a
     non-UTF-8 byte) is refused rather than read as unset, as the CLI does.
     """
@@ -99,15 +109,24 @@ def credentials_from_env(env: Mapping[str, str] = os.environ) -> EnvCredentials:
             )
         if token is not None:
             raise ValueError(_two_claims("TEMPER_M2M_*", [_TEMPER_TOKEN]))
+        audience = values[_M2M_AUDIENCE]
+        # Checked here, field by field, so a refusal names the variable the operator set
+        # rather than the constructor's parameter, and offers nothing this helper cannot do.
+        _check_token_url(token_url)
+        require_opaque(client_id, _M2M_CLIENT_ID)
+        _check_client_secret(client_secret)
+        if audience is not None:
+            require_opaque(audience, _M2M_AUDIENCE)
         machine = ClientCredentials(
             token_url=token_url,
             client_id=client_id,
             client_secret=client_secret,
-            audience=values[_M2M_AUDIENCE],
+            audience=audience,
         )
         return EnvCredentials(credentials=machine, device_id=device_id)
 
     if token is not None:
+        require_opaque(token, _TEMPER_TOKEN)
         return EnvCredentials(credentials=BearerToken(token), device_id=device_id)
 
     raise ValueError(
@@ -127,6 +146,41 @@ def _read(env: Mapping[str, str], name: str) -> str | None:
     if any("\ud800" <= ch <= "\udfff" for ch in value):
         raise ValueError(f"{name} is set but is not valid UTF-8 text; fix or unset it")
     return value
+
+
+def _check_token_url(value: str) -> None:
+    """The constructor's endpoint rule, reported under the variable's name.
+
+    Its own refusals name `token_url`, and the plaintext one offers `allow_insecure_http`,
+    which this helper does not take. Raised outside the `except`, so nothing is chained:
+    a parser's message can quote part of the URL.
+    """
+    try:
+        require_endpoint(value, name=_M2M_TOKEN_URL)
+    except ValueError:
+        pass
+    else:
+        return
+    raise ValueError(
+        f"{_M2M_TOKEN_URL} must be an absolute https URL with no userinfo, query or "
+        f"fragment; plain http is accepted only to a loopback host"
+    )
+
+
+def _check_client_secret(value: str) -> None:
+    """The constructor's secret rule, reported under the variables' names."""
+    require_opaque(value, _M2M_CLIENT_SECRET)
+    try:
+        # Past `require_opaque`, its one remaining refusal is a `tmpr_` prefix.
+        _require_secret(value)
+    except ValueError:
+        pass
+    else:
+        return
+    raise ValueError(
+        f"{_M2M_CLIENT_SECRET} starts with `tmpr_`, the prefix on a temper client id; "
+        f"{_M2M_CLIENT_ID} and {_M2M_CLIENT_SECRET} look swapped"
+    )
 
 
 def _shown_mode(value: str) -> str:
