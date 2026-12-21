@@ -194,8 +194,22 @@ async fn world(app: &common::E2eTestApp) -> World {
     let unreadable = create_resource(pool, "unreadable").await;
     home_resource(pool, unreadable, ctx_other, other).await;
 
-    insert_event(pool, "resource_created", entity, ctx, json!({"resource_id": a})).await;
-    insert_event(pool, "resource_created", entity, ctx, json!({"resource_id": b})).await;
+    insert_event(
+        pool,
+        "resource_created",
+        entity,
+        ctx,
+        json!({"resource_id": a}),
+    )
+    .await;
+    insert_event(
+        pool,
+        "resource_created",
+        entity,
+        ctx,
+        json!({"resource_id": b}),
+    )
+    .await;
     insert_event(
         pool,
         "resource_created",
@@ -273,7 +287,11 @@ async fn positions_answer_each_element_in_order_as_its_trail_does(pool: sqlx::Pg
     let (status, answer) = positions(&app, &app.token, &body).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
     let entries = answer["positions"].as_array().expect("positions array");
-    assert_eq!(entries.len(), requested.len(), "one entry per request: {answer}");
+    assert_eq!(
+        entries.len(),
+        requested.len(),
+        "one entry per request: {answer}"
+    );
 
     for (i, ((kind, id), entry)) in requested.iter().zip(entries).enumerate() {
         assert_eq!(entry["element_kind"], *kind, "entry {i}: {entry}");

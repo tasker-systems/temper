@@ -2096,7 +2096,10 @@ async fn heads_match_trails(pool: &PgPool) -> usize {
         .expect("element_trail_heads");
         heads.sort();
         expected.sort();
-        assert_eq!(heads, expected, "profile {profile}: the batch ends where each trail ends");
+        assert_eq!(
+            heads, expected,
+            "profile {profile}: the batch ends where each trail ends"
+        );
     }
     seen
 }

@@ -303,7 +303,11 @@ async fn a_batch_position_read_spends_one_graph_unit(pool: PgPool) {
     let positions = "/api/graph/elements/positions";
 
     let resp = send(&app, &who, reqwest::Method::POST, positions, batch.clone()).await;
-    assert_eq!(resp.status().as_u16(), 200, "the batch is inside the budget");
+    assert_eq!(
+        resp.status().as_u16(),
+        200,
+        "the batch is inside the budget"
+    );
     let resp = send(
         &app,
         &who,
