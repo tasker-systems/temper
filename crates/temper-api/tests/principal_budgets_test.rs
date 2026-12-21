@@ -393,6 +393,34 @@ async fn an_oversized_position_body_is_refused_before_parsing_and_spends_one_uni
     assert_refused(resp, "the batch after a 413 and an admitted batch").await;
 }
 
+/// **The position read's body limit binds that route alone.** The limit is a layer in
+/// `graph_routes`, which axum applies only to the routes added before it, so the positions route
+/// is mounted first. A body twice the limit sent to another graph POST, the cognitive map slice,
+/// reaches that handler's `Json` extractor under the gated tier's 25 MiB and is refused `400` as
+/// not JSON, not `413`. Fails if the layer covers the other graph routes too (the slice answers
+/// `413`).
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn the_position_body_limit_does_not_bind_the_other_graph_routes(pool: PgPool) {
+    use temper_api::routes::ELEMENT_POSITIONS_MAX_BODY_BYTES;
+
+    let app = app_with(pool, per_hour(100, 100), RateLimitMode::Enforce).await;
+    let who = caller(&app.pool).await;
+    let resp = app
+        .client
+        .post(app.url(&format!("/api/cogmaps/{}/graph/slice", Uuid::now_v7())))
+        .header("Authorization", format!("Bearer {}", who.token))
+        .header("Content-Type", "application/json")
+        .body("x".repeat(2 * ELEMENT_POSITIONS_MAX_BODY_BYTES))
+        .send()
+        .await
+        .expect("request failed");
+    assert_eq!(
+        resp.status().as_u16(),
+        400,
+        "the slice parses a body past the position read's limit, and refuses it as not JSON"
+    );
+}
+
 /// **GCRA witness.** From idle a door admits its burst at once, then refuses; the refusal names
 /// the moment the next call fits (one emission interval at the sustained rate, here one second),
 /// and a refusal never moves the door's state, so calling into a refusal does not push the

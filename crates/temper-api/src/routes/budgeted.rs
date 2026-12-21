@@ -58,11 +58,17 @@ pub(super) fn graph_routes() -> OpenApiRouter<AppState> {
 
 /// The body limit of `POST /api/graph/elements/positions`, sized from the element cap.
 ///
-/// One element written compactly is at most 60 bytes: `{"kind":"node","id":"` (21), a hyphenated
-/// uuid (36), `"}` (2) and a separating comma (1). At the cap that is 200 × 60 = 12,000 bytes,
-/// inside a 15-byte `{"elements":[]}` envelope. The limit allows four times that per element plus
-/// 1 KiB, so 200 × 240 + 1,024 = 49,024 bytes: room for indented JSON (a two-space pretty print
-/// is under 90 bytes an element), and a body past it is refused `413` before it is parsed.
+/// The arithmetic assumes the hyphenated uuid form every client sends. One element so written
+/// compactly is 60 bytes: `{"kind":"node","id":"` (21), the uuid (36), `"}` (2) and a separating
+/// comma (1), so 200 × 60 = 12,000 bytes inside a 15-byte `{"elements":[]}` envelope. The other
+/// forms the uuid parser accepts are longer: a `urn:uuid:` uuid makes the element 69 bytes. The
+/// limit is four times the hyphenated element plus 1 KiB, 200 × 240 + 1,024 = 49,024 bytes: room
+/// for the `urn:uuid:` form, for braces, and for indented JSON (a two-space pretty print is under
+/// 90 bytes an element).
+///
+/// It is not room for every legal body. JSON that is legal but unusual, such as heavy `\u`
+/// escaping, unbounded whitespace or extra fields the parser would ignore, can carry 200 elements
+/// past it, and such a body is refused `413` before it is parsed, like any body past the limit.
 pub const ELEMENT_POSITIONS_MAX_BODY_BYTES: usize = MAX_ELEMENT_POSITIONS * 60 * 4 + 1024;
 
 /// `GET /api/resources` — `PrincipalDoor::List`. Create shares the path and stays in

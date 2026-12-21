@@ -119,9 +119,9 @@ pub struct ElementPosition {
 pub struct ElementPositionEntry {
     pub element_kind: ElementKind,
     pub element_id: Uuid,
-    /// The newest event by event id, or `null` where the element's trail is empty: the element does not
-    /// exist, the caller cannot read it, or it has no event the caller may see. These are one
-    /// answer, as they are on the trail read.
+    /// The newest event by event id, or `null` where the element's trail is empty: the element
+    /// does not exist, the caller cannot read it, or it has no event the caller may see. These
+    /// are one answer, as they are on the trail read.
     pub newest: Option<ElementPosition>,
 }
 
