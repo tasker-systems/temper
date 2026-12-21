@@ -28,6 +28,8 @@ const LABEL: &str = "jane roe told us";
 const REASONING: &str = "jane roe said so on the call";
 
 struct Edged {
+    /// The world's profile, which reads the edge.
+    profile: Uuid,
     edge: EdgeId,
     asserted: Uuid,
     facet: Uuid,
@@ -58,6 +60,7 @@ async fn edged(pool: &PgPool) -> Edged {
     let o_facet = facet(pool, &w, o, json!({ "node_label": "elsewhere" })).await;
 
     Edged {
+        profile: w.profile,
         edge: e,
         asserted,
         facet: facet_ev,
@@ -98,6 +101,51 @@ async fn the_edge_trail_is_its_own_events_its_facets_and_its_phantom_reassertion
         };
         assert_eq!(ty, expected, "event {id} carries its type");
     }
+}
+
+/// FAILS IF the batch position read leaves out the historical re-assertions: the phantom is the
+/// newest event on this edge's trail, so the batch must end on it, exactly where the single edge
+/// trail ends. Without that arm the batch would end on the facet event.
+#[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
+async fn the_batch_position_read_ends_on_a_phantom_reassertion(pool: PgPool) {
+    let w = edged(&pool).await;
+    assert!(
+        w.phantom > w.facet && w.phantom > w.asserted,
+        "the fixture appends the re-assertion last, so it is the newest by id"
+    );
+
+    let trail_newest: Option<Uuid> = sqlx::query_scalar(
+        "SELECT event_id FROM element_trail_edge($1, $2) ORDER BY event_id DESC LIMIT 1",
+    )
+    .bind(w.profile)
+    .bind(w.edge.uuid())
+    .fetch_optional(&pool)
+    .await
+    .expect("the single edge trail");
+    assert_eq!(
+        trail_newest,
+        Some(w.phantom),
+        "the single trail ends on the re-assertion"
+    );
+
+    let heads: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
+        "SELECT element_id, event_id, kind \
+           FROM element_trail_heads($1, '{}'::uuid[], ARRAY[$2]::uuid[])",
+    )
+    .bind(w.profile)
+    .bind(w.edge.uuid())
+    .fetch_all(&pool)
+    .await
+    .expect("the batch position read");
+    assert_eq!(
+        heads,
+        vec![(
+            w.edge.uuid(),
+            w.phantom,
+            "relationship_asserted".to_string()
+        )],
+        "the batch ends where the single trail ends: on the re-assertion"
+    );
 }
 
 /// FAILS IF the edge derivation leaves the label, a facet mark or the authorship reasoning of an
