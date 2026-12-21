@@ -52,7 +52,9 @@ DEBUG = os.environ.get("TEMPER_AUTH")
 EOF
     cat > "${root}/temper-rb/lib/temper/credentials.rb" <<'EOF'
 # ENV is never read here; this is the CLI's TEMPER_AUTH=ambient.
+# Credentials.from_env is the caller's to call.
 HTTP_ENV_VAR = 1
+FIELDS = from_env_fields(credentials_from_env_ok: 1)
 EOF
     cat > "${root}/temper-rb/lib/temper/generated/configuration.rb" <<'EOF'
 DEBUG = ENV['TEMPER_AUTH']
@@ -238,11 +240,17 @@ EOF
 bite "ts: a .mts file is scanned" temper-ts/src/x.mts <<'EOF'
 use(process.env.A);
 EOF
-bite "ts process alias: = globalThis.process" temper-ts/src/x.ts <<'EOF'
+bite "ts globalThis process: = globalThis.process" temper-ts/src/x.ts <<'EOF'
 const p = globalThis.process;
 EOF
-bite "ts process alias: destructured from globalThis.process" temper-ts/src/x.ts <<'EOF'
+bite "ts globalThis process: destructured from globalThis.process" temper-ts/src/x.ts <<'EOF'
 const { env } = globalThis.process;
+EOF
+bite "ts globalThis process: = globalThis?.process" temper-ts/src/x.ts <<'EOF'
+const p = globalThis?.process;
+EOF
+bite "ts globalThis process: a cast, (globalThis as any).process" temper-ts/src/x.ts <<'EOF'
+const p = (globalThis as any).process;
 EOF
 
 # --- any language ---
@@ -381,6 +389,20 @@ creds = Temper::Credentials::from_env({})
 EOF
 bite "rb call: send(:from_env)" temper-rb/lib/temper/client.rb <<'EOF'
 creds = Temper::Credentials.public_send(:from_env, {})
+EOF
+bite "rb call: a receiverless from_env inside Temper::Credentials" temper-rb/lib/temper/credentials.rb <<'EOF'
+module Temper
+  module Credentials
+    def self.default = from_env
+  end
+end
+EOF
+bite "rb call: a receiverless from_env with arguments" temper-rb/lib/temper/credentials.rb <<'EOF'
+module Temper
+  module Credentials
+    DEFAULT = from_env({})
+  end
+end
 EOF
 
 # --- scope ---

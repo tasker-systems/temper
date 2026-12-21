@@ -47,9 +47,12 @@
 #   py: `credentials_from_env(`, however the name arrived (a direct import, the package's
 #       re-export, `temper._credentials_from_env.credentials_from_env(`).
 #   ts: `credentialsFromEnv(`.
-#   rb: `.from_env`, `::from_env` or `:from_env` (a `send`), the gem's only from_env being the
-#       helper's: the gem's entry point requires the helper, so any gem file could otherwise call
-#       it without a require of its own.
+#   rb: `from_env` as a word, with a receiver (`Credentials.from_env`, `::from_env`), without one
+#       (`from_env` inside Temper::Credentials, which the helper reopens) or as a symbol (`send`),
+#       the gem's only from_env being the helper's: the gem's entry point requires the helper, so
+#       any gem file could otherwise call it without a require of its own.
+# A string that names the call trips these too, outside a whole-line comment: a refusal message or
+# docstring says "the environment helper", not the call.
 #
 # WHAT IT FORBIDS — keyed on the import or the identifier, not on one spelling of the read
 #   py: importing os, posix or nt at all (`import os`, `import os.path`, `import sys, os`,
@@ -57,8 +60,9 @@
 #       importing dotenv, any `os.environ`, `os.environb`, `os.getenv` or `os.putenv`, and a
 #       call to `getenv(` however it arrived. The hand-written package imports none of these.
 #   rb: the ENV constant, as a word (`ENV.fetch`, `ENV[...]`, `const_get(:ENV)`).
-#   ts: `process` followed by `.`, `?.` or `[`; `= process` or `= globalThis.process`; an import
-#       or require of "process" or "node:process"; import.meta.env, Deno.env and Bun.env.
+#   ts: `process` followed by `.`, `?.` or `[`; `= process`; globalThis and `process` in one
+#       statement (`globalThis.process`, `globalThis?.process`, `(globalThis as any).process`); an
+#       import or require of "process" or "node:process"; import.meta.env, Deno.env and Bun.env.
 #   any: TEMPER_AUTH inside a string literal, quoted on both sides.
 #
 # COMMENTS. A line that is wholly a comment is skipped: `#` in py and rb; `//`, and a line that
@@ -82,8 +86,9 @@
 #   - what a helper reads. An exempt file is exempt from every clause; that it reads only the
 #     contract's variables is review's and the SDK's own tests' to hold.
 #   - a helper reached without its name and an argument list: bound to another name first
-#     (`f = credentials_from_env; f()`), looked up by a string (getattr, `obj[name]`), or passed as
-#     a value. The call clauses see the name called, not every route to the function.
+#     (`f = credentials_from_env; f()`), looked up by a string (getattr, `obj[name]`), passed as
+#     a value, or in ts called as `credentialsFromEnv?.()` or `credentialsFromEnv.call(...)`. The
+#     call clauses see the name called, not every route to the function.
 #   - process taken from globalThis by destructuring (`const { process: p } = globalThis`) or
 #     passed as an argument (`use(process)`): matching either would also match ordinary code.
 #
@@ -113,7 +118,8 @@ the ENV constant	\bENV\b
 EOF
 read -r -d '' TS_CLAUSES <<'EOF' || true
 process member	\bprocess[[:space:]]*(\.|\?\.|\[)
-process alias	=[[:space:]]*(globalThis\.)?process\b
+process alias	=[[:space:]]*process\b
+globalThis process	\bglobalThis\b[^;]*\bprocess\b
 process import	(from[[:space:]]*|require[[:space:]]*\([[:space:]]*)["'](node:)?process["']
 import.meta.env	\bimport\.meta\.env\b
 Deno.env	\bDeno\.env\b
@@ -126,7 +132,7 @@ read -r -d '' PY_CALL_CLAUSES <<'EOF' || true
 helper call	\bcredentials_from_env[[:space:]]*\(
 EOF
 read -r -d '' RB_CALL_CLAUSES <<'EOF' || true
-helper call	(\.|:)from_env\b
+helper call	\bfrom_env\b
 EOF
 read -r -d '' TS_CALL_CLAUSES <<'EOF' || true
 helper call	\bcredentialsFromEnv[[:space:]]*\(
