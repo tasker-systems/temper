@@ -16,7 +16,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SetOidcConnectorRequest {
     /// The upstream issuer, exactly as its `id_token`s carry `iss` (an `https://` URL, compared
-    /// byte for byte, trailing slash included). Discovery, keys and endpoints come from it.
+    /// byte for byte, trailing slash included), and the issuer its discovery document is
+    /// published under.
     pub issuer: String,
     /// The client id this instance presents to the upstream.
     pub client_id: String,

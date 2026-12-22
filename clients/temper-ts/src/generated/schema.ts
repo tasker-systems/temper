@@ -11808,7 +11808,8 @@ export interface components {
             client_id: string;
             /**
              * @description The upstream issuer, exactly as its `id_token`s carry `iss` (an `https://` URL, compared
-             *     byte for byte, trailing slash included). Discovery, keys and endpoints come from it.
+             *     byte for byte, trailing slash included), and the issuer its discovery document is
+             *     published under.
              */
             issuer: string;
             /**

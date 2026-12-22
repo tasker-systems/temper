@@ -61,9 +61,9 @@ fn refuse_bad_key(key: &str) -> ApiResult<()> {
 /// A value carried byte for byte to the upstream or compared byte for byte with one: non-empty and
 /// free of whitespace.
 fn refuse_blank(name: &str, value: &str) -> ApiResult<()> {
-    if value.is_empty() || value.chars().any(char::is_whitespace) {
+    if value.is_empty() || value.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err(bad(format!(
-            "{name} must be non-empty and contain no whitespace"
+            "{name} must be non-empty and contain no whitespace or control characters"
         )));
     }
     Ok(())
@@ -72,7 +72,8 @@ fn refuse_blank(name: &str, value: &str) -> ApiResult<()> {
 /// The issuer is the value an upstream `id_token`'s `iss` must equal byte for byte, and the issuer
 /// its discovery document is published under. So it must be an `https://` URL whose authority is a
 /// bare host with an optional numeric port: no userinfo (`https://a@b/` names host `b`), no
-/// brackets, no second colon, no backslash, and no query or fragment. The path is kept as written, trailing slash included.
+/// brackets, no second colon, no backslash, and no query or fragment. The path is kept as
+/// written, trailing slash included.
 fn refuse_bad_issuer(issuer: &str) -> ApiResult<()> {
     refuse_blank("issuer", issuer)?;
     let rest = issuer.strip_prefix("https://").unwrap_or("");
@@ -88,8 +89,8 @@ fn refuse_bad_issuer(issuer: &str) -> ApiResult<()> {
         || issuer.contains(['?', '#', '\\'])
     {
         return Err(bad(
-            "issuer must be an https:// URL with a bare host, an optional numeric port, no userinfo \
-             and no query or fragment, exactly as the upstream's id_tokens carry it in `iss`",
+            "issuer must be an https:// URL with a bare host, an optional numeric port, no userinfo, \
+             no backslash and no query or fragment, exactly as the upstream's id_tokens carry it in `iss`",
         ));
     }
     Ok(())
@@ -315,6 +316,19 @@ mod tests {
             assert!(
                 validate("auth0", &req(issuer, "neon_auth", &[]), "neon_auth").is_err(),
                 "{issuer} should be refused"
+            );
+        }
+    }
+
+    #[test]
+    fn a_control_character_in_any_value_is_refused() {
+        for bad in ["a\u{0}b", "a\u{1c}b", "a\u{7f}b"] {
+            let issuer = format!("https://{bad}.example.com/");
+            assert!(validate("auth0", &req(&issuer, "neon_auth", &[]), "neon_auth").is_err());
+            let prefixed = req("https://tenant.example.com/", "neon_auth", &[bad]);
+            assert!(
+                validate("auth0", &prefixed, "neon_auth").is_err(),
+                "{bad:?}"
             );
         }
     }

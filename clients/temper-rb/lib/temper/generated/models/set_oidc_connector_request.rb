@@ -22,7 +22,7 @@ module Temper::Generated
     # The client id this instance presents to the upstream.
     attr_accessor :client_id
 
-    # The upstream issuer, exactly as its `id_token`s carry `iss` (an `https://` URL, compared byte for byte, trailing slash included). Discovery, keys and endpoints come from it.
+    # The upstream issuer, exactly as its `id_token`s carry `iss` (an `https://` URL, compared byte for byte, trailing slash included), and the issuer its discovery document is published under.
     attr_accessor :issuer
 
     # The provider tag the connector's subjects resolve under. It must equal this deployment's `AUTH_PROVIDER_NAME`.

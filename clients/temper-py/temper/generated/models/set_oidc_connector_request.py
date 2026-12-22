@@ -29,7 +29,7 @@ class SetOidcConnectorRequest(BaseModel):
     """ # noqa: E501
     active: StrictBool = Field(description="Whether this is to be the active connector. Activating one while another is active is refused.")
     client_id: StrictStr = Field(description="The client id this instance presents to the upstream.")
-    issuer: StrictStr = Field(description="The upstream issuer, exactly as its `id_token`s carry `iss` (an `https://` URL, compared byte for byte, trailing slash included). Discovery, keys and endpoints come from it.")
+    issuer: StrictStr = Field(description="The upstream issuer, exactly as its `id_token`s carry `iss` (an `https://` URL, compared byte for byte, trailing slash included), and the issuer its discovery document is published under.")
     provider_tag: StrictStr = Field(description="The provider tag the connector's subjects resolve under. It must equal this deployment's `AUTH_PROVIDER_NAME`.")
     verified_email_sub_prefixes: List[StrictStr] = Field(description="The `sub` prefixes whose upstream `email_verified: true` is believed (for example `google-oauth2|`). Empty believes none. No prefix may be empty.")
     __properties: ClassVar[List[str]] = ["active", "client_id", "issuer", "provider_tag", "verified_email_sub_prefixes"]
