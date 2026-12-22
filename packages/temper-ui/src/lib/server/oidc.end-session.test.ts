@@ -74,7 +74,9 @@ describe('endRefreshChain', () => {
 
 		await endRefreshChain(TOKEN);
 
+		expect(sent).toHaveLength(1);
 		expect(sent.filter((s) => s.init?.method === 'POST')).toEqual([]);
+		expect(sent.every((s) => !s.url.includes(TOKEN))).toBe(true);
 	});
 
 	it('throws on a refusal, and the error does not carry the token', async () => {

@@ -191,7 +191,9 @@ describe("end-session endpoint", () => {
         const res = await frontChannel({ client_id: "ui", post_logout_redirect_uri: UI_HOME });
         expect(res.status).toBe(200);
         expect(res.headers.get("location")).toBeNull();
-        expect(errorSpy.mock.calls.some((call) => String(call[1]).includes("AS_POST_LOGOUT_REDIRECTS"))).toBe(true);
+        expect(
+          errorSpy.mock.calls.some((call) => String(call[1]).includes("AS_POST_LOGOUT_REDIRECTS")),
+        ).toBe(true);
       } finally {
         errorSpy.mockRestore();
       }

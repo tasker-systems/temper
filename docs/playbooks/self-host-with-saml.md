@@ -540,7 +540,8 @@ What sign-out ends, and what it does not:
 - **Access tokens already issued stay valid until they expire** (`AS_ACCESS_TTL_SECONDS`, 15
   minutes by default). Sign-out ends the chain that would renew them; it does not recall them.
   A refresh already in flight when the chain ends (another open tab, say) can still return one
-  access token; it, too, lasts only until it expires, and nothing can renew it.
+  access token, and the browser that made it can stay signed in until that token expires; nothing
+  can renew it.
 
 ## Connect MCP clients (Claude Desktop / Claude Code)
 

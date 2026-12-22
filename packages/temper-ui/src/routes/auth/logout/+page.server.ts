@@ -10,8 +10,9 @@
  * redirect (`AS_POST_LOGOUT_REDIRECTS` on temper's own authorization server, Allowed Logout URLs
  * on Auth0).
  *
- * Each call to the provider is held to `PROVIDER_STEP_DEADLINE_MS`, so a provider that never
- * answers cannot hold the response — and with it the cookie deletion — past the platform's limit.
+ * Everything sign-out asks of the provider, discovery included, shares one budget,
+ * `PROVIDER_BUDGET_MS`, so a provider that never answers cannot hold the response — and with it
+ * the cookie deletion — past the platform's limit.
  *
  * The page continues by itself rather than this action answering with a redirect: the UI's
  * Content-Security-Policy restricts `form-action` to 'self', which browsers also apply to a
@@ -22,19 +23,27 @@ import { APP_BASE_URL, endRefreshChain, logoutUrl } from '$lib/server/oidc';
 import { clearSession, readSession } from '$lib/server/session';
 import type { Actions, PageServerLoad } from './$types';
 
-/** The longest sign-out waits on any one call to the provider, discovery included. */
-const PROVIDER_STEP_DEADLINE_MS = 5000;
+/** The longest sign-out waits on the provider, all of its calls together. */
+const PROVIDER_BUDGET_MS = 5000;
 
-/** Settles with `step`, or rejects once `PROVIDER_STEP_DEADLINE_MS` has passed. */
-function withinDeadline<T>(step: Promise<T>, what: string): Promise<T> {
+/**
+ * One deadline for everything sign-out asks of the provider: `race` settles with a step, or rejects
+ * once `PROVIDER_BUDGET_MS` has passed since the budget was opened.
+ */
+function providerBudget() {
 	let timer: ReturnType<typeof setTimeout> | undefined;
-	const deadline = new Promise<never>((_, reject) => {
+	const expired = new Promise<never>((_, reject) => {
 		timer = setTimeout(
-			() => reject(new Error(`${what} did not answer within ${PROVIDER_STEP_DEADLINE_MS} ms`)),
-			PROVIDER_STEP_DEADLINE_MS,
+			() => reject(new Error(`the provider did not answer within ${PROVIDER_BUDGET_MS} ms`)),
+			PROVIDER_BUDGET_MS,
 		);
 	});
-	return Promise.race([step, deadline]).finally(() => clearTimeout(timer));
+	// Handled here so an expiry between steps is not an unhandled rejection; each race still sees it.
+	expired.catch(() => {});
+	return {
+		race: <T>(step: Promise<T>): Promise<T> => Promise.race([step, expired]),
+		close: () => clearTimeout(timer),
+	};
 }
 
 export const load: PageServerLoad = async () => ({});
@@ -43,10 +52,11 @@ export const actions: Actions = {
 	default: async ({ cookies }) => {
 		const session = await readSession(cookies);
 		clearSession(cookies);
+		const budget = providerBudget();
 
 		if (session?.refreshToken) {
 			try {
-				await withinDeadline(endRefreshChain(session.refreshToken), 'the end-session request');
+				await budget.race(endRefreshChain(session.refreshToken));
 			} catch (err) {
 				console.error(
 					'sign-out: the provider did not end the refresh chain; the local session is cleared',
@@ -57,13 +67,14 @@ export const actions: Actions = {
 
 		let continueTo = APP_BASE_URL;
 		try {
-			continueTo = await withinDeadline(logoutUrl(APP_BASE_URL), 'provider discovery');
+			continueTo = await budget.race(logoutUrl(APP_BASE_URL));
 		} catch (err) {
 			console.error(
 				'sign-out: the provider end-session address could not be resolved; returning home',
 				err instanceof Error ? err.message : String(err),
 			);
 		}
+		budget.close();
 		return { continueTo };
 	},
 };

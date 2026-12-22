@@ -56,6 +56,13 @@ describe('POST /auth/logout', () => {
 		expect(result).toEqual({ continueTo: LOGOUT_URL });
 	});
 
+	it('clears the session before asking the provider anything', async () => {
+		await signOut();
+		const cleared = clearSession.mock.invocationCallOrder[0];
+		expect(cleared).toBeLessThan(endRefreshChain.mock.invocationCallOrder[0]);
+		expect(cleared).toBeLessThan(logoutUrl.mock.invocationCallOrder[0]);
+	});
+
 	it('finishes signing out when the authorization server does not answer, and never logs the token', async () => {
 		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
 		endRefreshChain.mockRejectedValue(new Error('The operation was aborted due to timeout'));
@@ -79,7 +86,7 @@ describe('POST /auth/logout', () => {
 		expect(clearSession).toHaveBeenCalledTimes(2);
 	});
 
-	it('finishes signing out within a bounded time when the provider never answers', async () => {
+	it('finishes signing out within one 5 s budget when the provider never answers', async () => {
 		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
 		vi.useFakeTimers();
 		try {
@@ -89,7 +96,8 @@ describe('POST /auth/logout', () => {
 			const pending = (async () => {
 				settled = await signOut();
 			})();
-			await vi.advanceTimersByTimeAsync(60_000);
+			// The whole provider portion shares one budget; a deadline per call would need twice this.
+			await vi.advanceTimersByTimeAsync(5000);
 			await pending;
 			expect(settled).toEqual({ continueTo: 'https://app.test' });
 			expect(clearSession).toHaveBeenCalledTimes(1);

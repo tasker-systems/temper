@@ -20,8 +20,8 @@ What changed:
   signed-out page. A malformed `AS_POST_LOGOUT_REDIRECTS` is logged and treated as unset.
 - The web UI's `/auth/logout` signs out only on a same-origin POST. A GET shows a sign-out button
   and signs nobody out. The POST clears the session cookie, and when the provider advertises the
-  extension field it asks the provider to end the refresh chain, with a 3 s timeout. A failure is
-  logged and sign-out still completes. The browser then continues to the provider's end-session
+  extension field it asks the provider to end the refresh chain. Everything sign-out asks of the
+  provider shares a 5 s budget; a failure or timeout is logged and sign-out still completes. The browser then continues to the provider's end-session
   address. The menu's Sign out entry is now a button that submits that POST.
 
 Who observes it:
