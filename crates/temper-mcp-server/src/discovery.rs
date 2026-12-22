@@ -60,10 +60,10 @@ fn protected_resource_metadata(base: &str, auth: &AuthConfig) -> ProtectedResour
 /// The authorization server this resource names, which must equal, byte for byte, the `issuer` of
 /// the RFC 8414 document a client then fetches for it (RFC 8414 §3.3).
 ///
-/// - **AS mode:** `AS_ISSUER` verbatim, trailing slash or not. `auth.issuer` is that value: boot
-///   refuses an AS instance whose `AUTH_ISSUER` differs from `AS_ISSUER` by a single byte
-///   (`parse_auth_config`). temper-cloud's `buildAsMetadata` serves the same string as `issuer`,
-///   and it is the `iss` the AS mints.
+/// - **AS mode:** `AS_ISSUER` verbatim, trailing slash or not. `auth.issuer` is that value:
+///   `parse_auth_config` trims surrounding whitespace from both variables and then refuses an AS
+///   instance whose `AUTH_ISSUER` differs from `AS_ISSUER` by a single byte. temper-cloud's
+///   `buildAsMetadata` serves the same string as `issuer`, and it is the `iss` the AS mints.
 /// - **External IdP:** `<MCP_BASE_URL>/`, the instance itself, because the document clients fetch
 ///   is the instance's own proxy, whose `issuer` is that string (`buildAuth0AsMetadata`). `base`
 ///   arrives with its trailing slashes trimmed, so the result is single-slashed.
@@ -254,10 +254,14 @@ mod tests {
     /// On an AS-mode instance the PRM names `AS_ISSUER` verbatim as its authorization server,
     /// with or without a trailing slash. temper-cloud's AS metadata serves the same string as its
     /// `issuer` (`buildAsMetadata`), and RFC 8414 §3.3 has a client compare the two exactly.
+    ///
+    /// The MCP base URL is a different host here, so the entry can only have come from the
+    /// issuer, never from a derivation of the base.
     #[test]
     fn an_as_instance_advertises_as_issuer_verbatim() {
         for issuer in ["https://temper.acme.com", "https://temper.acme.com/"] {
-            let meta = protected_resource_metadata("https://temper.acme.com", &temper_as(issuer));
+            let meta =
+                protected_resource_metadata("https://mcp.temper.acme.com", &temper_as(issuer));
             assert_eq!(
                 meta.authorization_servers,
                 vec![issuer.to_string()],

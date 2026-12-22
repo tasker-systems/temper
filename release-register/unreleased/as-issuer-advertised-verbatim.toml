@@ -16,9 +16,11 @@ the AS metadata stay single-slashed either way. An instance fronted by an extern
 unchanged: both documents name `<MCP_BASE_URL>/`.
 
 Who observes: MCP clients and anything else that reads the two documents on an AS instance. On
-upgrade, one advertised string moves to equal `AS_ISSUER`. With a slash-less `AS_ISSUER` (the
-form `temper admin saml provision` writes), the protected-resource entry drops its trailing slash;
-with a slashed `AS_ISSUER`, the AS metadata `issuer` gains one. An MCP client that cached the
+upgrade, the protected-resource entry becomes `AS_ISSUER` where it was `<MCP_BASE_URL>/`, and the
+AS metadata `issuer` carries any trailing slash `AS_ISSUER` has. With a slash-less
+`AS_ISSUER` naming the instance's origin (the form `temper admin saml provision` writes), the
+protected-resource entry drops its trailing slash; with a slashed one, the AS metadata `issuer`
+gains it. An MCP client that cached the
 previous string may re-discover, re-register or sign in once. No configuration change is needed.
 Release relevance: signal-only.
 '''
