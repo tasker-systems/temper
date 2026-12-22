@@ -38,7 +38,9 @@ export interface ServableConnector {
 }
 
 /**
- * The connector together with its client secret, or the reason it may not serve a sign-in.
+ * The connector together with its client secret, or the reason it may not serve a sign-in. The two
+ * answers carry different keys (`servable`, `refused`) so that an `in` check tells them apart even
+ * where `strictNullChecks` is off, as it is in Vercel's per-entrypoint type check.
  *
  * Its `provider_tag` must equal this deployment's `AUTH_PROVIDER_NAME`, the provider label
  * temper-api resolves subjects under. A connector whose subjects would resolve under another
@@ -47,17 +49,17 @@ export interface ServableConnector {
  */
 export function servableConnector(
   connector: OidcConnector,
-): { ok: true; value: ServableConnector } | { ok: false; reason: string } {
+): { servable: ServableConnector } | { refused: string } {
   const provider = process.env.AUTH_PROVIDER_NAME?.trim();
   if (!provider) {
-    return { ok: false, reason: "AUTH_PROVIDER_NAME is not set" };
+    return { refused: "AUTH_PROVIDER_NAME is not set" };
   }
   if (provider !== connector.provider_tag) {
-    return { ok: false, reason: "the connector's provider_tag differs from AUTH_PROVIDER_NAME" };
+    return { refused: "the connector's provider_tag differs from AUTH_PROVIDER_NAME" };
   }
   const clientSecret = process.env[CLIENT_SECRET_ENV];
   if (!clientSecret) {
-    return { ok: false, reason: `${CLIENT_SECRET_ENV} is not set` };
+    return { refused: `${CLIENT_SECRET_ENV} is not set` };
   }
-  return { ok: true, value: { connector, clientSecret } };
+  return { servable: { connector, clientSecret } };
 }
