@@ -343,3 +343,172 @@ fn an_app_url_elsewhere_moves_the_ui_callback_and_its_sign_out_address_together(
     };
     assert_eq!(refused_setting(&config), "APP_URL");
 }
+
+/// The reason a hand-altered bundle is refused with.
+fn refusal_reason(alter: impl FnOnce(&mut SettingsBundle)) -> SettingsRefused {
+    let mut bundle = sample().derive();
+    alter(&mut bundle);
+    check(&bundle).expect_err("the altered bundle must be refused")
+}
+
+#[test]
+fn the_retired_issuer_rule_names_its_setting_ahead_of_the_api_boot_gate() {
+    // A bundle that breaks both the retired-issuer rule and another boot rule is refused for the
+    // retired issuer, so the refusal names AUTH_RETIRED_ISSUERS whichever reader the API has.
+    let refusal = refusal_reason(|b| {
+        *b.api.set_mut("AUTH_RETIRED_ISSUERS").unwrap() = BASE.into();
+        *b.api.set_mut("JWKS_URL").unwrap() = "https://elsewhere.example.org/oauth/jwks".into();
+    });
+    assert_eq!(refusal.setting, "AUTH_RETIRED_ISSUERS");
+}
+
+#[test]
+fn a_base_url_is_used_only_in_the_form_a_url_parser_reads_it() {
+    for base in [
+        "https://temper.example.org/.",
+        "https://temper.example.org\\",
+        "HTTPS://temper.example.org/",
+        "https://Temper.example.org/",
+        "https://temper.example.org:443/",
+    ] {
+        let config = OidcSettingsConfig {
+            base_url: base.into(),
+            ..sample()
+        };
+        assert_eq!(refused_setting(&config), "AS_ISSUER", "{base}");
+    }
+}
+
+#[test]
+fn a_connector_the_api_would_refuse_is_refused_here() {
+    for issuer in [
+        "https://user@idp.example.com/",
+        "HTTPS://idp.example.com/",
+        "https://idp.example.com/?tenant=1",
+        "https://[2001:db8::1]/",
+        "https://idp.example.com\\",
+        "https://idp.example.com:/",
+        "https://idp.example.com/\u{7f}",
+    ] {
+        assert_eq!(
+            refused_bundle(|b| b.connector.issuer = issuer.into()),
+            "connector issuer",
+            "{issuer:?}"
+        );
+    }
+    assert_eq!(
+        refused_bundle(|b| b.connector.client_id = "upstream\u{7f}0006".into()),
+        "connector client_id"
+    );
+    assert_eq!(
+        refused_bundle(|b| b.connector.verified_email_sub_prefixes = vec!["auth0\u{0}|".into()]),
+        "connector verified_email_sub_prefixes"
+    );
+    // A port and a path stay acceptable, as the API accepts them.
+    let mut bundle = sample().derive();
+    bundle.connector.issuer = "https://idp.example.com:8443/tenant/".into();
+    check(&bundle).expect("a numeric port and a path pass");
+}
+
+#[test]
+fn first_party_clients_that_share_an_id_are_refused() {
+    let config = OidcSettingsConfig {
+        mcp_client_id: "web-0002".into(),
+        ..sample()
+    };
+    assert_eq!(refused_setting(&config), "MCP_CLIENT_ID");
+
+    let config = OidcSettingsConfig {
+        desktop_client_id: Some("web-0002".into()),
+        ..sample()
+    };
+    assert_eq!(refused_setting(&config), "AS_CLIENTS");
+
+    let mut config = OidcSettingsConfig {
+        cli_client_id: "mcp-0003".into(),
+        ..sample()
+    };
+    config
+        .lifetimes
+        .retain(|(client_id, _, _)| client_id != "cli-0001");
+    assert_eq!(refused_setting(&config), "MCP_CLIENT_ID");
+
+    // The CLI and the desktop app register the same callback, so they may share an id.
+    let config = OidcSettingsConfig {
+        desktop_client_id: Some("cli-0001".into()),
+        ..sample()
+    };
+    render_checked(&config).expect("the CLI and the desktop app may share an id");
+}
+
+#[test]
+fn each_derived_ui_and_steward_value_must_be_the_one_derived() {
+    let ui = |name: &'static str, value: &'static str| {
+        refused_bundle(move |b| *b.ui.set_mut(name).unwrap() = value.into())
+    };
+    assert_eq!(
+        ui(
+            "OIDC_DISCOVERY_URL",
+            "https://temper.example.org/.well-known/openid-configuration"
+        ),
+        "OIDC_DISCOVERY_URL"
+    );
+    assert_eq!(
+        ui("OIDC_ISSUER", "https://temper.example.org"),
+        "OIDC_ISSUER"
+    );
+    assert_eq!(
+        ui("OIDC_AUDIENCE", "https://temper.example.org/"),
+        "OIDC_AUDIENCE"
+    );
+    for name in ["TEMPER_M2M_TOKEN_URL", "TEMPER_AUDITOR_M2M_TOKEN_URL"] {
+        assert_eq!(
+            refused_bundle(|b| *b.steward.set_mut(name).unwrap() =
+                "https://tenant.example-idp.com/oauth/token".into()),
+            name
+        );
+    }
+}
+
+#[test]
+fn api_values_outside_the_authorization_servers_bounds_are_refused() {
+    let api = |name: &'static str, value: &'static str| {
+        refused_bundle(move |b| *b.api.set_mut(name).unwrap() = value.into())
+    };
+    assert_eq!(api("AS_ACCESS_TTL_SECONDS", "0"), "AS_ACCESS_TTL_SECONDS");
+    assert_eq!(
+        api("AS_REFRESH_TTL_SECONDS", "1.5"),
+        "AS_REFRESH_TTL_SECONDS"
+    );
+    assert_eq!(
+        api("AS_REFRESH_CHAIN_MAX_SECONDS", "315360001"),
+        "AS_REFRESH_CHAIN_MAX_SECONDS"
+    );
+    assert_eq!(
+        api("AS_REFRESH_REPLAY_GRACE_SECONDS", "-1"),
+        "AS_REFRESH_REPLAY_GRACE_SECONDS"
+    );
+    assert_eq!(
+        api(
+            "AS_CLIENTS",
+            r#"{"cli-0001":["http://temper.example.org/api/auth/cli-callback"]}"#
+        ),
+        "AS_CLIENTS"
+    );
+}
+
+#[test]
+fn a_resolve_door_refusal_gives_its_real_reason() {
+    let refusal = refusal_reason(|b| {
+        *b.api.set_mut("INTERNAL_RESOLVE_URL").unwrap() =
+            "https://temper.example.org/internal/principal/resolve ".into()
+    });
+    assert_eq!(refusal.setting, "INTERNAL_RESOLVE_URL");
+    assert!(refusal.reason.contains("whitespace"), "{}", refusal.reason);
+
+    let refusal = refusal_reason(|b| {
+        *b.api.set_mut("INTERNAL_RESOLVE_URL").unwrap() =
+            "http://temper.example.org/internal/principal/resolve".into()
+    });
+    assert!(refusal.reason.contains("loopback"), "{}", refusal.reason);
+}

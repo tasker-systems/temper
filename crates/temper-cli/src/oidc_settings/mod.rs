@@ -226,15 +226,25 @@ impl OidcSettingsConfig {
             .unwrap_or_else(|| self.origin().to_owned())
     }
 
-    /// Derive the bundle. Derivation never refuses; [`check`] does.
-    pub fn derive(&self) -> SettingsBundle {
-        let issuer = self.base_url.clone();
+    /// The issuer: the base URL verbatim, trailing slash and all.
+    fn issuer(&self) -> String {
+        self.base_url.clone()
+    }
+
+    /// The API audience, `{base}/api`.
+    fn audience(&self) -> String {
+        format!("{}/api", self.origin())
+    }
+
+    fn provider(&self) -> String {
+        self.provider_name.clone().unwrap_or_default()
+    }
+
+    /// `AS_CLIENTS`: each first-party client's redirect addresses, then the extra clients'.
+    fn clients(&self) -> BTreeMap<String, Vec<String>> {
         let origin = self.origin();
-        let audience = format!("{origin}/api");
         let app_url = self.app_url();
         let cli_callback = format!("{origin}/api/auth/cli-callback");
-        let provider = self.provider_name.clone().unwrap_or_default();
-
         let mut clients: BTreeMap<String, Vec<String>> = BTreeMap::new();
         add_redirect(&mut clients, &self.cli_client_id, &cli_callback);
         add_redirect(
@@ -262,6 +272,11 @@ impl OidcSettingsConfig {
             }
         }
 
+        clients
+    }
+
+    /// `AS_CLIENT_LIFETIMES`, as `{client_id: {field: seconds}}`.
+    fn client_lifetimes(&self) -> BTreeMap<&str, BTreeMap<&str, u64>> {
         let mut lifetimes: BTreeMap<&str, BTreeMap<&str, u64>> = BTreeMap::new();
         for (client_id, field, seconds) in &self.lifetimes {
             lifetimes
@@ -270,6 +285,12 @@ impl OidcSettingsConfig {
                 .insert(field, *seconds);
         }
 
+        lifetimes
+    }
+
+    /// `AS_POST_LOGOUT_REDIRECTS`: the UI's `APP_URL`, then the extra addresses.
+    fn post_logout_redirects(&self) -> BTreeMap<String, Vec<String>> {
+        let app_url = self.app_url();
         let mut post_logout: BTreeMap<String, Vec<String>> = BTreeMap::new();
         add_redirect(&mut post_logout, &self.ui_client_id, &app_url);
         for (client_id, addresses) in &self.extra_post_logout {
@@ -278,9 +299,70 @@ impl OidcSettingsConfig {
             }
         }
 
+        post_logout
+    }
+
+    /// The first-party clients register different addresses under their ids, so two of them sharing
+    /// an id would merge one's redirects into the other's entry. The CLI and the desktop app
+    /// register the same callback, so they alone may share one. The refusal names the later
+    /// client's setting.
+    fn check_client_ids(&self) -> Result<(), SettingsRefused> {
+        let mut first_party: Vec<(&str, &'static str, &'static str)> = vec![
+            (&self.ui_client_id, "ui", "OIDC_CLIENT_ID"),
+            (&self.cli_client_id, "cli", "AS_CLIENTS"),
+            (&self.mcp_client_id, "mcp", "MCP_CLIENT_ID"),
+        ];
+        if let Some(slack) = &self.slack_link_client_id {
+            first_party.push((slack, "slack", "SLACK_LINK_CLIENT_ID"));
+        }
+        if let Some(desktop) = &self.desktop_client_id {
+            first_party.push((desktop, "desktop", "AS_CLIENTS"));
+        }
+        for (i, (id, role, setting)) in first_party.iter().enumerate() {
+            let shared = first_party[..i].iter().find(|(earlier, earlier_role, _)| {
+                earlier == id && !matches!((*earlier_role, *role), ("cli", "desktop"))
+            });
+            if let Some((_, earlier_role, _)) = shared {
+                return Err(refuse(
+                    *setting,
+                    format!(
+                        "the {role} client shares its id with the {earlier_role} client; each \
+                         first-party client needs its own AS_CLIENTS entry"
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Derive the bundle. Derivation never refuses; [`check`] does.
+    pub fn derive(&self) -> SettingsBundle {
+        SettingsBundle {
+            api: self.derive_api(),
+            ui: self.derive_ui(),
+            steward: self.derive_steward(),
+            connector: ConnectorRow {
+                connector_key: self.connector.connector_key.clone(),
+                issuer: self.connector.issuer.clone(),
+                client_id: self.connector.client_id.clone(),
+                provider_tag: self.provider(),
+                verified_email_sub_prefixes: self.connector.verified_email_sub_prefixes.clone(),
+                active: true,
+            },
+        }
+    }
+
+    fn derive_api(&self) -> ProjectSettings {
+        let issuer = self.issuer();
+        let origin = self.origin();
+        let audience = self.audience();
+        let provider = self.provider();
+        let clients = self.clients();
+        let lifetimes = self.client_lifetimes();
+        let post_logout = self.post_logout_redirects();
         let mut api = ProjectSettings::default();
         api.push("AS_ISSUER", issuer.clone());
-        api.push("AUTH_ISSUER", issuer.clone());
+        api.push("AUTH_ISSUER", issuer);
         api.push("JWKS_URL", format!("{origin}/oauth/jwks"));
         api.push("AS_AUDIENCE", audience.clone());
         api.push("AUTH_AUDIENCE", audience.clone());
@@ -320,8 +402,8 @@ impl OidcSettingsConfig {
             api.push("AUTH_RETIRED_ISSUERS", self.retired_issuers.join(","));
             api.on_rollback.push(Named {
                 name: "AUTH_RETIRED_ISSUERS",
-                note: "unset it: a retired issuer is AUTH_ISSUER again, and the API refuses to \
-                       boot with it listed",
+                note: "unset it before rolling back: the issuer it names is AUTH_ISSUER again, \
+                       and a retired issuer is never the current one",
             });
         }
         api.secrets = vec![
@@ -374,15 +456,20 @@ impl OidcSettingsConfig {
             ]);
         }
 
+        api
+    }
+
+    fn derive_ui(&self) -> ProjectSettings {
+        let origin = self.origin();
         let mut ui = ProjectSettings::default();
-        ui.push("APP_URL", app_url);
-        ui.push("OIDC_ISSUER", issuer);
+        ui.push("APP_URL", self.app_url());
+        ui.push("OIDC_ISSUER", self.issuer());
         ui.push("OIDC_CLIENT_ID", self.ui_client_id.clone());
         ui.push(
             "OIDC_DISCOVERY_URL",
             format!("{origin}/.well-known/oauth-authorization-server"),
         );
-        ui.push("OIDC_AUDIENCE", audience);
+        ui.push("OIDC_AUDIENCE", self.audience());
         ui.push("OIDC_PUBLIC_CLIENT", "true");
         ui.leave_unset = vec![Named {
             name: "OIDC_CLIENT_SECRET",
@@ -401,6 +488,11 @@ impl OidcSettingsConfig {
         })
         .collect();
 
+        ui
+    }
+
+    fn derive_steward(&self) -> ProjectSettings {
+        let origin = self.origin();
         let mut steward = ProjectSettings::default();
         let token_url = format!("{origin}/oauth/token");
         steward.push("TEMPER_M2M_TOKEN_URL", token_url.clone());
@@ -433,20 +525,7 @@ impl OidcSettingsConfig {
                 note: "may stay; the authorization server ignores it",
             })
             .collect();
-
-        SettingsBundle {
-            api,
-            ui,
-            steward,
-            connector: ConnectorRow {
-                connector_key: self.connector.connector_key.clone(),
-                issuer: self.connector.issuer.clone(),
-                client_id: self.connector.client_id.clone(),
-                provider_tag: provider,
-                verified_email_sub_prefixes: self.connector.verified_email_sub_prefixes.clone(),
-                active: true,
-            },
-        }
+        steward
     }
 }
 
@@ -484,6 +563,16 @@ fn origin_url(
     }
     if !url.username().is_empty() || url.password().is_some() {
         return Err(refuse(name, "must not carry credentials"));
+    }
+    // Every derived value is built on the text as written, so it must already be the text a URL
+    // parser reads: lowercase scheme and host, no default port, no dot segment or backslash.
+    let written = value.strip_suffix('/').unwrap_or(value);
+    if url.as_str() != format!("{written}/") {
+        return Err(refuse(
+            name,
+            "must be written as a URL parser reads it: lowercase scheme and host, no default \
+             port, no dot segment or backslash",
+        ));
     }
     if url.path() != "/" || url.query().is_some() || value.contains('#') {
         return Err(refuse(
@@ -546,6 +635,32 @@ fn whole_seconds(
     }
 }
 
+/// `AUTH_RETIRED_ISSUERS`: http(s) issuer URLs, none of them `AUTH_ISSUER` once trailing slashes
+/// are dropped. Checked ahead of the API's own boot gate, so the refusal names this setting.
+fn check_retired_issuers(api: &ProjectSettings, auth_issuer: &str) -> Result<(), SettingsRefused> {
+    let Some(raw) = api.get("AUTH_RETIRED_ISSUERS") else {
+        return Ok(());
+    };
+    for entry in raw.split(',').map(str::trim).filter(|e| !e.is_empty()) {
+        let is_issuer_url = url::Url::parse(entry)
+            .is_ok_and(|u| matches!(u.scheme(), "http" | "https") && u.host_str().is_some());
+        if !is_issuer_url {
+            return Err(refuse(
+                "AUTH_RETIRED_ISSUERS",
+                "lists an entry that is not an http(s) issuer URL",
+            ));
+        }
+        if entry.trim_end_matches('/') == auth_issuer.trim_end_matches('/') {
+            return Err(refuse(
+                "AUTH_RETIRED_ISSUERS",
+                "lists AUTH_ISSUER, which this instance still trusts; a retired issuer is never \
+                 the current one",
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Hold the API project to its boot rules and to the authorization server's parsers.
 fn check_api(api: &ProjectSettings) -> Result<BTreeMap<String, Vec<String>>, SettingsRefused> {
     let as_issuer = exact(api, "AS_ISSUER")?;
@@ -559,6 +674,8 @@ fn check_api(api: &ProjectSettings) -> Result<BTreeMap<String, Vec<String>>, Set
     }
     origin_url("AS_ISSUER", as_issuer, true)?;
     let origin = as_issuer.trim_end_matches('/');
+
+    check_retired_issuers(api, auth_issuer)?;
 
     // The API's own boot gate, run on exactly what will be deployed.
     let lookup = |name: &str| api.get(name).map(str::to_owned);
@@ -615,39 +732,27 @@ fn check_api(api: &ProjectSettings) -> Result<BTreeMap<String, Vec<String>>, Set
     parse_client_lifetimes(api.get("AS_CLIENT_LIFETIMES"), &registered)
         .map_err(|e| refuse("AS_CLIENT_LIFETIMES", e.to_string()))?;
 
-    let resolve = exact(api, "INTERNAL_RESOLVE_URL").map_err(|_| {
-        refuse(
+    if api
+        .get("INTERNAL_RESOLVE_URL")
+        .is_none_or(|v| v.trim().is_empty())
+    {
+        return Err(refuse(
             "INTERNAL_RESOLVE_URL",
             "is not set, so refresh chains would be minted with no owner an administrator can end",
-        )
-    })?;
+        ));
+    }
+    let resolve = exact(api, "INTERNAL_RESOLVE_URL")?;
     let resolve_ok = url::Url::parse(resolve).is_ok_and(|u| {
         is_https_or_loopback(&u) && u.username().is_empty() && u.path().ends_with(RESOLVE_DOOR)
     });
     if !resolve_ok {
         return Err(refuse(
             "INTERNAL_RESOLVE_URL",
-            format!("must be an https URL whose path ends with {RESOLVE_DOOR}"),
+            format!(
+                "must be an https URL (http only on a loopback host) with no credentials, whose \
+                 path ends with {RESOLVE_DOOR}"
+            ),
         ));
-    }
-
-    if let Some(raw) = api.get("AUTH_RETIRED_ISSUERS") {
-        for entry in raw.split(',').map(str::trim).filter(|e| !e.is_empty()) {
-            let is_issuer_url = url::Url::parse(entry)
-                .is_ok_and(|u| matches!(u.scheme(), "http" | "https") && u.host_str().is_some());
-            if !is_issuer_url {
-                return Err(refuse(
-                    "AUTH_RETIRED_ISSUERS",
-                    "lists an entry that is not an http(s) issuer URL",
-                ));
-            }
-            if entry.trim_end_matches('/') == auth_issuer.trim_end_matches('/') {
-                return Err(refuse(
-                    "AUTH_RETIRED_ISSUERS",
-                    "lists AUTH_ISSUER, which this instance still trusts; the API refuses to boot",
-                ));
-            }
-        }
     }
 
     if api.get("AS_DCR_CONNECT_ENABLED").is_some() {
@@ -770,31 +875,52 @@ fn check_connector(row: &ConnectorRow, provider: &str) -> Result<(), SettingsRef
              most 63 characters",
         ));
     }
-    let issuer_ok = row.issuer.trim() == row.issuer
-        && url::Url::parse(&row.issuer).is_ok_and(|u| u.scheme() == "https");
-    if !issuer_ok {
+    if !is_bare_https_issuer(&row.issuer) {
         return Err(refuse(
             "connector issuer",
-            "must be the upstream's https issuer, exactly as its id_tokens carry `iss`",
+            "must be an https:// URL with a bare host, an optional numeric port, no userinfo, no \
+             backslash and no query or fragment, exactly as the upstream's id_tokens carry `iss`",
         ));
     }
-    if row.client_id.is_empty() || row.client_id.chars().any(char::is_whitespace) {
+    if !is_token(&row.client_id) {
         return Err(refuse(
             "connector client_id",
-            "must be a client id with no whitespace",
+            "must be non-empty, with no whitespace or control characters",
         ));
     }
-    if row
-        .verified_email_sub_prefixes
-        .iter()
-        .any(|p| p.is_empty() || p.chars().any(char::is_whitespace))
-    {
+    if !row.verified_email_sub_prefixes.iter().all(|p| is_token(p)) {
         return Err(refuse(
             "connector verified_email_sub_prefixes",
-            "a prefix must be non-empty, with no whitespace",
+            "a prefix must be non-empty, with no whitespace or control characters",
         ));
     }
     Ok(())
+}
+
+/// Non-empty, with no whitespace or control characters: the connector's rule for its text fields.
+fn is_token(value: &str) -> bool {
+    !value.is_empty() && !value.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+/// The connector's issuer rule, on the raw text: `https://`, then a bare host with an optional
+/// numeric port, no userinfo or brackets, and no query, fragment or backslash anywhere.
+fn is_bare_https_issuer(issuer: &str) -> bool {
+    if !is_token(issuer) {
+        return false;
+    }
+    let Some(rest) = issuer.strip_prefix("https://") else {
+        return false;
+    };
+    let authority = rest.split('/').next().unwrap_or("");
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((host, port)) => (host, Some(port)),
+        None => (authority, None),
+    };
+    let port_ok = port.is_none_or(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+    !host.is_empty()
+        && port_ok
+        && !host.contains(['@', '[', ']', ':'])
+        && !issuer.contains(['?', '#', '\\'])
 }
 
 fn render_names(out: &mut String, heading: &str, names: &[Named]) {
@@ -873,6 +999,7 @@ pub fn render(bundle: &SettingsBundle) -> String {
 
 /// Derive, check and render: the text of a bundle that passes, or the refusal naming its setting.
 pub fn render_checked(config: &OidcSettingsConfig) -> Result<String, SettingsRefused> {
+    config.check_client_ids()?;
     let bundle = config.derive();
     check(&bundle)?;
     Ok(render(&bundle))

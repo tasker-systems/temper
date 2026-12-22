@@ -3,10 +3,12 @@
 //! and `AS_POST_LOGOUT_REDIRECTS` (`parsePostLogoutRedirects`, `.../oauth/post-logout.ts`).
 //!
 //! Both sides read one list of accept and refuse cases, `tests/contracts/as-client-settings.json`,
-//! so a value the renderer passes is one the server accepts. Where JavaScript and serde read JSON
-//! differently the twin follows JavaScript: a number is a JavaScript number (`86400.0` and `8.64e4`
-//! are whole seconds), and a repeated key keeps its last value. Messages name the variable and the
-//! client at fault, and never echo a configured value.
+//! so a value the renderer passes is one the server accepts. On the values the renderer writes the
+//! two read JSON alike: a number is read as JavaScript reads it (`86400.0` and `8.64e4` are whole
+//! seconds), and a repeated key keeps its last value. serde refuses some text `JSON.parse` reads
+//! (a number past `f64`, a lone surrogate escape, nesting past 128 levels), and the twin reports
+//! refusals in key order rather than insertion order; the renderer writes none of that text.
+//! Messages name the variable and the client at fault, and never echo a configured value.
 
 use std::collections::BTreeMap;
 

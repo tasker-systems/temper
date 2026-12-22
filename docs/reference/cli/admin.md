@@ -818,7 +818,7 @@ Commands:
   list        List the OIDC sign-in connectors. At most one is active
   set         Create or replace a connector. Every value is written as given. The upstream client secret is not an argument: it is set in the deployment's environment
   remove      Remove a connector
-  render-env  Print every non-secret setting for an instance on temper's own authorization server with an OpenID Connect upstream, derived from one base URL: the API, UI and steward projects and the connector row. Secrets are listed by name only. Refuses, naming the setting, a set the deployment would refuse. Needs no sign-in and changes nothing
+  render-env  Print every non-secret setting for an instance on temper's own authorization server with an OpenID Connect upstream, derived from one base URL: the API, UI and steward projects and the connector row. Secrets are listed by name only. Refuses, naming the setting, a set the deployment would refuse. Needs no sign-in and changes nothing. Prints `NAME=value` text whatever `--format` says
   help        Print this message or the help of the given subcommand(s)
 
 Options:
@@ -898,7 +898,7 @@ Options:
 #### `temper admin oidc render-env`
 
 ```text
-Print every non-secret setting for an instance on temper's own authorization server with an OpenID Connect upstream, derived from one base URL: the API, UI and steward projects and the connector row. Secrets are listed by name only. Refuses, naming the setting, a set the deployment would refuse. Needs no sign-in and changes nothing
+Print every non-secret setting for an instance on temper's own authorization server with an OpenID Connect upstream, derived from one base URL: the API, UI and steward projects and the connector row. Secrets are listed by name only. Refuses, naming the setting, a set the deployment would refuse. Needs no sign-in and changes nothing. Prints `NAME=value` text whatever `--format` says
 
 Usage: temper admin oidc render-env [OPTIONS] --base-url <BASE_URL> --cli-client-id <CLI_CLIENT_ID> --ui-client-id <UI_CLIENT_ID> --mcp-client-id <MCP_CLIENT_ID> --connector-key <CONNECTOR_KEY> --upstream-issuer <UPSTREAM_ISSUER> --upstream-client-id <UPSTREAM_CLIENT_ID>
 

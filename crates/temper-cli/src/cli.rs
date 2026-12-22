@@ -2712,7 +2712,8 @@ pub enum AdminOidcAction {
     /// Print every non-secret setting for an instance on temper's own authorization server with
     /// an OpenID Connect upstream, derived from one base URL: the API, UI and steward projects and
     /// the connector row. Secrets are listed by name only. Refuses, naming the setting, a set the
-    /// deployment would refuse. Needs no sign-in and changes nothing.
+    /// deployment would refuse. Needs no sign-in and changes nothing. Prints `NAME=value` text
+    /// whatever `--format` says.
     RenderEnv {
         #[command(flatten)]
         args: Box<AdminOidcRenderEnvArgs>,
