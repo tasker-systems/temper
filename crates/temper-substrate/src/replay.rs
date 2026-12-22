@@ -1648,16 +1648,18 @@ const STRUCTURAL_EVENTS: &[&str] = &[
 /// append-only: every `region_materialized` event written before T3 carries `cogmap_id` and no
 /// anchor pair, and those rows are immortal. Probing only the new key would silently find no prior
 /// act on the first pass after deploy — incremental would skip the moved-member readout refresh
-/// exactly once, with no error. The `cogmap_id` arm can never false-positive for a context anchor
-/// (uuids don't collide across tables), so the dual-read is safe for both regimes.
+/// exactly once, with no error. The producing anchor's table keeps the `cogmap_id` arm from ever
+/// matching for a context anchor, so the dual-read is safe for both regimes.
 ///
 /// **The producing anchor columns scope the probe; the payload predicates decide it.** The columns
-/// are what `idx_kb_events_producing_anchor` leads with, so the probe reads only this anchor's own
-/// acts, never the ledger's. They narrow without changing the answer: every `region_materialized`
-/// row is appended by `region_materialize`, which sets the producing anchor from the same payload
-/// keys read here (`'kb_cogmaps'` + `cogmap_id` in `20260624000002_canonical_functions.sql`, the
-/// coalesced pair in `20260712000040_region_anchor_functions.sql`), `kb_events` refuses a
-/// half-set anchor pair, and `kb_events_append_only` refuses any update to either column.
+/// are what `idx_kb_events_producing_anchor` leads with, so the probe reads this anchor's events,
+/// never the ledger's. They narrow without changing the answer. `region_materialize` anchors each
+/// act at its payload's `home_anchor_*` pair, else at `('kb_cogmaps', cogmap_id)`
+/// (`20260712000040_region_anchor_functions.sql`); acts carrying only `cogmap_id` were anchored at
+/// `('kb_cogmaps', cogmap_id)` by `20260624000002_canonical_functions.sql`. Its one caller,
+/// `SeedAction::Materialize`, writes `cogmap_id` only for a cogmap anchor and equal to
+/// `home_anchor_id`, so whichever payload key matches also names the producing anchor. `kb_events`
+/// refuses a half-set anchor pair, and `kb_events_append_only` refuses any update to either column.
 ///
 /// One body, two callers (`write::last_materialize_watermark`, `drift::touched_since_last_materialize`)
 /// — the probe is load-bearing and two copies would drift. "Most recent" and "before" are id

@@ -20,6 +20,21 @@ const PAYLOAD_PROBE_SQL: &str =
        AND ($3::uuid IS NULL OR e.id < $3) \
      ORDER BY e.id DESC LIMIT 1";
 
+/// Acts whose payload names an anchor other than the one they are produced on — the rows the
+/// anchor-scoped probe would miss. The writers must leave this at zero.
+const ACTS_NAMING_ANOTHER_ANCHOR_SQL: &str =
+    "SELECT count(*) FROM kb_events e JOIN kb_event_types et ON et.id = e.event_type_id \
+     CROSS JOIN LATERAL jsonb_to_record(e.payload) \
+           AS r(home_anchor_table text, home_anchor_id uuid, cogmap_id uuid) \
+     WHERE et.name = 'region_materialized' \
+       AND (e.producing_anchor_id IS NULL \
+            OR (r.home_anchor_id IS NOT NULL \
+                AND (e.producing_anchor_id, e.producing_anchor_table) \
+                    IS DISTINCT FROM (r.home_anchor_id, r.home_anchor_table)) \
+            OR (r.cogmap_id IS NOT NULL \
+                AND (e.producing_anchor_id, e.producing_anchor_table) \
+                    IS DISTINCT FROM (r.cogmap_id, 'kb_cogmaps')))";
+
 async fn payload_probe(
     pool: &PgPool,
     anchor: HomeAnchor,
@@ -150,6 +165,14 @@ async fn the_anchor_scoped_probe_answers_as_the_payload_probe(pool: PgPool) {
         }
     }
     assert!(answered > 0, "the grid must include answered lookups");
+
+    // The premise the grid cannot reach: a payload key naming another anchor would match the
+    // payload probe for that anchor and not the scoped one. Neither writer produces one.
+    let elsewhere: i64 = sqlx::query_scalar(ACTS_NAMING_ANOTHER_ANCHOR_SQL)
+        .fetch_one(&pool)
+        .await
+        .expect("acts naming another anchor");
+    assert_eq!(elsewhere, 0, "an act names an anchor it is not produced on");
 
     // The grid crosses both payload shapes on one anchor and lens.
     let probe = |anchor, lens, before| last_materialize_event(&pool, anchor, lens, before);
