@@ -2,6 +2,7 @@
 // exchange, and id_token verification. Endpoints and keys are discovered from the connector's
 // pinned issuer and from nowhere else.
 import { createRemoteJWKSet, type JWTPayload, jwtVerify } from "jose";
+import { PENDING_FLOW_TTL_SECONDS } from "../oauth/flow.js";
 import type { MintedClaims } from "../oauth/mint.js";
 import type { OidcConnector } from "./connector.js";
 
@@ -9,13 +10,14 @@ import type { OidcConnector } from "./connector.js";
 const UPSTREAM_TIMEOUT_MS = 10_000;
 /** How long a discovery document is reused before it is fetched again. */
 const DISCOVERY_TTL_MS = 10 * 60 * 1000;
-/** Clock skew tolerated on an id_token's `exp`, `iat` and `nbf`. */
+/** Clock skew tolerated on an id_token's `exp`, `iat` and `nbf`, in both directions. */
 const CLOCK_TOLERANCE_SECONDS = 60;
 /**
  * The oldest an id_token's `iat` may be: the pending flow's lifetime, since a token issued before
- * its flow was created cannot answer that flow's nonce. An `iat` in the future is refused too.
+ * its flow was created cannot answer that flow's nonce. An `iat` in the future is refused too. Both
+ * bounds allow `CLOCK_TOLERANCE_SECONDS` of skew.
  */
-const MAX_ID_TOKEN_AGE_SECONDS = 600;
+const MAX_ID_TOKEN_AGE_SECONDS = PENDING_FLOW_TTL_SECONDS;
 /**
  * The id_token signature algorithms accepted: asymmetric only. A symmetric (HS*) token would be
  * keyed by the client secret, which this side also holds, and `none` signs nothing.

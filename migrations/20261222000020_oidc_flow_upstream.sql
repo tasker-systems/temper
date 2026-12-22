@@ -12,8 +12,9 @@
 -- They are NULL on every SAML flow.
 --
 -- lock_timeout: both ALTERs take ACCESS EXCLUSIVE on kb_oauth_flow, which every authorize, callback
--- and token request writes. Waiting behind a long one would queue all of them behind this
--- migration; bounded, it fails instead and is re-run.
+-- and token request writes. Waiting behind a long-running transaction that holds a lock on the
+-- table would queue every one of those requests behind this ALTER. Bounded, the migration fails
+-- instead, the deploy step fails with it, and the operator runs it again.
 
 SET LOCAL lock_timeout = '500ms';
 

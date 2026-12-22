@@ -11,6 +11,7 @@ import {
 import type postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NeonClient } from "../../../src/db.js";
+import { logger } from "../../../src/logger.js";
 import { handleAuthorize, handleToken } from "../../../src/oauth/endpoints.js";
 import { bindCodeToFlow } from "../../../src/oauth/flow.js";
 import { getPublicJwks } from "../../../src/oauth/keys.js";
@@ -49,6 +50,10 @@ interface UpstreamStub {
   codes: Map<string, { nonce: string; challenge: string }>;
   /** A token endpoint answer that replaces the normal one, when a test sets it. */
   tokenResponse?: () => Response;
+  /** A discovery answer that replaces the normal one, when a test sets it. */
+  discoveryResponse?: () => Response;
+  /** Whether the token endpoint checks the PKCE verifier; some providers do not. */
+  enforcePkce: boolean;
 }
 
 function authorizeRequest(): Request {
@@ -77,6 +82,14 @@ describe("OIDC upstream sign-in", () => {
   let upstreamKey: KeyLike;
   let upstreamJwk: Record<string, unknown>;
   let stub: UpstreamStub;
+  let errorLog: ReturnType<typeof vi.spyOn>;
+
+  /** The `err` of every error the endpoints logged, in order. */
+  function loggedErrors(): string[] {
+    return errorLog.mock.calls
+      .map((call) => (call[0] as { err?: unknown }).err)
+      .filter((err): err is string => typeof err === "string");
+  }
 
   async function signIdToken(claims: JWTPayload, opts?: { key?: KeyLike; alg?: string }) {
     return new SignJWT(claims)
@@ -187,7 +200,9 @@ describe("OIDC upstream sign-in", () => {
       idToken: (nonce) => signIdToken(goodClaims(nonce)),
       calls: [],
       codes: new Map(),
+      enforcePkce: true,
     };
+    errorLog = vi.spyOn(logger, "error");
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
@@ -195,7 +210,7 @@ describe("OIDC upstream sign-in", () => {
           typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
         stub.calls.push({ url, init });
         if (url === DISCOVERY_URL) {
-          return Response.json(stub.discovery);
+          return stub.discoveryResponse ? stub.discoveryResponse() : Response.json(stub.discovery);
         }
         if (url === JWKS_URL) {
           return Response.json({ keys: [upstreamJwk] });
@@ -209,10 +224,10 @@ describe("OIDC upstream sign-in", () => {
           const form = new URLSearchParams(String(init?.body));
           const issued = stub.codes.get(form.get("code") ?? "");
           const verifier = form.get("code_verifier") ?? "";
-          if (
-            !issued ||
-            createHash("sha256").update(verifier).digest("base64url") !== issued.challenge
-          ) {
+          const pkceHolds =
+            !stub.enforcePkce ||
+            createHash("sha256").update(verifier).digest("base64url") === issued?.challenge;
+          if (!issued || !pkceHolds) {
             return Response.json({ error: "invalid_grant" }, { status: 400 });
           }
           return Response.json({
@@ -228,6 +243,7 @@ describe("OIDC upstream sign-in", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
+    vi.restoreAllMocks();
   });
 
   describe("/oauth/authorize dispatch", () => {
@@ -387,6 +403,15 @@ describe("OIDC upstream sign-in", () => {
       expect((await handleOidcCallback(callback(rs, second), db)).status).toBe(302);
     });
 
+    it("refuses the first login's code by its nonce when the provider does not check PKCE", async () => {
+      stub.enforcePkce = false;
+      const { rs, code: first } = await startSignIn();
+      const { code: second } = await login(rs);
+      expect((await handleOidcCallback(callback(rs, first), db)).status).toBe(400);
+      expect(loggedErrors()).toEqual(["id_token nonce differs from the flow's nonce"]);
+      expect((await handleOidcCallback(callback(rs, second), db)).status).toBe(302);
+    });
+
     it("accepts a token for several audiences whose azp is this client", async () => {
       stub.idToken = (n) =>
         signIdToken({ ...goodClaims(n), aud: [CLIENT_ID, "someone-else"], azp: CLIENT_ID });
@@ -407,37 +432,75 @@ describe("OIDC upstream sign-in", () => {
     });
 
     const now = () => Math.floor(Date.now() / 1000);
-    it.each<[string, (nonce: string) => Promise<string>]>([
-      ["a nonce other than the flow's", (n) => signIdToken({ ...goodClaims(n), nonce: "other" })],
-      ["no nonce", (n) => signIdToken({ ...goodClaims(n), nonce: undefined })],
-      ["another audience", (n) => signIdToken({ ...goodClaims(n), aud: "someone-else" })],
+    // Each case names the reason its rejection must log, so a case cannot pass on another check.
+    it.each<[string, (nonce: string) => Promise<string>, string]>([
+      [
+        "a nonce other than the flow's",
+        (n) => signIdToken({ ...goodClaims(n), nonce: "other" }),
+        "id_token nonce differs from the flow's nonce",
+      ],
+      [
+        "no nonce",
+        (n) => signIdToken({ ...goodClaims(n), nonce: undefined }),
+        'missing required "nonce" claim',
+      ],
+      [
+        "another audience",
+        (n) => signIdToken({ ...goodClaims(n), aud: "someone-else" }),
+        'unexpected "aud" claim value',
+      ],
       [
         "several audiences and no azp",
         (n) => signIdToken({ ...goodClaims(n), aud: [CLIENT_ID, "someone-else"] }),
+        "id_token azp is not this client",
       ],
-      ["an azp of another client", (n) => signIdToken({ ...goodClaims(n), azp: "someone-else" })],
+      [
+        "an azp of another client",
+        (n) => signIdToken({ ...goodClaims(n), azp: "someone-else" }),
+        "id_token azp is not this client",
+      ],
       [
         "another issuer",
         (n) => signIdToken({ ...goodClaims(n), iss: "https://upstream.example.com" }),
+        'unexpected "iss" claim value',
       ],
       [
         "an expired exp",
-        (n) => signIdToken({ ...goodClaims(n), iat: now() - 900, exp: now() - 600 }),
+        (n) => signIdToken({ ...goodClaims(n), iat: now() - 300, exp: now() - 120 }),
+        '"exp" claim timestamp check failed',
       ],
-      ["no email", (n) => signIdToken({ ...goodClaims(n), email: undefined })],
-      ["no iat", (n) => signIdToken({ ...goodClaims(n), iat: undefined })],
+      [
+        "no email",
+        (n) => signIdToken({ ...goodClaims(n), email: undefined }),
+        "id_token carries no email",
+      ],
+      [
+        "no iat",
+        (n) => signIdToken({ ...goodClaims(n), iat: undefined }),
+        'missing required "iat" claim',
+      ],
       [
         "an iat older than a pending flow",
         (n) => signIdToken({ ...goodClaims(n), iat: now() - 1200, exp: now() + 300 }),
+        '"iat" claim timestamp check failed (too far in the past)',
       ],
-      ["an iat in the future", (n) => signIdToken({ ...goodClaims(n), iat: now() + 600 })],
-      ["an nbf in the future", (n) => signIdToken({ ...goodClaims(n), nbf: now() + 600 })],
+      [
+        "an iat in the future",
+        (n) => signIdToken({ ...goodClaims(n), iat: now() + 600 }),
+        '"iat" claim timestamp check failed (it should be in the past)',
+      ],
+      [
+        "an nbf in the future",
+        (n) => signIdToken({ ...goodClaims(n), nbf: now() + 600 }),
+        '"nbf" claim timestamp check failed',
+      ],
       [
         "a signature by a key outside the JWKS",
         async (n) =>
           signIdToken(goodClaims(n), {
             key: (await generateKeyPair("RS256")).privateKey,
           }),
+        "signature verification failed",
       ],
       [
         "an HS256 signature keyed by the client secret",
@@ -445,24 +508,63 @@ describe("OIDC upstream sign-in", () => {
           new SignJWT(goodClaims(n))
             .setProtectedHeader({ alg: "HS256", kid: UPSTREAM_KID })
             .sign(new TextEncoder().encode(CLIENT_SECRET)),
+        '"alg" (Algorithm) Header Parameter value not allowed',
       ],
-    ])("rejects an id_token with %s and binds no code", async (_why, idToken) => {
+    ])("rejects an id_token with %s and binds no code", async (_why, idToken, reason) => {
       stub.idToken = idToken;
       const { rs, code } = await startSignIn();
       const res = await handleOidcCallback(callback(rs, code), db);
       expect(res.status).toBe(400);
+      expect(loggedErrors()).toEqual([reason]);
       expect((await flowRow(rs)).status).toBe("pending_oidc");
     });
 
-    it.each<[string, () => Response]>([
-      ["an error status", () => new Response("upstream failure", { status: 500 })],
-      ["no id_token", () => Response.json({ access_token: "a", token_type: "Bearer" })],
-      ["a body that is not JSON", () => new Response("not json")],
-    ])("rejects a token endpoint answer with %s and binds no code", async (_why, answer) => {
+    it("accepts an id_token issued well inside a pending flow's lifetime", async () => {
+      stub.idToken = (n) => signIdToken({ ...goodClaims(n), iat: now() - 300 });
+      const { rs, code } = await startSignIn();
+      expect((await handleOidcCallback(callback(rs, code), db)).status).toBe(302);
+    });
+
+    it.each<[string, () => Response, string]>([
+      [
+        "an error status",
+        () => new Response("upstream failure", { status: 500 }),
+        "OIDC token endpoint answered 500",
+      ],
+      [
+        "no id_token",
+        () => Response.json({ access_token: "a", token_type: "Bearer" }),
+        "OIDC token response carries no id_token",
+      ],
+      [
+        "a body that is not JSON",
+        () => new Response("secret-bearing-body {"),
+        "OIDC token endpoint answered a body that is not JSON",
+      ],
+    ])("rejects a token endpoint answer with %s and binds no code", async (_why, answer, reason) => {
       stub.tokenResponse = answer;
       const { rs, code } = await startSignIn();
       expect((await handleOidcCallback(callback(rs, code), db)).status).toBe(400);
+      // The fixed message only: never the body the endpoint answered.
+      expect(loggedErrors()).toEqual([reason]);
       expect((await flowRow(rs)).status).toBe("pending_oidc");
+    });
+
+    it("refuses the login when discovery answers a body that is not JSON, without quoting it", async () => {
+      const rs = relayStateOf(await handleAuthorize(authorizeRequest(), db));
+      stub.discoveryResponse = () => new Response("secret-bearing-body {");
+      const res = await handleOidcLogin(new Request(`https://as/oauth/oidc/login?rs=${rs}`), db);
+      expect(res.status).toBe(503);
+      expect(loggedErrors()).toEqual(["OIDC discovery answered a body that is not JSON"]);
+    });
+
+    it("never follows a redirect from discovery or the token endpoint", async () => {
+      const { rs, code } = await startSignIn();
+      expect((await handleOidcCallback(callback(rs, code), db)).status).toBe(302);
+      for (const url of [DISCOVERY_URL, TOKEN_URL]) {
+        const call = stub.calls.find((c) => c.url === url);
+        expect(call?.init?.redirect).toBe("error");
+      }
     });
 
     it("answers 503 when the connector is deactivated between login and callback", async () => {

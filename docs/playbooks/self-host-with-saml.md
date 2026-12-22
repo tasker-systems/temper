@@ -390,12 +390,13 @@ The AS discovers the provider's endpoints and keys from `<issuer>/.well-known/op
 and refuses a discovery document that names another issuer. It accepts an `id_token` only with an
 asymmetric signature by a key from that JWKS, `iss` equal to the connector's issuer, `aud`
 containing the client id (and `azp` equal to it when `aud` names several audiences or `azp` is
-present), an unexpired `exp`, a recent `iat`, and the nonce it sent. The `id_token`'s `sub`
+present), an unexpired `exp`, an `iat` no older than a pending flow (ten minutes), and the nonce it
+sent. Each time check allows sixty seconds of clock skew. The `id_token`'s `sub`
 becomes the token `sub` unchanged, so a person who already signs in through this provider resolves
 to the same profile. Because subjects resolve under `AUTH_PROVIDER_NAME`, the provider must issue
 them from the namespace that name already holds: a provider whose subjects could equal another
-system's under the same name would sign one person in as another. An email is required. The upstream's `email_verified` is not believed, so the
-email counts as unverified.
+system's under the same name would sign one person in as another. An email is required. The
+upstream's `email_verified` is not believed, so the email counts as unverified.
 
 Both OIDC routes answer `503` while `AS_OIDC_CLIENT_SECRET` is unset, or while
 `AUTH_PROVIDER_NAME` is unset or differs from the connector's provider tag. A rejected `id_token`
