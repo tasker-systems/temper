@@ -1,0 +1,46 @@
+title    = "The CLI and the Rust client read TEMPER_M2M_* and mint their own token from a machine credential"
+pr       = "self"
+classes  = ["additive", "behavioral"]
+surfaces = ["clients"]
+status   = "signal-only"
+body = '''
+What changed: with `TEMPER_M2M_CLIENT_ID`, `TEMPER_M2M_CLIENT_SECRET` and `TEMPER_M2M_TOKEN_URL`
+set (and `TEMPER_M2M_AUDIENCE` when the issuer needs one), a `temper` command authenticates with
+no `temper auth login`. It mints an access token with a form-encoded `client_credentials` grant,
+holds it in memory only, and mints again when the token is within a minute of expiry, so a long
+command never sends an expired one. With no `TEMPER_M2M_*` variable set, nothing changes.
+
+The rules are the headless contract the three SDKs' environment helpers already follow, in
+`docs/concepts/trust-boundary.md`:
+
+- `TEMPER_AUTH=ambient` beside any `TEMPER_M2M_*` variable is refused as two custody claims.
+- A partial set is refused, naming every missing variable. The audience alone is a partial set.
+- The set beside `TEMPER_TOKEN` is refused as two custody claims.
+- An empty value is unset. A value that is not valid text is refused.
+- The token URL must be https, or plaintext to loopback only, with no userinfo, query or
+  fragment. No value may carry whitespace or control characters. A secret that starts with
+  `tmpr_` is refused as the client id in the secret's place.
+- No refusal carries the secret.
+
+The mint follows no redirect, gives up after 30 seconds, and reads at most 64 KiB. A refusal from
+the token endpoint keeps only its RFC 6749 `error` code, and is an authentication error naming the
+variables to check. An answer without a usable Bearer token and a positive `expires_in` is refused
+too. `temper auth login`, `logout`, `token` and `export-token` refuse under a machine set, as
+there is no local grant to manage. A machine set sends `TEMPER_DEVICE_ID` when set and no device
+id otherwise.
+
+Rust client: `temper_client::m2m` is new, with `MachineCredentials` (`new` and `from_env`) and
+`MachineTokenStore`. `TokenStore` gains `mints_on_load()`, which defaults to false;
+`config::build_client_from` reads a store that returns true for every request rather than
+capturing one token. `ClientError` gains `MachineCredentialRefused { status, code }` and
+`MachineCredentialUnusable { status, detail }`. `AmbientAuth::from_env` refuses `TEMPER_AUTH=ambient`
+beside any `TEMPER_M2M_*` variable.
+
+Witnesses: `crates/temper-client/tests/m2m_test.rs` (each refusal, the form on the wire, a
+redirect not followed, the refusal code, a mint again after expiry and none before it, a client
+sending each freshly minted token), and the CLI tests in `actions::runtime`
+(`machine_credential_tests`) and `commands::auth` (the grant commands refused).
+
+Who observes: anyone running the CLI or the Rust client headless with a machine credential.
+Release relevance: signal-only.
+'''

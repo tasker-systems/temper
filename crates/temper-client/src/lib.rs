@@ -25,6 +25,7 @@ pub mod ingest;
 pub mod invocations;
 pub mod login;
 mod login_page;
+pub mod m2m;
 pub mod machine;
 pub mod me;
 pub(crate) mod ops;

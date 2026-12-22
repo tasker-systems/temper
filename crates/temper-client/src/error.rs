@@ -63,6 +63,20 @@ pub enum ClientError {
     #[error("token expired")]
     TokenExpired,
 
+    /// The token endpoint in `TEMPER_M2M_TOKEN_URL` refused the machine credential. `code` is the
+    /// RFC 6749 `error` it named, when it named one; nothing else of its answer is kept.
+    #[error(
+        "the machine credential in TEMPER_M2M_* was refused by its token endpoint ({status}{}) — \
+         check TEMPER_M2M_CLIENT_ID, TEMPER_M2M_CLIENT_SECRET and TEMPER_M2M_AUDIENCE",
+        .code.as_deref().map(|c| format!(": {c}")).unwrap_or_default()
+    )]
+    MachineCredentialRefused { status: u16, code: Option<String> },
+
+    /// The token endpoint in `TEMPER_M2M_TOKEN_URL` answered with something that is not a usable
+    /// token.
+    #[error("the token endpoint in TEMPER_M2M_TOKEN_URL answered {status} without a usable token: {detail}")]
+    MachineCredentialUnusable { status: u16, detail: String },
+
     #[error("forbidden")]
     Forbidden,
 

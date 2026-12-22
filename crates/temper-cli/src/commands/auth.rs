@@ -67,15 +67,25 @@ async fn resolve_login_profile(
 ///
 /// `act` completes "there is nothing here to …". A misconfigured ambient contract refuses too
 /// (via [`runtime::ambient_auth`]) rather than letting the command touch disk.
+///
+/// A machine credential in `TEMPER_M2M_*` refuses the same way: the process mints its own token,
+/// and a local grant would never be read.
 fn refuse_when_ambient(command: &str, act: &str) -> Result<()> {
-    if runtime::ambient_auth()?.is_none() {
-        return Ok(());
+    if runtime::ambient_auth()?.is_some() {
+        return Err(crate::error::TemperError::Config(format!(
+            "`temper auth {command}` manages a credential held by this process, but \
+             TEMPER_AUTH=ambient says it is held outside the process and attached in transit — \
+             there is nothing here to {act}. Unset TEMPER_AUTH to use a local grant."
+        )));
     }
-    Err(crate::error::TemperError::Config(format!(
-        "`temper auth {command}` manages a credential held by this process, but \
-         TEMPER_AUTH=ambient says it is held outside the process and attached in transit — \
-         there is nothing here to {act}. Unset TEMPER_AUTH to use a local grant."
-    )))
+    if runtime::machine_credentials()?.is_some() {
+        return Err(crate::error::TemperError::Config(format!(
+            "`temper auth {command}` manages a local grant, but TEMPER_M2M_* names a machine \
+             credential this process mints its own token from — there is nothing here to {act}. \
+             Unset TEMPER_M2M_* to use a local grant."
+        )));
+    }
+    Ok(())
 }
 
 /// Run the OAuth2 PKCE login flow, persist the token, and print auth status.
@@ -701,6 +711,55 @@ mod tests {
                     let err = result.expect_err("refused under ambient");
                     let msg = err.to_string();
                     assert!(msg.contains("TEMPER_AUTH=ambient"), "{msg}");
+                }
+                let err = refuse_when_ambient("token", "store").expect_err("refused");
+                assert!(err.to_string().contains("nothing here to store"), "{err}");
+            },
+        );
+        assert!(
+            DiskTokenStore::at(auth_path).load().unwrap().is_some(),
+            "the disk grant must survive every refused command"
+        );
+    }
+
+    // FAILS IF: an auth subcommand that manages a local grant runs while TEMPER_M2M_* names a
+    // machine credential. Same seeded-grant guard as the ambient test above.
+    #[test]
+    fn grant_commands_refuse_under_a_machine_credential() {
+        let dir = tempfile::tempdir().unwrap();
+        let auth_path = dir.path().join("auth.json");
+        DiskTokenStore::at(auth_path.clone())
+            .save(&temper_client::auth::StoredAuth {
+                provider: temper_client::auth::Provider::auth0("test.auth0.com"),
+                access_token: "tok_on_disk".to_string().into(),
+                refresh_token: None,
+                expires_at: chrono::Utc::now() + chrono::Duration::hours(1),
+                profile_id: None,
+                device_id: None,
+            })
+            .unwrap();
+        temp_env::with_vars(
+            [
+                ("TEMPER_AUTH", None::<&str>),
+                ("TEMPER_TOKEN", None),
+                ("TEMPER_M2M_CLIENT_ID", Some("tmpr_client")),
+                ("TEMPER_M2M_CLIENT_SECRET", Some("secret")),
+                (
+                    "TEMPER_M2M_TOKEN_URL",
+                    Some("https://issuer.example.com/oauth/token"),
+                ),
+                ("TEMPER_M2M_AUDIENCE", None),
+                ("TEMPER_AUTH_PATH", Some(auth_path.to_str().unwrap())),
+            ],
+            || {
+                for result in [
+                    login(OutputFormat::Json),
+                    logout(OutputFormat::Json),
+                    export_token(),
+                ] {
+                    let err = result.expect_err("refused under a machine credential");
+                    let msg = err.to_string();
+                    assert!(msg.contains("Unset TEMPER_M2M_*"), "{msg}");
                 }
                 let err = refuse_when_ambient("token", "store").expect_err("refused");
                 assert!(err.to_string().contains("nothing here to store"), "{err}");

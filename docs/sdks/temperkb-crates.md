@@ -45,7 +45,7 @@ Tokio runtime (`#[tokio::main]`). The default `telemetry` feature propagates W3C
 ## Authenticate
 
 `temperkb-client` is the client the `temper` CLI is built on, and its credential handling is the
-CLI's: a token you hand it, a token store, or none.
+CLI's: a token you hand it, a token store, a machine credential it mints from, or none.
 
 - **A bearer token you hold.** `TemperClient::with_token` sends it on every request. The client
   does not mint or refresh it: a 401 is returned as `ClientError::NotAuthenticated` (or
@@ -55,12 +55,17 @@ CLI's: a token you hand it, a token store, or none.
   &AmbientAuth::new(device_id))` (`AmbientAuth` is in `temper_client::auth`) sends no `Authorization` header, for a host whose egress proxy
   attaches the credential. A 401 is `ClientError::AmbientRefused`.
 
-The crate has no `client_credentials` minting of its own, and neither it nor the `temper` CLI reads
-the `TEMPER_M2M_*` variables. A Rust machine principal mints its
-token from the issuer's `/oauth/token` with a form-encoded `client_credentials` grant, the
-request every SDK sends and the
-[contract](https://github.com/tasker-systems/temper/blob/main/tests/contracts/m2m-token-request.json) pins, and passes it to `with_token`. The
-two mint paths are tabled in [the Ruby guide](./temper-rb.md#the-two-mint-paths).
+- **A machine principal's client credentials.** `MachineCredentials::from_env()` (in
+  `temper_client::m2m`) reads the `TEMPER_M2M_*` set by the
+  [headless contract](../concepts/trust-boundary.md#machine-principals-and-headless-sessions),
+  with its refusals, and `MachineCredentials::new` takes the same values directly.
+  `TemperClient::new(base_url, None, Surface::Sdk, Arc::new(MachineTokenStore::new(credentials,
+  None)))` mints a token with a form-encoded `client_credentials` grant, the request every SDK
+  sends and the
+  [contract](https://github.com/tasker-systems/temper/blob/main/tests/contracts/m2m-token-request.json)
+  pins, holds it in memory, and mints again when it is within a minute of expiry. A refused mint
+  is `ClientError::MachineCredentialRefused`. The two mint paths are tabled in
+  [the Ruby guide](./temper-rb.md#the-two-mint-paths).
 
 `Surface` names the kind of caller in `X-Temper-Surface`, which picks the author your writes
 land under. Pass `Surface::Sdk` from your own program, so writes land as `<handle>@sdk`.

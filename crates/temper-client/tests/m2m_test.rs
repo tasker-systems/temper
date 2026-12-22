@@ -1,0 +1,508 @@
+//! A machine credential from `TEMPER_M2M_*`: what the environment must hold, what goes on the
+//! wire to the token endpoint, and when the store mints again.
+//!
+//! The variables and their order against `TEMPER_AUTH` and `TEMPER_TOKEN` are the headless
+//! contract in `docs/concepts/trust-boundary.md`, which the three SDKs read the same way.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+
+use secrecy::ExposeSecret;
+use serde_json::json;
+use wiremock::matchers::{body_string_contains, header, method, path};
+use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
+
+use temper_client::auth::{AmbientAuth, TokenStore};
+use temper_client::error::ClientError;
+use temper_client::m2m::{MachineCredentials, MachineTokenStore};
+use temper_client::TemperClient;
+
+const SECRET: &str = "s3cret-value-never-echoed";
+
+/// Every variable the contract reads, unset, then `vars` over them.
+fn with_env<R>(vars: &[(&str, &str)], f: impl FnOnce() -> R) -> R {
+    let mut pinned: Vec<(&str, Option<&str>)> = vec![
+        ("TEMPER_M2M_CLIENT_ID", None),
+        ("TEMPER_M2M_CLIENT_SECRET", None),
+        ("TEMPER_M2M_TOKEN_URL", None),
+        ("TEMPER_M2M_AUDIENCE", None),
+        ("TEMPER_TOKEN", None),
+        ("TEMPER_AUTH", None),
+        ("TEMPER_DEVICE_ID", None),
+    ];
+    for (k, v) in vars {
+        pinned.retain(|(name, _)| name != k);
+        pinned.push((k, Some(v)));
+    }
+    temp_env::with_vars(pinned, f)
+}
+
+fn full_set() -> Vec<(&'static str, &'static str)> {
+    vec![
+        ("TEMPER_M2M_CLIENT_ID", "tmpr_client"),
+        ("TEMPER_M2M_CLIENT_SECRET", SECRET),
+        (
+            "TEMPER_M2M_TOKEN_URL",
+            "https://issuer.example.com/oauth/token",
+        ),
+    ]
+}
+
+fn refusal(vars: &[(&str, &str)]) -> String {
+    let err = with_env(vars, MachineCredentials::from_env).expect_err("must be refused");
+    let message = err.to_string();
+    assert!(
+        matches!(err, ClientError::NotConfigured(_)),
+        "a refused environment is a configuration error: {err:?}"
+    );
+    assert!(
+        !message.contains(SECRET),
+        "the secret is never echoed: {message}"
+    );
+    message
+}
+
+// --- the environment ---
+
+#[test]
+fn an_unset_set_changes_nothing() {
+    assert!(with_env(&[], MachineCredentials::from_env)
+        .expect("no machine variable is not an error")
+        .is_none());
+}
+
+#[test]
+fn empty_values_read_as_unset() {
+    let empty = [
+        ("TEMPER_M2M_CLIENT_ID", ""),
+        ("TEMPER_M2M_CLIENT_SECRET", ""),
+        ("TEMPER_M2M_TOKEN_URL", ""),
+        ("TEMPER_M2M_AUDIENCE", ""),
+    ];
+    assert!(with_env(&empty, MachineCredentials::from_env)
+        .expect("empty is unset")
+        .is_none());
+
+    let mut one_empty = full_set();
+    one_empty.retain(|(k, _)| *k != "TEMPER_M2M_CLIENT_SECRET");
+    one_empty.push(("TEMPER_M2M_CLIENT_SECRET", ""));
+    let message = refusal(&one_empty);
+    assert!(
+        message.contains("TEMPER_M2M_CLIENT_SECRET is missing"),
+        "{message}"
+    );
+}
+
+#[test]
+fn the_full_set_is_read_and_its_debug_form_carries_no_secret() {
+    let mut vars = full_set();
+    vars.push(("TEMPER_M2M_AUDIENCE", "https://api.example.com"));
+    let credentials = with_env(&vars, MachineCredentials::from_env)
+        .expect("a full set is read")
+        .expect("and is some");
+    let debug = format!("{credentials:?}");
+    assert!(debug.contains("tmpr_client"), "{debug}");
+    assert!(!debug.contains(SECRET), "{debug}");
+}
+
+#[test]
+fn a_partial_set_names_every_missing_variable() {
+    let message = refusal(&[("TEMPER_M2M_CLIENT_ID", "tmpr_client")]);
+    assert!(
+        message.contains("TEMPER_M2M_CLIENT_SECRET, TEMPER_M2M_TOKEN_URL are missing"),
+        "{message}"
+    );
+
+    // The audience alone is a partial set too: it says a machine credential was meant.
+    let message = refusal(&[("TEMPER_M2M_AUDIENCE", "https://api.example.com")]);
+    for name in [
+        "TEMPER_M2M_CLIENT_ID",
+        "TEMPER_M2M_CLIENT_SECRET",
+        "TEMPER_M2M_TOKEN_URL",
+    ] {
+        assert!(message.contains(name), "{name} unnamed: {message}");
+    }
+
+    let message = refusal(&[
+        ("TEMPER_M2M_CLIENT_ID", "tmpr_client"),
+        ("TEMPER_M2M_CLIENT_SECRET", SECRET),
+    ]);
+    assert!(
+        message.contains("TEMPER_M2M_TOKEN_URL is missing"),
+        "{message}"
+    );
+}
+
+#[test]
+fn the_set_beside_temper_token_is_refused() {
+    let mut vars = full_set();
+    vars.push(("TEMPER_TOKEN", "a.b.c"));
+    let message = refusal(&vars);
+    assert!(message.contains("TEMPER_TOKEN"), "{message}");
+}
+
+#[test]
+fn the_set_beside_temper_auth_is_refused_from_either_side() {
+    let mut vars = full_set();
+    vars.push(("TEMPER_AUTH", "ambient"));
+    let message = refusal(&vars);
+    assert!(message.contains("TEMPER_AUTH"), "{message}");
+
+    // The ambient reader refuses it too, so neither custody wins by being read first. One
+    // machine variable is enough.
+    let err = with_env(
+        &[
+            ("TEMPER_AUTH", "ambient"),
+            ("TEMPER_M2M_CLIENT_ID", "tmpr_client"),
+        ],
+        AmbientAuth::from_env,
+    )
+    .expect_err("ambient beside a machine variable is two custody claims");
+    assert!(
+        err.to_string().contains("TEMPER_M2M_CLIENT_ID is also set"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_plaintext_token_url_off_loopback_is_refused() {
+    let mut vars = full_set();
+    vars.retain(|(k, _)| *k != "TEMPER_M2M_TOKEN_URL");
+    vars.push((
+        "TEMPER_M2M_TOKEN_URL",
+        "http://issuer.example.com/oauth/token",
+    ));
+    let message = refusal(&vars);
+    assert!(message.contains("TEMPER_M2M_TOKEN_URL"), "{message}");
+
+    vars.retain(|(k, _)| *k != "TEMPER_M2M_TOKEN_URL");
+    vars.push(("TEMPER_M2M_TOKEN_URL", "http://127.0.0.1:9/oauth/token"));
+    assert!(with_env(&vars, MachineCredentials::from_env)
+        .expect("plaintext to loopback is local development")
+        .is_some());
+}
+
+#[test]
+fn a_client_id_in_the_secrets_place_is_refused() {
+    let message = refusal(&[
+        ("TEMPER_M2M_CLIENT_ID", "an-opaque-secret"),
+        ("TEMPER_M2M_CLIENT_SECRET", "tmpr_client"),
+        (
+            "TEMPER_M2M_TOKEN_URL",
+            "https://issuer.example.com/oauth/token",
+        ),
+    ]);
+    assert!(message.contains("look swapped"), "{message}");
+}
+
+#[test]
+fn a_value_with_a_trailing_newline_is_refused_without_echoing_it() {
+    let secret_with_newline = format!("{SECRET}\n");
+    let message = refusal(&[
+        ("TEMPER_M2M_CLIENT_ID", "tmpr_client"),
+        ("TEMPER_M2M_CLIENT_SECRET", &secret_with_newline),
+        (
+            "TEMPER_M2M_TOKEN_URL",
+            "https://issuer.example.com/oauth/token",
+        ),
+    ]);
+    assert!(message.contains("TEMPER_M2M_CLIENT_SECRET"), "{message}");
+}
+
+// --- the mint ---
+
+fn credentials(server: &MockServer, audience: Option<&str>) -> MachineCredentials {
+    MachineCredentials::new(
+        format!("{}/oauth/token", server.uri()),
+        "tmpr_client",
+        SECRET,
+        audience.map(str::to_owned),
+    )
+    .expect("loopback token URL validates")
+}
+
+fn token_body(token: &str, expires_in: i64) -> serde_json::Value {
+    json!({ "access_token": token, "token_type": "Bearer", "expires_in": expires_in })
+}
+
+#[tokio::test]
+async fn the_mint_posts_the_client_credentials_grant_as_a_form() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/oauth/token"))
+        .and(header("content-type", "application/x-www-form-urlencoded"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(token_body("tok_minted", 3600)))
+        .mount(&server)
+        .await;
+
+    let (token, expires_at) = credentials(&server, Some("https://api.example.com"))
+        .mint()
+        .await
+        .expect("minted");
+    assert_eq!(token, "tok_minted");
+    assert!(expires_at > chrono::Utc::now() + chrono::Duration::minutes(59));
+
+    let received = server.received_requests().await.expect("recording on");
+    assert_eq!(received.len(), 1);
+    let form: Vec<(String, String)> = url::form_urlencoded::parse(&received[0].body)
+        .into_owned()
+        .collect();
+    let mut form = form;
+    form.sort();
+    assert_eq!(
+        form,
+        vec![
+            ("audience".into(), "https://api.example.com".into()),
+            ("client_id".into(), "tmpr_client".into()),
+            ("client_secret".into(), SECRET.into()),
+            ("grant_type".into(), "client_credentials".into()),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn without_an_audience_none_is_sent() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/oauth/token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(token_body("tok_minted", 3600)))
+        .mount(&server)
+        .await;
+
+    credentials(&server, None).mint().await.expect("minted");
+    let received = server.received_requests().await.expect("recording on");
+    let body = String::from_utf8(received[0].body.clone()).unwrap();
+    assert!(!body.contains("audience"), "{body}");
+}
+
+#[tokio::test]
+async fn a_refusal_keeps_the_oauth_code_and_nothing_else_of_the_answer() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/oauth/token"))
+        .respond_with(ResponseTemplate::new(401).set_body_json(json!({
+            "error": "invalid_client",
+            "error_description": "client tmpr_client presented a bad secret",
+        })))
+        .mount(&server)
+        .await;
+
+    let err = credentials(&server, None)
+        .mint()
+        .await
+        .expect_err("refused");
+    assert!(
+        matches!(
+            &err,
+            ClientError::MachineCredentialRefused { status: 401, code: Some(code) }
+                if code == "invalid_client"
+        ),
+        "{err:?}"
+    );
+    let message = err.to_string();
+    assert!(message.contains("invalid_client"), "{message}");
+    assert!(!message.contains("bad secret"), "{message}");
+}
+
+#[tokio::test]
+async fn a_redirect_is_not_followed() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/oauth/token"))
+        .respond_with(ResponseTemplate::new(307).insert_header("location", "/elsewhere"))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/elsewhere"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(token_body("tok_elsewhere", 3600)))
+        .expect(0)
+        .mount(&server)
+        .await;
+
+    let err = credentials(&server, None)
+        .mint()
+        .await
+        .expect_err("a redirect is not a token");
+    assert!(
+        matches!(
+            err,
+            ClientError::MachineCredentialRefused { status: 307, .. }
+        ),
+        "{err:?}"
+    );
+    server.verify().await;
+}
+
+#[tokio::test]
+async fn an_answer_without_a_usable_token_is_refused() {
+    for body in [
+        json!({ "token_type": "Bearer", "expires_in": 3600 }),
+        json!({ "access_token": "tok", "token_type": "Bearer" }),
+        json!({ "access_token": "tok", "token_type": "Bearer", "expires_in": 0 }),
+        json!({ "access_token": "tok", "token_type": "mac", "expires_in": 3600 }),
+        json!({ "access_token": "tok with space", "token_type": "Bearer", "expires_in": 3600 }),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/oauth/token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body.clone()))
+            .mount(&server)
+            .await;
+        let err = credentials(&server, None)
+            .mint()
+            .await
+            .expect_err("not a usable token");
+        assert!(
+            matches!(
+                err,
+                ClientError::MachineCredentialUnusable { status: 200, .. }
+            ),
+            "{body}: {err:?}"
+        );
+    }
+}
+
+// --- the store ---
+
+/// A token endpoint that answers `tok-1`, `tok-2`, … with `expires_in`.
+struct Counting {
+    minted: Arc<AtomicUsize>,
+    expires_in: i64,
+}
+
+impl Respond for Counting {
+    fn respond(&self, _: &Request) -> ResponseTemplate {
+        let n = self.minted.fetch_add(1, Ordering::SeqCst) + 1;
+        ResponseTemplate::new(200).set_body_json(token_body(&format!("tok-{n}"), self.expires_in))
+    }
+}
+
+/// A token endpoint on a runtime of its own, so the store's blocking mint can reach it.
+fn token_endpoint(expires_in: i64) -> (tokio::runtime::Runtime, MockServer, Arc<AtomicUsize>) {
+    let rt = tokio::runtime::Runtime::new().expect("test runtime");
+    let minted = Arc::new(AtomicUsize::new(0));
+    let server = rt.block_on(async {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/oauth/token"))
+            .and(body_string_contains("grant_type=client_credentials"))
+            .respond_with(Counting {
+                minted: minted.clone(),
+                expires_in,
+            })
+            .mount(&server)
+            .await;
+        server
+    });
+    (rt, server, minted)
+}
+
+fn loaded(store: &MachineTokenStore) -> String {
+    store
+        .load()
+        .expect("minted")
+        .expect("a minting store always holds a token")
+        .access_token
+        .expose_secret()
+        .to_string()
+}
+
+#[test]
+fn a_live_token_is_held_and_not_minted_again() {
+    let (_rt, server, minted) = token_endpoint(3600);
+    let store = MachineTokenStore::new(credentials(&server, None), None);
+    assert_eq!(loaded(&store), "tok-1");
+    assert_eq!(loaded(&store), "tok-1");
+    assert_eq!(minted.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_token_within_a_minute_of_expiry_is_minted_again() {
+    let (_rt, server, minted) = token_endpoint(30);
+    let store = MachineTokenStore::new(credentials(&server, None), None);
+    assert_eq!(loaded(&store), "tok-1");
+    assert_eq!(loaded(&store), "tok-2");
+    assert_eq!(minted.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn a_failed_mint_is_an_error_never_the_token_that_was_due() {
+    let rt = tokio::runtime::Runtime::new().expect("test runtime");
+    let minted = Arc::new(AtomicUsize::new(0));
+    let server = rt.block_on(async {
+        let server = MockServer::start().await;
+        // The first mint answers a token already due; every later one is refused.
+        Mock::given(method("POST"))
+            .and(path("/oauth/token"))
+            .respond_with(Counting {
+                minted: minted.clone(),
+                expires_in: 30,
+            })
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/oauth/token"))
+            .respond_with(
+                ResponseTemplate::new(401).set_body_json(json!({"error": "invalid_client"})),
+            )
+            .mount(&server)
+            .await;
+        server
+    });
+    let store = MachineTokenStore::new(credentials(&server, None), None);
+    assert_eq!(loaded(&store), "tok-1");
+    assert!(matches!(
+        store.load(),
+        Err(ClientError::MachineCredentialRefused { status: 401, .. })
+    ));
+    // A failed mint is an error, never the token that was due: the next load tries again.
+    assert!(store.load().is_err());
+    let posts = rt
+        .block_on(server.received_requests())
+        .expect("recording on")
+        .len();
+    assert_eq!(posts, 3);
+}
+
+/// A client over the store reads it for every request, so a token minted again mid-process is
+/// the one the next request carries.
+#[test]
+fn a_client_over_the_store_sends_each_freshly_minted_token() {
+    let (rt, server, _minted) = token_endpoint(30);
+    rt.block_on(async {
+        Mock::given(method("GET"))
+            .and(path("/api/contexts"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+            .mount(&server)
+            .await;
+    });
+    let store: Arc<dyn TokenStore> =
+        Arc::new(MachineTokenStore::new(credentials(&server, None), None));
+    let client = TemperClient::new(
+        &server.uri(),
+        None,
+        temper_workflow::operations::Surface::CliCloud,
+        store,
+    )
+    .expect("loopback");
+    rt.block_on(async {
+        client.contexts().list().await.expect("first");
+        client.contexts().list().await.expect("second");
+    });
+    let bearers: Vec<String> = rt
+        .block_on(server.received_requests())
+        .expect("recording on")
+        .into_iter()
+        .filter(|r| r.url.path() == "/api/contexts")
+        .map(|r| {
+            r.headers
+                .get("authorization")
+                .expect("a bearer on every request")
+                .to_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    assert_eq!(bearers, vec!["Bearer tok-1", "Bearer tok-2"]);
+}

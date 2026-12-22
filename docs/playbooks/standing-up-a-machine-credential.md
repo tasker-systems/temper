@@ -88,12 +88,13 @@ In the environment these are `TEMPER_M2M_TOKEN_URL`, `TEMPER_M2M_CLIENT_ID`,
 `TEMPER_M2M_CLIENT_SECRET`, and (external IdP only) `TEMPER_M2M_AUDIENCE`, the
 names of Temper's
 [headless machine-credential contract](../concepts/trust-boundary.md#machine-principals-and-headless-sessions).
-From 0.6.7 each SDK's opt-in environment helper reads them by that contract's
-rules: which of them must be set together, what wins when more than one
-credential is set, and what is refused. The steward agent reads the same names
-under its own documented precedence, in
-[Deploy a steward agent](./deploy-a-steward-agent.md#environment-contract). The
-`temper` CLI does not read them.
+The `temper` CLI and the Rust client read them, and from 0.6.7 so does each
+SDK's opt-in environment helper, all by that contract's rules: which of them
+must be set together, what wins when more than one credential is set, and what
+is refused. With them set, a `temper` command mints its own token and needs no
+`temper auth login`. The steward agent reads the same names under its own
+documented precedence, in
+[Deploy a steward agent](./deploy-a-steward-agent.md#environment-contract).
 
 An audience is not part of the `client_credentials` protocol — it is Auth0's.
 Temper's AS never reads one off the request, so a request-supplied audience is

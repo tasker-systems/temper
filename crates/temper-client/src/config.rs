@@ -97,7 +97,10 @@ pub fn build_client_from(
     let auth = store.load()?;
     let device_id = auth.as_ref().and_then(|a| a.device_id.clone());
 
-    let client = if let Some(auth) = auth {
+    // A store that mints is read for every request, so a token it re-mints reaches the wire.
+    let client = if store.mints_on_load() {
+        crate::TemperClient::new(&url, device_id, surface, store)?
+    } else if let Some(auth) = auth {
         crate::TemperClient::with_token(
             &url,
             device_id,
