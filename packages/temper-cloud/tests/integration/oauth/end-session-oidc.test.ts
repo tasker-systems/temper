@@ -276,6 +276,11 @@ describe("end-session with an OIDC upstream", () => {
       const failing = (() => Promise.reject(new Error("store down"))) as unknown as NeonClient;
       const res = await signOutWith(failing);
       expect(res.headers.get("location")).toBe(UI_HOME);
+      expect(
+        errorLog.mock.calls.some((call) =>
+          String(call[1]).includes("ending temper's session only"),
+        ),
+      ).toBe(true);
     });
 
     it("does not answer: sign-out finishes within a bounded time", async () => {

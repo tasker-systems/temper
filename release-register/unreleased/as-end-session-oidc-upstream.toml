@@ -17,7 +17,8 @@ What changed:
 - A client `state` longer than 512 characters, or one that would make the carried value longer
   than 4096 characters, is not carried; the person still lands, without it.
 - With no active connector, a provider that names no end-session address, or a connector read
-  or discovery that fails or takes longer than 3 s, `/oauth/logout` behaves as before. The back channel is unchanged.
+  or discovery that fails or takes longer than 3 s, `/oauth/logout` behaves as before. The back
+  channel is unchanged.
 
 Who observes it:
 

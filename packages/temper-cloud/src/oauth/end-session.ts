@@ -40,7 +40,7 @@ const SIGNED_OUT_PAGE = `<!doctype html>
 <main>
 <h1>You are signed out of Temper</h1>
 <p>You can close this window.</p>
-<p>If you signed in through your organization's identity provider and were not asked there to confirm signing out, your session there may still be active.</p>
+<p>If you signed in through your organization's identity provider, your session there may still be active.</p>
 </main>
 </body>
 </html>
