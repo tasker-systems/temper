@@ -294,12 +294,12 @@ describe("client_credentials grant — DCR (Connect) clients", () => {
   const originalConnectEnabled = process.env.AS_DCR_CONNECT_ENABLED;
 
   afterAll(async () => {
-    await sql.end();
     if (originalConnectEnabled === undefined) {
       delete process.env.AS_DCR_CONNECT_ENABLED;
     } else {
       process.env.AS_DCR_CONNECT_ENABLED = originalConnectEnabled;
     }
+    await sql.end();
   });
 
   beforeEach(async () => {
