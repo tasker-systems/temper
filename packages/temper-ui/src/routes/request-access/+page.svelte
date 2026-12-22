@@ -177,7 +177,9 @@
 
 			<footer class="ed-footnote">
 				Signed in as {accountLabel}
-				<a href="/auth/logout">Sign out</a>
+				<form method="POST" action="/auth/logout">
+					<button type="submit">Sign out</button>
+				</form>
 			</footer>
 		</article>
 	</div>
