@@ -14,15 +14,18 @@ What changed:
 - New route `GET /oauth/oidc/logout-callback`: lands the browser on the address its `state`
   carries, re-checked against `AS_POST_LOGOUT_REDIRECTS`, or on the signed-out page. It reads no
   connector and calls nothing upstream. AS mode only; 404 elsewhere.
-- A client `state` longer than 512 characters is not carried; the person still lands, without it.
-- With no active connector, a provider that names no end-session address, or discovery that fails
-  or takes longer than 3 s, `/oauth/logout` behaves as before. The back channel is unchanged.
+- A client `state` longer than 512 characters, or one that would make the carried value longer
+  than 4096 characters, is not carried; the person still lands, without it.
+- With no active connector, a provider that names no end-session address, or a connector read
+  or discovery that fails or takes longer than 3 s, `/oauth/logout` behaves as before. The back channel is unchanged.
 
 Who observes it:
 
 - Members signing out of the web UI on such an instance pass through the provider. Auth0 asks them
   to confirm signing out. Confirming ends the provider session, so the next sign-in prompts;
   declining leaves it open, with temper's session already ended.
+- The leg needs the provider to name an end-session address in discovery; on Auth0 that is the
+  tenant setting "RP-Initiated Logout End Session Endpoint Discovery".
 - Operators must register `<issuer>/oauth/oidc/logout-callback` with the provider as a
   post-logout redirect address (Auth0: Allowed Logout URLs). Until they do, the provider refuses
   the request and the person stays at the provider, already signed out of temper.

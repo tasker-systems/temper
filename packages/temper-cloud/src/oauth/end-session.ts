@@ -40,7 +40,7 @@ const SIGNED_OUT_PAGE = `<!doctype html>
 <main>
 <h1>You are signed out of Temper</h1>
 <p>You can close this window.</p>
-<p>If you signed in through your organization's identity provider, your session there may still be active.</p>
+<p>If you signed in through your organization's identity provider and were not asked there to confirm signing out, your session there may still be active.</p>
 </main>
 </body>
 </html>
@@ -84,7 +84,7 @@ function registeredDestination(
   } catch (configErr) {
     logger.error(
       { err: configErr instanceof Error ? configErr.message : String(configErr) },
-      "end-session: AS_POST_LOGOUT_REDIRECTS could not be validated; showing the signed-out page instead of redirecting",
+      "end-session: AS_POST_LOGOUT_REDIRECTS could not be validated; no landing address is used",
     );
     return null;
   }
@@ -114,8 +114,8 @@ function land(destination: Destination | null): Response {
 /** The path the upstream provider sends the browser back to; registered there, exactly. */
 export const UPSTREAM_LOGOUT_RETURN_PATH = "/oauth/oidc/logout-callback";
 
-/** The longest the front channel waits on the upstream provider's discovery document. */
-const UPSTREAM_DISCOVERY_BUDGET_MS = 3000;
+/** The longest the front channel waits to learn the upstream end-session address, all told. */
+const UPSTREAM_BUDGET_MS = 3000;
 
 /**
  * The longest client `state` carried across the upstream round trip. A longer one is dropped,
@@ -132,15 +132,20 @@ const MAX_CARRIED_LENGTH = 4096;
  * only what a direct request to the front channel already can: a registered address, with a state
  * of the sender's choosing.
  */
-function encodeCarried(destination: Destination): string {
-  const value: Record<string, string> = {
-    client_id: destination.clientId,
-    post_logout_redirect_uri: destination.address,
-  };
+function encodeCarried(destination: Destination): string | null {
+  const encode = (value: Record<string, string>) =>
+    Buffer.from(JSON.stringify(value), "utf8").toString("base64url");
+  const base = { client_id: destination.clientId, post_logout_redirect_uri: destination.address };
   if (destination.state && destination.state.length <= MAX_CARRIED_STATE_LENGTH) {
-    value.state = destination.state;
+    const withState = encode({ ...base, state: destination.state });
+    if (withState.length <= MAX_CARRIED_LENGTH) {
+      return withState;
+    }
   }
-  return Buffer.from(JSON.stringify(value), "utf8").toString("base64url");
+  // Over either cap, the client state is what is dropped; a destination too long even without
+  // it is not carried, and the return shows the signed-out page.
+  const bare = encode(base);
+  return bare.length <= MAX_CARRIED_LENGTH ? bare : null;
 }
 
 /** A carried destination, read strictly: anything but exactly that shape is no destination. */
@@ -185,50 +190,47 @@ async function within<T>(step: Promise<T>, ms: number): Promise<T | undefined> {
   }
 }
 
-/**
- * The upstream provider's end-session address, when this instance signs in through an active
- * OpenID Connect connector whose provider names one; otherwise `null`, and sign-out is temper's
- * side only. The address comes only from discovery on the connector's pinned issuer. A failure
- * of any kind, or discovery taking longer than its budget, is `null`, never a failed sign-out.
- */
-async function upstreamEndSession(
-  db: NeonClient,
-): Promise<{ endpoint: string; clientId: string } | null> {
-  let connector: Awaited<ReturnType<typeof loadActiveConnector>>;
-  try {
-    connector = await loadActiveConnector(db);
-  } catch (readErr) {
-    logger.error(
-      { err: readErr instanceof Error ? readErr.message : String(readErr) },
-      "end-session: the OIDC connector could not be read; ending temper's session only",
-    );
-    return null;
-  }
+/** The upstream end-session address and the client id to present there. */
+interface UpstreamEndSession {
+  endpoint: string;
+  clientId: string;
+}
+
+/** The active connector's provider end-session address, or `null` when there is none to use. */
+async function findUpstreamEndSession(db: NeonClient): Promise<UpstreamEndSession | null> {
+  const connector = await loadActiveConnector(db);
   if (!connector) {
     return null;
   }
-  let endpoint: string | undefined;
+  const endpoint = (await discover(connector.issuer)).end_session_endpoint;
+  return endpoint ? { endpoint, clientId: connector.client_id } : null;
+}
+
+/**
+ * The upstream provider's end-session address, when this instance signs in through an active
+ * OpenID Connect connector whose provider names one; otherwise `null`, and sign-out is temper's
+ * side only. The address comes only from discovery on the connector's pinned issuer. Reading the
+ * connector and discovery share one budget; a failure of either, or the budget running out, is
+ * `null`, never a failed sign-out.
+ */
+async function upstreamEndSession(db: NeonClient): Promise<UpstreamEndSession | null> {
   try {
-    const doc = await within(discover(connector.issuer), UPSTREAM_DISCOVERY_BUDGET_MS);
-    if (!doc) {
+    const found = await within(findUpstreamEndSession(db), UPSTREAM_BUDGET_MS);
+    if (found === undefined) {
       logger.error(
-        { connector_key: connector.connector_key },
-        "end-session: upstream discovery did not answer in time; ending temper's session only",
+        {},
+        "end-session: the OIDC connector or upstream discovery did not answer in time; ending temper's session only",
       );
       return null;
     }
-    endpoint = doc.end_session_endpoint;
-  } catch (discoveryErr) {
+    return found;
+  } catch (upstreamErr) {
     logger.error(
-      {
-        connector_key: connector.connector_key,
-        err: discoveryErr instanceof Error ? discoveryErr.message : String(discoveryErr),
-      },
-      "end-session: upstream discovery failed; ending temper's session only",
+      { err: upstreamErr instanceof Error ? upstreamErr.message : String(upstreamErr) },
+      "end-session: the OIDC connector or upstream discovery failed; ending temper's session only",
     );
     return null;
   }
-  return endpoint ? { endpoint, clientId: connector.client_id } : null;
 }
 
 /**
@@ -255,8 +257,11 @@ async function frontChannel(params: URLSearchParams | FormData, db: NeonClient):
     "post_logout_redirect_uri",
     `${requireEnv("AS_ISSUER").trim().replace(/\/+$/, "")}${UPSTREAM_LOGOUT_RETURN_PATH}`,
   );
-  if (destination) {
-    leg.searchParams.set("state", encodeCarried(destination));
+  const carried = destination ? encodeCarried(destination) : null;
+  if (carried) {
+    leg.searchParams.set("state", carried);
+  } else {
+    leg.searchParams.delete("state");
   }
   return new Response(null, { status: 302, headers: { ...NO_STORE, location: leg.toString() } });
 }

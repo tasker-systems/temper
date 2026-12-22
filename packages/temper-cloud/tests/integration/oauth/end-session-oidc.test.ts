@@ -206,6 +206,30 @@ describe("end-session with an OIDC upstream", () => {
       expect(JSON.parse(Buffer.from(state, "base64url").toString("utf8")).state).toBe(full);
     });
 
+    it("replaces any client_id or state the upstream address already carries", async () => {
+      discovery.end_session_endpoint = `${UPSTREAM_END_SESSION}?client_id=other&state=stale&ui=1`;
+      const leg = upstreamLeg(await uiSignOut("s1"));
+      expect(leg.searchParams.getAll("client_id")).toEqual([UPSTREAM_CLIENT_ID]);
+      expect(leg.searchParams.getAll("state")).toHaveLength(1);
+      expect(leg.searchParams.get("state")).not.toBe("stale");
+      expect(leg.searchParams.get("ui")).toBe("1");
+
+      const bare = upstreamLeg(
+        await frontChannel({ client_id: "ui", post_logout_redirect_uri: "https://evil.example" }),
+      );
+      expect(bare.searchParams.has("state")).toBe(false);
+    });
+
+    it("drops a client state whose encoding would be too long, and still lands", async () => {
+      const leg = upstreamLeg(await uiSignOut("\u0001".repeat(MAX_CARRIED_STATE_LENGTH)));
+      const state = leg.searchParams.get("state") as string;
+      expect(JSON.parse(Buffer.from(state, "base64url").toString("utf8"))).toEqual({
+        client_id: "ui",
+        post_logout_redirect_uri: UI_HOME,
+      });
+      expect(returnWith(`?state=${state}`).headers.get("location")).toBe(UI_HOME);
+    });
+
     it("takes a form POST without a token the same way", async () => {
       const res = await handleEndSession(
         new Request("https://as/oauth/logout", {
@@ -236,6 +260,31 @@ describe("end-session with an OIDC upstream", () => {
       expect(res.status).toBe(204);
       expect(fetched).toEqual([]);
     });
+  });
+
+  describe("a connector that cannot be read", () => {
+    function signOutWith(store: NeonClient): Promise<Response> {
+      const url = new URL("https://as/oauth/logout");
+      url.search = new URLSearchParams({
+        client_id: "ui",
+        post_logout_redirect_uri: UI_HOME,
+      }).toString();
+      return handleEndSession(new Request(url), store);
+    }
+
+    it("fails: sign-out is temper's side only", async () => {
+      const failing = (() => Promise.reject(new Error("store down"))) as unknown as NeonClient;
+      const res = await signOutWith(failing);
+      expect(res.headers.get("location")).toBe(UI_HOME);
+    });
+
+    it("does not answer: sign-out finishes within a bounded time", async () => {
+      const hung = (() => new Promise(() => {})) as unknown as NeonClient;
+      const started = Date.now();
+      const res = await signOutWith(hung);
+      expect(Date.now() - started).toBeLessThan(5000);
+      expect(res.headers.get("location")).toBe(UI_HOME);
+    }, 10_000);
   });
 
   describe("an upstream that cannot take part", () => {
@@ -310,6 +359,7 @@ describe("end-session with an OIDC upstream", () => {
         `?state=${Buffer.from("not json").toString("base64url")}`,
         `?state=${carried(["ui", UI_HOME])}`,
         `?state=${carried({ client_id: "ui", post_logout_redirect_uri: UI_HOME, extra: "x" })}`,
+        `?state=${Buffer.from(`{"client_id":"ui","post_logout_redirect_uri":"${UI_HOME}","__proto__":{"state":"x"}}`).toString("base64url")}`,
         `?state=${carried({ client_id: "ui", post_logout_redirect_uri: 7 })}`,
         `?state=${carried({ client_id: "ui", post_logout_redirect_uri: UI_HOME, state: 1 })}`,
         `?state=${carried({ client_id: "ui", post_logout_redirect_uri: UI_HOME, state: "x".repeat(MAX_CARRIED_STATE_LENGTH + 1) })}`,
