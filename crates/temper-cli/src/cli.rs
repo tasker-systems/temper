@@ -1036,7 +1036,9 @@ pub enum ResourceAction {
         /// flags above ADD instead; when both name a key, this replace lands
         /// first and the additions union on top. Free-form "bring-your-own"
         /// fields; temper-* keys use the typed flags. Must be a JSON object.
-        #[arg(long)]
+        // `--open` is a hidden alias: `resource meta set` spells this tier that way, and a caller
+        // moving between the two commands should not have to remember which is which.
+        #[arg(long, alias = "open")]
         open_meta: Option<String>,
         /// Open (caller-defined) frontmatter to ADD, as a JSON object string of
         /// list-valued keys, e.g. --open-meta-add '{"reinforced":["2026-08-02"]}'.
@@ -1144,7 +1146,8 @@ pub enum ResourceAction {
     /// dedicated metadata-only door (`GET/PUT /api/resources/{id}/meta`).
     ///
     /// Distinct from `resource update`: that PATCHes frontmatter from typed flags and
-    /// can carry a body revise; this door names both tiers at once and merges per key.
+    /// can carry a body revise; this door writes the tiers as JSON objects, the open tier and
+    /// optionally the managed one, and merges per key.
     Meta {
         #[command(subcommand)]
         action: ResourceMetaAction,
@@ -1285,7 +1288,8 @@ pub enum ResourceMetaAction {
         /// Resource ref: a UUID or the decorated `slug-<uuid>` form
         r#ref: String,
     },
-    /// Replace a resource's frontmatter — the metadata-only PUT, both tiers named at once.
+    /// Replace a resource's frontmatter — the metadata-only PUT, over the open tier and, with
+    /// `--managed`, the managed one.
     ///
     /// Merge semantics (observed at the backend, not inherited from the route's
     /// comment): every key you name is overwritten, every key you omit is preserved —
@@ -1297,17 +1301,20 @@ pub enum ResourceMetaAction {
         r#ref: String,
         /// Managed (temper-) frontmatter as a JSON object string — the closed
         /// vocabulary only; an unknown temper-* key is refused client-side, there
-        /// is no catch-all. Named keys overwrite; omitted keys are preserved.
+        /// is no catch-all. Named keys overwrite; omitted keys are preserved, so
+        /// omitting the flag (the same as '{}') leaves the managed tier untouched.
         /// NOTE: a managed key set to null is a silent NO-OP (deserialized to
         /// absent → preserved by the backend merge); there is no clear channel on
         /// the managed tier.
-        #[arg(long, required = true)]
-        managed: String,
+        #[arg(long)]
+        managed: Option<String>,
         /// Open (caller-defined) frontmatter as a JSON object string. Named keys
         /// overwrite; omitted keys are preserved (the additive channel is
         /// `resource update --open-meta-add`). A named key set to null reads back
         /// as absent.
-        #[arg(long, required = true)]
+        // `--open-meta` is a hidden alias: `resource update` spells this tier that way, and a
+        // caller moving between the two commands should not have to remember which is which.
+        #[arg(long, alias = "open-meta", required = true)]
         open: String,
         /// Meta expectations that make this write conditional.
         #[command(flatten)]

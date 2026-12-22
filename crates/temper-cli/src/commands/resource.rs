@@ -2768,7 +2768,8 @@ pub fn meta_get(r#ref: &str, fmt: crate::format::OutputFormat) -> Result<()> {
 /// Args for [`meta_set`] — the metadata-only full-replace write.
 pub struct MetaSetParams<'a> {
     pub r#ref: &'a str,
-    pub managed: &'a str,
+    /// `--managed`; `None` (the flag omitted) leaves the managed tier untouched, as `'{}'` does.
+    pub managed: Option<&'a str>,
     pub open: &'a str,
     /// Meta expectations (`--expect`/`--expect-absent`); `None` is an unconditional write.
     pub expect: Option<temper_core::types::precondition::MetaExpect>,
@@ -2776,40 +2777,13 @@ pub struct MetaSetParams<'a> {
     pub format: crate::format::OutputFormat,
 }
 
-/// `temper resource meta set <ref> --managed '<json>' --open '<json>'` — the metadata-only PUT.
-/// Both tiers named at once; the backend MERGES per key (named keys overwrite, omitted
-/// keys preserved — observed at the wire, not inherited from the route comment). No body
-/// revise, no re-chunk. Mirrors the MCP `update_resource_meta` sibling: the payload's
-/// resource_id/hash fields are vestigial wire baggage carried as named placeholders,
-/// not claims.
+/// `temper resource meta set <ref> [--managed '<json>'] --open '<json>'` — the metadata-only PUT.
+/// The backend MERGES per key in both tiers (named keys overwrite, omitted keys preserved —
+/// observed at the wire, not inherited from the route comment). No body revise, no re-chunk.
+/// Mirrors the MCP `update_resource_meta` sibling.
 pub fn meta_set(params: MetaSetParams<'_>) -> Result<()> {
-    use temper_core::types::managed_meta::MetaUpdatePayload;
-
     let id = temper_workflow::operations::parse_ref(params.r#ref)?;
-    let managed_meta: temper_workflow::types::ManagedMeta = serde_json::from_str(params.managed)
-        .map_err(|e| {
-            TemperError::Api(format!(
-                "--managed is not a valid managed-meta object (the closed temper-* vocabulary; \
-                 an unknown key is refused): {e}"
-            ))
-        })?;
-    let open_meta: serde_json::Value = serde_json::from_str(params.open)
-        .map_err(|e| TemperError::Api(format!("--open is not valid JSON: {e}")))?;
-    if !open_meta.is_object() {
-        return Err(TemperError::Api("--open must be a JSON object".to_string()));
-    }
-
-    let payload = MetaUpdatePayload {
-        expect: params.expect,
-        resource_id: uuid::Uuid::from(id).into(),
-        managed_meta,
-        open_meta,
-        // Vestigial wire baggage — the handler takes the id from the path and the
-        // backend recomputes hashes server-side. Empty placeholders, per the MCP sibling.
-        managed_hash: String::new(),
-        open_hash: String::new(),
-        act: params.act,
-    };
+    let payload = meta_set_payload(id, params.managed, params.open, params.expect, params.act)?;
 
     let view = crate::actions::runtime::with_client(|client| {
         Box::pin(async move {
@@ -2823,6 +2797,46 @@ pub fn meta_set(params: MetaSetParams<'_>) -> Result<()> {
     let rendered = crate::format::render(&view, params.format)?;
     output::plain(rendered);
     Ok(())
+}
+
+/// The wire request `resource meta set` sends: [`meta_set`]'s whole translation from flags to
+/// `PUT /api/resources/{id}/meta`, kept apart so a test can compare two spellings' requests.
+///
+/// An omitted `--managed` is the empty managed tier, not a missing one: the wire field is
+/// required, and the backend writes only the managed keys a request names, so an empty tier
+/// writes none and every stored managed key is preserved. The payload's resource_id/hash fields
+/// are vestigial wire baggage carried as named placeholders, not claims: the handler takes the
+/// id from the path and the backend recomputes hashes.
+fn meta_set_payload(
+    id: temper_core::types::ResourceId,
+    managed: Option<&str>,
+    open: &str,
+    expect: Option<temper_core::types::precondition::MetaExpect>,
+    act: temper_core::types::ActInput,
+) -> Result<temper_core::types::managed_meta::MetaUpdatePayload> {
+    let managed_meta: temper_workflow::types::ManagedMeta = match managed {
+        Some(raw) => serde_json::from_str(raw).map_err(|e| {
+            TemperError::Api(format!(
+                "--managed is not a valid managed-meta object (the closed temper-* vocabulary; \
+                 an unknown key is refused): {e}"
+            ))
+        })?,
+        None => Default::default(),
+    };
+    let open_meta: serde_json::Value = serde_json::from_str(open)
+        .map_err(|e| TemperError::Api(format!("--open is not valid JSON: {e}")))?;
+    if !open_meta.is_object() {
+        return Err(TemperError::Api("--open must be a JSON object".to_string()));
+    }
+    Ok(temper_core::types::managed_meta::MetaUpdatePayload {
+        expect,
+        resource_id: id,
+        managed_meta,
+        open_meta,
+        managed_hash: String::new(),
+        open_hash: String::new(),
+        act,
+    })
 }
 
 /// Args for [`audit_citation`] — the block-addressed citation-audit write.
@@ -5037,5 +5051,154 @@ mod erased_projection_tests {
             addressed_file.exists(),
             "the addressed id's file was removed"
         );
+    }
+}
+
+#[cfg(test)]
+mod meta_flag_spelling_tests {
+    //! One spelling for the open tier on both meta-writing commands, and `--managed` optional on
+    //! `resource meta set`.
+    use super::*;
+    use crate::cli::{Cli, Commands, ResourceAction, ResourceMetaAction};
+    use clap::{CommandFactory, FromArgMatches};
+
+    const REF: &str = "my-task-019e84ab-26ba-7560-9d34-c60d74a9fbe2";
+    const OPEN: &str = r#"{"claim_id":"c-1","claimed_at":"2026-12-21T00:00:00Z"}"#;
+
+    fn matches(args: &[&str]) -> clap::ArgMatches {
+        Cli::command()
+            .try_get_matches_from(args)
+            .unwrap_or_else(|e| panic!("{args:?} must parse: {e}"))
+    }
+
+    /// The `PUT /meta` request a `resource meta set` command line sends, as JSON.
+    fn meta_set_request(args: &[&str]) -> serde_json::Value {
+        let cli = Cli::from_arg_matches(&matches(args)).expect("matches convert");
+        let Commands::Resource {
+            action:
+                ResourceAction::Meta {
+                    action:
+                        ResourceMetaAction::Set {
+                            r#ref,
+                            managed,
+                            open,
+                            expect,
+                            act,
+                        },
+                },
+        } = cli.command
+        else {
+            panic!("{args:?} is not `resource meta set`");
+        };
+        let payload = meta_set_payload(
+            temper_workflow::operations::parse_ref(&r#ref).expect("ref"),
+            managed.as_deref(),
+            &open,
+            expect.into_meta_expect().expect("expect"),
+            act.into_act_input().expect("act"),
+        )
+        .expect("payload");
+        serde_json::to_value(payload).expect("payload serializes")
+    }
+
+    /// `resource meta set --open-meta` is `--open`: the same parse and the same request, guard
+    /// and authorship included. FAILS IF the alias is dropped (the second spelling is refused) or
+    /// lands on another field.
+    #[test]
+    fn meta_set_takes_open_meta_as_open() {
+        let tail = [
+            "--managed",
+            r#"{"temper-stage":"in-progress"}"#,
+            "--expect-absent",
+            "open:claim_id",
+            "--correlation",
+            "019e84ab-26ba-7560-9d34-c60d74a9fbe3",
+        ];
+        let line = |flag: &'static str| {
+            let mut v = vec!["temper", "resource", "meta", "set", REF, flag, OPEN];
+            v.extend(tail);
+            v
+        };
+        assert_eq!(matches(&line("--open")), matches(&line("--open-meta")));
+        let request = meta_set_request(&line("--open-meta"));
+        assert_eq!(request, meta_set_request(&line("--open")));
+        assert_eq!(request["open_meta"]["claim_id"], "c-1");
+    }
+
+    /// `resource update --open` is `--open-meta`: the same parse, so the same `open_meta` on the
+    /// wire. FAILS IF the alias is dropped or lands on `--open-meta-add`.
+    #[test]
+    fn update_takes_open_as_open_meta() {
+        let line = |flag| ["temper", "resource", "update", REF, flag, OPEN];
+        assert_eq!(matches(&line("--open")), matches(&line("--open-meta")));
+        let cli = Cli::from_arg_matches(&matches(&line("--open"))).expect("matches convert");
+        let Commands::Resource {
+            action:
+                ResourceAction::Update {
+                    open_meta,
+                    open_meta_add,
+                    ..
+                },
+        } = cli.command
+        else {
+            panic!("not `resource update`");
+        };
+        assert_eq!(open_meta.as_deref(), Some(OPEN));
+        assert_eq!(open_meta_add, None);
+    }
+
+    /// Omitting `--managed` sends exactly what `--managed '{}'` sends: an empty managed tier,
+    /// which the backend's per-key merge writes nothing from. FAILS IF the omitted flag defaults
+    /// to any managed key.
+    #[test]
+    fn meta_set_without_managed_sends_the_empty_managed_tier() {
+        let omitted = meta_set_request(&["temper", "resource", "meta", "set", REF, "--open", OPEN]);
+        let empty = meta_set_request(&[
+            "temper",
+            "resource",
+            "meta",
+            "set",
+            REF,
+            "--managed",
+            "{}",
+            "--open",
+            OPEN,
+        ]);
+        assert_eq!(omitted, empty);
+        assert_eq!(omitted["managed_meta"], serde_json::json!({}));
+    }
+
+    /// `--open` stays required, so a `meta set` naming neither tier is refused before any request,
+    /// as it was. FAILS IF `--open` becomes optional by accident.
+    #[test]
+    fn meta_set_without_open_is_refused() {
+        let err = Cli::command()
+            .try_get_matches_from(["temper", "resource", "meta", "set", REF])
+            .expect_err("no tier named");
+        assert_eq!(err.kind(), clap::error::ErrorKind::MissingRequiredArgument);
+        assert!(err.to_string().contains("--open"), "{err}");
+    }
+
+    /// The aliases are hidden: each command's help names only its own spelling.
+    #[test]
+    fn the_aliases_stay_out_of_help() {
+        let mut cmd = Cli::command();
+        let resource = cmd.find_subcommand_mut("resource").expect("resource");
+        let update = resource
+            .find_subcommand_mut("update")
+            .expect("update")
+            .render_long_help()
+            .to_string();
+        assert!(!update.contains("[alias"), "{update}");
+        assert!(!update.contains("  --open "), "{update}");
+        let set = resource
+            .find_subcommand_mut("meta")
+            .expect("meta")
+            .find_subcommand_mut("set")
+            .expect("set")
+            .render_long_help()
+            .to_string();
+        assert!(!set.contains("[alias"), "{set}");
+        assert!(!set.contains("--open-meta "), "{set}");
     }
 }

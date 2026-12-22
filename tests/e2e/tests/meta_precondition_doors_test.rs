@@ -1300,3 +1300,137 @@ async fn cli_update_carries_the_guard(pool: PgPool) {
     );
     assert_eq!(stored_claim(&app.pool, &id).await, json!("claim-b"));
 }
+
+/// Every managed-tier property row R has ever had, folded ones included: a write that touched the
+/// managed tier adds a row or folds one, so an unchanged count means no managed write happened.
+async fn managed_rows(pool: &PgPool, id: &str) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM kb_properties \
+          WHERE owner_table = 'kb_resources' AND owner_id = $1::uuid \
+            AND property_key LIKE 'temper-%'",
+    )
+    .bind(id)
+    .fetch_one(pool)
+    .await
+    .expect("count managed rows")
+}
+
+/// R's managed tier as `resource meta get` answers it.
+async fn managed_tier(app: &E2eTestApp, id: &str) -> Value {
+    stdout_json(&cli(app, &["--format", "json", "resource", "meta", "get", id]).await)
+        ["managed_meta"]
+        .clone()
+}
+
+/// **`resource meta set` without `--managed` leaves the managed tier as it was**, unguarded,
+/// guarded, and refused, and a guard behaves exactly as it does beside `--managed '{}'`. The
+/// managed tier read back through `meta get` is unchanged, and no managed property row was added
+/// or folded. FAILS IF the omitted flag sends a managed key, or the backend treats the empty
+/// managed tier as a replace.
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn cli_meta_set_without_managed_leaves_the_managed_tier(pool: PgPool) {
+    let (app, svc, parts) = harness(pool).await;
+    let id = create_task(&svc, &parts, &app.pool).await;
+
+    let seeded = cli(
+        &app,
+        &[
+            "--format",
+            "json",
+            "resource",
+            "meta",
+            "set",
+            &id,
+            "--managed",
+            r#"{"temper-stage":"in-progress","temper-branch":"jct/kept"}"#,
+            "--open",
+            "{}",
+        ],
+    )
+    .await;
+    assert!(
+        seeded.status.success(),
+        "seed the managed tier: {}",
+        String::from_utf8_lossy(&seeded.stderr)
+    );
+    let tier_before = managed_tier(&app, &id).await;
+    assert_eq!(tier_before["temper-stage"], "in-progress", "{tier_before}");
+    assert_eq!(tier_before["temper-branch"], "jct/kept", "{tier_before}");
+    let rows_before = managed_rows(&app.pool, &id).await;
+
+    // Unguarded, and through the `--open-meta` spelling.
+    let plain = cli(
+        &app,
+        &[
+            "--format",
+            "json",
+            "resource",
+            "meta",
+            "set",
+            &id,
+            "--open-meta",
+            r#"{"marker":"x"}"#,
+        ],
+    )
+    .await;
+    assert!(
+        plain.status.success(),
+        "{}",
+        String::from_utf8_lossy(&plain.stderr)
+    );
+    assert_eq!(stdout_json(&plain)["open_meta"]["marker"], "x");
+
+    // Guarded and holding: lands.
+    let guarded = cli(
+        &app,
+        &[
+            "--format",
+            "json",
+            "resource",
+            "meta",
+            "set",
+            &id,
+            "--open",
+            r#"{"claim_id":"claim-a"}"#,
+            "--expect-absent",
+            "open:claim_id",
+        ],
+    )
+    .await;
+    assert!(
+        guarded.status.success(),
+        "{}",
+        String::from_utf8_lossy(&guarded.stderr)
+    );
+
+    // Guarded and failing: refused exactly as beside `--managed '{}'`, nothing written.
+    let refused = cli(
+        &app,
+        &[
+            "--format",
+            "json",
+            "resource",
+            "meta",
+            "set",
+            &id,
+            "--open",
+            r#"{"claim_id":"claim-b"}"#,
+            "--expect",
+            r#"{"open":{"claim_id":null}}"#,
+        ],
+    )
+    .await;
+    assert_eq!(refused.status.code(), Some(1), "a refusal exits 1");
+    let payload = stdout_json(&refused);
+    assert_eq!(payload["code"], "PRECONDITION_FAILED", "{payload}");
+    assert_eq!(
+        payload["details"],
+        json!({"failed": [
+            {"tier": "open", "key": "claim_id", "expected": null, "current": "claim-a"}
+        ]})
+    );
+    assert_eq!(stored_claim(&app.pool, &id).await, json!("claim-a"));
+
+    assert_eq!(managed_tier(&app, &id).await, tier_before);
+    assert_eq!(managed_rows(&app.pool, &id).await, rows_before);
+}

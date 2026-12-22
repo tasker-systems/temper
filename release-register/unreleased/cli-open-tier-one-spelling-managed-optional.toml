@@ -1,0 +1,20 @@
+title    = "temper resource meta set takes --open-meta and an optional --managed; temper resource update takes --open"
+pr       = "self"
+classes  = ["additive"]
+surfaces = ["cli-stdout"]
+status   = "signal-only"
+body = '''
+Additive CLI flags, no wire change. `temper resource meta set` accepts `--open-meta` as a hidden
+alias of `--open`, and `temper resource update` accepts `--open` as a hidden alias of `--open-meta`,
+so either spelling of the open tier works on both commands; each command's help still shows only its
+own. `--managed` on `resource meta set` is now optional: omitted, the command sends the empty managed
+tier, the request `--managed '{}'` sent, which the backend's per-key merge writes nothing from, so
+the managed tier is left as it was. `--open` stays required, and `--expect`/`--expect-absent` judge
+and refuse exactly as before.
+
+Who observes: CLI callers of those two commands; every command line that parsed before parses to
+the same request. No HTTP, MCP, client or schema change. Witnesses: `meta_flag_spelling_tests` in
+`crates/temper-cli/src/commands/resource.rs`, and
+`cli_meta_set_without_managed_leaves_the_managed_tier` in
+`tests/e2e/tests/meta_precondition_doors_test.rs`. Release relevance: signal-only.
+'''
