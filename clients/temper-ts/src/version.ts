@@ -9,4 +9,4 @@
  * This file stands alone (no imports), as the gem's `version.rb` and temper-py's `version.py` do,
  * so the release writer's one-line rewrite is the whole edit.
  */
-export const TEMPER_TS_VERSION = "0.6.6";
+export const TEMPER_TS_VERSION = "0.6.7";
