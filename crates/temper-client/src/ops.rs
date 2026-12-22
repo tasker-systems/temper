@@ -269,6 +269,7 @@ registry! {
         CONTEXT_CHANGES = Get "/api/events/{kb_context_id}/changes" => "context_changes";
         CURSOR = Get "/api/events/{kb_context_id}/cursor" => "cursor";
         SET_FACET = Post "/api/facets" => "set_facet";
+        ELEMENT_POSITIONS = Post "/api/graph/elements/positions" => "element_positions";
         ELEMENT_TRAIL = Get "/api/graph/elements/{kind}/{id}/trail" => "element_trail";
         ENTRY = Get "/api/graph/entry" => "entry";
         TRAVERSE = Get "/api/graph/traverse" => "traverse";

@@ -263,6 +263,7 @@ The remote MCP server exposes knowledge-base operations as structured tools over
 | `describe_schema` | Describe doc types and their schemas |
 | `run_query` | Run a composed query — a declared DAG of acts answered in one round trip |
 | `element_trail` | Read a resource's or edge's append-only event trail |
+| `element_positions` | Read the newest event position of up to 200 resources and edges in one call |
 
 The tool surface also covers cognitive maps (`cogmap_*`), blobs (`blob_*`), data artifacts (`commit_data_artifact` and friends), and facets (`facet_set` / `facets_read`) — the full list is what the server advertises over MCP, so your client's tool list is the reference.
 

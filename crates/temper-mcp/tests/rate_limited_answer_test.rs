@@ -232,6 +232,20 @@ async fn element_trail_answers_a_429_as_a_rate_limit() {
 }
 
 #[tokio::test]
+async fn element_positions_answers_a_429_as_a_rate_limit() {
+    let (seen, base) = stand_in().await;
+    let svc = relaying_to(&base);
+    let answer = temper_mcp::tools::trail::element_positions(
+        &svc,
+        &parts(),
+        input(json!({ "elements": [{ "kind": "node", "element": Uuid::now_v7().to_string() }] })),
+    )
+    .await;
+    assert_rate_limited("element_positions", answer);
+    assert_first_request(&seen, "POST", "/api/graph/elements/positions", "");
+}
+
+#[tokio::test]
 async fn the_list_doors_answer_a_429_as_a_rate_limit() {
     let (seen, base) = stand_in().await;
     let svc = relaying_to(&base);

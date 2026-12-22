@@ -57,6 +57,7 @@ fn doors() -> Vec<(PrincipalDoor, Vec<(reqwest::Method, String)>)> {
                 (Method::GET, format!("/api/graph/cogmaps/{id}/panorama")),
                 (Method::POST, format!("/api/cogmaps/{id}/graph/slice")),
                 (Method::GET, format!("/api/graph/elements/node/{id}/trail")),
+                (Method::POST, "/api/graph/elements/positions".into()),
             ],
         ),
         (
@@ -284,6 +285,140 @@ async fn a_refused_conditional_write_spends_the_budget(pool: PgPool) {
     assert_eq!(resp.status().as_u16(), 412, "the claim is held: refused");
     let resp = send(&app, &who, reqwest::Method::PUT, &meta, claim).await;
     assert_refused(resp, "the third conditional write").await;
+}
+
+/// **One unit per batch.** A position read naming the full 200 elements spends exactly one unit
+/// of the graph budget: with a burst of two, a 200-element batch and a single trail read are both
+/// admitted, and the next batch is refused. Fails if the batch spends nothing (the third call is
+/// admitted) or more than one unit, one per element or otherwise (the trail read is refused).
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn a_batch_position_read_spends_one_graph_unit(pool: PgPool) {
+    let app = app_with(pool, per_hour(2, 2), RateLimitMode::Enforce).await;
+    let who = caller(&app.pool).await;
+    let batch = json!({
+        "elements": (0..temper_core::types::element_trail::MAX_ELEMENT_POSITIONS)
+            .map(|_| json!({"kind": "node", "id": Uuid::now_v7()}))
+            .collect::<Vec<_>>(),
+    });
+    let positions = "/api/graph/elements/positions";
+
+    let resp = send(&app, &who, reqwest::Method::POST, positions, batch.clone()).await;
+    assert_eq!(
+        resp.status().as_u16(),
+        200,
+        "the batch is inside the budget"
+    );
+    let resp = send(
+        &app,
+        &who,
+        reqwest::Method::GET,
+        &format!("/api/graph/elements/node/{}/trail", Uuid::now_v7()),
+        json!({}),
+    )
+    .await;
+    assert_eq!(
+        resp.status().as_u16(),
+        200,
+        "the batch left one unit: the trail read is admitted"
+    );
+    let resp = send(&app, &who, reqwest::Method::POST, positions, batch).await;
+    assert_refused(resp, "the second batch, past the budget").await;
+}
+
+/// **The position read's body limit, and what it costs.** The route carries its own
+/// `DefaultBodyLimit` (`ELEMENT_POSITIONS_MAX_BODY_BYTES`), not the gated tier's 25 MiB:
+///
+/// - a body one byte past it is refused `413`, and the body is not JSON at all, so a `413` rather
+///   than a `400` shows the refusal comes before parsing;
+/// - the full 200 elements pretty-printed still fit, so the limit is not tighter than the cap;
+/// - the refusal spends one unit of the graph budget. The budget layer wraps the handler, and the
+///   limit is enforced by the handler's `Json` extractor, so the budget runs first: with a burst
+///   of two, the `413` and the admitted batch spend both units and the next batch is refused.
+///
+/// Fails if the route inherits the tier's ceiling (the oversized body is a `400`), if the limit
+/// is below a legal indented batch (that batch is a `413`), or if the order of the budget and the
+/// limit flips (the third call is admitted).
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn an_oversized_position_body_is_refused_before_parsing_and_spends_one_unit(pool: PgPool) {
+    use temper_api::routes::ELEMENT_POSITIONS_MAX_BODY_BYTES;
+    use temper_core::types::element_trail::MAX_ELEMENT_POSITIONS;
+
+    let app = app_with(pool, per_hour(2, 2), RateLimitMode::Enforce).await;
+    let who = caller(&app.pool).await;
+    let positions = "/api/graph/elements/positions";
+
+    let oversized = "x".repeat(ELEMENT_POSITIONS_MAX_BODY_BYTES + 1);
+    let resp = app
+        .client
+        .post(app.url(positions))
+        .header("Authorization", format!("Bearer {}", who.token))
+        .header("Content-Type", "application/json")
+        .body(oversized)
+        .send()
+        .await
+        .expect("request failed");
+    assert_eq!(
+        resp.status().as_u16(),
+        413,
+        "a body past the route's limit is refused before it is parsed"
+    );
+
+    let batch = json!({
+        "elements": (0..MAX_ELEMENT_POSITIONS)
+            .map(|_| json!({"kind": "node", "id": Uuid::now_v7()}))
+            .collect::<Vec<_>>(),
+    });
+    let pretty = serde_json::to_string_pretty(&batch).expect("serialize");
+    assert!(
+        pretty.len() < ELEMENT_POSITIONS_MAX_BODY_BYTES,
+        "an indented full batch is {} bytes",
+        pretty.len()
+    );
+    let resp = app
+        .client
+        .post(app.url(positions))
+        .header("Authorization", format!("Bearer {}", who.token))
+        .header("Content-Type", "application/json")
+        .body(pretty)
+        .send()
+        .await
+        .expect("request failed");
+    assert_eq!(
+        resp.status().as_u16(),
+        200,
+        "the full batch, indented, is inside the limit"
+    );
+
+    let resp = send(&app, &who, reqwest::Method::POST, positions, batch).await;
+    assert_refused(resp, "the batch after a 413 and an admitted batch").await;
+}
+
+/// **The position read's body limit binds that route alone.** The limit is a layer in
+/// `graph_routes`, which axum applies only to the routes added before it, so the positions route
+/// is mounted first. A body twice the limit sent to another graph POST, the cognitive map slice,
+/// reaches that handler's `Json` extractor under the gated tier's 25 MiB and is refused `400` as
+/// not JSON, not `413`. Fails if the layer covers the other graph routes too (the slice answers
+/// `413`).
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn the_position_body_limit_does_not_bind_the_other_graph_routes(pool: PgPool) {
+    use temper_api::routes::ELEMENT_POSITIONS_MAX_BODY_BYTES;
+
+    let app = app_with(pool, per_hour(100, 100), RateLimitMode::Enforce).await;
+    let who = caller(&app.pool).await;
+    let resp = app
+        .client
+        .post(app.url(&format!("/api/cogmaps/{}/graph/slice", Uuid::now_v7())))
+        .header("Authorization", format!("Bearer {}", who.token))
+        .header("Content-Type", "application/json")
+        .body("x".repeat(2 * ELEMENT_POSITIONS_MAX_BODY_BYTES))
+        .send()
+        .await
+        .expect("request failed");
+    assert_eq!(
+        resp.status().as_u16(),
+        400,
+        "the slice parses a body past the position read's limit, and refuses it as not JSON"
+    );
 }
 
 /// **GCRA witness.** From idle a door admits its burst at once, then refuses; the refusal names

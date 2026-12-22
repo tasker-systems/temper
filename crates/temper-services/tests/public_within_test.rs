@@ -1973,6 +1973,137 @@ async fn the_trail_of_a_rehomed_resource_starts_in_t(pool: PgPool) {
     );
 }
 
+/// The batch position read (`element_trail_heads`) answers each element as the single trail does,
+/// under the arm too. A resource re-homed into T gets a later event produced in sales' private
+/// context: a T member's newest position is that event, the public reader's is the event produced
+/// in T, as each one's trail ends. Then every profile in the world, over every resource and edge,
+/// is held to its trails. Fails if the batch drops the arm's filter (the public reader would see
+/// the private event) or misses any gate the trails apply.
+#[sqlx::test(migrator = "temper_services::MIGRATOR")]
+async fn the_batch_position_read_ends_where_each_readers_trail_ends(pool: PgPool) {
+    let w = world(&pool).await;
+    let moved = resource(&pool, w.ctx_sales, w.sales_member, "moved-positions").await;
+    sqlx::query(
+        "UPDATE kb_resource_homes SET anchor_id = $2, owner_profile_id = $3 WHERE resource_id = $1",
+    )
+    .bind(moved)
+    .bind(w.ctx_t)
+    .bind(w.sec_member)
+    .execute(&pool)
+    .await
+    .unwrap();
+    writes::set_property(
+        &pool,
+        ResourceId::from(moved),
+        "status",
+        &serde_json::json!("filed-in-t"),
+        EntityId::from(emitter_of(&pool, w.sec_member).await),
+    )
+    .await
+    .expect("an event in T");
+    let private_after: Uuid = sqlx::query_scalar(
+        "INSERT INTO kb_events \
+             (event_type_id, emitter_entity_id, producing_anchor_table, producing_anchor_id, \
+              payload, metadata) \
+         VALUES ((SELECT id FROM kb_event_types WHERE name = 'property_set'), $1, 'kb_contexts', \
+                 $2, $3, '{}') RETURNING id",
+    )
+    .bind(emitter_of(&pool, w.sales_member).await)
+    .bind(w.ctx_sales)
+    .bind(serde_json::json!({"owner": {"table": "kb_resources", "id": moved}, "property_key": "x"}))
+    .fetch_one(&pool)
+    .await
+    .expect("a later event in sales' private context");
+
+    let head = |pool: PgPool, who: Uuid| async move {
+        sqlx::query_scalar::<_, Uuid>(
+            "SELECT event_id FROM element_trail_heads($1, ARRAY[$2]::uuid[], '{}'::uuid[])",
+        )
+        .bind(who)
+        .bind(moved)
+        .fetch_optional(&pool)
+        .await
+        .unwrap()
+    };
+    assert_eq!(
+        head(pool.clone(), w.sec_member).await,
+        Some(private_after),
+        "a T member's position is the newest event, the private context's included"
+    );
+    let public = head(pool.clone(), w.web_member)
+        .await
+        .expect("the public reader has a position");
+    assert_ne!(
+        public, private_after,
+        "the public reader's position is not the private context's event"
+    );
+
+    assert!(
+        heads_match_trails(&pool).await > 0,
+        "the world parity covers readable trails"
+    );
+}
+
+/// For every profile, over every resource and edge in the database plus an id naming nothing, the
+/// batch answers exactly the last row of each non-empty single trail (`element_trail_node` /
+/// `element_trail_edge`) and nothing for an empty one. Returns how many non-empty trails it held.
+async fn heads_match_trails(pool: &PgPool) -> usize {
+    type Head = (String, Uuid, Uuid, String, chrono::DateTime<chrono::Utc>);
+    let ids = |sql: &'static str| async move {
+        sqlx::query_scalar::<_, Uuid>(sql)
+            .fetch_all(pool)
+            .await
+            .expect("ids")
+    };
+    let absent = Uuid::now_v7();
+    let mut nodes = ids("SELECT id FROM kb_resources").await;
+    nodes.push(absent);
+    let mut edges = ids("SELECT id FROM kb_edges").await;
+    edges.push(absent);
+    let mut seen = 0;
+    for profile in ids("SELECT id FROM kb_profiles").await {
+        let mut expected: Vec<Head> = Vec::new();
+        for (kind, set) in [("node", &nodes), ("edge", &edges)] {
+            let sql = if kind == "node" {
+                "SELECT event_id, kind, occurred_at FROM element_trail_node($1, $2) \
+                  ORDER BY event_id DESC LIMIT 1"
+            } else {
+                "SELECT event_id, kind, occurred_at FROM element_trail_edge($1, $2) \
+                  ORDER BY event_id DESC LIMIT 1"
+            };
+            for id in set {
+                let last = sqlx::query_as::<_, (Uuid, String, chrono::DateTime<chrono::Utc>)>(sql)
+                    .bind(profile)
+                    .bind(id)
+                    .fetch_optional(pool)
+                    .await
+                    .expect("single trail");
+                if let Some((event, name, at)) = last {
+                    seen += 1;
+                    expected.push((kind.to_string(), *id, event, name, at));
+                }
+            }
+        }
+        let mut heads = sqlx::query_as::<_, Head>(
+            "SELECT element_kind, element_id, event_id, kind, occurred_at \
+               FROM element_trail_heads($1, $2, $3)",
+        )
+        .bind(profile)
+        .bind(&nodes)
+        .bind(&edges)
+        .fetch_all(pool)
+        .await
+        .expect("element_trail_heads");
+        heads.sort();
+        expected.sort();
+        assert_eq!(
+            heads, expected,
+            "profile {profile}: the batch ends where each trail ends"
+        );
+    }
+    seen
+}
+
 /// An admin row anchored on the root reads for every person, because every closure holds the root:
 /// a row names its anchor, and only that anchor's subtree reads. Never a machine.
 #[sqlx::test(migrator = "temper_services::MIGRATOR")]

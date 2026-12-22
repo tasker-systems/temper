@@ -25,6 +25,7 @@ mod query;
 mod slack_link_public;
 mod webhook_intake;
 
+pub use budgeted::ELEMENT_POSITIONS_MAX_BODY_BYTES;
 pub use gated::SHAPE_DECLARE_MAX_BODY_BYTES;
 pub use query::QUERY_MAX_BODY_BYTES;
 
@@ -269,6 +270,9 @@ fn route_table() -> Vec<Group> {
         Group { key: "search_routes", tier: Tier::Gated, build: Documented(search_routes), body_limit: None, serves: Serves::AppOnly, preconditions: Preconditions::Refused, anonymous: Anonymous::Refused, rate_limit: Some(PrincipalDoor::Search) },
         Group { key: "query_routes", tier: Tier::Gated, build: Documented(query_routes), body_limit: Some(BodyLimit::Fixed(QUERY_MAX_BODY_BYTES)), serves: Serves::AppOnly, preconditions: Preconditions::Refused, anonymous: Anonymous::Refused, rate_limit: Some(PrincipalDoor::Query) },
         Group { key: "ingest_routes", tier: Tier::Gated, build: Documented(ingest_routes), body_limit: None, serves: Serves::AppOnly, preconditions: Preconditions::Refused, anonymous: Anonymous::Refused, rate_limit: Some(PrincipalDoor::Ingest) },
+        // The graph row's body_limit is None because one route in it, the batch position read,
+        // sets its own (`ELEMENT_POSITIONS_MAX_BODY_BYTES`) INSIDE the group fn: the other graph
+        // reads keep the tier's ceiling, so the limit cannot sit on the row.
         Group { key: "graph_routes", tier: Tier::Gated, build: Documented(graph_routes), body_limit: None, serves: Serves::AppOnly, preconditions: Preconditions::Refused, anonymous: Anonymous::Refused, rate_limit: Some(PrincipalDoor::Graph) },
         Group { key: "list_routes", tier: Tier::Gated, build: Documented(list_routes), body_limit: None, serves: Serves::AppOnly, preconditions: Preconditions::Refused, anonymous: Anonymous::Refused, rate_limit: Some(PrincipalDoor::List) },
         Group { key: "resource_write_routes", tier: Tier::Gated, build: Documented(resource_write_routes), body_limit: None, serves: Serves::AppOnly, preconditions: Preconditions::Refused, anonymous: Anonymous::Refused, rate_limit: Some(PrincipalDoor::ResourceWrite) },
