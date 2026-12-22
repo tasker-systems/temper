@@ -54,6 +54,12 @@ pub struct AuthConfig {
     /// is not.
     pub mcp_audience: String,
     pub mode: AuthMode,
+    /// Issuers whose tokens this instance once accepted and no longer does
+    /// (`AUTH_RETIRED_ISSUERS`, comma-separated; empty when unset). They choose the wording of a
+    /// refusal and nothing else: a token naming one is refused exactly as any token whose key is
+    /// unpublished, and only its message says how to sign in again. Never `AUTH_ISSUER`, which
+    /// boot refuses.
+    pub retired_issuers: Vec<String>,
 }
 
 impl AuthConfig {
@@ -77,6 +83,15 @@ impl AuthConfig {
         } else {
             vec![self.mcp_audience.as_str(), self.audience.as_str()]
         }
+    }
+
+    /// Whether `iss` names one of [`Self::retired_issuers`], ignoring trailing slashes (an issuer
+    /// is written both ways, and the answer only picks a message).
+    pub fn is_retired_issuer(&self, iss: &str) -> bool {
+        let iss = iss.trim_end_matches('/');
+        self.retired_issuers
+            .iter()
+            .any(|r| r.trim_end_matches('/') == iss)
     }
 }
 
@@ -142,6 +157,13 @@ pub enum AuthConfigError {
          capability {0} gates. Generate it: `openssl rand -base64 32`."
     )]
     WeakSharedSecret(&'static str),
+
+    #[error(
+        "AUTH_RETIRED_ISSUERS must be a comma-separated list of issuer URLs, and none of them may \
+         be AUTH_ISSUER: a retired issuer only words the refusal of a token this instance no \
+         longer trusts, and the current issuer is still trusted."
+    )]
+    InvalidRetiredIssuers,
 }
 
 /// Read a variable, treating whitespace-only and empty as absent — uniformly, for every variable.
@@ -219,13 +241,39 @@ pub fn parse_auth_config(
         }
     };
 
+    let retired_issuers = parse_retired_issuers(&lookup, &issuer)?;
+
     Ok(AuthConfig {
         issuer,
         jwks_url,
         audience,
         mcp_audience,
         mode,
+        retired_issuers,
     })
+}
+
+/// `AUTH_RETIRED_ISSUERS`: unset or empty is no retired issuer. Each entry must be a URL and must
+/// not equal `AUTH_ISSUER` once trailing slashes are dropped, the same comparison
+/// [`AuthConfig::is_retired_issuer`] makes, so no entry can ever match the current `iss`.
+fn parse_retired_issuers(
+    lookup: &impl Fn(&str) -> Option<String>,
+    issuer: &str,
+) -> Result<Vec<String>, AuthConfigError> {
+    let Some(raw) = get(lookup, "AUTH_RETIRED_ISSUERS") else {
+        return Ok(Vec::new());
+    };
+    let current = issuer.trim_end_matches('/');
+    raw.split(',')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+        .map(|entry| {
+            let valid = url::Url::parse(entry).is_ok() && entry.trim_end_matches('/') != current;
+            valid
+                .then(|| entry.to_string())
+                .ok_or(AuthConfigError::InvalidRetiredIssuers)
+        })
+        .collect()
 }
 
 /// A shared secret read from the environment. Compared against a header PRESENTED as
@@ -592,5 +640,48 @@ mod tests {
             !msg.contains("secret-enterprise.internal"),
             "must NEVER print a config value: {msg}"
         );
+    }
+
+    /// FAILS IF: an instance without `AUTH_RETIRED_ISSUERS` gains a retired issuer, or the list
+    /// stops being read.
+    #[test]
+    fn retired_issuers_are_empty_unless_configured_and_read_when_they_are() {
+        let none = parse_auth_config(env(&temper_as())).expect("valid");
+        assert!(none.retired_issuers.is_empty());
+        assert!(!none.is_retired_issuer("https://tenant.auth0.com/"));
+
+        let cfg = parse_auth_config(env(&with(
+            temper_as(),
+            "AUTH_RETIRED_ISSUERS",
+            " https://tenant.auth0.com/ , ,https://old.example.com",
+        )))
+        .expect("valid");
+        assert_eq!(
+            cfg.retired_issuers,
+            vec!["https://tenant.auth0.com/", "https://old.example.com"]
+        );
+        // Trailing slashes are ignored in both directions; anything else is not a match.
+        assert!(cfg.is_retired_issuer("https://tenant.auth0.com"));
+        assert!(cfg.is_retired_issuer("https://old.example.com/"));
+        assert!(!cfg.is_retired_issuer("https://tenant.auth0.com.evil/"));
+        assert!(!cfg.is_retired_issuer(&cfg.issuer));
+    }
+
+    /// FAILS IF: boot accepts the current issuer as retired (with or without a trailing slash), or
+    /// an entry that is not a URL.
+    #[test]
+    fn retired_issuers_refuse_the_current_issuer_and_non_urls() {
+        for bad in [
+            "https://temper.acme.com",
+            "https://temper.acme.com/",
+            "https://tenant.auth0.com/,https://temper.acme.com/",
+            "not a url",
+        ] {
+            assert_eq!(
+                parse_auth_config(env(&with(temper_as(), "AUTH_RETIRED_ISSUERS", bad))),
+                Err(AuthConfigError::InvalidRetiredIssuers),
+                "{bad}"
+            );
+        }
     }
 }

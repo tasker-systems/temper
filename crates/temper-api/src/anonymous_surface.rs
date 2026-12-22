@@ -37,7 +37,13 @@
 //!    [`JwksKeyStore::REFRESH_WAIT`] from the request's arrival whatever its door, so an instance
 //!    whose routes never verify a bearer still learns of an outage, a failing store recovers
 //!    without bearer traffic, and the refresh runs inside a live request.
-//! 6. Sets `x-request-id`, and removes `Allow` from every response that is not a 405.
+//! 6. Otherwise, when the request's bearer names an issuer the instance lists as retired
+//!    (`AUTH_RETIRED_ISSUERS`) and a `kid` no published key carries, answers its pre-identity
+//!    refusal with the way back ([`retired_issuer_response`]) instead, whatever its path or door.
+//!    The refusal itself is unchanged; only its words are. Decided here rather than where a
+//!    bearer is verified because the `iss` is caller-written: answered only on bearer routes, a
+//!    crafted token would tell them from signature doors and unmatched paths.
+//! 7. Sets `x-request-id`, and removes `Allow` from every response that is not a 405.
 //!
 //! The strip is keyed "unless 405", never "on 401": request decompression wraps every tier gate,
 //! so an undecodable `Content-Encoding` is a 415 before any gate runs, and on an unmounted method
@@ -60,9 +66,13 @@ use tower::{Layer as _, Service, ServiceExt as _};
 use temper_core::internal_sig::{
     MAX_BODY_BYTES, NONCE_HEADER, SIGNATURE_V2_HEADER, TIMESTAMP_HEADER,
 };
+use temper_services::auth::retired_issuer::names_retired_issuer;
+use temper_services::auth_config::AuthConfig;
 use temper_services::cors::{Cors, CorsPolicy};
-use temper_services::error::{unavailable_response, ApiError, PreIdentityRefusal, UnauthCause};
-use temper_services::state::JwksKeyStore;
+use temper_services::error::{
+    retired_issuer_response, unavailable_response, ApiError, PreIdentityRefusal, UnauthCause,
+};
+use temper_services::state::{JwksKeyStore, KeyLookupError};
 use temper_services::transport::{insert_security_headers, RequestId, REQUEST_ID_HEADER};
 
 /// The most of a caller's own `x-request-id` the root span keeps. It is caller-chosen bytes, so
@@ -75,7 +85,12 @@ const MAX_INBOUND_REQUEST_ID_BYTES: usize = 128;
 pub(crate) struct InboundRequestId(pub(crate) String);
 
 /// Wrap a finished router in the outer service.
-pub(crate) fn wrap(inner: Router, cors: CorsPolicy, jwks: Arc<JwksKeyStore>) -> Router {
+pub(crate) fn wrap(
+    inner: Router,
+    cors: CorsPolicy,
+    jwks: Arc<JwksKeyStore>,
+    auth: Arc<AuthConfig>,
+) -> Router {
     let layer = cors.layer();
     Router::new().fallback_service(AnonymousSurface {
         preflight: layer.layer(NeverCalled),
@@ -84,6 +99,7 @@ pub(crate) fn wrap(inner: Router, cors: CorsPolicy, jwks: Arc<JwksKeyStore>) -> 
         inner,
         cors: Arc::new(cors),
         jwks,
+        auth,
     })
 }
 
@@ -103,6 +119,8 @@ struct AnonymousSurface {
     /// Joined on every pre-identity refusal, then read through `is_failing` for the unavailable
     /// swap.
     jwks: Arc<JwksKeyStore>,
+    /// The instance's auth identity, for its retired issuers.
+    auth: Arc<AuthConfig>,
 }
 
 impl Service<Request> for AnonymousSurface {
@@ -142,6 +160,9 @@ impl AnonymousSurface {
             request.extensions_mut().insert(inbound);
         }
 
+        // Read before routing, from the request alone, so it cannot depend on the path.
+        let retired_bearer = self.retired_bearer(request.headers());
+
         // Before routing decides which gate runs, so the read cannot depend on the path.
         let request = equalise_signed_body(request).await;
         // The refusal's refresh wait is counted from here, once any signed body is in: a bearer
@@ -163,7 +184,9 @@ impl AnonymousSurface {
                 for (name, value) in cors.headers() {
                     refusal.headers_mut().append(name, value.clone());
                 }
-                return self.finish_answer(refusal, &id, entered, was_failing).await;
+                return self
+                    .finish_answer(refusal, &id, entered, was_failing, retired_bearer)
+                    .await;
             }
         };
 
@@ -206,8 +229,33 @@ impl AnonymousSurface {
         } else {
             self.actual.clone().oneshot(request).await
         };
-        self.finish_answer(response, &id, entered, was_failing)
+        self.finish_answer(response, &id, entered, was_failing, retired_bearer)
             .await
+    }
+
+    /// The request's bearer, when its unverified `iss` names a retired issuer. `None` on an
+    /// instance that lists none, which is every instance without `AUTH_RETIRED_ISSUERS`.
+    fn retired_bearer(&self, headers: &HeaderMap) -> Option<String> {
+        if self.auth.retired_issuers.is_empty() {
+            return None;
+        }
+        let token = headers
+            .get(header::AUTHORIZATION)?
+            .to_str()
+            .ok()?
+            .strip_prefix("Bearer ")?;
+        names_retired_issuer(&self.auth, token).then(|| token.to_owned())
+    }
+
+    /// Whether a retired issuer's bearer also names an unpublished `kid` — the token every
+    /// instance that moved to a new issuer refuses. A `kid` the store publishes keeps the uniform
+    /// refusal. Asks the same store a bearer route asks, so its unknown-`kid` refresh floor bounds
+    /// this lookup too.
+    async fn names_unpublished_kid(&self, token: &str) -> bool {
+        matches!(
+            self.jwks.get_decoding_key_for_token(token).await,
+            Err(KeyLookupError::UnknownKid(_))
+        )
     }
 
     /// Every answer's tail, routed or refused before routing: a pre-identity refusal joins the key
@@ -218,6 +266,7 @@ impl AnonymousSurface {
         id: &RequestId,
         entered: tokio::time::Instant,
         was_failing: bool,
+        retired_bearer: Option<String>,
     ) -> Response {
         if let Some(PreIdentityRefusal(cause)) = response.extensions().get().copied() {
             // Join the store's refresh if its keys are stale, until the same deadline from the
@@ -231,17 +280,25 @@ impl AnonymousSurface {
                 .refresh_within(entered + JwksKeyStore::REFRESH_WAIT)
                 .await;
             let unavailable = was_failing || self.jwks.is_failing() || !usable;
+            let retired_issuer = !unavailable
+                && match &retired_bearer {
+                    Some(token) => self.names_unpublished_kid(token).await,
+                    None => false,
+                };
             // The one line an operator joins a caller's quoted `x-request-id` to. Emitted here, not
             // under the root span, so it carries the id whatever the log filter does to spans.
             tracing::warn!(
                 request_id = id.as_str(),
                 cause = cause.as_str(),
                 unavailable,
+                retired_issuer,
                 status_code = 401,
                 "auth error"
             );
             if unavailable {
-                response = unavailable_if_refused(response);
+                response = rerender_refusal(response, unavailable_response());
+            } else if retired_issuer {
+                response = rerender_refusal(response, retired_issuer_response());
             }
         }
         finish(&mut response, id);
@@ -307,15 +364,15 @@ async fn equalise_signed_body(request: Request) -> Result<Request, HeaderMap> {
     }
 }
 
-/// A pre-identity refusal re-rendered as the "unavailable" bytes. Its headers (CORS, the security
-/// set) stay, since they depend on the request and not the cause; only the body and its length
-/// change. Every other response passes through untouched.
-fn unavailable_if_refused(response: Response) -> Response {
+/// A pre-identity refusal re-rendered with `replacement`'s body (the "unavailable" bytes, or the
+/// way back). Its headers (CORS, the security set) stay, since they depend on the request and not
+/// the cause; only the body and its length change. Every other response passes through untouched.
+fn rerender_refusal(response: Response, replacement: Response) -> Response {
     if response.extensions().get::<PreIdentityRefusal>().is_none() {
         return response;
     }
     let (mut parts, _) = response.into_parts();
-    let (_, body) = unavailable_response().into_parts();
+    let (_, body) = replacement.into_parts();
     // The new body's exact size frames it; the old length would not.
     parts.headers.remove(header::CONTENT_LENGTH);
     Response::from_parts(parts, body)
@@ -386,14 +443,14 @@ mod tests {
     #[tokio::test]
     async fn only_a_marked_refusal_is_swapped() {
         let verified = ApiError::Unauthorized("account is deactivated".to_string()).into_response();
-        let kept = unavailable_if_refused(verified);
+        let kept = rerender_refusal(verified, unavailable_response());
         let body = axum::body::to_bytes(kept.into_body(), usize::MAX)
             .await
             .unwrap();
         assert!(String::from_utf8_lossy(&body).contains("account is deactivated"));
 
         let marked = ApiError::Unauthenticated(UnauthCause::MissingBearer).into_response();
-        let swapped = unavailable_if_refused(marked);
+        let swapped = rerender_refusal(marked, unavailable_response());
         assert_eq!(swapped.headers().get(header::CONTENT_LENGTH), None);
         let body = axum::body::to_bytes(swapped.into_body(), usize::MAX)
             .await

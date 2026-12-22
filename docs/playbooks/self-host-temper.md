@@ -265,6 +265,7 @@ deployment.
 | `AUTH_AUDIENCE` | api, mcp | Yes | The API audience the REST surface validates (e.g. `https://<instance>/api`). Boot fails if unset or empty |
 | `AUTH_PROVIDER_NAME` | api, mcp | Yes | Set to `auth0` |
 | `MCP_AUDIENCE` | api, mcp | No | The MCP surface's own OAuth `resource` (e.g. `https://<instance>/mcp`). Unset, it defaults to `AUTH_AUDIENCE`. Set it on both: the MCP server relays each call to the API with the caller's token, so the API must accept it too |
+| `AUTH_RETIRED_ISSUERS` | api, mcp | No | Comma-separated issuer URLs this instance no longer accepts tokens from, after moving to a new issuer. A token from one of them is still refused, but its `401` says how to sign in again instead of the generic refusal. It chooses the message only. Anyone can confirm whether an issuer is listed, so list nothing you consider private. Each entry must be a URL and none may equal `AUTH_ISSUER` (trailing slash ignored), or both functions refuse to boot. Unset, nothing changes |
 | `MCP_CLIENT_ID` | mcp | Yes | MCP native application client_id |
 | `MCP_BASE_URL` | mcp | Yes | `https://<instance>` — used in OAuth discovery responses |
 | `TEMPER_API_BASE_URL` | mcp | Yes | `https://<instance>` — the relay's target for every tool act. Pin it to this deployment's own API URL in the MCP function's environment (never anywhere else): the relay presents the caller's bearer AND the service credential to that origin. Treated as credential-adjacent, not a tuning knob — the pool refuses redirects, but the origin it points at is trusted by construction |
