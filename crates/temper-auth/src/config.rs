@@ -159,9 +159,9 @@ pub enum AuthConfigError {
     WeakSharedSecret(&'static str),
 
     #[error(
-        "AUTH_RETIRED_ISSUERS must be a comma-separated list of issuer URLs, and none of them may \
-         be AUTH_ISSUER: a retired issuer only words the refusal of a token this instance no \
-         longer trusts, and the current issuer is still trusted."
+        "AUTH_RETIRED_ISSUERS must be a comma-separated list of http(s) issuer URLs, and none of \
+         them may be AUTH_ISSUER: a retired issuer only words the refusal of a token this \
+         instance no longer trusts, and the current issuer is still trusted."
     )]
     InvalidRetiredIssuers,
 }
@@ -254,8 +254,9 @@ pub fn parse_auth_config(
 }
 
 /// `AUTH_RETIRED_ISSUERS`: unset or empty is no retired issuer. Each entry must be an http(s) URL
-/// with a host and must not equal `AUTH_ISSUER` once trailing slashes are dropped, the same comparison
-/// [`AuthConfig::is_retired_issuer`] makes, so no entry can ever match the current `iss`.
+/// with a host and must not equal `AUTH_ISSUER` once trailing slashes are dropped, the same
+/// comparison [`AuthConfig::is_retired_issuer`] makes, so no entry can ever match the current
+/// `iss`.
 fn parse_retired_issuers(
     lookup: &impl Fn(&str) -> Option<String>,
     issuer: &str,
@@ -671,9 +672,9 @@ mod tests {
     }
 
     /// FAILS IF: boot accepts the current issuer as retired (with or without a trailing slash), or
-    /// an entry that is not a URL.
+    /// an entry that is not an http(s) URL.
     #[test]
-    fn retired_issuers_refuse_the_current_issuer_and_non_urls() {
+    fn retired_issuers_refuse_the_current_issuer_and_non_http_urls() {
         for bad in [
             "https://temper.acme.com",
             "https://temper.acme.com/",

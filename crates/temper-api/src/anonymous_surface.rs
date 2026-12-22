@@ -259,8 +259,9 @@ impl AnonymousSurface {
     }
 
     /// Every answer's tail, routed or refused before routing: a pre-identity refusal joins the key
-    /// store's refresh, is logged, and is re-rendered "unavailable" while the store is failing, or
-    /// with the way back for a retired issuer's bearer otherwise; then [`finish`].
+    /// store's refresh, is logged, and is re-rendered: "unavailable" when the store was failing on
+    /// arrival, is failing now or has no usable keys, otherwise with the way back for a retired
+    /// issuer's bearer. Then [`finish`].
     async fn finish_answer(
         &self,
         mut response: Response,

@@ -9,7 +9,6 @@
 //! answers they had. Each request is refused before identity, so nothing here touches a database:
 //! the pool is lazy and never connects.
 
-use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -135,8 +134,9 @@ const PATHS: [(Method, &str); 5] = [
     (Method::GET, "/internal/anything"),
 ];
 
-/// A whole answer: status, headers without `x-request-id` (minted per request), and body bytes.
-type Answer = (StatusCode, BTreeMap<String, String>, Vec<u8>);
+/// A whole answer: status, every header but `x-request-id` (minted per request) in order, and body
+/// bytes.
+type Answer = (StatusCode, Vec<(String, String)>, Vec<u8>);
 
 /// The answer to `method path` carrying `token`, and, when `signed_body` is set, the three
 /// signature headers with a body of that many bytes.
@@ -167,7 +167,7 @@ async fn answer(
         .await
         .expect("router answers");
     let status = response.status();
-    let headers = response
+    let mut headers: Vec<(String, String)> = response
         .headers()
         .iter()
         .filter(|(name, _)| name.as_str() != "x-request-id")
@@ -178,6 +178,7 @@ async fn answer(
             )
         })
         .collect();
+    headers.sort();
     let body = to_bytes(response.into_body(), usize::MAX)
         .await
         .expect("body")
@@ -244,7 +245,7 @@ async fn a_retired_issuers_token_is_refused_with_the_way_back_on_every_path() {
     let uniform = answer(app(url, vec![]), method, path, &bearer(RETIRED), None).await;
     let headers = |a: &Answer| {
         let mut h = a.1.clone();
-        h.remove("content-length");
+        h.retain(|(name, _)| name != "content-length");
         h
     };
     assert_eq!(message(&uniform), UNIFORM);
