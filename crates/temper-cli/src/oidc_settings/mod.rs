@@ -305,7 +305,7 @@ impl OidcSettingsConfig {
     /// The first-party clients register different addresses under their ids, so two of them sharing
     /// an id would merge one's redirects into the other's entry. The CLI and the desktop app
     /// register the same callback, so they alone may share one. The refusal names the later
-    /// client's setting.
+    /// client's setting. A further client (`--client`) may not reuse a first-party id either.
     fn check_client_ids(&self) -> Result<(), SettingsRefused> {
         let mut first_party: Vec<(&str, &'static str, &'static str)> = vec![
             (&self.ui_client_id, "ui", "OIDC_CLIENT_ID"),
@@ -331,6 +331,18 @@ impl OidcSettingsConfig {
                     ),
                 ));
             }
+        }
+        if let Some((client_id, _)) = self
+            .extra_clients
+            .iter()
+            .find(|(client_id, _)| first_party.iter().any(|(id, _, _)| id == client_id))
+        {
+            return Err(refuse(
+                "AS_CLIENTS",
+                format!(
+                    "a further client reuses the first-party id {client_id}; give it its own id"
+                ),
+            ));
         }
         Ok(())
     }
@@ -402,8 +414,8 @@ impl OidcSettingsConfig {
             api.push("AUTH_RETIRED_ISSUERS", self.retired_issuers.join(","));
             api.on_rollback.push(Named {
                 name: "AUTH_RETIRED_ISSUERS",
-                note: "unset it before rolling back: the issuer it names is AUTH_ISSUER again, \
-                       and a retired issuer is never the current one",
+                note: "unset it before rolling back: rolling back makes a listed issuer \
+                       AUTH_ISSUER again, and a retired issuer is never the current one",
             });
         }
         api.secrets = vec![
@@ -564,6 +576,12 @@ fn origin_url(
     if !url.username().is_empty() || url.password().is_some() {
         return Err(refuse(name, "must not carry credentials"));
     }
+    if url.path() != "/" || url.query().is_some() || value.contains('#') {
+        return Err(refuse(
+            name,
+            "must be an origin, with no path, query or fragment",
+        ));
+    }
     // Every derived value is built on the text as written, so it must already be the text a URL
     // parser reads: lowercase scheme and host, no default port, no dot segment or backslash.
     let written = value.strip_suffix('/').unwrap_or(value);
@@ -572,12 +590,6 @@ fn origin_url(
             name,
             "must be written as a URL parser reads it: lowercase scheme and host, no default \
              port, no dot segment or backslash",
-        ));
-    }
-    if url.path() != "/" || url.query().is_some() || value.contains('#') {
-        return Err(refuse(
-            name,
-            "must be an origin, with no path, query or fragment",
         ));
     }
     if !allow_trailing_slash && value.ends_with('/') {
@@ -683,8 +695,11 @@ fn check_api(api: &ProjectSettings) -> Result<BTreeMap<String, Vec<String>>, Set
         .map_err(|e| refuse("API boot rules", e.to_string()))?;
 
     let provider = exact(api, "AUTH_PROVIDER_NAME")?;
-    if provider.chars().any(char::is_whitespace) {
-        return Err(refuse("AUTH_PROVIDER_NAME", "must not contain whitespace"));
+    if !is_token(provider) {
+        return Err(refuse(
+            "AUTH_PROVIDER_NAME",
+            "must not contain whitespace or control characters",
+        ));
     }
 
     for name in ["MCP_BASE_URL", "PUBLIC_BASE_URL"] {
@@ -743,7 +758,10 @@ fn check_api(api: &ProjectSettings) -> Result<BTreeMap<String, Vec<String>>, Set
     }
     let resolve = exact(api, "INTERNAL_RESOLVE_URL")?;
     let resolve_ok = url::Url::parse(resolve).is_ok_and(|u| {
-        is_https_or_loopback(&u) && u.username().is_empty() && u.path().ends_with(RESOLVE_DOOR)
+        is_https_or_loopback(&u)
+            && u.username().is_empty()
+            && u.password().is_none()
+            && u.path().ends_with(RESOLVE_DOOR)
     });
     if !resolve_ok {
         return Err(refuse(

@@ -512,3 +512,59 @@ fn a_resolve_door_refusal_gives_its_real_reason() {
     });
     assert!(refusal.reason.contains("loopback"), "{}", refusal.reason);
 }
+
+#[test]
+fn a_base_url_with_a_path_query_or_fragment_is_refused_as_not_an_origin() {
+    for base in [
+        "https://temper.example.org/tenant",
+        "https://temper.example.org/?x",
+        "https://temper.example.org/#x",
+    ] {
+        let config = OidcSettingsConfig {
+            base_url: base.into(),
+            ..sample()
+        };
+        let refusal = render_checked(&config).expect_err("refused");
+        assert_eq!(refusal.setting, "AS_ISSUER", "{base}");
+        assert!(
+            refusal.reason.contains("origin"),
+            "{base}: {}",
+            refusal.reason
+        );
+    }
+}
+
+#[test]
+fn a_provider_name_with_a_control_character_is_refused() {
+    let config = OidcSettingsConfig {
+        provider_name: Some("example\u{7}idp".into()),
+        ..sample()
+    };
+    assert_eq!(refused_setting(&config), "AUTH_PROVIDER_NAME");
+}
+
+#[test]
+fn a_resolve_door_with_a_password_is_refused() {
+    assert_eq!(
+        refused_bundle(|b| *b.api.set_mut("INTERNAL_RESOLVE_URL").unwrap() =
+            "https://:pw@temper.example.org/internal/principal/resolve".into()),
+        "INTERNAL_RESOLVE_URL"
+    );
+}
+
+#[test]
+fn a_further_client_may_not_reuse_a_first_party_id() {
+    let mut config = sample();
+    config.extra_clients.push((
+        "web-0002".into(),
+        vec!["https://elsewhere.example.org/cb".into()],
+    ));
+    assert_eq!(refused_setting(&config), "AS_CLIENTS");
+
+    let mut config = sample();
+    config.extra_clients.push((
+        "preview-0007".into(),
+        vec!["https://preview.example.org/auth/callback".into()],
+    ));
+    render_checked(&config).expect("a further client with its own id passes");
+}
