@@ -524,15 +524,33 @@ describe("OIDC upstream sign-in", () => {
 
     // The accepted iat window is a pending flow's lifetime (600 s) back and nothing forward, each
     // widened by the 60 s clock tolerance; each case sits 30 s from an edge.
-    it.each<[string, number, number]>([
-      ["inside the skew allowance past the flow's lifetime", -630, 302],
-      ["past the flow's lifetime and the skew allowance", -690, 400],
-      ["ahead of the clock within the skew allowance", 30, 302],
-      ["ahead of the clock past the skew allowance", 90, 400],
-    ])("an iat %s answers the expected status", async (_why, offset, status) => {
+    // A refused case names the reason it must log; an accepted one logs no rejection.
+    it.each<[string, number, number, string | null]>([
+      ["inside the skew allowance past the flow's lifetime", -630, 302, null],
+      [
+        "past the flow's lifetime and the skew allowance",
+        -690,
+        400,
+        '"iat" claim timestamp check failed (too far in the past)',
+      ],
+      ["ahead of the clock within the skew allowance", 30, 302, null],
+      [
+        "ahead of the clock past the skew allowance",
+        90,
+        400,
+        '"iat" claim timestamp check failed (it should be in the past)',
+      ],
+    ])("an iat %s answers the expected status", async (_why, offset, status, reason) => {
       stub.idToken = (n) => signIdToken({ ...goodClaims(n), iat: now() + offset });
       const { rs, code } = await startSignIn();
       expect((await handleOidcCallback(callback(rs, code), db)).status).toBe(status);
+      if (reason === null) {
+        expect(errorLog.mock.calls.map((call) => call[1])).not.toContain(
+          "OIDC callback: sign-in rejected",
+        );
+      } else {
+        expect(loggedErrors()).toEqual([reason]);
+      }
     });
 
     it.each<[string, () => Response, string]>([
