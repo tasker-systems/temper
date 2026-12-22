@@ -667,13 +667,13 @@ Options:
 ```text
 Read or replace a resource's frontmatter without touching the body — the dedicated metadata-only door (`GET/PUT /api/resources/{id}/meta`).
 
-Distinct from `resource update`: that PATCHes frontmatter from typed flags and can carry a body revise; this door names both tiers at once and merges per key.
+Distinct from `resource update`: that PATCHes frontmatter from typed flags and can carry a body revise; this door writes the tiers as JSON objects, the open tier and optionally the managed one, and merges per key.
 
 Usage: temper resource meta [OPTIONS] <COMMAND>
 
 Commands:
   get   Read a resource's frontmatter — both tiers, body untouched
-  set   Replace a resource's frontmatter — the metadata-only PUT, both tiers named at once
+  set   Replace a resource's frontmatter — the metadata-only PUT, over the open tier and, with `--managed`, the managed one
   help  Print this message or the help of the given subcommand(s)
 
 Options:
@@ -726,11 +726,11 @@ Options:
 #### `temper resource meta set`
 
 ```text
-Replace a resource's frontmatter — the metadata-only PUT, both tiers named at once.
+Replace a resource's frontmatter — the metadata-only PUT, over the open tier and, with `--managed`, the managed one.
 
 Merge semantics (observed at the backend, not inherited from the route's comment): every key you name is overwritten, every key you omit is preserved — a named open-tier key set to null reads back as absent. No body revise, no re-chunk, no re-embed. 403 when the resource is readable but not modifiable; 404 when absent or unreadable.
 
-Usage: temper resource meta set [OPTIONS] --managed <MANAGED> --open <OPEN> <REF>
+Usage: temper resource meta set [OPTIONS] --open <OPEN> <REF>
 
 Arguments:
   <REF>
@@ -738,7 +738,7 @@ Arguments:
 
 Options:
       --managed <MANAGED>
-          Managed (temper-) frontmatter as a JSON object string — the closed vocabulary only; an unknown temper-* key is refused client-side, there is no catch-all. Named keys overwrite; omitted keys are preserved. NOTE: a managed key set to null is a silent NO-OP (deserialized to absent → preserved by the backend merge); there is no clear channel on the managed tier
+          Managed (temper-) frontmatter as a JSON object string — the closed vocabulary only; an unknown temper-* key is refused client-side, there is no catch-all. Named keys overwrite; omitted keys are preserved, so omitting the flag (the same as '{}') leaves the managed tier untouched. NOTE: a managed key set to null is a silent NO-OP (deserialized to absent → preserved by the backend merge); there is no clear channel on the managed tier
 
       --vault <VAULT>
           Path to vault (overrides TEMPER_VAULT and auto-detection)
