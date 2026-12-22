@@ -13,10 +13,10 @@ describe("parseClientLifetimes", () => {
     expect(parseClientLifetimes("", REGISTERED)).toEqual({});
   });
 
-  it("expresses the settled per-client lifetimes, one entry per first-party client", () => {
-    // CLI access 24 h; UI refresh 15 d idle / 30 d absolute; Slack link 30 d idle / 365 d
-    // absolute; and the MCP client named, for the 24 h fallback if a client does not refresh.
-    const settled = parseClientLifetimes(
+  it("expresses distinct lifetimes for four first-party clients at once", () => {
+    // A long-lived CLI access token; a UI and a Slack link with different idle and absolute refresh
+    // bounds; and the MCP client named, so its access lifetime can be lengthened too.
+    const configured = parseClientLifetimes(
       JSON.stringify({
         "temper-cli": { access_ttl_seconds: 86400 },
         "temper-ui": { refresh_ttl_seconds: 1296000, refresh_chain_max_seconds: 2592000 },
@@ -25,7 +25,7 @@ describe("parseClientLifetimes", () => {
       }),
       REGISTERED,
     );
-    expect(settled).toEqual({
+    expect(configured).toEqual({
       "temper-cli": { accessTtlSeconds: 86400 },
       "temper-ui": { refreshTtlSeconds: 1296000, refreshChainMaxSeconds: 2592000 },
       "temper-slack-link": { refreshTtlSeconds: 2592000, refreshChainMaxSeconds: 31536000 },
@@ -69,6 +69,15 @@ describe("parseClientLifetimes", () => {
     ["__proto__ as a client", '{"__proto__": {"access_ttl_seconds": 86400}}', /does not register/],
   ])("refuses the whole value for %s", (_label, raw, message) => {
     expect(() => parseClientLifetimes(raw, REGISTERED)).toThrow(message);
+  });
+
+  it("keeps a registered client named __proto__ an ordinary key", () => {
+    const parsed = parseClientLifetimes('{"__proto__": {"access_ttl_seconds": 60}}', ["__proto__"]);
+    expect(Object.hasOwn(parsed, "__proto__")).toBe(true);
+    expect(Object.getOwnPropertyDescriptor(parsed, "__proto__")?.value).toEqual({
+      accessTtlSeconds: 60,
+    });
+    expect(Object.getPrototypeOf(parsed)).toBeNull();
   });
 
   it("refuses a value whose valid entries sit beside one bad one", () => {

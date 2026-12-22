@@ -2,7 +2,7 @@ import { decodeJwt, exportPKCS8, generateKeyPair } from "jose";
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { NeonClient } from "../../../src/db.js";
-import { handleAuthorize } from "../../../src/oauth/endpoints.js";
+import { handleAuthorize, handleToken } from "../../../src/oauth/endpoints.js";
 import { hashToken } from "../../../src/oauth/mint.js";
 import { makeTestDb, truncateOauthTables } from "../helpers/oauth-db.js";
 import {
@@ -188,6 +188,52 @@ describe("per-client token lifetimes", () => {
     delete process.env.AS_CLIENT_LIFETIMES;
     const retried = await refresh(db, issued.refresh_token);
     expect(retried.status, "the refused rotation must not cost the client its session").toBe(200);
+  });
+
+  it("leaves refresh to AS_CLIENTS alone when no per-client lifetimes are set", async () => {
+    // The token endpoint never read AS_CLIENTS before per-client lifetimes existed, so a broken
+    // allowlist stopped new logins at authorize and left every live session refreshing. With
+    // AS_CLIENT_LIFETIMES unset that must stay true.
+    const issued = await login(db, { relay: "rs-reg", code: "c-reg", profileId: null });
+    const saved = process.env.AS_CLIENTS;
+    process.env.AS_CLIENTS = "not json";
+    try {
+      const res = await refresh(db, issued.refresh_token);
+      expect(res.status).toBe(200);
+    } finally {
+      process.env.AS_CLIENTS = saved;
+    }
+  });
+
+  it("mints machine credentials on the global lifetime, whatever AS_CLIENT_LIFETIMES holds", async () => {
+    // Machine rows are never deleted (a trigger refuses it), so each run seeds its own.
+    const profileId = crypto.randomUUID();
+    const clientId = `tmpr_lt_${profileId}`;
+    await sql`
+      INSERT INTO kb_profiles (id, handle, display_name, email, preferences)
+      VALUES (${profileId}, ${`agent-lt-${profileId}`}, ${`agent-lt-${profileId}`}, NULL, '{}')`;
+    await sql`
+      INSERT INTO kb_machine_clients
+        (client_id, issuer, label, profile_id, registered_by_profile_id, secret_hash)
+      VALUES (${clientId}, 'temper', 'test', ${profileId}, ${profileId}, ${hashToken("s3cr3t")})`;
+    process.env.AS_CLIENT_LIFETIMES = "not json";
+    try {
+      const res = await handleToken(
+        new Request("https://as/oauth/token", {
+          method: "POST",
+          body: new URLSearchParams({
+            grant_type: "client_credentials",
+            client_id: clientId,
+            client_secret: "s3cr3t",
+          }),
+        }),
+        db,
+      );
+      expect(res.status).toBe(200);
+      expect(((await res.json()) as TokenSuccessBody).expires_in).toBe(GLOBAL_ACCESS);
+    } finally {
+      delete process.env.AS_CLIENT_LIFETIMES;
+    }
   });
 
   it("refuses to begin an authorization on an unusable value", async () => {

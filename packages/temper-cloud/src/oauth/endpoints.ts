@@ -185,7 +185,8 @@ function pairLifetimesFor(lifetimes: ClientLifetimeMap, clientId: string): PairL
 
 /**
  * The chain bound for a login by `clientId`: its entry's, else AS_REFRESH_CHAIN_MAX_SECONDS. Read
- * only when a chain starts, so the global value's refusal stays where it was — on logins.
+ * only when a chain starts, so a refusal of the global value lands on logins that use it, and
+ * never on refreshes.
  */
 function chainMaxSecondsFor(lifetimes: ClientLifetimeMap, clientId: string): number {
   return entryFor(lifetimes, clientId)?.refreshChainMaxSeconds ?? refreshChainMaxSeconds();
@@ -343,7 +344,7 @@ export async function handleAuthorize(req: Request, db: NeonClient): Promise<Res
   } catch (configErr) {
     logger.error(
       { err: configErr instanceof Error ? configErr.message : String(configErr) },
-      "authorize: AS_CLIENT_LIFETIMES is unusable; refusing to start a login",
+      "authorize: per-client token lifetimes could not be validated; refusing to start a login",
     );
     return serviceUnavailable("token lifetimes are misconfigured");
   }
@@ -676,7 +677,7 @@ export async function handleToken(req: Request, db: NeonClient): Promise<Respons
     } catch (configErr) {
       logger.error(
         { err: configErr instanceof Error ? configErr.message : String(configErr) },
-        "token: AS_CLIENT_LIFETIMES is unusable; refusing to mint on lifetimes nobody can state",
+        "token: per-client token lifetimes could not be validated; refusing to mint on lifetimes nobody can state",
       );
       return oauthError("temporarily_unavailable", 503);
     }
@@ -707,7 +708,7 @@ export async function handleToken(req: Request, db: NeonClient): Promise<Respons
     }
 
     // A fresh login starts a NEW chain, and this is the only place a chain deadline is computed —
-    // which is also the only place the configured bound is parsed, so a bad value lands HERE and
+    // which is also the only place the global bound is parsed, so a bad value lands HERE and
     // only here. Refusing an unusable value is right; letting the refusal escape as an uncaught
     // 500 is not. It would be a platform error with no reason attached, on new logins only, while
     // existing sessions kept rotating — the hardest possible shape to attribute to a typo in an

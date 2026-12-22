@@ -122,7 +122,17 @@ export function parseClientLifetimes(
   return out;
 }
 
-/** Reads and validates `AS_CLIENT_LIFETIMES` from the environment. Throws as `parseClientLifetimes`. */
+/**
+ * Reads and validates `AS_CLIENT_LIFETIMES` from the environment. Throws as `parseClientLifetimes`.
+ *
+ * `AS_CLIENTS` is read only when there is something to check against it, so with this variable
+ * unset the token endpoint depends on `AS_CLIENTS` no more than it otherwise does: a malformed
+ * allowlist stops new logins at authorize and leaves live sessions refreshing.
+ */
 export function loadClientLifetimes(): ClientLifetimeMap {
-  return parseClientLifetimes(process.env.AS_CLIENT_LIFETIMES, Object.keys(loadClientRegistry()));
+  const raw = process.env.AS_CLIENT_LIFETIMES;
+  if (!raw) {
+    return {};
+  }
+  return parseClientLifetimes(raw, Object.keys(loadClientRegistry()));
 }
