@@ -12,6 +12,7 @@
 use axum::{extract::State, http::StatusCode, response::IntoResponse, Json};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+use temper_auth::config::{AuthConfig, AuthMode};
 
 use crate::router::McpEdgeState;
 
@@ -42,15 +43,34 @@ struct ProtectedResourceMetadata {
 /// one side of that. `MCP_AUDIENCE` unset falls back to the API audience, restoring the
 /// pre-split single-audience behavior.
 ///
+/// `authorization_servers` names the one issuer of [`authorization_server`].
+///
 /// `offline_access` is advertised so conformant MCP clients request it
 /// during the authorization code flow, prompting Auth0 to issue a refresh
 /// token (avoids a full re-auth on every access token expiry).
-fn protected_resource_metadata(base: &str, resource: &str) -> ProtectedResourceMetadata {
+fn protected_resource_metadata(base: &str, auth: &AuthConfig) -> ProtectedResourceMetadata {
     ProtectedResourceMetadata {
-        resource: resource.to_string(),
-        authorization_servers: vec![format!("{base}/")],
+        resource: auth.mcp_audience.clone(),
+        authorization_servers: vec![authorization_server(base, auth)],
         bearer_methods_supported: vec!["header"],
         scopes_supported: vec!["openid", "profile", "email", "offline_access"],
+    }
+}
+
+/// The authorization server this resource names, which must equal, byte for byte, the `issuer` of
+/// the RFC 8414 document a client then fetches for it (RFC 8414 §3.3).
+///
+/// - **AS mode:** `AS_ISSUER` verbatim, trailing slash or not. `auth.issuer` is that value: boot
+///   refuses an AS instance whose `AUTH_ISSUER` differs from `AS_ISSUER` by a single byte
+///   (`parse_auth_config`). temper-cloud's `buildAsMetadata` serves the same string as `issuer`,
+///   and it is the `iss` the AS mints.
+/// - **External IdP:** `<MCP_BASE_URL>/`, the instance itself, because the document clients fetch
+///   is the instance's own proxy, whose `issuer` is that string (`buildAuth0AsMetadata`). `base`
+///   arrives with its trailing slashes trimmed, so the result is single-slashed.
+fn authorization_server(base: &str, auth: &AuthConfig) -> String {
+    match auth.mode {
+        AuthMode::TemperAs => auth.issuer.clone(),
+        AuthMode::ExternalIdp => format!("{base}/"),
     }
 }
 
@@ -58,7 +78,7 @@ fn protected_resource_metadata(base: &str, resource: &str) -> ProtectedResourceM
 pub async fn oauth_protected_resource(State(state): State<Arc<McpEdgeState>>) -> impl IntoResponse {
     Json(protected_resource_metadata(
         &state.discovery.mcp_base_url,
-        &state.auth.mcp_audience,
+        &state.auth,
     ))
 }
 
@@ -174,13 +194,15 @@ fn is_localhost_uri(uri: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use temper_auth::config::parse_auth_config;
 
     /// MCP clients only request scopes the server advertises. Without
     /// `offline_access` here, Auth0 never issues a refresh token and every
     /// access token expiry forces a full re-auth.
     #[test]
     fn protected_resource_metadata_advertises_offline_access() {
-        let meta = protected_resource_metadata("https://temperkb.io", "https://temperkb.io/api");
+        let meta =
+            protected_resource_metadata("https://temperkb.io", &temper_as("https://temperkb.io"));
         assert!(
             meta.scopes_supported.contains(&"offline_access"),
             "offline_access must be advertised: {:?}",
@@ -195,11 +217,66 @@ mod tests {
     /// the advertised resource is `$INSTANCE/mcp` — equal to neither derivation.
     #[test]
     fn the_prm_advertises_the_mcp_resource_audience_not_a_derivation() {
-        let meta = protected_resource_metadata("https://temperkb.io", "https://temperkb.io/mcp");
+        let auth = auth_config(&[
+            ("AUTH_ISSUER", "https://tenant.auth0.com/"),
+            ("JWKS_URL", "https://tenant.auth0.com/.well-known/jwks.json"),
+            ("AUTH_AUDIENCE", "https://temperkb.io/api"),
+            ("MCP_AUDIENCE", "https://temperkb.io/mcp"),
+        ]);
+        let meta = protected_resource_metadata("https://temperkb.io", &auth);
         assert_eq!(
             meta.resource, "https://temperkb.io/mcp",
             "the PRM must advertise the MCP resource audience, not the server base URL or the API audience"
         );
+    }
+
+    /// Parse an instance's auth identity the way boot does, from these variables only.
+    fn auth_config(pairs: &[(&str, &str)]) -> AuthConfig {
+        let map: std::collections::HashMap<String, String> = pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+            .collect();
+        parse_auth_config(|k: &str| map.get(k).cloned()).expect("a valid instance boots")
+    }
+
+    /// An AS-mode instance whose `AS_ISSUER` (and so `AUTH_ISSUER`) is `issuer`.
+    fn temper_as(issuer: &str) -> AuthConfig {
+        let jwks = format!("{}/oauth/jwks", issuer.trim_end_matches('/'));
+        auth_config(&[
+            ("AS_ISSUER", issuer),
+            ("AUTH_ISSUER", issuer),
+            ("JWKS_URL", &jwks),
+            ("AS_AUDIENCE", "https://temper.acme.com/api"),
+            ("AUTH_AUDIENCE", "https://temper.acme.com/api"),
+        ])
+    }
+
+    /// On an AS-mode instance the PRM names `AS_ISSUER` verbatim as its authorization server,
+    /// with or without a trailing slash. temper-cloud's AS metadata serves the same string as its
+    /// `issuer` (`buildAsMetadata`), and RFC 8414 §3.3 has a client compare the two exactly.
+    #[test]
+    fn an_as_instance_advertises_as_issuer_verbatim() {
+        for issuer in ["https://temper.acme.com", "https://temper.acme.com/"] {
+            let meta = protected_resource_metadata("https://temper.acme.com", &temper_as(issuer));
+            assert_eq!(
+                meta.authorization_servers,
+                vec![issuer.to_string()],
+                "the PRM must name AS_ISSUER byte for byte, the issuer the AS metadata serves"
+            );
+        }
+    }
+
+    /// An external-IdP instance names itself, `<MCP_BASE_URL>/`: its AS metadata is the instance's
+    /// own proxy document, whose `issuer` is that same string (`buildAuth0AsMetadata`).
+    #[test]
+    fn an_external_idp_instance_advertises_its_own_base() {
+        let auth = auth_config(&[
+            ("AUTH_ISSUER", "https://tenant.auth0.com/"),
+            ("JWKS_URL", "https://tenant.auth0.com/.well-known/jwks.json"),
+            ("AUTH_AUDIENCE", "https://temperkb.io/api"),
+        ]);
+        let meta = protected_resource_metadata("https://temperkb.io", &auth);
+        assert_eq!(meta.authorization_servers, vec!["https://temperkb.io/"]);
     }
 
     #[test]

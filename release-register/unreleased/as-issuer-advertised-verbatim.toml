@@ -1,0 +1,24 @@
+title    = "On an AS instance, the AS metadata `issuer` and the protected-resource `authorization_servers` entry are both `AS_ISSUER`, byte for byte"
+pr       = "self"
+classes  = ["behavioral"]
+surfaces = ["http", "mcp"]
+status   = "signal-only"
+body = '''
+What changed: on an instance running temper's own authorization server (`AS_ISSUER` set), two
+discovery documents name the authorization server, and both now carry `AS_ISSUER` exactly as
+configured, trailing slash or not:
+
+- `GET /.well-known/oauth-authorization-server` serves it as `issuer`;
+- `GET /.well-known/oauth-protected-resource` serves it as `authorization_servers[0]`.
+
+That is also the `iss` every token the AS mints carries, which is unchanged. The endpoint URLs in
+the AS metadata stay single-slashed either way. An instance fronted by an external IdP is
+unchanged: both documents name `<MCP_BASE_URL>/`.
+
+Who observes: MCP clients and anything else that reads the two documents on an AS instance. On
+upgrade, one advertised string moves to equal `AS_ISSUER`. With a slash-less `AS_ISSUER` (the
+form `temper admin saml provision` writes), the protected-resource entry drops its trailing slash;
+with a slashed `AS_ISSUER`, the AS metadata `issuer` gains one. An MCP client that cached the
+previous string may re-discover, re-register or sign in once. No configuration change is needed.
+Release relevance: signal-only.
+'''
