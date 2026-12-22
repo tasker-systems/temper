@@ -134,8 +134,8 @@ const PATHS: [(Method, &str); 5] = [
     (Method::GET, "/internal/anything"),
 ];
 
-/// A whole answer: status, every header but `x-request-id` (minted per request) in order, and body
-/// bytes.
+/// A whole answer: status, every header but `x-request-id` (minted per request) sorted by name,
+/// and body bytes.
 type Answer = (StatusCode, Vec<(String, String)>, Vec<u8>);
 
 /// The answer to `method path` carrying `token`, and, when `signed_body` is set, the three
