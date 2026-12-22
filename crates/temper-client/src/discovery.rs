@@ -115,8 +115,8 @@ pub(crate) async fn discover(api_url: &str) -> Result<SignInServer> {
     let client = reqwest::Client::builder()
         .timeout(DISCOVERY_TIMEOUT)
         .redirect(reqwest::redirect::Policy::custom(move |attempt| {
-            if attempt.previous().len() >= MAX_REDIRECTS
-                || attempt.url().origin() != redirect_origin
+            // `previous` includes the URL first requested.
+            if attempt.previous().len() > MAX_REDIRECTS || attempt.url().origin() != redirect_origin
             {
                 attempt.stop()
             } else {
@@ -371,6 +371,52 @@ mod tests {
             "{err:?}"
         );
         assert!(elsewhere.received_requests().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn same_origin_redirects_are_followed_up_to_the_limit() {
+        let server = MockServer::start().await;
+        let base = server.uri();
+        for hop in 0..MAX_REDIRECTS {
+            let from = if hop == 0 {
+                WELL_KNOWN_PATH.to_string()
+            } else {
+                format!("/hop/{hop}")
+            };
+            Mock::given(method("GET"))
+                .and(path(from))
+                .respond_with(
+                    ResponseTemplate::new(302)
+                        .insert_header("location", format!("{base}/hop/{}", hop + 1)),
+                )
+                .mount(&server)
+                .await;
+        }
+        Mock::given(method("GET"))
+            .and(path(format!("/hop/{MAX_REDIRECTS}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(temper_as_doc(&base)))
+            .mount(&server)
+            .await;
+        assert!(discover(&base).await.is_ok(), "{MAX_REDIRECTS} redirects");
+
+        let one_more = MockServer::start().await;
+        let base = one_more.uri();
+        for hop in 0..=MAX_REDIRECTS {
+            let from = if hop == 0 {
+                WELL_KNOWN_PATH.to_string()
+            } else {
+                format!("/hop/{hop}")
+            };
+            Mock::given(method("GET"))
+                .and(path(from))
+                .respond_with(
+                    ResponseTemplate::new(302)
+                        .insert_header("location", format!("{base}/hop/{}", hop + 1)),
+                )
+                .mount(&one_more)
+                .await;
+        }
+        assert!(discover(&base).await.is_err(), "one redirect too many");
     }
 
     #[tokio::test]

@@ -987,8 +987,10 @@ pub async fn refresh_token(
 /// sessions use [`MemoryTokenStore`], local sessions use [`DiskTokenStore`].
 /// Callers never reach for the disk path directly.
 ///
-/// Refreshes at `token_url` as given. A provider whose sign-in server is read from the instance
-/// refreshes through [`get_valid_token_for`].
+/// Refreshes at `token_url` as given and never reads the instance, so for a provider whose
+/// sign-in server is read from the instance it can send a refresh token to a sign-in server that
+/// did not issue it. Use [`get_valid_token_for`].
+#[deprecated(note = "use get_valid_token_for, which reads the instance's sign-in server")]
 pub async fn get_valid_token(
     store: &dyn TokenStore,
     token_url: &str,
@@ -1036,7 +1038,8 @@ async fn valid_token(
     let mut auth = store.load()?.ok_or(ClientError::NotAuthenticated)?;
 
     // Held until return, so the refresh below happens under it. Taking it blocks the calling
-    // thread for at most one other refresher's grant, which `REFRESH_TIMEOUT` bounds.
+    // thread for at most one other refresher's discovery and grant, which the discovery timeout
+    // and `REFRESH_TIMEOUT` bound.
     let _refresh_lock;
     if needs_refresh(&auth) {
         _refresh_lock = store.lock_refresh()?;
@@ -1126,18 +1129,19 @@ where
 }
 
 /// [`get_valid_token`] for a synchronous caller, inside a tokio runtime or not.
-///
-/// The grant runs on its own thread with its own runtime and this thread waits for it, so a caller
-/// already on a runtime — where `block_on` would panic — gets the same answer as one that is not.
+#[deprecated(note = "use get_valid_token_for_blocking, which reads the instance's sign-in server")]
 pub fn get_valid_token_blocking(
     store: &dyn TokenStore,
     token_url: &str,
     client_id: &str,
 ) -> Result<String> {
-    block_on_own_thread(get_valid_token(store, token_url, client_id))
+    block_on_own_thread(valid_token(store, token_url, client_id, None))
 }
 
 /// [`get_valid_token_for`] for a synchronous caller, inside a tokio runtime or not.
+///
+/// The grant runs on its own thread with its own runtime and this thread waits for it, so a caller
+/// already on a runtime — where `block_on` would panic — gets the same answer as one that is not.
 pub fn get_valid_token_for_blocking(
     store: &dyn TokenStore,
     oauth: &crate::login::OAuthConfig,
@@ -1154,6 +1158,19 @@ mod tests {
     use super::*;
     use secrecy::ExposeSecret;
     use tempfile::TempDir;
+
+    /// A provider refreshing at `token_url`, whose sign-in server is not read from the instance.
+    fn unread(token_url: &str) -> crate::login::OAuthConfig {
+        crate::login::OAuthConfig {
+            authorize_url: "https://unused.example.com/authorize".into(),
+            token_url: token_url.into(),
+            client_id: "test-client".into(),
+            audience: None,
+            callback_url: "https://unused.example.com/callback".into(),
+            scopes: vec![],
+            instance_url: None,
+        }
+    }
 
     fn make_auth(expires_at: DateTime<Utc>) -> StoredAuth {
         StoredAuth {
@@ -1209,7 +1226,7 @@ mod tests {
             std::thread::scope(|scope| {
                 let refreshers: Vec<_> = (0..2)
                     .map(|_| {
-                        scope.spawn(|| get_valid_token_blocking(&store, &token_url, "test-client"))
+                        scope.spawn(|| get_valid_token_for_blocking(&store, &unread(&token_url)))
                     })
                     .collect();
                 refreshers
@@ -1303,7 +1320,7 @@ mod tests {
         temp_env::with_var(TEMPER_TOKEN_ENV, None::<&str>, || {
             std::thread::scope(|scope| {
                 let refresher =
-                    scope.spawn(|| get_valid_token_blocking(&store, &token_url, "test-client"));
+                    scope.spawn(|| get_valid_token_for_blocking(&store, &unread(&token_url)));
                 std::thread::sleep(std::time::Duration::from_millis(100));
                 during(&store);
                 let _ = refresher.join().unwrap();
@@ -1371,7 +1388,7 @@ mod tests {
             .build()
             .expect("test runtime");
         let token = rt.block_on(async {
-            get_valid_token_blocking(&store, "https://unused.example.com/token", "test-client")
+            get_valid_token_for_blocking(&store, &unread("https://unused.example.com/token"))
         });
         assert_eq!(token.unwrap(), "tok_test");
     }

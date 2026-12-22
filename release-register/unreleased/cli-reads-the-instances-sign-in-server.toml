@@ -21,15 +21,16 @@ The document chooses the endpoints:
 - A document without `jwks_uri` is an instance fronted by an external provider. Login and refresh
   use the configured `authorize_url` and `token_url`, except that a refresh sends nothing when the
   stored access token's `iss` names the instance itself.
-- When a refresh sends nothing for either reason, the command stops with "the sign-in server for
-  this instance has changed — run `temper auth login` to sign in again". The stored credential is
+- When a refresh sends nothing for either reason, the answer is "the sign-in server for this
+  instance has changed — run `temper auth login` to sign in again". The stored credential is
   untouched.
 
 The `iss` is read without verifying the token and decides only where a refresh token may go.
 
 A discovered issuer, authorization endpoint, token endpoint and `jwks_uri` are accepted only on
 `api_url`'s origin and over https (plaintext only to loopback). Redirects are followed only within
-that origin, at most three. The document may be at most 64 KiB and must arrive within 10 seconds.
+that origin, at most three. The document is read at the root well-known path, so an instance
+whose issuer carries a path cannot be read this way. The document may be at most 64 KiB and must arrive within 10 seconds.
 A document that cannot be read or fails these checks stops `temper auth login` with an error
 naming its URL. Before a refresh it prints a warning naming the URL and the command goes on with
 the token it has. Neither case falls back to the configured endpoints.
@@ -38,10 +39,14 @@ Rust client: `temper_client::discovery` is new and holds the hosted preset's API
 id. `OAuthConfig` gains `instance_url: Option<String>`, which `config::oauth_config` sets when the
 provider reads the instance; code that builds an `OAuthConfig` literal must add it.
 `auth::get_valid_token_for` and `auth::get_valid_token_for_blocking` refresh through it, and
-`TemperClient::token` uses them. `auth::get_valid_token` keeps its signature and never reads the
-instance. `ClientError` gains `SignInServerChanged` and `SignInServerUnreadable { url, reason }`.
-temper-core's `AuthProvider` gains `discover: bool`, which defaults to false and is not serialized
-when false.
+`TemperClient::token` uses them. `auth::get_valid_token` and `auth::get_valid_token_blocking`
+keep their signatures, never read the instance, and are deprecated. `ClientError` gains
+`SignInServerChanged` and `SignInServerUnreadable { url, reason }`. temperkb-core's
+`AuthProvider` gains `discover: bool`, which defaults to false and is not serialized when false;
+code that builds an `AuthProvider` literal must add it.
+
+The CLI's pre-command refresh prints either outcome as a warning on stderr and the command goes
+on with the token it has. `temper auth login` runs no refresh of the grant it replaces.
 
 Witnesses: `crates/temper-client/tests/sign_in_server_test.rs` (before and after the change, an
 unreadable `iss` on each side, the reverse direction, a failed fetch at login and at refresh, and a

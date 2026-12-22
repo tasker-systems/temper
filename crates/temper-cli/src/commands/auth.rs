@@ -81,7 +81,7 @@ fn refuse_when_ambient(command: &str, act: &str) -> Result<()> {
 /// Run the OAuth2 PKCE login flow, persist the token, and print auth status.
 pub fn login(fmt: OutputFormat) -> Result<()> {
     refuse_when_ambient("login", "log in to")?;
-    runtime::with_client(move |client| {
+    runtime::with_login_client(move |client| {
         Box::pin(async move {
             let stored = client
                 .auth_login()
@@ -237,7 +237,14 @@ async fn export_token_with_store(
 ) -> Result<String> {
     temper_client::auth::get_valid_token_for(store, oauth)
         .await
-        .map_err(|e| crate::error::TemperError::Config(e.to_string()))
+        .map_err(|e| match e {
+            // Each names its own remedy and class: sign in again, or try again shortly.
+            e @ (temper_client::error::ClientError::SignInServerChanged
+            | temper_client::error::ClientError::SignInServerUnreadable { .. }) => {
+                crate::actions::runtime::client_err_to_temper(e)
+            }
+            e => crate::error::TemperError::Config(e.to_string()),
+        })
 }
 
 fn print_export_warning() {

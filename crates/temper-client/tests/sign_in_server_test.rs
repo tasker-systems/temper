@@ -279,6 +279,32 @@ async fn a_provider_not_read_from_the_instance_makes_no_discovery_request() {
 }
 
 #[tokio::test]
+async fn a_grant_with_no_refresh_token_reads_nothing_and_sends_nothing() {
+    let f = Fixture::start().await;
+    f.switched().await;
+    f.token_endpoints().await;
+    let store = MemoryTokenStore::with_auth(StoredAuth {
+        refresh_token: None,
+        ..store_holding(access_token(Some(&f.configured_issuer())))
+            .load()
+            .unwrap()
+            .unwrap()
+    });
+
+    let err = get_valid_token_for(&store, &f.oauth(true))
+        .await
+        .unwrap_err();
+
+    assert!(matches!(err, ClientError::TokenExpired), "{err:?}");
+    let requests = f.instance.received_requests().await.unwrap_or_default();
+    assert!(
+        requests.is_empty(),
+        "nothing reaches the instance: {requests:?}"
+    );
+    assert_eq!(f.posts().await, (0, 0));
+}
+
+#[tokio::test]
 async fn a_failed_fetch_at_login_stops_before_the_browser_opens() {
     let f = Fixture::start().await;
     Mock::given(method("GET"))

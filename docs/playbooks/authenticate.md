@@ -117,11 +117,10 @@ configuration written before that marker existed is recognised by its exact `api
 where its `config.toml` says.
 
 When the instance changes sign-in server, in either direction, a credential from the previous one
-is not refreshed and its refresh token is sent nowhere. The next command that would refresh stops
-with:
+is not refreshed and its refresh token is sent nowhere. The next command that would refresh warns:
 
 ```text
-the sign-in server for this instance has changed — run `temper auth login` to sign in again
+warning: token not refreshed: the sign-in server for this instance has changed — run `temper auth login` to sign in again
 ```
 
 Run `temper auth login`. Nothing in `config.toml` needs editing.

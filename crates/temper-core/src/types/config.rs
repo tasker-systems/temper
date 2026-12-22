@@ -235,7 +235,9 @@ pub struct AuthProvider {
     /// server, its endpoints are used; otherwise this provider's
     /// `authorize_url` and `token_url` are. `temper init`'s hosted preset sets
     /// it; a provider whose `client_id` and `cloud.api_url` are exactly the
-    /// hosted instance's reads the document without it.
+    /// hosted instance's reads the document without it. The document is read
+    /// at that root path only, so an instance whose issuer carries a path
+    /// cannot be read this way.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub discover: bool,
 }

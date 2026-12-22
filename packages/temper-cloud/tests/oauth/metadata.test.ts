@@ -112,9 +112,10 @@ describe("buildAuth0AsMetadata", () => {
   });
 
   // The temper CLI tells the two documents apart by `jwks_uri` alone (`describes_temper_as` in
-  // crates/temper-client/src/discovery.rs): present means the instance issues its own tokens and
-  // the CLI signs in and refreshes at its endpoints. A `jwks_uri` here would send CLI refresh
-  // tokens from the external provider to the instance's token endpoint.
+  // crates/temper-client/src/discovery.rs): present means the instance issues its own tokens, so
+  // the CLI signs in at its endpoints and refreshes only credentials it issued. A `jwks_uri` here
+  // would tell every hosted CLI that its credential came from a sign-in server the instance no
+  // longer uses: each would be asked to sign in again, and could not refresh after doing so.
   it("carries no jwks_uri, which the CLI reads as the instance issuing its own tokens", () => {
     const fronted = buildAuth0AsMetadata({
       base: "https://temperkb.io",

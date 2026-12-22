@@ -188,41 +188,43 @@ fn resolve_token_store(config: &TemperConfig) -> Result<Arc<dyn TokenStore>> {
 /// for the rest of the command.
 ///
 /// Only a grant that carries a refresh token is touched — an env-supplied `TEMPER_TOKEN` has none
-/// by design. A refresh that fails is not this function's to report: the command goes on with the
-/// token it has, and if that token is expired the server's refusal says to run `temper auth login`,
-/// which is the remedy a failed refresh leaves.
-///
-/// Two outcomes are reported, because the server's refusal would not name them. A credential from
-/// a sign-in server this instance no longer uses stops the command with that remedy. An instance
-/// whose description of its sign-in server could not be read is a warning on stderr, and the
-/// command goes on with the token it has.
-fn refresh_if_due(config: &TemperConfig, store: &dyn TokenStore) -> Result<()> {
+/// by design. A refresh that fails does not stop the command: it goes on with the token it has,
+/// and if that token is expired the server's refusal says to run `temper auth login`, which is the
+/// remedy a failed refresh leaves. Two failures the server's refusal would not explain are named
+/// on stderr ([`refresh_warning`]).
+fn refresh_if_due(config: &TemperConfig, store: &dyn TokenStore) {
+    if let Some(warning) = refresh_warning(config, store) {
+        eprintln!("{warning}");
+    }
+}
+
+/// Run a due refresh, returning the warning to print when it was skipped for a reason the
+/// server's refusal would not name: the credential came from a sign-in server this instance no
+/// longer uses, or the instance's description of its sign-in server could not be read. Any other
+/// failure is logged at debug and returns `None`.
+fn refresh_warning(config: &TemperConfig, store: &dyn TokenStore) -> Option<String> {
     let Ok(Some(auth)) = store.load() else {
-        return Ok(());
+        return None;
     };
     if auth.refresh_token.is_none() || !temper_client::auth::needs_refresh(&auth) {
-        return Ok(());
+        return None;
     }
-    let Ok(oauth) = oauth_config(config) else {
-        return Ok(());
-    };
+    let oauth = oauth_config(config).ok()?;
     match temper_client::auth::get_valid_token_for_blocking(store, &oauth) {
-        Ok(_) => Ok(()),
-        Err(e @ ClientError::SignInServerChanged) => Err(client_err_to_temper(e)),
-        Err(e @ ClientError::SignInServerUnreadable { .. }) => {
-            eprintln!("warning: token not refreshed: {e}");
-            Ok(())
-        }
+        Ok(_) => None,
+        Err(
+            e @ (ClientError::SignInServerChanged | ClientError::SignInServerUnreadable { .. }),
+        ) => Some(format!("warning: token not refreshed: {e}")),
         Err(e) => {
             tracing::debug!("token refresh before the command failed: {e}");
-            Ok(())
+            None
         }
     }
 }
 
 /// Load config + resolve store + build client, sharing the loaded config so
 /// `TEMPER_API_URL` / `TEMPER_AUTH_PATH` resolution and provider selection all
-/// see the same `TemperConfig` snapshot.
+/// see the same `TemperConfig` snapshot. A due refresh runs first ([`refresh_if_due`]).
 ///
 /// `pub(crate)` — shared across the crate so callers can inspect the resolved
 /// `TokenStore` alongside the client without rebuilding each independently.
@@ -231,6 +233,26 @@ fn refresh_if_due(config: &TemperConfig, store: &dyn TokenStore) -> Result<()> {
 /// in this process — so a caller asking "is there a credential?" asks the client
 /// ([`temper_client::TemperClient::is_ambient`]) before the store.
 pub(crate) fn build_config_store_and_client() -> Result<(
+    TemperConfig,
+    Arc<dyn TokenStore>,
+    temper_client::TemperClient,
+)> {
+    build_config_store_and_client_refreshing(true)
+}
+
+/// [`build_config_store_and_client`] for `temper auth login`, which replaces the stored grant and
+/// so runs no refresh of it first.
+pub(crate) fn build_config_store_and_client_for_login() -> Result<(
+    TemperConfig,
+    Arc<dyn TokenStore>,
+    temper_client::TemperClient,
+)> {
+    build_config_store_and_client_refreshing(false)
+}
+
+fn build_config_store_and_client_refreshing(
+    refresh: bool,
+) -> Result<(
     TemperConfig,
     Arc<dyn TokenStore>,
     temper_client::TemperClient,
@@ -249,7 +271,9 @@ pub(crate) fn build_config_store_and_client() -> Result<(
         return Ok((config, store, client));
     }
     let store = resolve_token_store(&config)?;
-    refresh_if_due(&config, &*store)?;
+    if refresh {
+        refresh_if_due(&config, &*store);
+    }
     let client = build_client_from(
         &config,
         store.clone(),
@@ -270,6 +294,17 @@ where
     let rt = tokio::runtime::Runtime::new()
         .map_err(|e| TemperError::Api(format!("tokio runtime: {e}")))?;
     let (_config, _store, client) = build_config_store_and_client()?;
+    rt.block_on(f(&client))
+}
+
+/// [`with_client`] for `temper auth login`: no refresh of the grant the login replaces runs first.
+pub fn with_login_client<F, T>(f: F) -> Result<T>
+where
+    F: FnOnce(&temper_client::TemperClient) -> Pin<Box<dyn Future<Output = Result<T>> + '_>>,
+{
+    let rt = tokio::runtime::Runtime::new()
+        .map_err(|e| TemperError::Api(format!("tokio runtime: {e}")))?;
+    let (_config, _store, client) = build_config_store_and_client_for_login()?;
     rt.block_on(f(&client))
 }
 
@@ -811,16 +846,9 @@ audience      = "https://api.example.com"
         rt.block_on(server.verify());
     }
 
-    /// Runs `build_config_store_and_client` against a provider marked `discover = true` on an
-    /// instance served by `server`, holding an expired grant whose access token names `iss`.
-    fn bootstrap_with_expired_grant(
-        server: &wiremock::MockServer,
-        iss: &str,
-    ) -> Result<(
-        TemperConfig,
-        Arc<dyn TokenStore>,
-        temper_client::TemperClient,
-    )> {
+    /// Runs `f` with a config whose provider is marked `discover = true` on an instance served by
+    /// `server`, and a stored grant, expired, whose access token names `iss`.
+    fn with_expired_grant<T>(server: &wiremock::MockServer, iss: &str, f: impl FnOnce() -> T) -> T {
         use base64::Engine;
         use temper_client::auth::{Provider, StoredAuth};
 
@@ -875,54 +903,81 @@ discover      = true
                 ("TEMPER_AUTH_PATH", Some(auth_path.to_str().unwrap())),
                 ("TEMPER_GLOBAL_CONFIG", Some(config_path.to_str().unwrap())),
             ],
-            build_config_store_and_client,
+            f,
         )
     }
 
-    /// After the instance starts issuing its own tokens, a command holding a credential from the
-    /// old sign-in server stops with the way back, and its refresh token is sent nowhere.
-    #[test]
-    fn a_command_with_a_credential_from_a_retired_sign_in_server_says_to_sign_in_again() {
+    /// The warning the pre-command refresh prints for the grant in place.
+    fn pre_command_warning() -> Option<String> {
+        let config = load_cloud_config().unwrap();
+        let store = resolve_token_store(&config).unwrap();
+        refresh_warning(&config, &*store)
+    }
+
+    /// An instance that issues its own tokens, refusing every POST it is sent.
+    async fn switched_instance() -> wiremock::MockServer {
         use wiremock::matchers::{method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
-        let rt = tokio::runtime::Runtime::new().expect("test runtime");
-        let server = rt.block_on(async {
-            let server = MockServer::start().await;
-            let base = server.uri();
-            Mock::given(method("GET"))
-                .and(path("/.well-known/oauth-authorization-server"))
-                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                    "issuer": base,
-                    "authorization_endpoint": format!("{base}/oauth/authorize"),
-                    "token_endpoint": format!("{base}/oauth/token"),
-                    "jwks_uri": format!("{base}/oauth/jwks"),
-                })))
-                .mount(&server)
-                .await;
-            Mock::given(method("POST"))
-                .respond_with(ResponseTemplate::new(200))
-                .expect(0)
-                .mount(&server)
-                .await;
-            server
-        });
+        let server = MockServer::start().await;
+        let base = server.uri();
+        Mock::given(method("GET"))
+            .and(path("/.well-known/oauth-authorization-server"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "issuer": base,
+                "authorization_endpoint": format!("{base}/oauth/authorize"),
+                "token_endpoint": format!("{base}/oauth/token"),
+                "jwks_uri": format!("{base}/oauth/jwks"),
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(0)
+            .mount(&server)
+            .await;
+        server
+    }
 
-        let err = bootstrap_with_expired_grant(&server, "https://retired.example/")
-            .err()
-            .expect("the command stops");
+    /// After the instance starts issuing its own tokens, a command holding a credential from the
+    /// old sign-in server says to sign in again, sends its refresh token nowhere, and goes on.
+    #[test]
+    fn a_command_with_a_credential_from_a_retired_sign_in_server_says_to_sign_in_again() {
+        let rt = tokio::runtime::Runtime::new().expect("test runtime");
+        let server = rt.block_on(switched_instance());
+
+        let warning = with_expired_grant(&server, "https://retired.example/", || {
+            build_config_store_and_client().expect("the command goes on");
+            pre_command_warning()
+        })
+        .expect("a warning");
 
         assert!(
-            err.to_string()
-                .contains("the sign-in server for this instance has changed"),
-            "{err}"
+            warning.contains("the sign-in server for this instance has changed"),
+            "{warning}"
         );
-        assert!(err.to_string().contains("temper auth login"), "{err}");
+        assert!(warning.contains("temper auth login"), "{warning}");
         rt.block_on(server.verify());
     }
 
+    /// `temper auth login` runs no refresh first, so a credential from a retired sign-in server
+    /// does not stand between the person and the remedy it names.
+    #[test]
+    fn login_runs_no_refresh_of_the_grant_it_replaces() {
+        let rt = tokio::runtime::Runtime::new().expect("test runtime");
+        let server = rt.block_on(switched_instance());
+
+        with_expired_grant(&server, "https://retired.example/", || {
+            build_config_store_and_client_for_login().map(|_| ())
+        })
+        .expect("login's client builds");
+
+        let requests = rt.block_on(server.received_requests()).unwrap_or_default();
+        assert!(requests.is_empty(), "nothing is sent: {requests:?}");
+    }
+
     /// An instance whose description cannot be read leaves the command to go on with the token it
-    /// has, sending its refresh token nowhere.
+    /// has, sending its refresh token nowhere, and says so naming the URL.
     #[test]
     fn an_unreadable_sign_in_server_leaves_the_command_its_token() {
         use wiremock::matchers::method;
@@ -943,9 +998,19 @@ discover      = true
             server
         });
 
-        bootstrap_with_expired_grant(&server, "https://retired.example/")
-            .map(|_| ())
-            .expect("the command goes on");
+        let warning = with_expired_grant(&server, "https://retired.example/", || {
+            build_config_store_and_client().expect("the command goes on");
+            pre_command_warning()
+        })
+        .expect("a warning");
+
+        assert!(
+            warning.contains(&format!(
+                "{}/.well-known/oauth-authorization-server",
+                server.uri()
+            )),
+            "{warning}"
+        );
         rt.block_on(server.verify());
     }
 }
