@@ -10,8 +10,9 @@ no `temper auth login`. Each `temper` process mints an access token with a form-
 `client_credentials` grant and holds it in memory only. It reads the token again for every
 request and retry, minting again when the token is within a minute of expiry. On a `401` from the
 API it mints once more and sends the request again, unless the refusal names the machine
-principal itself (the identity gate's `machine credential refused: …`, which keeps the token) or
-the request's body cannot be sent twice.
+principal itself (the registration gate's `machine client '…' …` or the identity gate's
+`machine credential refused: …`, either of which keeps the token) or the request's body cannot be
+sent twice.
 With no `TEMPER_M2M_*` variable set, nothing changes.
 
 Two environments the CLI ran under before are now refused, because the CLI now reads the set:

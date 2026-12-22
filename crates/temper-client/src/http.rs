@@ -874,14 +874,15 @@ async fn send_attempt(
     }
 }
 
-/// Whether an API refusal names the machine principal rather than its token: the identity gate's
-/// `machine credential refused: …`, which a freshly minted token would meet again. The API's
-/// envelope carries it as `ApiError::Unauthorized` displays it, after `Unauthorized: `.
+/// Whether an API refusal names the machine principal rather than its token, so a freshly minted
+/// token would meet it again: the registration gate's `machine client '…' …` (not registered,
+/// revoked, an issuer this instance does not trust) and the identity gate's
+/// `machine credential refused: …`. The API's envelope carries each as `ApiError::Unauthorized`
+/// displays it, after `Unauthorized: `.
 fn names_the_principal(message: Option<&str>) -> bool {
     message.is_some_and(|m| {
-        m.strip_prefix("Unauthorized: ")
-            .unwrap_or(m)
-            .starts_with("machine credential refused:")
+        let cause = m.strip_prefix("Unauthorized: ").unwrap_or(m);
+        cause.starts_with("machine client '") || cause.starts_with("machine credential refused:")
     })
 }
 

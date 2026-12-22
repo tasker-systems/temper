@@ -777,31 +777,41 @@ fn a_write_refused_for_its_minted_token_is_sent_once_more() {
     );
 }
 
+/// A refusal that names the machine principal is not sent again, and keeps the token: a fresh one
+/// from the same credential would meet the same gate. Each body is `ApiError::Unauthorized`'s
+/// display, as the API's envelope carries it.
 #[test]
 fn a_refusal_naming_the_machine_principal_is_not_sent_again() {
-    let (rt, server, minted) = token_endpoint(3600);
-    rt.block_on(async {
-        Mock::given(method("GET"))
-            .and(path("/api/contexts"))
-            // The identity gate's refusal as the API sends it: `ApiError::Unauthorized`'s display.
-            .respond_with(ResponseTemplate::new(401).set_body_json(json!({
-                "error": {
-                    "code": "UNAUTHORIZED",
-                    "message": "Unauthorized: machine credential refused: issuer mismatch"
-                }
-            })))
-            .mount(&server)
-            .await;
-    });
-    let client = minting_client(&server);
-    let err = rt.block_on(client.contexts().list()).expect_err("refused");
-    assert!(
-        matches!(&err, ClientError::MachineTokenRefused { message: Some(m) } if m.contains("issuer mismatch")),
-        "{err:?}"
-    );
-    // A fresh token from the same credential would meet the same gate, so none is minted, and the
-    // token is kept for the next request.
-    let _ = rt.block_on(client.contexts().list());
-    assert_eq!(bearers(&rt, &server), vec!["Bearer tok-1", "Bearer tok-1"]);
-    assert_eq!(minted.load(Ordering::SeqCst), 1);
+    for refusal in [
+        // The registration gate.
+        "Unauthorized: machine client 'tmpr_client' is not registered with this instance.",
+        "Unauthorized: machine client 'tmpr_client' was revoked at 2026-12-01T00:00:00Z",
+        // The identity gate.
+        "Unauthorized: machine credential refused: token subject is machine-shaped (@clients) but \
+         does not declare the client_credentials grant",
+    ] {
+        let (rt, server, minted) = token_endpoint(3600);
+        rt.block_on(async {
+            Mock::given(method("GET"))
+                .and(path("/api/contexts"))
+                .respond_with(ResponseTemplate::new(401).set_body_json(json!({
+                    "error": { "code": "UNAUTHORIZED", "message": refusal }
+                })))
+                .mount(&server)
+                .await;
+        });
+        let client = minting_client(&server);
+        let err = rt.block_on(client.contexts().list()).expect_err("refused");
+        assert!(
+            matches!(&err, ClientError::MachineTokenRefused { message: Some(m) } if m == refusal),
+            "{err:?}"
+        );
+        let _ = rt.block_on(client.contexts().list());
+        assert_eq!(
+            bearers(&rt, &server),
+            vec!["Bearer tok-1", "Bearer tok-1"],
+            "{refusal}"
+        );
+        assert_eq!(minted.load(Ordering::SeqCst), 1, "{refusal}");
+    }
 }
