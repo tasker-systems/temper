@@ -83,10 +83,13 @@ pub fn login(fmt: OutputFormat) -> Result<()> {
     refuse_when_ambient("login", "log in to")?;
     runtime::with_login_client(move |client| {
         Box::pin(async move {
-            let stored = client
-                .auth_login()
-                .await
-                .map_err(|e| crate::error::TemperError::Config(e.to_string()))?;
+            let stored = client.auth_login().await.map_err(|e| match e {
+                // "Try again shortly" is a retryable class, as at every other refresh site.
+                e @ temper_client::error::ClientError::SignInServerUnreadable { .. } => {
+                    runtime::client_err_to_temper(e)
+                }
+                e => crate::error::TemperError::Config(e.to_string()),
+            })?;
             // The token is already saved, so this resolves under it. A miss here does not undo
             // the login.
             let profile =
@@ -1031,6 +1034,41 @@ mod tests {
             scopes: vec![],
             instance_url: None,
         }
+    }
+
+    /// FAILS IF: export-token reports an unreadable sign-in server as a configuration error rather
+    /// than the retryable class its "try again shortly" names.
+    #[tokio::test]
+    async fn export_token_reports_an_unreadable_sign_in_server_as_retryable() {
+        use temper_client::auth::{MemoryTokenStore, Provider, StoredAuth};
+        use wiremock::{matchers::method, Mock, MockServer, ResponseTemplate};
+
+        let instance = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(503))
+            .mount(&instance)
+            .await;
+        let store = MemoryTokenStore::with_auth(StoredAuth {
+            provider: Provider::auth0("test.auth0.com"),
+            access_token: "at_due".to_string().into(),
+            refresh_token: Some("rt".to_string().into()),
+            expires_at: chrono::Utc::now(),
+            profile_id: None,
+            device_id: None,
+        });
+        let oauth = temper_client::login::OAuthConfig {
+            instance_url: Some(instance.uri()),
+            ..unread_oauth()
+        };
+
+        let err = export_token_with_store(&store, &oauth)
+            .await
+            .expect_err("unreadable");
+
+        assert!(
+            matches!(err, crate::error::TemperError::Network(_)),
+            "{err:?}"
+        );
     }
 
     #[tokio::test]

@@ -999,8 +999,8 @@ pub async fn get_valid_token(
     valid_token(store, token_url, client_id, None).await
 }
 
-/// [`get_valid_token`] for a configured provider, whose sign-in server may be read from the
-/// instance ([`crate::discovery`]).
+/// Load auth from the store, refresh if needed, and return a valid access token string, for a
+/// configured provider whose sign-in server may be read from the instance ([`crate::discovery`]).
 ///
 /// When it is, a due refresh first reads the instance's document, and the refresh token goes only
 /// to the sign-in server that issued the stored credential:
@@ -1382,7 +1382,7 @@ mod tests {
     /// The CLI bootstrap reaches this from async fns as well as sync ones; a `block_on` on the
     /// caller's thread would panic inside a runtime.
     #[test]
-    fn get_valid_token_blocking_answers_from_inside_a_runtime() {
+    fn get_valid_token_for_blocking_answers_from_inside_a_runtime() {
         let store = MemoryTokenStore::with_auth(make_auth(Utc::now() + Duration::hours(1)));
         let rt = tokio::runtime::Builder::new_current_thread()
             .build()

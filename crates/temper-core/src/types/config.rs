@@ -236,8 +236,9 @@ pub struct AuthProvider {
     /// `authorize_url` and `token_url` are. `temper init`'s hosted preset sets
     /// it; a provider whose `client_id` and `cloud.api_url` are exactly the
     /// hosted instance's reads the document without it. The document is read
-    /// at that root path only, so an instance whose issuer carries a path
-    /// cannot be read this way.
+    /// at `{cloud.api_url}/.well-known/oauth-authorization-server` only; the
+    /// RFC 8414 location for an issuer with a path (the path after the
+    /// well-known segment) is not tried.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub discover: bool,
 }

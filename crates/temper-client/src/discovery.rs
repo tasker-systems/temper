@@ -416,6 +416,11 @@ mod tests {
                 .mount(&one_more)
                 .await;
         }
+        Mock::given(method("GET"))
+            .and(path(format!("/hop/{}", MAX_REDIRECTS + 1)))
+            .respond_with(ResponseTemplate::new(200).set_body_json(temper_as_doc(&base)))
+            .mount(&one_more)
+            .await;
         assert!(discover(&base).await.is_err(), "one redirect too many");
     }
 

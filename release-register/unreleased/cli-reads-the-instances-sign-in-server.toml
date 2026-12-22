@@ -29,8 +29,9 @@ The `iss` is read without verifying the token and decides only where a refresh t
 
 A discovered issuer, authorization endpoint, token endpoint and `jwks_uri` are accepted only on
 `api_url`'s origin and over https (plaintext only to loopback). Redirects are followed only within
-that origin, at most three. The document is read at the root well-known path, so an instance
-whose issuer carries a path cannot be read this way. The document may be at most 64 KiB and must arrive within 10 seconds.
+that origin, at most three. The document is read at
+`{api_url}/.well-known/oauth-authorization-server` only; the RFC 8414 location for an issuer with
+a path is not tried. The document may be at most 64 KiB and must arrive within 10 seconds.
 A document that cannot be read or fails these checks stops `temper auth login` with an error
 naming its URL. Before a refresh it prints a warning naming the URL and the command goes on with
 the token it has. Neither case falls back to the configured endpoints.
@@ -46,7 +47,8 @@ keep their signatures, never read the instance, and are deprecated. `ClientError
 code that builds an `AuthProvider` literal must add it.
 
 The CLI's pre-command refresh prints either outcome as a warning on stderr and the command goes
-on with the token it has. `temper auth login` runs no refresh of the grant it replaces.
+on with the token it has; an expired one is then refused as expired. `temper auth login` runs no
+refresh of the grant it replaces.
 
 Witnesses: `crates/temper-client/tests/sign_in_server_test.rs` (before and after the change, an
 unreadable `iss` on each side, the reverse direction, a failed fetch at login and at refresh, and a
