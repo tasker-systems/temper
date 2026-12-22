@@ -46,10 +46,10 @@ export function callbackUrl(): string {
 
 /**
  * Whether the upstream is asked to prompt for a fresh sign-in (`prompt=login`): only for a flow
- * started by the shared MCP client id (`MCP_CLIENT_ID`) whose redirect leaves the machine, which is
- * a remote connector. Such a login then always takes the person's own sign-in at the provider, never
- * a provider session that happens to be open in that browser. Every other client, the MCP client
- * on a loopback redirect included, signs in with the provider's session as it stands.
+ * started by the shared MCP client id (`MCP_CLIENT_ID`) whose redirect is not an `http` loopback
+ * address, which is a remote connector. The provider is asked to take the person's own sign-in
+ * rather than a session already open in that browser; the callback does not check that it did.
+ * Every other client, the MCP client on a loopback redirect included, is sent no prompt.
  */
 export function upstreamPrompt(flow: StampedFlow): "login" | undefined {
   const mcpClientId = process.env.MCP_CLIENT_ID;

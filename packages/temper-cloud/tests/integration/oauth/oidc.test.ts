@@ -352,6 +352,13 @@ describe("OIDC upstream sign-in", () => {
       ["the MCP client id on a remote redirect prompts", MCP_ID, REMOTE_MCP, MCP_ID, true],
       ["the MCP client id on a 127.0.0.1 redirect", MCP_ID, LOOPBACK_MCP, MCP_ID, false],
       ["the MCP client id on a localhost redirect", MCP_ID, LOCALHOST_MCP, MCP_ID, false],
+      [
+        "the MCP client id on a [::1] redirect",
+        MCP_ID,
+        "http://[::1]:33418/callback",
+        MCP_ID,
+        false,
+      ],
       ["the CLI", "temper-cli", CLI_CALLBACK, MCP_ID, false],
       ["the UI", "temper-ui", UI_CALLBACK, MCP_ID, false],
       ["a Slack link", "temper-slack", SLACK_CALLBACK, MCP_ID, false],

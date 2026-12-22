@@ -7,7 +7,7 @@ body = '''
 What changed: `/oauth/oidc/login` adds `prompt=login` to the upstream authorization request when
 the flow's `client_id` equals the deployment's `MCP_CLIENT_ID` and its `redirect_uri` is not a
 loopback address (`127.0.0.1`, `[::1]` or `localhost` over http), which is a remote MCP connector.
-The provider then asks the person to sign in rather than reuse a session open in that browser.
+It asks the provider to have the person sign in rather than reuse a session open in that browser.
 Every other login carries no `prompt`.
 
 Who observes: people authorizing a remote MCP connector against an instance with an active OIDC
