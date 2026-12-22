@@ -7,7 +7,7 @@
       "name": "MIT",
       "identifier": "MIT"
     },
-    "version": "0.6.6"
+    "version": "0.6.7"
   },
   "paths": {
     "/api/access/admin/auto-join/reconcile": {
