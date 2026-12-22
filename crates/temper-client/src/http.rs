@@ -604,7 +604,9 @@ impl HttpClient {
         self.apply_identity_headers(self.inner.put(self.url(path)))
     }
 
-    /// Send a request, injecting `Bearer` auth if `token` is provided.
+    /// Send a request, injecting `Bearer` auth if `token` is provided. Over a store that mints,
+    /// a retry carries the token the store holds then, and a `401` is sent once more with a
+    /// fresh one when the body can be sent again.
     ///
     /// Transient failures retry only for **safe** methods (GET/HEAD); a write is
     /// never replayed on this path, because it could double-apply. Callers with a
@@ -751,25 +753,45 @@ impl HttpClient {
                 // Clone so a transient failure can be retried. A non-cloneable
                 // (streaming) body can't be replayed — send it directly; such
                 // bodies only occur on non-safe methods, which never retry.
+                // A 401 to a minted token names the machine credential, and drops the token so
+                // the next read mints. Only a request that carried one is rewritten.
+                let refused = |err: ClientError| -> Result<ClientError> {
+                    let Some(store) = minting else {
+                        return Ok(err);
+                    };
+                    let err = machine_refusal(err);
+                    if matches!(err, ClientError::MachineTokenRefused { .. }) {
+                        store.clear()?;
+                    }
+                    Ok(err)
+                };
                 let Some(this_attempt) = req.try_clone() else {
-                    return send_attempt(self, with_bearer(req, token.as_deref())?, admitted).await;
+                    return match send_attempt(self, with_bearer(req, token.as_deref())?, admitted)
+                        .await
+                    {
+                        Err(err) => Err(refused(err)?),
+                        ok => ok,
+                    };
                 };
                 let this_attempt = with_bearer(this_attempt, token.as_deref())?;
-                match send_attempt(self, this_attempt, admitted).await {
+                match send_attempt(self, this_attempt, admitted)
+                    .await
+                    .map_err(refused)
+                {
                     Ok(resp) => return Ok(resp),
+                    Err(Err(store_err)) => return Err(store_err),
                     // A minted token the API refuses is minted once more and the request sent
-                    // again, write or read: the refusal applied nothing. A second refusal stands.
-                    Err(ClientError::MachineTokenRefused { .. })
-                        if !reminted && minting.is_some() =>
+                    // again, write or read: the refusal applied nothing. A second refusal stands,
+                    // and so does one that names the machine principal itself, which a fresh token
+                    // from the same credential would meet again.
+                    Err(Ok(ClientError::MachineTokenRefused { message }))
+                        if !reminted && !names_the_principal(message.as_deref()) =>
                     {
                         reminted = true;
-                        if let Some(store) = minting {
-                            store.clear()?;
-                        }
-                        tracing::warn!(attempt, "minted token refused, minting again");
+                        tracing::debug!(attempt, "minted token refused, minting again");
                         continue;
                     }
-                    Err(err) => {
+                    Err(Ok(err)) => {
                         if self.may_retry(method, &err, idempotent, attempt) {
                             let delay = retry_wait(&err, attempt);
                             tracing::warn!(
@@ -844,11 +866,15 @@ async fn send_attempt(
     };
     if client.ambient {
         result.map_err(ambient_refusal)
-    } else if client.minting_store().is_some() {
-        result.map_err(machine_refusal)
     } else {
         result
     }
+}
+
+/// Whether an API refusal names the machine principal rather than its token: the identity gate's
+/// `machine credential refused: …`, which a freshly minted token would meet again.
+fn names_the_principal(message: Option<&str>) -> bool {
+    message.is_some_and(|m| m.starts_with("machine credential refused:"))
 }
 
 /// Attach `token` as the request's bearer, withheld from any `Debug` of the request.

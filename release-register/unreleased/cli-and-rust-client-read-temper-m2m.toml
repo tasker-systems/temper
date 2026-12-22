@@ -8,9 +8,10 @@ What changed: with `TEMPER_M2M_CLIENT_ID`, `TEMPER_M2M_CLIENT_SECRET` and `TEMPE
 set (and `TEMPER_M2M_AUDIENCE` when the issuer needs one), a `temper` command authenticates with
 no `temper auth login`. Each `temper` process mints an access token with a form-encoded
 `client_credentials` grant and holds it in memory only. It reads the token again for every
-request and retry, minting again when the token is within a minute of expiry, and on a `401` from
-the API it mints once more and sends the request again. With no `TEMPER_M2M_*` variable set,
-nothing changes.
+request and retry, minting again when the token is within a minute of expiry. On a `401` from the
+API it mints once more and sends the request again, unless the refusal names the machine
+principal itself (`machine credential refused: …`) or the request's body cannot be sent twice.
+With no `TEMPER_M2M_*` variable set, nothing changes.
 
 Two environments the CLI ran under before are now refused, because the CLI now reads the set:
 
@@ -31,13 +32,14 @@ The rules are the headless contract the three SDKs' environment helpers already 
   `tmpr_` is refused as the client id in the secret's place.
 - No refusal carries the secret.
 
-The mint follows no redirect, gives up after 30 seconds, and reads at most 64 KiB, as the
-shared `tests/contracts/m2m-token-request.json` contract pins. A `4xx` from the token endpoint is
-an authentication error that keeps only its RFC 6749 `error` code and names the variables to
-check. A redirect or a `5xx` is a retryable network error. A `2xx` without a Bearer token and a
-positive `expires_in` the clock can add is an authentication error; a fractional `expires_in` is
-read in whole seconds. A minted token the API refuses twice is an authentication error naming
-the machine credential, not `temper auth login`.
+The mint's form matches the shared `tests/contracts/m2m-token-request.json` contract. It follows
+no redirect, gives up after 30 seconds, and reads at most 64 KiB. A `4xx` from the token endpoint
+is an authentication error that keeps only its RFC 6749 `error` code and names the variables to
+check. A `5xx`, or a token endpoint that cannot be reached, is a retryable network error. A
+redirect, or a `2xx` without a Bearer token and a positive `expires_in` the clock can add, is an
+authentication error; a fractional `expires_in` is read in whole seconds. A minted token the API
+refuses is an authentication error naming the machine credential, not `temper auth login`, and
+`temper auth status` reports it as unauthenticated.
 
 `temper auth login`, `logout`, `token` and `export-token` refuse under a machine set, as there is
 no local grant to manage. `temper auth status` reports `"credential": "machine"`. A machine set
@@ -56,9 +58,10 @@ any `TEMPER_M2M_*` variable.
 Witnesses: `crates/temper-client/tests/m2m_test.rs` (each refusal, the shared contract, a
 redirect and a `5xx` at the token endpoint, the refusal code, the mint again within a minute of
 expiry and none before it, a retry carrying the token the store holds now, one mint again on a
-`401`, a client sending each freshly minted token), the CLI tests in `actions::runtime`
+`401` for a read and a write, none for a refusal naming the principal, a client sending each
+freshly minted token), the CLI tests in `actions::runtime`
 (`machine_credential_tests`: no login needed, precedence over a disk grant, the error classes,
-the device id), and `commands::auth` (the grant commands refused, the status payload).
+an unreachable token endpoint, the device id), and `commands::auth` (the grant commands refused, the status payload).
 
 Who observes: anyone running the CLI or the Rust client headless with a machine credential, and
 anyone whose environment sets `TEMPER_M2M_*` beside `TEMPER_TOKEN` or `TEMPER_AUTH=ambient`.

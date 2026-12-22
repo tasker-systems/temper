@@ -364,8 +364,9 @@ order. Each refusal is an error, and no refusal message carries a secret or a to
 The `temper` CLI applies rules 1 to 3, with the same refusals, and with nothing set it falls back
 to its on-disk token store. Under a machine set each `temper` process mints its own token with
 the `client_credentials` grant and holds it in memory only. It reads the token again for every
-request and retry, minting again when the token is within a minute of expiry, and on a `401` it
-mints once more and sends the request again. `temper auth login`, `logout`, `token` and
+request and retry, minting again when the token is within a minute of expiry. On a `401` it
+mints once more and sends the request again, unless the refusal names the machine principal
+itself or the request's body cannot be sent twice. `temper auth login`, `logout`, `token` and
 `export-token` refuse, as there is no local grant to manage.
 
 The Rust client has no single selector over the four rules; it has their parts.

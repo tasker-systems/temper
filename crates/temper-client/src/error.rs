@@ -73,9 +73,11 @@ pub enum ClientError {
     )]
     MachineCredentialRefused { status: u16, code: Option<String> },
 
-    /// A `401` from the API to a token minted from the machine credential in `TEMPER_M2M_*`, after
-    /// one mint again. Distinct from [`Self::NotAuthenticated`] because logging in writes a disk
-    /// grant this mode never reads. `message` is the API's envelope message when it sent one.
+    /// A `401` from the API to a token minted from the machine credential in `TEMPER_M2M_*`. The
+    /// client mints once more and sends the request again first, unless the refusal names the
+    /// machine principal itself or the body cannot be sent again. Distinct from
+    /// [`Self::NotAuthenticated`] because logging in writes a disk grant this mode never reads.
+    /// `message` is the API's envelope message when it sent one.
     #[error(
         "the API refused the token minted from the machine credential in TEMPER_M2M_*{} — check \
          that the machine principal is registered with this instance and that \

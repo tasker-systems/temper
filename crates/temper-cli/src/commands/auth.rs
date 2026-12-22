@@ -377,13 +377,16 @@ async fn resolve_access(client: &TemperClient) -> (Option<Identity>, SystemAcces
                 (AccessQuery::Unreachable, Some(err.to_string()))
             } else {
                 match &err {
-                    // Every 401 shape: the stock one, the one carrying the API's envelope, and
-                    // the ambient rewrite. An enveloped 401 classified as `error` would report a
-                    // refused credential as a server fault.
+                    // Every 401 shape: the stock one, the one carrying the API's envelope, the
+                    // ambient and machine rewrites, and a machine credential its token endpoint
+                    // refused. Any of them classified as `error` would report a refused
+                    // credential as a server fault.
                     ClientError::NotAuthenticated
                     | ClientError::TokenExpired
                     | ClientError::UnauthorizedDetails { .. }
-                    | ClientError::AmbientRefused { .. } => {
+                    | ClientError::AmbientRefused { .. }
+                    | ClientError::MachineTokenRefused { .. }
+                    | ClientError::MachineCredentialRefused { .. } => {
                         (AccessQuery::Unauthenticated, Some(err.to_string()))
                     }
                     _ => (AccessQuery::Error, Some(err.to_string())),
@@ -937,6 +940,42 @@ mod tests {
         });
         assert_eq!(report.credential, Some("machine"));
         assert!(report.auth.authenticated);
+    }
+
+    // FAILS IF: a minted token the API refuses is reported as a server fault.
+    #[test]
+    fn a_refused_machine_token_is_unauthenticated_in_the_status_payload() {
+        use crate::actions::runtime::machine_credential_tests::with_machine_env;
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let rt = tokio::runtime::Runtime::new().expect("test runtime");
+        let server = rt.block_on(async {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/oauth/token"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "access_token": "tok", "token_type": "Bearer", "expires_in": 3600
+                })))
+                .mount(&server)
+                .await;
+            Mock::given(method("GET"))
+                .respond_with(ResponseTemplate::new(401).set_body_json(serde_json::json!({
+                    "error": {"code": "UNAUTHORIZED", "message": "token not accepted"}
+                })))
+                .mount(&server)
+                .await;
+            server
+        });
+        let report = with_machine_env(&server, &[], || {
+            let (_config, _store, client) =
+                runtime::build_config_store_and_client().expect("builds");
+            rt.block_on(status_report(&client)).expect("a report")
+        });
+        assert!(matches!(
+            report.system_access.as_ref().map(|a| &a.query),
+            Some(AccessQuery::Unauthenticated)
+        ));
     }
 
     #[test]

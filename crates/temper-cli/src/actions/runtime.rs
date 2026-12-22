@@ -95,11 +95,10 @@ pub fn client_err_to_temper(e: ClientError) -> TemperError {
         | ClientError::MachineCredentialRefused { .. }
         | ClientError::MachineTokenRefused { .. }
         | ClientError::AmbientRefused { .. }) => TemperError::Unauthorized(e.to_string()),
-        // A token endpoint that failed or redirected is worth another try; an answer without a
-        // usable token is the credential's issuer misbehaving, so the credential is named.
+        // A token endpoint that failed is worth another try. A redirect or an answer without a
+        // usable token comes back the same every time, so the credential is named.
         e @ ClientError::MachineCredentialUnusable {
-            status: 300..=399 | 500..=599,
-            ..
+            status: 500..=599, ..
         } => TemperError::Network(e.to_string()),
         e @ ClientError::MachineCredentialUnusable { .. } => {
             TemperError::Unauthorized(e.to_string())
@@ -268,10 +267,12 @@ pub(crate) fn build_config_store_and_client() -> Result<(
         store.clone(),
         temper_workflow::operations::Surface::CliCloud,
     )
-    // A machine store mints on its first load, here; its refusal is the caller's credential.
+    // A machine store mints on its first load, here: its refusal is the caller's credential, and a
+    // token endpoint it could not reach is a network failure.
     .map_err(|e| match e {
         e @ (ClientError::MachineCredentialRefused { .. }
         | ClientError::MachineCredentialUnusable { .. }) => client_err_to_temper(e),
+        e if e.is_network() => client_err_to_temper(e),
         e => TemperError::Api(e.to_string()),
     })?;
     Ok((config, store, client))
@@ -640,6 +641,15 @@ mod tests {
             },
             ClientError::TokenExpired,
             ClientError::AmbientRefused { message: None },
+            ClientError::MachineTokenRefused { message: None },
+            ClientError::MachineCredentialRefused {
+                status: 401,
+                code: Some("invalid_client".into()),
+            },
+            ClientError::MachineCredentialUnusable {
+                status: 307,
+                detail: "it redirected".into(),
+            },
         ] {
             let sentence = client.to_string();
             let lifted = client_err_to_temper(client);
@@ -1087,5 +1097,27 @@ pub(crate) mod machine_credential_tests {
             };
             assert!(matches!(err, TemperError::Network(_)), "got {err:?}");
         });
+    }
+
+    // FAILS IF: a token endpoint the first mint cannot reach reads as an API fault rather than a
+    // network failure.
+    #[test]
+    fn an_unreachable_token_endpoint_is_a_network_failure() {
+        let rt = tokio::runtime::Runtime::new().expect("test runtime");
+        let server = rt.block_on(MockServer::start());
+        // Nothing listens on the discard port.
+        with_machine_env(
+            &server,
+            &[(
+                "TEMPER_M2M_TOKEN_URL",
+                Some("http://127.0.0.1:9/oauth/token"),
+            )],
+            || {
+                let Err(err) = build_config_store_and_client() else {
+                    panic!("an unreachable token endpoint builds no client");
+                };
+                assert!(matches!(err, TemperError::Network(_)), "got {err:?}");
+            },
+        );
     }
 }

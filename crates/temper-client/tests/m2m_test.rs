@@ -742,3 +742,63 @@ fn a_token_request_on_a_minting_store_never_refreshes() {
     assert_eq!(token.expect("live"), "tok-1");
     assert_eq!(minted.load(Ordering::SeqCst), 1);
 }
+
+fn posted_bearers(rt: &tokio::runtime::Runtime, server: &MockServer) -> Vec<String> {
+    rt.block_on(server.received_requests())
+        .expect("recording on")
+        .into_iter()
+        .filter(|r| r.method == wiremock::http::Method::POST && r.url.path() == "/api/contexts")
+        .map(|r| r.headers["authorization"].to_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn a_write_refused_for_its_minted_token_is_sent_once_more() {
+    let (rt, server, _minted) = token_endpoint(3600);
+    rt.block_on(async {
+        Mock::given(method("POST"))
+            .and(path("/api/contexts"))
+            .respond_with(ResponseTemplate::new(401))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/contexts"))
+            .respond_with(ResponseTemplate::new(201).set_body_json(json!({})))
+            .mount(&server)
+            .await;
+    });
+    let client = minting_client(&server);
+    // The answer body is not a context; what is pinned is what was sent.
+    let _ = rt.block_on(client.contexts().create("probe", None));
+    assert_eq!(
+        posted_bearers(&rt, &server),
+        vec!["Bearer tok-1", "Bearer tok-2"]
+    );
+}
+
+#[test]
+fn a_refusal_naming_the_machine_principal_is_not_sent_again() {
+    let (rt, server, minted) = token_endpoint(3600);
+    rt.block_on(async {
+        Mock::given(method("GET"))
+            .and(path("/api/contexts"))
+            .respond_with(ResponseTemplate::new(401).set_body_json(json!({
+                "error": {
+                    "code": "UNAUTHORIZED",
+                    "message": "machine credential refused: client not registered"
+                }
+            })))
+            .mount(&server)
+            .await;
+    });
+    let client = minting_client(&server);
+    let err = rt.block_on(client.contexts().list()).expect_err("refused");
+    assert!(
+        matches!(&err, ClientError::MachineTokenRefused { message: Some(m) } if m.contains("not registered")),
+        "{err:?}"
+    );
+    // A fresh token from the same credential would meet the same gate.
+    assert_eq!(bearers(&rt, &server), vec!["Bearer tok-1"]);
+    assert_eq!(minted.load(Ordering::SeqCst), 1);
+}
