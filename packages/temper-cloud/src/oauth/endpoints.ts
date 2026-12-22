@@ -3,6 +3,7 @@
 // no persistence or SAML logic lives here.
 import type { NeonClient } from "../db.js";
 import { logger } from "../logger.js";
+import { loadActiveConnector } from "../oidc/connector.js";
 import { loadActiveIdp } from "../saml/config.js";
 import { guardReplay } from "../saml/replay.js";
 import {
@@ -47,7 +48,7 @@ import { resolvePrincipal } from "./resolve.js";
 /** How long a pending flow (awaiting the IdP round-trip) stays valid. */
 const PENDING_FLOW_TTL_SECONDS = 600;
 /** How long a freshly-issued authorization code stays redeemable at /oauth/token. */
-const CODE_TTL_SECONDS = 300;
+export const CODE_TTL_SECONDS = 300;
 /**
  * How long a consumed SAML assertion ID is retained in the replay guard — stamped as the row's
  * `expires_at` at the `guardReplay` call site below.
@@ -272,7 +273,8 @@ function isValidUrl(value: string): boolean {
 
 /**
  * `GET /oauth/authorize` — the OAuth entry point. Validates the PKCE authorize request, stashes it
- * as a pending flow keyed by a fresh opaque relay_state, and hands off to the SAML login redirect.
+ * as a pending flow keyed by a fresh opaque relay_state, and hands off to the upstream login: the
+ * OIDC login while an OIDC connector is active (`kb_oidc_idp`), the SAML login otherwise.
  */
 export async function handleAuthorize(req: Request, db: NeonClient): Promise<Response> {
   const params = new URL(req.url).searchParams;
@@ -328,6 +330,7 @@ export async function handleAuthorize(req: Request, db: NeonClient): Promise<Res
     audience = requestedAudience;
   }
 
+  const oidc = (await loadActiveConnector(db)) !== null;
   const relayState = newOpaqueToken();
   await createPendingFlow(db, {
     relayState,
@@ -338,9 +341,11 @@ export async function handleAuthorize(req: Request, db: NeonClient): Promise<Res
     oauthState: state,
     audience,
     expiresAt: new Date(Date.now() + PENDING_FLOW_TTL_SECONDS * 1000),
+    pendingStatus: oidc ? "pending_oidc" : "pending_saml",
   });
 
-  return redirect(`/oauth/saml/login?rs=${encodeURIComponent(relayState)}`);
+  const login = oidc ? "/oauth/oidc/login" : "/oauth/saml/login";
+  return redirect(`${login}?rs=${encodeURIComponent(relayState)}`);
 }
 
 /** `GET /oauth/saml/login` — redirects the browser to the configured IdP's SSO endpoint. */

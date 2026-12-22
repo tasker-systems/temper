@@ -23,9 +23,9 @@
 # temper_services::MIGRATOR (so `_sqlx_migrations` is included). The complement is that set minus
 # every `table.column` declared in personal-data.toml.
 #
-# COUNT at `count_at`: 197 text/varchar columns; 19 declared in the sibling; `declared_count` declared here.
-count_at = "20261222000010"
-declared_count = 178
+# COUNT at `count_at`: 199 text/varchar columns; 19 declared in the sibling; `declared_count` declared here.
+count_at = "20261222000020"
+declared_count = 180
 #
 # THERE IS NO `unadjudicated` CLASS. A class that means "we will decide later" is how a manifest
 # starts accumulating lines nobody reads. A new column is declared by the PR that adds it.
@@ -223,6 +223,8 @@ declared_count = 178
 "kb_oauth_flow.code_hash"                         = { disposition = "credential", note = "hashed authorization code" }
 "kb_oauth_flow.oauth_state"                       = { disposition = "credential", note = "client anti-forgery state" }
 "kb_oauth_flow.relay_state"                       = { disposition = "credential", note = "SAML RelayState nonce" }
+"kb_oauth_flow.upstream_code_verifier"            = { disposition = "credential", note = "PKCE verifier presented to the OIDC upstream" }
+"kb_oauth_flow.upstream_nonce"                    = { disposition = "credential", note = "OIDC nonce sent to the upstream" }
 "kb_slack_link_intents.state_nonce"               = { disposition = "credential", note = "OAuth state nonce" }
 "kb_slack_link_intents.code_verifier"             = { disposition = "credential", note = "PKCE verifier, plaintext for the redirect's lifetime" }
 "kb_team_invitations.token"                       = { disposition = "credential", note = "invitation locator, plaintext, 7-day expiry; redeems only for the invitee's verified account, which reads it back from GET /api/invitations/mine" }
