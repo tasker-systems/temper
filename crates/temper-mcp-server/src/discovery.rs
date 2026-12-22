@@ -64,6 +64,8 @@ fn protected_resource_metadata(base: &str, auth: &AuthConfig) -> ProtectedResour
 ///   `parse_auth_config` trims surrounding whitespace from both variables and then refuses an AS
 ///   instance whose `AUTH_ISSUER` differs from `AS_ISSUER` by a single byte. temper-cloud's
 ///   `buildAsMetadata` serves the same string as `issuer`, and it is the `iss` the AS mints.
+///   temper-cloud reads `AS_ISSUER` untrimmed, so the three agree for a value with no surrounding
+///   whitespace.
 /// - **External IdP:** `<MCP_BASE_URL>/`, the instance itself, because the document clients fetch
 ///   is the instance's own proxy, whose `issuer` is that string (`buildAuth0AsMetadata`). `base`
 ///   arrives with its trailing slashes trimmed, so the result is single-slashed.
