@@ -1,0 +1,17 @@
+title = "The coordination skill names the claim subject as a bare UUID, takes any fresh UUID as a claim value, and temper trail lists which acts move a resource's trail"
+pr = "self"
+classes = ["additive"]
+surfaces = ["cli-stdout"]
+status = "signal-only"
+
+body = '''
+coordinating-through-records.md (CLI and MCP projections) says every id in the coordination shapes,
+subject included, is a bare lowercase UUID, and shows how to read it from a decorated slug-<uuid>
+ref. Its claim step asks for any fresh lowercase UUID instead of a UUIDv7. It and temper trail's
+--help (docs/reference/cli/trail.md) list the acts that move a resource's event trail: an edge's
+assert, facet and retract move only the edge's own trail.
+
+No server, wire or behavior change: the shapes' patterns and the trail read are unchanged.
+Observed by anyone who installs the skill or reads temper trail --help. Release relevance: content
+only.
+'''
