@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
 	buildAuthorizeUrl,
+	buildEndSessionRevocation,
 	buildLogoutUrl,
 	decodeIdToken,
 	identityClaimsFromTokens,
@@ -181,6 +182,46 @@ describe('parseDiscovery', () => {
 
 	it('throws when the payload is not an object', () => {
 		expect(() => parseDiscovery('nope')).toThrow();
+	});
+});
+
+describe('the end-session chain revocation a server advertises', () => {
+	const temperAs = {
+		authorization_endpoint: 'https://as/oauth/authorize',
+		token_endpoint: 'https://as/oauth/token',
+		end_session_endpoint: 'https://as/oauth/logout',
+		temper_end_session_ends_refresh_chain: true,
+	};
+
+	it('is read from discovery only when advertised as exactly true', () => {
+		expect(parseDiscovery(temperAs).end_session_ends_refresh_chain).toBe(true);
+		for (const value of [false, 'true', 1, undefined]) {
+			const doc = { ...temperAs, temper_end_session_ends_refresh_chain: value };
+			expect(parseDiscovery(doc).end_session_ends_refresh_chain, String(value)).toBeUndefined();
+		}
+	});
+
+	it('posts the client id and refresh token to the end-session endpoint, never in the URL', () => {
+		const request = buildEndSessionRevocation(parseDiscovery(temperAs), 'temper-ui', 'rt-secret');
+		expect(request?.url).toBe('https://as/oauth/logout');
+		expect(request?.url).not.toContain('rt-secret');
+		expect(request?.init.method).toBe('POST');
+		const body = new URLSearchParams(String(request?.init.body));
+		expect(Object.fromEntries(body)).toEqual({ client_id: 'temper-ui', refresh_token: 'rt-secret' });
+	});
+
+	it('sends nothing to a server that does not advertise it', () => {
+		const auth0 = {
+			authorization_endpoint: 'https://tenant.auth0.com/authorize',
+			token_endpoint: 'https://tenant.auth0.com/oauth/token',
+			end_session_endpoint: 'https://tenant.auth0.com/oidc/logout',
+		};
+		expect(buildEndSessionRevocation(parseDiscovery(auth0), 'ui', 'rt')).toBeNull();
+	});
+
+	it('sends nothing when the server advertises it but has no end-session endpoint', () => {
+		const { end_session_endpoint: _, ...noEndpoint } = temperAs;
+		expect(buildEndSessionRevocation(parseDiscovery(noEndpoint), 'ui', 'rt')).toBeNull();
 	});
 });
 

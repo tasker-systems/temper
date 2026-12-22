@@ -77,12 +77,14 @@
 						<span class="truncate" title={user.email || undefined}>{user.display_name}</span>
 					</div>
 				{/if}
-				<a
-					href="/auth/logout"
-					class="block px-3 py-1.5 text-sm text-tp-text-muted hover:text-tp-text"
-				>
-					Sign out
-				</a>
+				<form method="POST" action="/auth/logout">
+					<button
+						type="submit"
+						class="block w-full px-3 py-1.5 text-left text-sm text-tp-text-muted hover:text-tp-text"
+					>
+						Sign out
+					</button>
+				</form>
 			</div>
 		</div>
 	{/if}

@@ -41,7 +41,10 @@ describe('the sidebar head carries the chrome menu', () => {
 				b.textContent?.trim(),
 			),
 		).toEqual(['Follow system', 'Quiet Instrument', 'Quiet Instrument — Paper']);
-		expect(menu.querySelector('a[href="/auth/logout"]')?.textContent?.trim()).toBe('Sign out');
+		// A POST form, never a link: a cross-site GET must not be able to sign anyone out.
+		const signOut = menu.querySelector('form[method="POST"][action="/auth/logout"]');
+		expect(signOut?.querySelector('button[type="submit"]')?.textContent?.trim()).toBe('Sign out');
+		expect(menu.querySelector('a[href="/auth/logout"]')).toBeNull();
 		expect(menu.textContent).toContain('Reader');
 	});
 
@@ -54,6 +57,7 @@ describe('the sidebar head carries the chrome menu', () => {
 			const { queryByTestId, container } = mount(collapsed);
 			expect(queryByTestId('theme-switch')).toBeNull();
 			expect(container.querySelector('a[href="/auth/logout"]')).toBeNull();
+			expect(container.querySelector('form[action="/auth/logout"]')).toBeNull();
 		},
 	);
 });
