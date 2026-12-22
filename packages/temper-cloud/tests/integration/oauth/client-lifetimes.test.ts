@@ -191,9 +191,8 @@ describe("per-client token lifetimes", () => {
   });
 
   it("leaves refresh to AS_CLIENTS alone when no per-client lifetimes are set", async () => {
-    // The token endpoint never read AS_CLIENTS before per-client lifetimes existed, so a broken
-    // allowlist stopped new logins at authorize and left every live session refreshing. With
-    // AS_CLIENT_LIFETIMES unset that must stay true.
+    // With AS_CLIENT_LIFETIMES unset, a malformed AS_CLIENTS stops logins at authorize and leaves
+    // every live session refreshing.
     const issued = await login(db, { relay: "rs-reg", code: "c-reg", profileId: null });
     const saved = process.env.AS_CLIENTS;
     process.env.AS_CLIENTS = "not json";

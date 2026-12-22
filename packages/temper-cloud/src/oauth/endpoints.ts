@@ -196,7 +196,7 @@ function chainMaxSecondsFor(lifetimes: ClientLifetimeMap, clientId: string): num
  * Validated replay grace window, read from AS_REFRESH_REPLAY_GRACE_SECONDS.
  *
  * **Substitutes and warns rather than refusing**, which is the opposite of `refreshChainMaxSeconds`
- * above, and the difference is what a refusal would actually cost. That one is read once per login,
+ * above, and the difference is what a refusal would actually cost. That one is read at most once per login,
  * in a branch that answers 503 — the refusal reaches the operator, and a login is the thing being
  * protected. This one is read on a path whose caller catches everything, precisely so a failed
  * audit write cannot change the client's answer; a throw here would therefore surface as nothing at

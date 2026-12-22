@@ -109,6 +109,12 @@ describe("loadClientLifetimes", () => {
     if (saved.clients === undefined) delete process.env.AS_CLIENTS;
   });
 
+  it("does not read AS_CLIENTS when no lifetimes are set", () => {
+    delete process.env.AS_CLIENT_LIFETIMES;
+    process.env.AS_CLIENTS = "not json";
+    expect(loadClientLifetimes()).toEqual({});
+  });
+
   it("checks keys against the AS_CLIENTS the instance actually registers", () => {
     process.env.AS_CLIENTS = JSON.stringify({ "temper-cli": ["https://x/cb"] });
     process.env.AS_CLIENT_LIFETIMES = JSON.stringify({ "temper-cli": { access_ttl_seconds: 60 } });
