@@ -84,7 +84,7 @@ pub fn login(fmt: OutputFormat) -> Result<()> {
     runtime::with_login_client(move |client| {
         Box::pin(async move {
             let stored = client.auth_login().await.map_err(|e| match e {
-                // "Try again shortly" is a retryable class, as at every other refresh site.
+                // "Try again shortly" is a retryable class, as at refresh and export-token.
                 e @ temper_client::error::ClientError::SignInServerUnreadable { .. } => {
                     runtime::client_err_to_temper(e)
                 }

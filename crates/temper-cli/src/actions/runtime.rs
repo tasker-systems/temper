@@ -189,18 +189,18 @@ fn resolve_token_store(config: &TemperConfig) -> Result<Arc<dyn TokenStore>> {
 ///
 /// Only a grant that carries a refresh token is touched — an env-supplied `TEMPER_TOKEN` has none
 /// by design. A refresh that fails does not stop the command: it goes on with the token it has,
-/// and an expired one is then refused as expired. Two failures whose remedy that refusal would not
-/// name are printed on stderr first ([`refresh_warning`]).
+/// and an expired one is then refused as expired. Two failures that need the person to act are
+/// printed on stderr first, each naming what to do ([`refresh_warning`]).
 fn refresh_if_due(config: &TemperConfig, store: &dyn TokenStore) {
     if let Some(warning) = refresh_warning(config, store) {
         eprintln!("{warning}");
     }
 }
 
-/// Run a due refresh, returning the warning to print when it was skipped for a reason the
-/// server's refusal would not name: the credential came from a sign-in server this instance no
-/// longer uses, or the instance's description of its sign-in server could not be read. Any other
-/// failure is logged at debug and returns `None`.
+/// Run a due refresh, returning the warning to print when it was skipped for a reason the person
+/// must act on: the credential came from a sign-in server this instance no longer uses, or the
+/// instance's description of its sign-in server could not be read. Any other failure is logged at
+/// debug and returns `None`.
 fn refresh_warning(config: &TemperConfig, store: &dyn TokenStore) -> Option<String> {
     let Ok(Some(auth)) = store.load() else {
         return None;
