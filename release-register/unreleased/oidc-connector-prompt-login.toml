@@ -11,7 +11,7 @@ It asks the provider to have the person sign in rather than reuse a session open
 Every other login carries no `prompt`.
 
 Who observes: people authorizing a remote MCP connector against an instance with an active OIDC
-connector, who sign in at the provider each time. CLI, desktop, UI, Slack-link and loopback MCP
+connector, whom the provider is asked to have sign in each time. CLI, desktop, UI, Slack-link and loopback MCP
 logins are unchanged. With no active connector nothing changes; the SAML login is untouched.
 Release relevance: signal-only (the OIDC sign-in is itself unreleased).
 '''
