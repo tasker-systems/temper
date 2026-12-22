@@ -10,6 +10,9 @@
  * redirect (`AS_POST_LOGOUT_REDIRECTS` on temper's own authorization server, Allowed Logout URLs
  * on Auth0).
  *
+ * Each call to the provider is held to `PROVIDER_STEP_DEADLINE_MS`, so a provider that never
+ * answers cannot hold the response — and with it the cookie deletion — past the platform's limit.
+ *
  * The page continues by itself rather than this action answering with a redirect: the UI's
  * Content-Security-Policy restricts `form-action` to 'self', which browsers also apply to a
  * redirect that follows a form submission, and the provider is usually on another origin.
@@ -18,6 +21,21 @@
 import { APP_BASE_URL, endRefreshChain, logoutUrl } from '$lib/server/oidc';
 import { clearSession, readSession } from '$lib/server/session';
 import type { Actions, PageServerLoad } from './$types';
+
+/** The longest sign-out waits on any one call to the provider, discovery included. */
+const PROVIDER_STEP_DEADLINE_MS = 5000;
+
+/** Settles with `step`, or rejects once `PROVIDER_STEP_DEADLINE_MS` has passed. */
+function withinDeadline<T>(step: Promise<T>, what: string): Promise<T> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const deadline = new Promise<never>((_, reject) => {
+		timer = setTimeout(
+			() => reject(new Error(`${what} did not answer within ${PROVIDER_STEP_DEADLINE_MS} ms`)),
+			PROVIDER_STEP_DEADLINE_MS,
+		);
+	});
+	return Promise.race([step, deadline]).finally(() => clearTimeout(timer));
+}
 
 export const load: PageServerLoad = async () => ({});
 
@@ -28,7 +46,7 @@ export const actions: Actions = {
 
 		if (session?.refreshToken) {
 			try {
-				await endRefreshChain(session.refreshToken);
+				await withinDeadline(endRefreshChain(session.refreshToken), 'the end-session request');
 			} catch (err) {
 				console.error(
 					'sign-out: the provider did not end the refresh chain; the local session is cleared',
@@ -39,7 +57,7 @@ export const actions: Actions = {
 
 		let continueTo = APP_BASE_URL;
 		try {
-			continueTo = await logoutUrl(APP_BASE_URL);
+			continueTo = await withinDeadline(logoutUrl(APP_BASE_URL), 'provider discovery');
 		} catch (err) {
 			console.error(
 				'sign-out: the provider end-session address could not be resolved; returning home',

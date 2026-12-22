@@ -53,8 +53,8 @@ function signedOutPage(): Response {
 }
 
 /**
- * Where the front channel sends the browser: the registered address verbatim, with `state` added
- * when one was supplied, or the signed-out page.
+ * Where the front channel sends the browser: the registered address, with `state` added to its
+ * query when one was supplied (unchanged otherwise), or the signed-out page.
  */
 function frontChannel(params: URLSearchParams | FormData): Response {
   const clientId = params.get("client_id");

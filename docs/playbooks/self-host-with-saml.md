@@ -526,6 +526,10 @@ on the AS's signed-out page, register the UI's address:
 AS_POST_LOGOUT_REDIRECTS='{"temper-ui":["https://<app-url>"]}'
 ```
 
+The UI sends its `APP_URL` as the address, and the AS matches it exactly, so the entry must be the
+UI's `APP_URL` character for character (a trailing `/` on one and not the other does not match).
+Until the entry is set, sign-out still ends the session and lands on the AS's signed-out page.
+
 What sign-out ends, and what it does not:
 
 - **Temper's session ends.** The UI cookie is cleared and the refresh chain is ended, so the
@@ -535,6 +539,8 @@ What sign-out ends, and what it does not:
   IdP session is still live, the next sign-in may complete at the IdP without a prompt.
 - **Access tokens already issued stay valid until they expire** (`AS_ACCESS_TTL_SECONDS`, 15
   minutes by default). Sign-out ends the chain that would renew them; it does not recall them.
+  A refresh already in flight when the chain ends (another open tab, say) can still return one
+  access token; it, too, lasts only until it expires, and nothing can renew it.
 
 ## Connect MCP clients (Claude Desktop / Claude Code)
 

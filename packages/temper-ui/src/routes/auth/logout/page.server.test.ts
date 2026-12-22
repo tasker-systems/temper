@@ -34,7 +34,8 @@ beforeEach(() => {
 	session = { refreshToken: TOKEN };
 	endRefreshChain.mockReset();
 	endRefreshChain.mockImplementation(async () => {});
-	logoutUrl.mockClear();
+	logoutUrl.mockReset();
+	logoutUrl.mockImplementation(async () => LOGOUT_URL);
 	clearSession.mockClear();
 });
 
@@ -76,6 +77,27 @@ describe('POST /auth/logout', () => {
 		await signOut();
 		expect(endRefreshChain).not.toHaveBeenCalled();
 		expect(clearSession).toHaveBeenCalledTimes(2);
+	});
+
+	it('finishes signing out within a bounded time when the provider never answers', async () => {
+		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+		vi.useFakeTimers();
+		try {
+			endRefreshChain.mockImplementation(() => new Promise<void>(() => {}));
+			logoutUrl.mockImplementationOnce(() => new Promise<string>(() => {}));
+			let settled: unknown;
+			const pending = (async () => {
+				settled = await signOut();
+			})();
+			await vi.advanceTimersByTimeAsync(60_000);
+			await pending;
+			expect(settled).toEqual({ continueTo: 'https://app.test' });
+			expect(clearSession).toHaveBeenCalledTimes(1);
+			expect(JSON.stringify(logged.mock.calls)).not.toContain(TOKEN);
+		} finally {
+			vi.useRealTimers();
+			logged.mockRestore();
+		}
 	});
 
 	it('lands the user home when the end-session address cannot be resolved', async () => {

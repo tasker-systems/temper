@@ -1,7 +1,8 @@
 import { exportPKCS8, generateKeyPair } from "jose";
 import type postgres from "postgres";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NeonClient } from "../../../src/db.js";
+import { logger } from "../../../src/logger.js";
 import { handleEndSession } from "../../../src/oauth/end-session.js";
 import { hashToken } from "../../../src/oauth/mint.js";
 import { makeTestDb, truncateOauthTables } from "../helpers/oauth-db.js";
@@ -185,9 +186,15 @@ describe("end-session endpoint", () => {
 
     it("shows the signed-out page, not an error, when the registered addresses are unusable", async () => {
       process.env.AS_POST_LOGOUT_REDIRECTS = JSON.stringify({ ui: ["http://temper.example.com"] });
-      const res = await frontChannel({ client_id: "ui", post_logout_redirect_uri: UI_HOME });
-      expect(res.status).toBe(200);
-      expect(res.headers.get("location")).toBeNull();
+      const errorSpy = vi.spyOn(logger, "error").mockImplementation(() => undefined);
+      try {
+        const res = await frontChannel({ client_id: "ui", post_logout_redirect_uri: UI_HOME });
+        expect(res.status).toBe(200);
+        expect(res.headers.get("location")).toBeNull();
+        expect(errorSpy.mock.calls.some((call) => String(call[1]).includes("AS_POST_LOGOUT_REDIRECTS"))).toBe(true);
+      } finally {
+        errorSpy.mockRestore();
+      }
     });
 
     it("ends nothing, whatever it is sent", async () => {
