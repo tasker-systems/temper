@@ -406,15 +406,15 @@ included (`google-oauth2|`, not `google`), so that no one can choose a `sub` tha
 only the families whose upstream proves the address it reports. For an Auth0 tenant that is
 `google-oauth2|`, and never `auth0|`: a tenant can set a database-connection user's
 `email_verified` without the user proving the address, by an import or through the Management
-API. An upstream whose subjects carry no provider-controlled family has no safe prefix, so its
-emails never count as verified. The difference matters on a sign-in whose subject has no
+API. An upstream whose subjects carry no provider-controlled family has no safe prefix: list none,
+and its emails never count as verified. The difference matters on a sign-in whose subject has no
 profile link yet. A verified email joins it to the profile that already holds that verified
 address. An unverified one never does, and the sign-in gets a new profile. A subject that is
 already linked resolves to its profile either way. A stored link is marked verified only by a
 verified sign-in, and invitation redemption reads that mark: a member whose sign-ins never count as
-verified cannot redeem an email invitation. Removing a prefix stops new sign-ins from counting as
-verified from each person's next sign-in (a refresh keeps the claims its chain was minted with). A
-link already marked verified stays marked: removing a prefix does not revoke it.
+verified cannot redeem an email invitation. Removing a prefix takes effect at each person's next
+sign-in (a refresh keeps the claims its chain was minted with). A link already marked verified
+stays marked: removing a prefix does not revoke it.
 
 Both OIDC routes answer `503` while `AS_OIDC_CLIENT_SECRET` is unset, or while
 `AUTH_PROVIDER_NAME` is unset or differs from the connector's provider tag. A rejected `id_token`
