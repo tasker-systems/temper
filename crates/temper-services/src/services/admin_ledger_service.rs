@@ -62,6 +62,11 @@ const ADMIN_EVENT_TYPES: &[&str] = &[
     "grant_created",
     "grant_revoked",
     "slack_principal_disconnected",
+    // A system admin retiring the Slack link's vaulted grants after their identity provider was
+    // replaced. Admin-only by the fail-closed default, for the reason `slack_principal_disconnected`
+    // is: the subject did not take the act, and the record of an admin acting on them is theirs to
+    // read only through a decision nobody has made.
+    "slack_vault_retire",
     // Principal-admission and governance transitions, written by `principal_standing_apply` /
     // `principal_governance_set` (`migrations/20260720000030`) and registered `admin` by
     // `20260720000020`. They were emitted from the day that migration shipped and were readable

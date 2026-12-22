@@ -1495,6 +1495,50 @@ pub struct SlackPrincipalDisconnected {
     pub idp_revocation: IdpRevocation,
 }
 
+/// `slack_vault_retire` — a system admin retiring the Slack link's vaulted grants after the
+/// identity provider they came from was replaced. Each refresh token is revoked at the revocation
+/// endpoint the admin names, and its vault row is then deleted; the identity bindings are kept.
+///
+/// `act` says which record this is. A `run_started` record is appended before the run sends any
+/// token anywhere, so the ledger names the endpoint before the endpoint receives anything; it has
+/// no subject. A `grant_retired` record is written by the same statement that deletes one vault
+/// row, after the endpoint answered success for its token; its subject is the profile that held
+/// the grant. Every record of one run shares the run's correlation id. No record carries a token
+/// or a Slack principal.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "scenario-schema", derive(schemars::JsonSchema))]
+pub struct SlackVaultRetire {
+    pub act: SlackVaultRetireAct,
+    /// `kb_profiles` on a `grant_retired` record; absent on `run_started`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subject_table: Option<AnchorTable>,
+    /// The profile that held the grant, on a `grant_retired` record; absent on `run_started`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subject_id: Option<Uuid>,
+    /// The system admin running the retirement.
+    pub actor: ProfileId,
+    /// The revocation endpoint the tokens are sent to.
+    pub revoke_url: String,
+    /// The client id the revocations are made under.
+    pub client_id: String,
+    /// The run's cutoff, RFC 3339: only grants last sealed before it are retired.
+    pub sealed_before: String,
+    /// On `run_started`: how many grants were last sealed before the cutoff.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eligible: Option<u32>,
+}
+
+/// Which record of a vault retirement a [`SlackVaultRetire`] is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "scenario-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SlackVaultRetireAct {
+    /// The run is about to send tokens to the endpoint.
+    RunStarted,
+    /// One grant's token was revoked and its vault row deleted.
+    GrantRetired,
+}
+
 /// `principal_standing_changed` — one principal-admission transition (spec 2026-07-20 §10, D4).
 ///
 /// ONE EVENT TYPE FOR ALL NINE ACTS, with the act in the payload. Nine types would mean nine
@@ -2470,7 +2514,7 @@ impl FoldDisposition {
 }
 
 /// The typed event names — the registry-stamping and snapshot surfaces iterate this.
-pub const TYPED_EVENT_NAMES: [&str; 48] = [
+pub const TYPED_EVENT_NAMES: [&str; 49] = [
     "cogmap_seeded",
     "resource_created",
     "relationship_asserted",
@@ -2490,6 +2534,7 @@ pub const TYPED_EVENT_NAMES: [&str; 48] = [
     "grant_created",
     "grant_revoked",
     "slack_principal_disconnected",
+    "slack_vault_retire",
     "principal_standing_changed",
     "principal_governance_changed",
     "subscription_delivery_disposed",
@@ -2582,11 +2627,12 @@ pub const FOREIGN_EVENT_NAMES: [&str; 1] = ["webhook_received"];
 /// `20260718000020`). The migration stamps these on an existing registry; this const is what
 /// re-stamps them on a path that rebuilds the registry from scratch (`bootseed::seed_system` after
 /// a `reset_schema` truncate), so the classification cannot be lost to a reseed.
-pub const ADMIN_EVENT_NAMES: [&str; 26] = [
+pub const ADMIN_EVENT_NAMES: [&str; 27] = [
     "admin_ledger_opened",
     "grant_created",
     "grant_revoked",
     "slack_principal_disconnected",
+    "slack_vault_retire",
     "principal_standing_changed",
     "principal_governance_changed",
     "principal_erased",
@@ -2680,6 +2726,9 @@ pub async fn verify_ledger_roundtrip(pool: &sqlx::PgPool) -> anyhow::Result<()> 
                 }
                 "slack_principal_disconnected" => {
                     serde_json::from_value::<SlackPrincipalDisconnected>(r.payload.clone())?;
+                }
+                "slack_vault_retire" => {
+                    serde_json::from_value::<SlackVaultRetire>(r.payload.clone())?;
                 }
                 // Principal-admission acts (spec 2026-07-20 §10, D4). The transition functions in
                 // 20260720000030 emit these, so they get arms for the same reason the grant events

@@ -125,6 +125,10 @@ pub enum EventKind {
     /// A Slack principal unbound from a temper profile. Fires from the SQL chokepoint
     /// `_admin_slack_disconnected`, on both the self-serve and admin arms.
     SlackPrincipalDisconnected,
+    /// A system admin's retirement of the Slack link's vaulted grants: a run starting, before any
+    /// token is sent, and each grant retired. Fires from `_admin_slack_vault_retire_run_started`
+    /// and `_admin_slack_vault_retire_grant`; identity bindings are kept.
+    SlackVaultRetire,
     /// A webhook received from a remote system (S2 chunk B). Fires from
     /// `intake_service::receive_webhook`. PERMISSIVE (NULL `payload_schema`) and therefore absent
     /// from `TYPED_EVENT_NAMES` — which is exactly why its missing arm went unnoticed: the
@@ -297,6 +301,7 @@ impl EventKind {
             EventKind::GrantCreated => "grant_created",
             EventKind::GrantRevoked => "grant_revoked",
             EventKind::SlackPrincipalDisconnected => "slack_principal_disconnected",
+            EventKind::SlackVaultRetire => "slack_vault_retire",
             EventKind::WebhookReceived => "webhook_received",
             EventKind::SubscriptionDeliveryDisposed => "subscription_delivery_disposed",
             EventKind::PrincipalStandingChanged => "principal_standing_changed",
@@ -373,6 +378,7 @@ impl EventKind {
             "grant_created" => EventKind::GrantCreated,
             "grant_revoked" => EventKind::GrantRevoked,
             "slack_principal_disconnected" => EventKind::SlackPrincipalDisconnected,
+            "slack_vault_retire" => EventKind::SlackVaultRetire,
             "webhook_received" => EventKind::WebhookReceived,
             "subscription_delivery_disposed" => EventKind::SubscriptionDeliveryDisposed,
             "principal_standing_changed" => EventKind::PrincipalStandingChanged,

@@ -472,6 +472,8 @@ from temper.generated.models.slack_disconnect_request import SlackDisconnectRequ
 from temper.generated.models.slack_disconnect_response import SlackDisconnectResponse
 from temper.generated.models.slack_disconnected_principal import SlackDisconnectedPrincipal
 from temper.generated.models.slack_revocation_tally import SlackRevocationTally
+from temper.generated.models.slack_vault_retire_request import SlackVaultRetireRequest
+from temper.generated.models.slack_vault_retire_response import SlackVaultRetireResponse
 from temper.generated.models.slice_request import SliceRequest
 from temper.generated.models.sort_order import SortOrder
 from temper.generated.models.stage_disposition import StageDisposition

@@ -351,6 +351,7 @@ pub async fn snapshot(pool: &PgPool) -> Result<LedgerSnapshot> {
             | EventKind::GrantCreated
             | EventKind::GrantRevoked
             | EventKind::SlackPrincipalDisconnected
+            | EventKind::SlackVaultRetire
             // Principal-admission acts (spec 2026-07-20): authority acts, not knowledge. Same
             // NULL-anchored, content-free shape as the ledger events above.
             | EventKind::PrincipalStandingChanged
@@ -1185,6 +1186,9 @@ pub async fn replay(pool: &PgPool, snap: &LedgerSnapshot) -> Result<()> {
             | EventKind::GrantCreated
             | EventKind::GrantRevoked
             | EventKind::SlackPrincipalDisconnected
+            // A Slack vault retirement: the same posture. kb_slack_grant_vault is not one of
+            // replay's input tables.
+            | EventKind::SlackVaultRetire
             // Principal-admission acts (spec 2026-07-20 §10): same posture as the ledger events
             // above — they ride kb_events but touch no _project_* cognition half, so the walk is a
             // no-op. Standing STATE is replayed from the kb_principal_standing / _events /

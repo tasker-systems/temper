@@ -627,6 +627,16 @@ current_gates() {
 # Two more say the same stop in `tools/contexts.rs` (2 -> 4, now bound to `context_share_read` as
 # well): `list_context_shares`' doc and the `ContextReadView::Shares` doc, which reaches the tool's
 # input schema in `tools_list.json`.
+# REVIEWED 2026-12-22 (the Slack vault retire door) — no fingerprint moved. Four new claims, each
+# bound to `is_system_admin`: `handlers/slack_vault_retire.rs` (4: the module doc, the refusal
+# mapper's doc, the route description and its 404), `services/slack_vault_retire_service.rs` (1:
+# the module doc) and `commands/admin_slack.rs` (1 -> 2: the `retire_vault_remote` doc). Each says
+# a system admin may act and any other caller gets 404. Read against the door: it mints
+# `&SystemAdmin` through `require_system_admin` before reading the request into the service, maps
+# that refusal and a mid-run `Forbidden` to 404, and the service asks `is_system_admin` again before
+# each revocation and under `is_system_admin_locked` at each ledger write. `admin_slack.rs`'s
+# existing claim (`disconnect_remote`, over `require_system_admin` in `handlers/slack_disconnect.rs`)
+# holds too, so the file is now bound. No over-claim.
 read -r -d '' BASELINE <<'EOF' || true
 claim crates/temper-api/src/handlers/access.rs 44 is_system_admin
 claim crates/temper-api/src/handlers/admin_directory.rs 4 is_system_admin
@@ -645,6 +655,7 @@ claim crates/temper-api/src/handlers/resource_erasure.rs 5 is_system_admin
 claim crates/temper-api/src/handlers/resources.rs 2 grant
 claim crates/temper-api/src/handlers/saml_mappings.rs 5 is_system_admin
 claim crates/temper-api/src/handlers/slack_disconnect.rs 1 -
+claim crates/temper-api/src/handlers/slack_vault_retire.rs 4 is_system_admin
 claim crates/temper-api/src/handlers/subscriptions.rs 7 subscription
 claim crates/temper-api/src/handlers/teams.rs 32 team_membership,is_system_admin
 claim crates/temper-api/src/openapi.rs 5 is_system_admin,machine,connection,subscription,read_gates,grant,ledger_subject
@@ -654,7 +665,7 @@ claim crates/temper-cli/src/commands/admin_connection.rs 2 connection
 claim crates/temper-cli/src/commands/admin_erasure.rs 1 -
 claim crates/temper-cli/src/commands/admin_machine.rs 2 machine
 claim crates/temper-cli/src/commands/admin_saml.rs 1 -
-claim crates/temper-cli/src/commands/admin_slack.rs 1 -
+claim crates/temper-cli/src/commands/admin_slack.rs 2 is_system_admin
 claim crates/temper-cli/src/commands/admin_subscription.rs 2 subscription
 claim crates/temper-cli/src/commands/cogmap.rs 3 two_sided,is_system_admin
 claim crates/temper-cli/src/commands/context_cmd.rs 2 context_admin
@@ -691,6 +702,7 @@ claim crates/temper-services/src/services/resource_erasure_service.rs 2 is_syste
 claim crates/temper-services/src/services/saml_mapping_service.rs 1 -
 claim crates/temper-services/src/services/saml_provisioning_service.rs 1 team_membership
 claim crates/temper-services/src/services/slack_disconnect_service.rs 2 -
+claim crates/temper-services/src/services/slack_vault_retire_service.rs 1 is_system_admin
 claim crates/temper-services/src/services/standing_service.rs 2 -
 claim crates/temper-services/src/services/subscription_service.rs 5 subscription
 claim crates/temper-services/src/services/subscription_test_support.rs 1 subscription

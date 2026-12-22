@@ -789,6 +789,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/slack/vault/retire": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The calling surface, for event-ledger attribution. Accepted values are `cli` and `sdk`; an absent or unrecognized value attributes the write to `web`. This is provenance, never authorization — an unrecognized value degrades, it never rejects. */
+                "X-Temper-Surface"?: "cli" | "sdk";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retire vaulted Slack grants
+         * @description Revokes each vaulted Slack refresh token last sealed before `sealed_before` at the named revocation endpoint, under the named client id, then deletes its vault row. The Slack identity bindings are kept, so each person stays linked and authorizes again on their next mention. A dry run (the default) counts and changes nothing. An executed run first records the endpoint, client id and cutoff on the admin ledger, then sends tokens; each deleted grant is recorded too. A revocation the endpoint does not answer with success, or answers with an HTML page, keeps its grant, and a run stops starting revocations before the request time limit, so a rerun finishes the job. The call to the endpoint follows no redirect. `sealed_before` may not be later than now. A system admin may run it; a person with system access who is not one, sending a well-formed body, gets 404.
+         */
+        post: operations["admin_retire_slack_vault"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auditor/dispatch": {
         parameters: {
             query?: never;
@@ -11918,6 +11941,97 @@ export interface components {
             revoked: number;
         };
         /**
+         * @description Request body for the admin door that retires vaulted Slack grants: each refresh token last
+         *     sealed before `sealed_before` is revoked at `revoke_url` under `client_id`, then its vault row
+         *     is deleted. The identity bindings are kept. A dry run (`execute: false`, the default) counts
+         *     and changes nothing. An unknown field is refused, so a misspelt field never reads as a dry run.
+         */
+        SlackVaultRetireRequest: {
+            /** @description The client id the tokens were issued to, sent with each revocation. */
+            client_id: string;
+            /** @description Revoke and delete. Absent or false is a dry run. */
+            execute?: boolean;
+            /**
+             * @description The identity provider's revocation endpoint: `https`, or `http` on a loopback host, with
+             *     no credentials, query or fragment. The call follows no redirect.
+             */
+            revoke_url: string;
+            /**
+             * Format: date-time
+             * @description Only grants last sealed before this instant are retired. Refused when it is later than
+             *     now: a grant sealed since the identity provider was replaced came from the new one.
+             */
+            sealed_before: string;
+        };
+        /** @description What a vault retirement found and did. Counts only; no token and no Slack principal. */
+        SlackVaultRetireResponse: {
+            /**
+             * Format: int32
+             * @description The endpoint answered success, but the grant was resealed or removed since it was read, or
+             *     a lock its delete needed was held too long; this run did not delete it.
+             */
+            changed: number;
+            /** @description The client id, as the run used it. */
+            client_id: string;
+            /**
+             * Format: uuid
+             * @description The correlation id of this run's ledger records. Absent on a dry run.
+             */
+            correlation?: string | null;
+            /**
+             * Format: int32
+             * @description Grants last sealed before the cutoff, including those marked revoked locally.
+             */
+            eligible: number;
+            /**
+             * Format: date-time
+             * @description The earliest last-sealed time among the eligible grants. Absent when none is eligible.
+             */
+            eligible_sealed_from?: string | null;
+            /**
+             * Format: date-time
+             * @description The latest last-sealed time among the eligible grants. Absent when none is eligible.
+             */
+            eligible_sealed_to?: string | null;
+            /** @description Whether this run revoked and deleted (`false`: a dry run that changed nothing). */
+            executed: boolean;
+            /**
+             * Format: int32
+             * @description Openable eligible grants this run did not reach before its deadline; a rerun
+             *     reaches them.
+             */
+            remaining: number;
+            /**
+             * Format: int32
+             * @description The revocation endpoint answered success, and the grant was deleted.
+             */
+            retired: number;
+            /**
+             * Format: int32
+             * @description The revocation endpoint did not answer success, or answered with an HTML page; kept, so a
+             *     rerun retries them.
+             */
+            revoke_failed: number;
+            /** @description The revocation endpoint, as the run used it. */
+            revoke_url: string;
+            /**
+             * Format: date-time
+             * @description The run's cutoff.
+             */
+            sealed_before: string;
+            /**
+             * Format: int32
+             * @description Grants sealed at or after the cutoff, left untouched.
+             */
+            skipped_newer: number;
+            /**
+             * Format: int32
+             * @description Eligible grants that will not open under the configured vault key: nothing to revoke, so
+             *     they are kept.
+             */
+            unopenable: number;
+        };
+        /**
          * @description R4 request: focus seeds (required, non-empty), BFS depth, and an optional
          *     edge-kind filter that constrains the *traversal* (induced subgraph).
          */
@@ -15276,6 +15390,83 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
+            };
+        };
+    };
+    admin_retire_slack_vault: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The calling surface, for event-ledger attribution. Accepted values are `cli` and `sdk`; an absent or unrecognized value attributes the write to `web`. This is provenance, never authorization — an unrecognized value degrades, it never rejects. */
+                "X-Temper-Surface"?: "cli" | "sdk";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SlackVaultRetireRequest"];
+            };
+        };
+        responses: {
+            /** @description The run's counts; `executed: false` for a dry run */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlackVaultRetireResponse"];
+                };
+            };
+            /** @description The revocation endpoint, client id or cutoff is refused, or Slack linking is not configured on this instance; or the body is not JSON (a plain-text rejection, not an ErrorBody) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Caller lacks system access (`SYSTEM_ACCESS_REQUIRED`), answered by the access gate before the admin check; or the caller is a machine principal (`FORBIDDEN_DETAIL`: this action is not available to a machine principal) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Caller is not a system admin */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The body is not sent as `application/json` (a plain-text rejection, not an ErrorBody) */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The body is JSON but not the expected shape, e.g. a missing or unknown field (a plain-text rejection, not an ErrorBody) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

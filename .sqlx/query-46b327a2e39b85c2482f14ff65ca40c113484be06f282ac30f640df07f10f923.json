@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT _admin_slack_vault_retire_run_started(\n                  p_emitter => $1, p_actor => $2, p_revoke_url => $3, p_client_id => $4,\n                  p_sealed_before => $5, p_eligible => $6, p_correlation => $7)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "_admin_slack_vault_retire_run_started",
+        "type_info": "Void"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Timestamptz",
+        "Int4",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "46b327a2e39b85c2482f14ff65ca40c113484be06f282ac30f640df07f10f923"
+}

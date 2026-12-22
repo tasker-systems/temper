@@ -1,0 +1,34 @@
+title    = "A system admin can retire the Slack link's vaulted grants after their identity provider is replaced, revoking each token there and keeping the Slack identity links"
+pr       = "self"
+classes  = ["additive"]
+surfaces = ["http", "cli-stdout", "clients", "schema", "erasure-policy"]
+status   = "signal-only"
+body = '''
+What changed: `POST /api/admin/slack/vault/retire` (operation `admin_retire_slack_vault`) and
+`temper admin slack retire-vault --revoke-url --client-id --sealed-before [--execute]`. Each
+vaulted Slack refresh token last sealed before the cutoff is revoked at the revocation endpoint
+the admin names, under the client id the admin names, and then its vault row is deleted. The
+Slack identity links are kept, so each person stays linked and authorizes again on their next
+mention. Without `--execute` it is a dry run that prints counts, the endpoint, the client id and
+the range of last-sealed times, and changes nothing.
+
+The revocation endpoint must be https (http only on a loopback host) with no credentials, query
+or fragment, and the call follows no redirect. The cutoff may not be later than now. Before an
+executed run sends any token, it records the endpoint, client id, cutoff and eligible count on the
+admin ledger; if that record cannot be written, nothing is sent. A revocation the endpoint does
+not answer with success, or answers with an HTML page, keeps its grant, as does a grant that
+will not open under the configured vault key, was resealed while the run worked, or whose
+delete waited more than two seconds for a lock. A run stops starting revocations before the
+request time limit and reports how many it did not reach; running again finishes the job. The
+response carries no token and no Slack principal.
+
+The records are one admin event type, `slack_vault_retire` (migration `20261222000030`,
+additive), with a required `act`: `run_started`, and `grant_retired` for each deleted grant,
+naming the profile that held it. Only system admins read them. A person with system access who
+is not a system admin, sending a well-formed body, is answered 404 with nothing recorded.
+
+Who observes: operators replacing the identity provider of an instance with Slack linking.
+Nothing changes for an instance that does not run the command.
+Release relevance: signal-only (a new admin door). The migration must be applied before a binary
+with this change serves.
+'''

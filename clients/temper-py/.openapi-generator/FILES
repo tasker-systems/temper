@@ -495,6 +495,8 @@ temper/generated/models/slack_disconnect_request.py
 temper/generated/models/slack_disconnect_response.py
 temper/generated/models/slack_disconnected_principal.py
 temper/generated/models/slack_revocation_tally.py
+temper/generated/models/slack_vault_retire_request.py
+temper/generated/models/slack_vault_retire_response.py
 temper/generated/models/slice_request.py
 temper/generated/models/sort_order.py
 temper/generated/models/stage_disposition.py

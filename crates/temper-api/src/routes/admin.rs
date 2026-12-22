@@ -67,6 +67,9 @@ pub(super) fn admin_routes() -> OpenApiRouter<AppState> {
         // The admin arm of Slack-link disconnect — the repair path for an orphaned grant. The
         // self-serve arm (`disconnect_me`) is on the auth-only router.
         .routes(routes!(handlers::slack_disconnect::admin_disconnect))
+        // Retiring the Slack link's vaulted grants after their identity provider is replaced.
+        // A caller who is not a system admin is answered 404, as at the erasure doors.
+        .routes(routes!(handlers::slack_vault_retire::retire))
         // Re-embed trigger: enqueue embed jobs for chunks whose vector came from a model we no
         // longer embed with. The per-minute drain does the work; this is only the trigger, gated
         // on the operator's own login rather than the drain's deploy secret.
@@ -115,7 +118,7 @@ mod tests {
     /// The admin group's documented surface, pinned by operation id. A route added here, dropped
     /// from here, or moved back to an undocumented plain mount changes this set and fails —
     /// the review the move deserves happens at the diff of this list.
-    const ADMIN_OPERATIONS: [&str; 34] = [
+    const ADMIN_OPERATIONS: [&str; 35] = [
         "admin_list_join_requests",
         "admin_count_join_requests",
         "admin_review_join_request",
@@ -134,6 +137,7 @@ mod tests {
         "admin_list_profiles",
         "admin_show_profile",
         "admin_disconnect",
+        "admin_retire_slack_vault",
         "admin_reembed",
         "admin_erase_principal",
         "admin_survey_principal_erasure",

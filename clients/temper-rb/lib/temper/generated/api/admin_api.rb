@@ -1601,6 +1601,81 @@ module Temper::Generated
       return data, status_code, headers
     end
 
+    # Retire vaulted Slack grants
+    # Revokes each vaulted Slack refresh token last sealed before `sealed_before` at the named revocation endpoint, under the named client id, then deletes its vault row. The Slack identity bindings are kept, so each person stays linked and authorizes again on their next mention. A dry run (the default) counts and changes nothing. An executed run first records the endpoint, client id and cutoff on the admin ledger, then sends tokens; each deleted grant is recorded too. A revocation the endpoint does not answer with success, or answers with an HTML page, keeps its grant, and a run stops starting revocations before the request time limit, so a rerun finishes the job. The call to the endpoint follows no redirect. `sealed_before` may not be later than now. A system admin may run it; a person with system access who is not one, sending a well-formed body, gets 404.
+    # @param slack_vault_retire_request [SlackVaultRetireRequest] 
+    # @param [Hash] opts the optional parameters
+    # @option opts [String] :x_temper_surface The calling surface, for event-ledger attribution. Accepted values are &#x60;cli&#x60; and &#x60;sdk&#x60;; an absent or unrecognized value attributes the write to &#x60;web&#x60;. This is provenance, never authorization — an unrecognized value degrades, it never rejects.
+    # @return [SlackVaultRetireResponse]
+    def admin_retire_slack_vault(slack_vault_retire_request, opts = {})
+      data, _status_code, _headers = admin_retire_slack_vault_with_http_info(slack_vault_retire_request, opts)
+      data
+    end
+
+    # Retire vaulted Slack grants
+    # Revokes each vaulted Slack refresh token last sealed before &#x60;sealed_before&#x60; at the named revocation endpoint, under the named client id, then deletes its vault row. The Slack identity bindings are kept, so each person stays linked and authorizes again on their next mention. A dry run (the default) counts and changes nothing. An executed run first records the endpoint, client id and cutoff on the admin ledger, then sends tokens; each deleted grant is recorded too. A revocation the endpoint does not answer with success, or answers with an HTML page, keeps its grant, and a run stops starting revocations before the request time limit, so a rerun finishes the job. The call to the endpoint follows no redirect. &#x60;sealed_before&#x60; may not be later than now. A system admin may run it; a person with system access who is not one, sending a well-formed body, gets 404.
+    # @param slack_vault_retire_request [SlackVaultRetireRequest] 
+    # @param [Hash] opts the optional parameters
+    # @option opts [String] :x_temper_surface The calling surface, for event-ledger attribution. Accepted values are &#x60;cli&#x60; and &#x60;sdk&#x60;; an absent or unrecognized value attributes the write to &#x60;web&#x60;. This is provenance, never authorization — an unrecognized value degrades, it never rejects.
+    # @return [Array<(SlackVaultRetireResponse, Integer, Hash)>] SlackVaultRetireResponse data, response status code and response headers
+    def admin_retire_slack_vault_with_http_info(slack_vault_retire_request, opts = {})
+      if @api_client.config.debugging
+        @api_client.config.logger.debug 'Calling API: AdminApi.admin_retire_slack_vault ...'
+      end
+      # verify the required parameter 'slack_vault_retire_request' is set
+      if @api_client.config.client_side_validation && slack_vault_retire_request.nil?
+        fail ArgumentError, "Missing the required parameter 'slack_vault_retire_request' when calling AdminApi.admin_retire_slack_vault"
+      end
+      allowable_values = ["cli", "sdk"]
+      if @api_client.config.client_side_validation && opts[:'x_temper_surface'] && !allowable_values.include?(opts[:'x_temper_surface'])
+        fail ArgumentError, "invalid value for \"x_temper_surface\", must be one of #{allowable_values}"
+      end
+      # resource path
+      local_var_path = '/api/admin/slack/vault/retire'
+
+      # query parameters
+      query_params = opts[:query_params] || {}
+
+      # header parameters
+      header_params = opts[:header_params] || {}
+      # HTTP header 'Accept' (if needed)
+      header_params['Accept'] = @api_client.select_header_accept(['application/json']) unless header_params['Accept']
+      # HTTP header 'Content-Type'
+      content_type = @api_client.select_header_content_type(['application/json'])
+      if !content_type.nil?
+          header_params['Content-Type'] = content_type
+      end
+      header_params[:'X-Temper-Surface'] = opts[:'x_temper_surface'] if !opts[:'x_temper_surface'].nil?
+
+      # form parameters
+      form_params = opts[:form_params] || {}
+
+      # http body (model)
+      post_body = opts[:debug_body] || @api_client.object_to_http_body(slack_vault_retire_request)
+
+      # return_type
+      return_type = opts[:debug_return_type] || 'SlackVaultRetireResponse'
+
+      # auth_names
+      auth_names = opts[:debug_auth_names] || ['bearer_auth']
+
+      new_options = opts.merge(
+        :operation => :"AdminApi.admin_retire_slack_vault",
+        :header_params => header_params,
+        :query_params => query_params,
+        :form_params => form_params,
+        :body => post_body,
+        :auth_names => auth_names,
+        :return_type => return_type
+      )
+
+      data, status_code, headers = @api_client.call_api(:POST, local_var_path, new_options)
+      if @api_client.config.debugging
+        @api_client.config.logger.debug "API called: AdminApi#admin_retire_slack_vault\nData: #{data.inspect}\nStatus code: #{status_code}\nHeaders: #{headers}"
+      end
+      return data, status_code, headers
+    end
+
     # Approve or reject a join request
     # Records the decision on a pending join request, with an optional note. Requires a system admin.
     # @param id [String] Join request ID

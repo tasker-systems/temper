@@ -53,3 +53,59 @@ pub async fn disconnect_remote(
     );
     Ok(())
 }
+
+/// Retire vaulted Slack grants. Requires system admin. Prints counts only.
+pub async fn retire_vault_remote(
+    client: &temper_client::TemperClient,
+    body: temper_core::types::slack::SlackVaultRetireRequest,
+    fmt: OutputFormat,
+) -> Result<()> {
+    let out = client
+        .slack()
+        .admin_retire_vault(&body)
+        .await
+        .map_err(crate::actions::runtime::client_err_to_temper)?;
+    println!("{}", crate::format::render(&out, fmt)?);
+    let sealed = match (out.eligible_sealed_from, out.eligible_sealed_to) {
+        (Some(from), Some(to)) => format!(", last sealed from {from} to {to}"),
+        _ => String::new(),
+    };
+    if !out.executed {
+        crate::output::warning(format!(
+            "Dry run: {} grant(s) sealed before the cutoff{sealed}. {} would be sent to {} under \
+             client {}, and {} will not open and would be kept. {} grant(s) sealed since the \
+             cutoff are left alone. Nothing changed. Run again with --execute to retire them.",
+            out.eligible,
+            out.eligible - out.unopenable,
+            out.revoke_url,
+            out.client_id,
+            out.unopenable,
+            out.skipped_newer
+        ));
+        return Ok(());
+    }
+    crate::output::warning(format!(
+        "Retired {} of {} eligible grant(s){sealed}; the Slack identity links are kept.",
+        out.retired, out.eligible
+    ));
+    if out.revoke_failed > 0 || out.remaining > 0 {
+        crate::output::warning(format!(
+            "{} revocation(s) failed and {} grant(s) were not reached before the run's deadline; \
+             those grants are kept. Run again to finish.",
+            out.revoke_failed, out.remaining
+        ));
+    }
+    if out.changed > 0 {
+        crate::output::warning(format!(
+            "{} grant(s) were resealed or removed while the run worked; this run left them alone.",
+            out.changed
+        ));
+    }
+    if out.unopenable > 0 {
+        crate::output::warning(format!(
+            "{} grant(s) will not open under the configured vault key and were kept.",
+            out.unopenable
+        ));
+    }
+    Ok(())
+}
