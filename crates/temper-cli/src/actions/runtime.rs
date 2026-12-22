@@ -93,8 +93,17 @@ pub fn client_err_to_temper(e: ClientError) -> TemperError {
         | ClientError::UnauthorizedDetails { .. }
         | ClientError::TokenExpired
         | ClientError::MachineCredentialRefused { .. }
-        | ClientError::MachineCredentialUnusable { .. }
+        | ClientError::MachineTokenRefused { .. }
         | ClientError::AmbientRefused { .. }) => TemperError::Unauthorized(e.to_string()),
+        // A token endpoint that failed or redirected is worth another try; an answer without a
+        // usable token is the credential's issuer misbehaving, so the credential is named.
+        e @ ClientError::MachineCredentialUnusable {
+            status: 300..=399 | 500..=599,
+            ..
+        } => TemperError::Network(e.to_string()),
+        e @ ClientError::MachineCredentialUnusable { .. } => {
+            TemperError::Unauthorized(e.to_string())
+        }
         // A 5xx is typed, so `reconcile_hint` can tell a server-side failure (whose write a
         // gateway timeout can hide) from an unclassified one; it renders and codes as `api`.
         ClientError::Server { status, message } if status >= 500 => {
@@ -169,9 +178,8 @@ fn resolve_token_store(config: &TemperConfig) -> Result<Arc<dyn TokenStore>> {
     // The machine set before `TEMPER_TOKEN`, as the headless contract orders them; beside it, it
     // is refused as two credentials.
     if let Some(machine) = machine_credentials()? {
-        let device_id = std::env::var(temper_client::auth::TEMPER_DEVICE_ID_ENV)
-            .ok()
-            .filter(|v| !v.is_empty());
+        let device_id = temper_client::auth::device_id_from_env()
+            .map_err(|e| TemperError::Config(e.to_string()))?;
         return Ok(Arc::new(MachineTokenStore::new(machine, device_id)));
     }
     if std::env::var("TEMPER_TOKEN")
@@ -356,6 +364,10 @@ mod tests {
             [
                 ("TEMPER_TOKEN", None::<&str>),
                 ("TEMPER_AUTH", None),
+                ("TEMPER_M2M_CLIENT_ID", None),
+                ("TEMPER_M2M_CLIENT_SECRET", None),
+                ("TEMPER_M2M_TOKEN_URL", None),
+                ("TEMPER_M2M_AUDIENCE", None),
                 ("TEMPER_AUTH_PATH", Some(missing_auth.to_str().unwrap())),
             ],
             || {
@@ -403,6 +415,10 @@ mod tests {
         let mut pinned: Vec<(&str, Option<String>)> = vec![
             ("TEMPER_TOKEN", None),
             ("TEMPER_AUTH", None),
+            ("TEMPER_M2M_CLIENT_ID", None),
+            ("TEMPER_M2M_CLIENT_SECRET", None),
+            ("TEMPER_M2M_TOKEN_URL", None),
+            ("TEMPER_M2M_AUDIENCE", None),
             ("TEMPER_DEVICE_ID", None),
             ("TEMPER_API_URL", Some("https://api.example.com".to_owned())),
             (
@@ -808,6 +824,10 @@ audience      = "https://api.example.com"
             [
                 ("TEMPER_TOKEN", None::<&str>),
                 ("TEMPER_AUTH", None),
+                ("TEMPER_M2M_CLIENT_ID", None),
+                ("TEMPER_M2M_CLIENT_SECRET", None),
+                ("TEMPER_M2M_TOKEN_URL", None),
+                ("TEMPER_M2M_AUDIENCE", None),
                 ("TEMPER_API_URL", None),
                 ("TEMPER_AUTH_PATH", Some(auth_path.to_str().unwrap())),
                 ("TEMPER_GLOBAL_CONFIG", Some(config_path.to_str().unwrap())),
@@ -823,7 +843,7 @@ audience      = "https://api.example.com"
 }
 
 #[cfg(test)]
-mod machine_credential_tests {
+pub(crate) mod machine_credential_tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
@@ -845,7 +865,7 @@ mod machine_credential_tests {
     }
 
     /// The machine set pointed at `server`, a disk grant seeded beside it, and no config file.
-    fn with_machine_env<R>(
+    pub(crate) fn with_machine_env<R>(
         server: &MockServer,
         vars: &[(&str, Option<&str>)],
         f: impl FnOnce() -> R,
@@ -997,5 +1017,75 @@ mod machine_credential_tests {
             );
         });
         assert!(rt.block_on(server.received_requests()).unwrap().is_empty());
+    }
+
+    /// A token endpoint on its own runtime that answers `tok-fixed` for an hour.
+    pub(crate) fn fixed_token_endpoint() -> (tokio::runtime::Runtime, MockServer) {
+        let rt = tokio::runtime::Runtime::new().expect("test runtime");
+        let server = rt.block_on(async {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/oauth/token"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "access_token": "tok-fixed",
+                    "token_type": "Bearer",
+                    "expires_in": 3600,
+                })))
+                .mount(&server)
+                .await;
+            Mock::given(method("GET"))
+                .and(path("/api/contexts"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([])))
+                .mount(&server)
+                .await;
+            server
+        });
+        (rt, server)
+    }
+
+    // FAILS IF: a machine set invents a device id, or drops the one TEMPER_DEVICE_ID names.
+    #[test]
+    fn a_machine_set_sends_the_configured_device_id_and_invents_none() {
+        for device_id in [None, Some("ci-runner-7")] {
+            let (rt, server) = fixed_token_endpoint();
+            with_machine_env(&server, &[("TEMPER_DEVICE_ID", device_id)], || {
+                let (_config, _store, client) = build_config_store_and_client().expect("builds");
+                rt.block_on(client.contexts().list()).expect("listed");
+            });
+            let sent: Vec<Option<String>> = rt
+                .block_on(server.received_requests())
+                .expect("recording on")
+                .into_iter()
+                .filter(|r| r.url.path() == "/api/contexts")
+                .map(|r| {
+                    r.headers
+                        .get("x-temper-device-id")
+                        .map(|v| v.to_str().unwrap().to_owned())
+                })
+                .collect();
+            assert_eq!(sent, vec![device_id.map(str::to_owned)]);
+        }
+    }
+
+    // FAILS IF: a token endpoint that failed reads as a refused credential rather than a
+    // retryable one.
+    #[test]
+    fn a_failing_token_endpoint_is_retryable() {
+        let rt = tokio::runtime::Runtime::new().expect("test runtime");
+        let server = rt.block_on(async {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/oauth/token"))
+                .respond_with(ResponseTemplate::new(503))
+                .mount(&server)
+                .await;
+            server
+        });
+        with_machine_env(&server, &[], || {
+            let Err(err) = build_config_store_and_client() else {
+                panic!("a failed mint builds no client");
+            };
+            assert!(matches!(err, TemperError::Network(_)), "got {err:?}");
+        });
     }
 }

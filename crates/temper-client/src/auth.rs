@@ -322,6 +322,11 @@ impl AmbientAuth {
     }
 }
 
+/// `TEMPER_DEVICE_ID`: `None` when unset or empty, refused when it is not UTF-8.
+pub fn device_id_from_env() -> Result<Option<String>> {
+    read_env_var(TEMPER_DEVICE_ID_ENV)
+}
+
 /// A variable of the ambient contract: `None` when unset or empty, refused when it is not
 /// UTF-8. `std::env::var(..).ok()` would read an unreadable value as unset, and unset means
 /// "fall back to the default custody" — the one outcome a misconfiguration must not reach.
@@ -1011,6 +1016,10 @@ pub async fn get_valid_token(
     use secrecy::ExposeSecret;
 
     let mut auth = store.load()?.ok_or(ClientError::NotAuthenticated)?;
+    // A store that mints answered with a live token, and holds no refresh token to use.
+    if store.mints_on_load() {
+        return Ok(auth.access_token.expose_secret().to_string());
+    }
 
     // Held until return, so the refresh below happens under it. Taking it blocks the calling
     // thread for at most one other refresher's grant, which `REFRESH_TIMEOUT` bounds.

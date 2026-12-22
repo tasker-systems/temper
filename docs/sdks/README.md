@@ -31,8 +31,8 @@ contract and how a caller authenticates, which every SDK below inherits.
   contract, set out with its precedence and refusals in
   [The Trust Boundary](../concepts/trust-boundary.md#machine-principals-and-headless-sessions).
   (`temperkb-client` also offers opt-in `from_env` helpers, which the `temper` CLI uses; they read
-  `TEMPER_AUTH`, `TEMPER_M2M_*`, `TEMPER_TOKEN`, `TEMPER_PROVIDER` and `TEMPER_DEVICE_ID` by the
-  same contract.)
+  `TEMPER_AUTH`, `TEMPER_M2M_*`, `TEMPER_TOKEN`, `TEMPER_PROVIDER` and `TEMPER_DEVICE_ID` with the
+  same refusals, and the CLI applies the same precedence.)
 - **What is re-sent for you.** The Python and Ruby clients retry a read on a 5xx or a transport
   failure; TypeScript retries nothing but a 401. None of the three re-sends a write. From 0.6.7 none
   re-sends a 429 either: Python and Ruby raise it as `RateLimited`, carrying the wait its

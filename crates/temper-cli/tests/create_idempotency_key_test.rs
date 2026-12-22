@@ -56,6 +56,10 @@ fn run_create(dir: &TempDir, api_url: &str, extra: &[&str]) -> Output {
         .env("TEMPER_TOKEN", TEST_TOKEN)
         .env("HOME", dir.path())
         .env_remove("TEMPER_AUTH")
+        .env_remove("TEMPER_M2M_CLIENT_ID")
+        .env_remove("TEMPER_M2M_CLIENT_SECRET")
+        .env_remove("TEMPER_M2M_TOKEN_URL")
+        .env_remove("TEMPER_M2M_AUDIENCE")
         .env_remove("TEMPER_FORMAT")
         // No body: an empty stdin is no body, so nothing is embedded before the send.
         .stdin(Stdio::null())

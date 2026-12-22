@@ -140,6 +140,12 @@ impl TemperClient {
         self.http.is_ambient()
     }
 
+    /// Whether this client mints its own token from a machine credential
+    /// ([`auth::TokenStore::mints_on_load`]).
+    pub fn mints_own_token(&self) -> bool {
+        self.store.mints_on_load()
+    }
+
     /// The API base URL this client sends every request to: the URL it was constructed with,
     /// trailing `/` trimmed. Built through [`config::build_client_from`] or
     /// [`config::build_ambient_client_from`], that is the value [`config::api_url`] resolved, so a

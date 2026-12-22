@@ -54,7 +54,6 @@ CLI's: a token you hand it, a token store, a machine credential it mints from, o
 - **No token in the process.** `TemperClient::ambient(base_url, Surface::Sdk,
   &AmbientAuth::new(device_id))` (`AmbientAuth` is in `temper_client::auth`) sends no `Authorization` header, for a host whose egress proxy
   attaches the credential. A 401 is `ClientError::AmbientRefused`.
-
 - **A machine principal's client credentials.** `MachineCredentials::from_env()` (in
   `temper_client::m2m`) reads the `TEMPER_M2M_*` set by the
   [headless contract](../concepts/trust-boundary.md#machine-principals-and-headless-sessions),
@@ -63,8 +62,12 @@ CLI's: a token you hand it, a token store, a machine credential it mints from, o
   None)))` mints a token with a form-encoded `client_credentials` grant, the request every SDK
   sends and the
   [contract](https://github.com/tasker-systems/temper/blob/main/tests/contracts/m2m-token-request.json)
-  pins, holds it in memory, and mints again when it is within a minute of expiry. A refused mint
-  is `ClientError::MachineCredentialRefused`. The two mint paths are tabled in
+  pins, and holds it in memory. The client reads the store for every request and retry, minting
+  again when the token is within a minute of expiry, and on a 401 it mints once more and sends
+  the request again. A mint the token endpoint refuses is `ClientError::MachineCredentialRefused`,
+  and a minted token the API refuses twice is `ClientError::MachineTokenRefused`. A mint blocks
+  the calling thread (the store's `load` is synchronous), so serve a test token endpoint from a
+  runtime other than the caller's. The two mint paths are tabled in
   [the Ruby guide](./temper-rb.md#the-two-mint-paths).
 
 `Surface` names the kind of caller in `X-Temper-Surface`, which picks the author your writes

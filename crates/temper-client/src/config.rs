@@ -85,9 +85,11 @@ pub fn oauth_config(config: &TemperConfig) -> crate::error::Result<crate::login:
 /// Build client from explicit config and an explicit [`crate::auth::TokenStore`].
 ///
 /// When the store resolves a current [`crate::auth::StoredAuth`], its access
-/// token is set as a request-path override on the underlying `HttpClient`.
-/// The store is still held for refresh / logout / status, so cloud sessions
-/// never reach for a disk fallback.
+/// token is set as a request-path override on the underlying `HttpClient`,
+/// except over a store that mints ([`crate::auth::TokenStore::mints_on_load`]),
+/// which the client reads for every request instead. The store is still held
+/// for refresh / logout / status, so cloud sessions never reach for a disk
+/// fallback.
 pub fn build_client_from(
     config: &TemperConfig,
     store: std::sync::Arc<dyn crate::auth::TokenStore>,

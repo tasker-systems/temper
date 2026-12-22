@@ -414,8 +414,9 @@ struct AuthStatusReport {
     /// `[cloud] api_url`) without restating it. Present signed in and signed out: it is
     /// configuration, not grant. `null` only for an in-process client, which has no wire origin.
     api_url: Option<String>,
-    /// `"ambient"` when the credential is held outside the process (`TEMPER_AUTH=ambient`);
-    /// absent otherwise, so the default shape is unchanged.
+    /// `"ambient"` when the credential is held outside the process (`TEMPER_AUTH=ambient`), and
+    /// `"machine"` when this process mints its token from `TEMPER_M2M_*`; absent otherwise, so the
+    /// default shape is unchanged.
     #[serde(skip_serializing_if = "Option::is_none")]
     credential: Option<&'static str>,
     /// Absent when not logged in, or when the server could not be asked.
@@ -501,7 +502,13 @@ async fn status_report(client: &TemperClient) -> Result<AuthStatusReport> {
     Ok(AuthStatusReport {
         auth,
         api_url: client.base_url().map(str::to_owned),
-        credential: ambient.then_some("ambient"),
+        credential: if ambient {
+            Some("ambient")
+        } else if client.mints_own_token() {
+            Some("machine")
+        } else {
+            None
+        },
         identity,
         system_access,
     })
@@ -841,6 +848,10 @@ mod tests {
                 ("TEMPER_GLOBAL_CONFIG", Some(config_path.to_str().unwrap())),
                 ("TEMPER_AUTH_PATH", Some(auth_path.to_str().unwrap())),
                 ("TEMPER_AUTH", None),
+                ("TEMPER_M2M_CLIENT_ID", None),
+                ("TEMPER_M2M_CLIENT_SECRET", None),
+                ("TEMPER_M2M_TOKEN_URL", None),
+                ("TEMPER_M2M_AUDIENCE", None),
                 ("TEMPER_TOKEN", None),
                 ("TEMPER_API_URL", api_url_env),
             ],
@@ -900,9 +911,32 @@ mod tests {
 
     #[test]
     fn grant_commands_are_not_refused_by_default() {
-        temp_env::with_vars([("TEMPER_AUTH", None::<&str>)], || {
-            refuse_when_ambient("login", "log in to").expect("default custody")
+        temp_env::with_vars(
+            [
+                ("TEMPER_AUTH", None::<&str>),
+                ("TEMPER_M2M_CLIENT_ID", None),
+                ("TEMPER_M2M_CLIENT_SECRET", None),
+                ("TEMPER_M2M_TOKEN_URL", None),
+                ("TEMPER_M2M_AUDIENCE", None),
+            ],
+            || refuse_when_ambient("login", "log in to").expect("default custody"),
+        );
+    }
+
+    // FAILS IF: `auth status` under a machine set does not say the credential is minted here.
+    #[test]
+    fn a_machine_credential_is_named_in_the_status_payload() {
+        use crate::actions::runtime::machine_credential_tests::{
+            fixed_token_endpoint, with_machine_env,
+        };
+        let (rt, server) = fixed_token_endpoint();
+        let report = with_machine_env(&server, &[], || {
+            let (_config, _store, client) =
+                runtime::build_config_store_and_client().expect("builds");
+            rt.block_on(status_report(&client)).expect("a report")
         });
+        assert_eq!(report.credential, Some("machine"));
+        assert!(report.auth.authenticated);
     }
 
     #[test]

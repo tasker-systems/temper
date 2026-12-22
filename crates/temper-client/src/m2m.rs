@@ -186,19 +186,26 @@ impl MachineCredentials {
             }
             body.extend_from_slice(&chunk);
         }
-        if !(200..300).contains(&status) {
-            #[derive(Deserialize)]
-            struct OauthError {
-                error: Option<String>,
+        match status {
+            200..=299 => parse_token_response(status, &body),
+            300..=399 => Err(minted(
+                status,
+                "it redirected, and a mint follows no redirect",
+            )),
+            400..=499 => {
+                #[derive(Deserialize)]
+                struct OauthError {
+                    error: Option<String>,
+                }
+                // RFC 6749 §5.2's `error` is a fixed vocabulary; its description is left unread.
+                let code = serde_json::from_slice::<OauthError>(&body)
+                    .ok()
+                    .and_then(|e| e.error)
+                    .filter(|code| code.len() <= 64 && code.bytes().all(|b| b.is_ascii_graphic()));
+                Err(ClientError::MachineCredentialRefused { status, code })
             }
-            // RFC 6749 §5.2's `error` is a fixed vocabulary; its description is left unread.
-            let code = serde_json::from_slice::<OauthError>(&body)
-                .ok()
-                .and_then(|e| e.error)
-                .filter(|code| code.len() <= 64 && code.bytes().all(|b| b.is_ascii_graphic()));
-            return Err(ClientError::MachineCredentialRefused { status, code });
+            _ => Err(minted(status, "the token endpoint failed")),
         }
-        parse_token_response(status, &body)
     }
 }
 
@@ -208,7 +215,7 @@ fn parse_token_response(status: u16, body: &[u8]) -> Result<(String, DateTime<Ut
     struct TokenResponse {
         access_token: Option<String>,
         token_type: Option<String>,
-        expires_in: Option<i64>,
+        expires_in: Option<serde_json::Number>,
     }
     let response: TokenResponse = serde_json::from_slice(body)
         .map_err(|_| minted(status, "the response is not a JSON token response"))?;
@@ -228,11 +235,19 @@ fn parse_token_response(status: u16, body: &[u8]) -> Result<(String, DateTime<Ut
             return Err(minted(status, "the token_type is not Bearer"));
         }
     }
-    let lifetime = response
+    // A whole number of seconds, or a fractional one rounded down; anything the clock cannot add
+    // is refused rather than trusted.
+    let expires_at = response
         .expires_in
+        .and_then(|n| {
+            n.as_i64()
+                .or_else(|| n.as_f64().filter(|f| f.is_finite()).map(|f| f as i64))
+        })
         .filter(|s| *s > 0)
+        .and_then(Duration::try_seconds)
+        .and_then(|lifetime| Utc::now().checked_add_signed(lifetime))
         .ok_or_else(|| minted(status, "the response carried no usable expires_in"))?;
-    Ok((token, Utc::now() + Duration::seconds(lifetime)))
+    Ok((token, expires_at))
 }
 
 fn minted(status: u16, detail: &str) -> ClientError {
@@ -257,6 +272,13 @@ fn require_opaque(value: &str, name: &str) -> Result<()> {
 /// held or the held one is within a minute of expiry, so every caller gets a live one.
 ///
 /// Nothing is written anywhere but this process's memory, and the grant carries no refresh token.
+/// A client over it ([`crate::TemperClient::new`]) reads it for every request and attempt, and on
+/// a `401` clears it and mints once more.
+///
+/// [`load`](TokenStore::load) is synchronous, as the trait is: a mint blocks the calling thread
+/// for up to 30 seconds, on a thread and runtime of its own, and other callers wait on the held
+/// token meanwhile. A token endpoint served by the caller's own single-threaded runtime cannot
+/// answer it; serve it from another runtime or process.
 #[derive(Debug)]
 pub struct MachineTokenStore {
     credentials: MachineCredentials,
@@ -265,6 +287,8 @@ pub struct MachineTokenStore {
 }
 
 impl MachineTokenStore {
+    /// A store that mints from `credentials`. `device_id` is returned on every token, and so sent
+    /// as `X-Temper-Device-Id` by a client built through [`crate::config::build_client_from`].
     pub fn new(credentials: MachineCredentials, device_id: Option<String>) -> Self {
         Self {
             credentials,
@@ -307,8 +331,6 @@ impl TokenStore for MachineTokenStore {
                 return Ok(Some(auth.clone()));
             }
         }
-        // Dropped before the mint, so a failed one never leaves the expired token to be sent.
-        *held = None;
         let auth = self.mint_blocking()?;
         *held = Some(auth.clone());
         Ok(Some(auth))

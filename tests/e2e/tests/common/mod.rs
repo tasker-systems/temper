@@ -354,6 +354,12 @@ async fn spawn_temper(
         cmd.env("TEMPER_API_URL", &url)
             .env("TEMPER_TOKEN", &token)
             .env("TEMPER_GLOBAL_CONFIG", &config_path)
+            // A machine set inherited from the shell would be refused beside the token.
+            .env_remove("TEMPER_AUTH")
+            .env_remove("TEMPER_M2M_CLIENT_ID")
+            .env_remove("TEMPER_M2M_CLIENT_SECRET")
+            .env_remove("TEMPER_M2M_TOKEN_URL")
+            .env_remove("TEMPER_M2M_AUDIENCE")
             .args(&args_owned);
         for (key, value) in &env_owned {
             cmd.env(key, value);

@@ -92,7 +92,8 @@ The `temper` CLI and the Rust client read them, and from 0.6.7 so does each
 SDK's opt-in environment helper, all by that contract's rules: which of them
 must be set together, what wins when more than one credential is set, and what
 is refused. With them set, a `temper` command mints its own token and needs no
-`temper auth login`. The steward agent reads the same names under its own
+`temper auth login`. Each `temper` process mints once when it starts, so a script that runs many
+commands mints a token per command. The steward agent reads the same names under its own
 documented precedence, in
 [Deploy a steward agent](./deploy-a-steward-agent.md#environment-contract).
 

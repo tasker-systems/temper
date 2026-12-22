@@ -362,16 +362,19 @@ order. Each refusal is an error, and no refusal message carries a secret or a to
    returns an empty credential.
 
 The `temper` CLI applies rules 1 to 3, with the same refusals, and with nothing set it falls back
-to its on-disk token store. Under a machine set it mints its own token with the
-`client_credentials` grant, holds it in memory only, and mints again when the token is within a
-minute of expiry, so a long command never sends an expired one; `temper auth login`, `logout`,
-`token` and `export-token` refuse, as there is no local grant to manage. The Rust client reads the
-same set, with the same refusals, through `MachineCredentials::from_env`, and its
-`MachineTokenStore` mints the same way.
+to its on-disk token store. Under a machine set each `temper` process mints its own token with
+the `client_credentials` grant and holds it in memory only. It reads the token again for every
+request and retry, minting again when the token is within a minute of expiry, and on a `401` it
+mints once more and sends the request again. `temper auth login`, `logout`, `token` and
+`export-token` refuse, as there is no local grant to manage.
 
-These precedence and refusal rules are the contract the CLI, the Rust client and the SDK helpers
-share. The steward agent selects its
-credential by its own documented precedence, in
+The Rust client has no single selector over the four rules; it has their parts.
+`AmbientAuth::from_env` applies rule 1 with its refusals, `MachineCredentials::from_env` applies
+rule 2 with its refusals, and `MachineTokenStore` mints as the CLI does. The order between them
+is the caller's, as it is in the CLI.
+
+These precedence and refusal rules are the contract the CLI and the SDK helpers share. The
+steward agent selects its credential by its own documented precedence, in
 [Deploy a steward agent](../playbooks/deploy-a-steward-agent.md#environment-contract).
 
 A process that runs more than one machine principal keeps the bare `TEMPER_M2M_*` names for one
