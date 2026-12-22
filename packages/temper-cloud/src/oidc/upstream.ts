@@ -254,11 +254,27 @@ export async function verifyIdToken(
 }
 
 /**
- * The claims a verified id_token signs a person in with. `sub` passes through unchanged, so a
- * subject resolves to the same principal it always has. An email is required. The upstream's
- * `email_verified` is not believed: the email counts as unverified.
+ * Whether a verified id_token's email counts as verified: only when the upstream asserts
+ * `email_verified: true` (the boolean; an absent or any other value is false) AND the `sub` starts
+ * with one of the connector's `verified_email_sub_prefixes`. A provider can assert
+ * `email_verified` for an address its own sign-up never proved, so the claim is believed only for
+ * the subject families whose provider proves it.
  */
-export function mapIdTokenToClaims(payload: JWTPayload, _connector: OidcConnector): MintedClaims {
+export function believedEmailVerified(payload: JWTPayload, connector: OidcConnector): boolean {
+  const sub = payload.sub;
+  return (
+    payload.email_verified === true &&
+    typeof sub === "string" &&
+    connector.verified_email_sub_prefixes.some((prefix) => prefix !== "" && sub.startsWith(prefix))
+  );
+}
+
+/**
+ * The claims a verified id_token signs a person in with. `sub` passes through unchanged, so a
+ * subject resolves to the same principal it always has. An email is required, and it counts as
+ * verified only as `believedEmailVerified` says.
+ */
+export function mapIdTokenToClaims(payload: JWTPayload, connector: OidcConnector): MintedClaims {
   const sub = payload.sub;
   if (typeof sub !== "string" || sub === "") {
     throw new Error("id_token carries no sub");
@@ -267,5 +283,5 @@ export function mapIdTokenToClaims(payload: JWTPayload, _connector: OidcConnecto
   if (typeof email !== "string" || email === "") {
     throw new Error("id_token carries no email");
   }
-  return { sub, email, email_verified: false };
+  return { sub, email, email_verified: believedEmailVerified(payload, connector) };
 }

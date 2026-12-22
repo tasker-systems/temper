@@ -15,9 +15,8 @@ equal to it when present or when `aud` names several audiences), an unexpired `e
 older than a pending flow and not in the future (each within sixty seconds of clock skew), and the
 flow's nonce. Every upstream endpoint and key is discovered from the connector's issuer, whose
 discovery document must name that same issuer. Discovery and the code exchange never follow a
-redirect. The `id_token`'s `sub`
-passes through unchanged, an email is required, and the email counts as unverified. The callback
-then resolves the principal and issues the authorization code exactly as the SAML ACS does.
+redirect. The `id_token`'s `sub` passes through unchanged and an email is required. The
+callback then resolves the principal and issues the authorization code exactly as the SAML ACS does.
 
 Both OIDC routes answer 503 unless the deployment's `AUTH_PROVIDER_NAME` equals the connector's
 provider tag and `AS_OIDC_CLIENT_SECRET` holds the upstream client secret. A rejected `id_token`, an

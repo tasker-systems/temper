@@ -379,10 +379,12 @@ Browser ──▶ /oauth/authorize ──▶ /oauth/oidc/login ──(PKCE + non
      --issuer https://<provider-domain>/ \
      --client-id <client-id> \
      --provider-tag <AUTH_PROVIDER_NAME> \
+     --verified-email-prefix 'google-oauth2|' \
      --active
    ```
 
-   Without `--active` the connector is written inactive. `temper admin oidc list` shows it, and
+   `--verified-email-prefix` (repeatable) names the `sub` prefixes whose upstream `email_verified`
+   is believed; see below. Without `--active` the connector is written inactive. `temper admin oidc list` shows it, and
    `temper admin oidc remove upstream` removes it. Each change is recorded on the admin ledger as
    `oidc_connector_changed`.
 
@@ -395,8 +397,16 @@ sent. Each time check allows sixty seconds of clock skew. The `id_token`'s `sub`
 becomes the token `sub` unchanged, so a person who already signs in through this provider resolves
 to the same profile. Because subjects resolve under `AUTH_PROVIDER_NAME`, the provider must issue
 them from the namespace that name already holds: a provider whose subjects could equal another
-system's under the same name would sign one person in as another. An email is required. The
-upstream's `email_verified` is not believed, so the email counts as unverified.
+system's under the same name would sign one person in as another. An email is required.
+
+The email counts as verified only when the `id_token` carries `email_verified: true` (an absent
+claim, or any other value, is false) **and** its `sub` starts with one of the connector's
+verified-email prefixes. List only the subject families whose provider proves the address it
+reports. For an Auth0 tenant that is `google-oauth2|`, and never `auth0|`: a database connection's
+sign-up does not prove the address. The difference matters on a sign-in whose subject has no
+profile link yet. A verified email joins it to the profile that already holds that verified
+address. An unverified one never does, and the sign-in gets a new profile. A subject that is
+already linked resolves to its profile either way.
 
 Both OIDC routes answer `503` while `AS_OIDC_CLIENT_SECRET` is unset, or while
 `AUTH_PROVIDER_NAME` is unset or differs from the connector's provider tag. A rejected `id_token`

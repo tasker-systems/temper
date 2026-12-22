@@ -33,6 +33,7 @@ const CLIENT_ID = "upstream-client";
 const CLIENT_SECRET = "upstream-secret-value";
 const PROVIDER = "test-provider";
 const UPSTREAM_KID = "upstream-kid-1";
+const RESOLVE_URL = "https://api.test/internal/principal/resolve";
 
 const VERIFIER = `oidc-verifier-${"v".repeat(50)}`;
 const CHALLENGE = createHash("sha256").update(VERIFIER).digest("base64url");
@@ -238,6 +239,10 @@ describe("OIDC upstream sign-in", () => {
             token_type: "Bearer",
           });
         }
+        if (url === RESOLVE_URL) {
+          // The principal resolve is fail-open; the tests read what was sent, not the answer.
+          return new Response("unavailable", { status: 503 });
+        }
         return new Response("unexpected upstream call", { status: 599 });
       }),
     );
@@ -366,14 +371,14 @@ describe("OIDC upstream sign-in", () => {
         upstream_nonce: null,
         upstream_code_verifier: null,
       });
-      // The upstream asserted email_verified, and the flow still records the email as unverified.
+      // The upstream asserted email_verified for an allowlisted subject, so the email is verified.
       // The shared bind stores the claims as a JSON string inside jsonb; read them as the token
       // endpoint does.
       const claims = typeof row.claims === "string" ? JSON.parse(row.claims) : row.claims;
       expect(claims).toEqual({
         sub: "google-oauth2|1234567890",
         email: "member@example.com",
-        email_verified: false,
+        email_verified: true,
       });
 
       const tok = await handleToken(
@@ -395,7 +400,38 @@ describe("OIDC upstream sign-in", () => {
       });
       expect(payload.sub).toBe("google-oauth2|1234567890");
       expect(payload.email).toBe("member@example.com");
-      expect(payload.email_verified).toBe(false);
+      expect(payload.email_verified).toBe(true);
+    });
+
+    // The witnesses for the email_verified rule: what the callback sends the principal resolve, and
+    // what the flow records for the token endpoint, for each shape of login.
+    it.each<[string, string, unknown, boolean]>([
+      ["an allowlisted subject the upstream verified", "google-oauth2|g-1", true, true],
+      [
+        "an allowlisted subject with no email_verified claim",
+        "google-oauth2|g-1",
+        undefined,
+        false,
+      ],
+      ["an allowlisted subject the upstream did not verify", "google-oauth2|g-1", false, false],
+      ["a subject outside the allowlist the upstream verified", "auth0|a-1", true, false],
+    ])("sends the resolve %s with the sub unchanged", async (_why, sub, asserted, expected) => {
+      vi.stubEnv("INTERNAL_RESOLVE_URL", RESOLVE_URL);
+      vi.stubEnv("INTERNAL_RECONCILE_SECRET", "resolve-secret-for-tests");
+      stub.idToken = (n) => signIdToken({ ...goodClaims(n), sub, email_verified: asserted });
+      const { rs, code } = await startSignIn();
+      expect((await handleOidcCallback(callback(rs, code), db)).status).toBe(302);
+
+      const resolves = stub.calls.filter((c) => c.url === RESOLVE_URL);
+      expect(resolves).toHaveLength(1);
+      expect(JSON.parse(String(resolves[0]?.init?.body))).toEqual({
+        external_user_id: sub,
+        email: "member@example.com",
+        email_verified: expected,
+      });
+      const row = await flowRow(rs);
+      const claims = typeof row.claims === "string" ? JSON.parse(row.claims) : row.claims;
+      expect(claims).toEqual({ sub, email: "member@example.com", email_verified: expected });
     });
 
     it("redeems only the newest login's code: a second login supersedes the first", async () => {
