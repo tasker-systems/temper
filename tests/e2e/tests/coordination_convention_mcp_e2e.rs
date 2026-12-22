@@ -116,9 +116,10 @@ async fn default_context_id(pool: &PgPool) -> Uuid {
     .expect("the auto-provisioned default context")
 }
 
-/// A fresh claim value: a lowercase UUIDv7, minted per attempt as the skill says.
+/// A fresh claim value, minted per attempt as the skill says: any lowercase UUID. A v4 here, so
+/// the protocol's witnesses run on a claim value with no time order.
 fn mint() -> String {
-    Uuid::now_v7().to_string()
+    Uuid::new_v4().to_string()
 }
 
 /// A work item in `ctx`: any resource will do, so it is not a task.
