@@ -430,6 +430,7 @@ graph_routes	handlers::graph::context_panorama
 graph_routes	handlers::graph::entry
 graph_routes	handlers::graph::region_composition
 graph_routes	handlers::graph::traverse
+graph_routes	handlers::events::element_positions
 graph_routes	handlers::events::element_trail
 ingest_routes	handlers::ingest::create
 ingest_routes	handlers::ingest::update
@@ -702,6 +703,7 @@ handlers::edges::retype
 handlers::edges::reweight
 handlers::events::changes
 handlers::events::cursor
+handlers::events::element_positions
 handlers::events::element_trail
 handlers::evidence::evidence
 handlers::facets::list_edge_facets

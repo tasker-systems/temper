@@ -204,6 +204,11 @@ lib/temper/generated/models/edge_filter.rb
 lib/temper/generated/models/edge_kind.rb
 lib/temper/generated/models/element_event.rb
 lib/temper/generated/models/element_kind.rb
+lib/temper/generated/models/element_position.rb
+lib/temper/generated/models/element_position_entry.rb
+lib/temper/generated/models/element_positions_request.rb
+lib/temper/generated/models/element_positions_response.rb
+lib/temper/generated/models/element_ref.rb
 lib/temper/generated/models/embed_dispatch_summary.rb
 lib/temper/generated/models/embedding_status.rb
 lib/temper/generated/models/enforcement_mode.rb

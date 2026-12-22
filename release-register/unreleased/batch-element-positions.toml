@@ -1,0 +1,27 @@
+title    = "POST /api/graph/elements/positions reads the newest event position of up to 200 elements in one call"
+pr       = "self"
+classes  = ["additive"]
+surfaces = ["http", "mcp", "cli-stdout", "clients", "schema"]
+status   = "signal-only"
+body = '''
+A new operation, element_positions (POST /api/graph/elements/positions), takes
+{"elements": [{"kind": "node" | "edge", "id": <uuid>}, ...]} and answers {"positions": [...]},
+one entry per requested element in request order (a duplicate is answered at each occurrence),
+each {element_kind, element_id, newest}. newest is {event_id, kind, occurred_at}, the last event
+that element's trail (GET /api/graph/elements/{kind}/{id}/trail) shows the caller, or null where
+that trail is empty: absent, unreadable, or no event the caller may see, one answer as on the
+trail read. At most 200 elements, duplicates counted; 201 is a 400 naming the cap, and an empty
+list answers no entries. It is on the graph budget door (PrincipalDoor::Graph) beside the trail
+read, so one call spends one unit however many elements it names.
+
+The lookup is one statement, element_trail_heads (migration 20261221000010, a new STABLE
+function), under the gates element_trail_node and element_trail_edge apply, with the reader's
+visible set computed once per call. Also exposed as the temperkb-client method
+EventClient::element_positions, the MCP tool element_positions, and the CLI command
+`temper graph positions node:<ref> edge:<uuid> ...`. New wire types ElementRef,
+ElementPositionsRequest, ElementPosition, ElementPositionEntry, ElementPositionsResponse
+(openapi.json, the three SDKs, ts-rs); ElementKind gains a Hash derive (no wire change). Nothing
+existing changes shape or meaning.
+
+Release relevance: signal-only.
+'''

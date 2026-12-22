@@ -104,7 +104,10 @@ pub use data_artifact::{
 pub use data_artifact_shape::{EnforcementMode, ShapeDeclareRequest, ShapeView};
 pub use device::DeviceSyncState;
 pub use diagnostics::{Diagnostic, DiagnosticLevel, ErrorPayload, PayloadDetails};
-pub use element_trail::{ElementEvent, ElementKind, EventTrail};
+pub use element_trail::{
+    ElementEvent, ElementKind, ElementPosition, ElementPositionEntry, ElementPositionsRequest,
+    ElementPositionsResponse, ElementRef, EventTrail, MAX_ELEMENT_POSITIONS,
+};
 pub use event::{EventQuery, EventResponse};
 pub use graph::{EdgeKind, Polarity};
 pub use graph_atlas::{

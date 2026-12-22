@@ -228,6 +228,11 @@ __all__ = [
     "EdgeKind",
     "ElementEvent",
     "ElementKind",
+    "ElementPosition",
+    "ElementPositionEntry",
+    "ElementPositionsRequest",
+    "ElementPositionsResponse",
+    "ElementRef",
     "EmbedDispatchSummary",
     "EmbeddingStatus",
     "EnforcementMode",
@@ -783,6 +788,11 @@ from temper.generated.models.edge_filter import EdgeFilter as EdgeFilter
 from temper.generated.models.edge_kind import EdgeKind as EdgeKind
 from temper.generated.models.element_event import ElementEvent as ElementEvent
 from temper.generated.models.element_kind import ElementKind as ElementKind
+from temper.generated.models.element_position import ElementPosition as ElementPosition
+from temper.generated.models.element_position_entry import ElementPositionEntry as ElementPositionEntry
+from temper.generated.models.element_positions_request import ElementPositionsRequest as ElementPositionsRequest
+from temper.generated.models.element_positions_response import ElementPositionsResponse as ElementPositionsResponse
+from temper.generated.models.element_ref import ElementRef as ElementRef
 from temper.generated.models.embed_dispatch_summary import EmbedDispatchSummary as EmbedDispatchSummary
 from temper.generated.models.embedding_status import EmbeddingStatus as EmbeddingStatus
 from temper.generated.models.enforcement_mode import EnforcementMode as EnforcementMode

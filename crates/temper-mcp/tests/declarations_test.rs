@@ -99,13 +99,14 @@ async fn every_tool_says_whether_it_writes() {
         "update_resource",
         "update_resource_meta",
     ];
-    const READ_ONLY: [&str; 23] = [
+    const READ_ONLY: [&str; 24] = [
         "ask_data_artifacts",
         "blob_read",
         "cogmap_list",
         "cogmap_read",
         "context_read",
         "describe_schema",
+        "element_positions",
         "element_trail",
         "facets_read",
         "get_block",

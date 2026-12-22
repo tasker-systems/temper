@@ -11,6 +11,7 @@ use crate::cli::GraphCmd;
 use crate::error::{Result, TemperError};
 use crate::format::OutputFormat;
 use crate::output;
+use temper_core::types::element_trail::{ElementKind, ElementRef, MAX_ELEMENT_POSITIONS};
 use temper_core::types::graph::EdgeKind;
 use temper_core::types::graph_atlas::SliceRequest;
 use temper_core::types::query_params::{
@@ -141,7 +142,44 @@ pub fn run(cmd: GraphCmd, fmt: OutputFormat) -> Result<()> {
                 Box::pin(async move { client.graph().cogmap_slice(cogmap, &request).await })
             })
         }
+        GraphCmd::Positions { elements } => {
+            let elements = parse_elements(&elements)?;
+            crate::actions::runtime::render_read(fmt, move |client| {
+                Box::pin(async move { client.events().element_positions(&elements).await })
+            })
+        }
     }
+}
+
+/// Parse `positions` arguments (`node:<ref>` / `edge:<uuid>`) in order, refusing more than the
+/// door's cap before the wire, as the door would refuse it.
+fn parse_elements(raw: &[String]) -> Result<Vec<ElementRef>> {
+    if raw.len() > MAX_ELEMENT_POSITIONS {
+        return Err(TemperError::BadRequest(format!(
+            "positions takes at most {MAX_ELEMENT_POSITIONS} elements; this names {}",
+            raw.len()
+        )));
+    }
+    raw.iter()
+        .map(|arg| {
+            let (kind, element) = arg.split_once(':').ok_or_else(|| {
+                TemperError::BadRequest(format!(
+                    "element {arg:?} must be node:<resource ref> or edge:<edge uuid>"
+                ))
+            })?;
+            let kind = match kind {
+                "node" => ElementKind::Node,
+                "edge" => ElementKind::Edge,
+                other => {
+                    return Err(TemperError::BadRequest(format!(
+                        "element kind {other:?} in {arg:?} must be node or edge"
+                    )))
+                }
+            };
+            let id = temper_workflow::operations::parse_ref(element)?.0;
+            Ok(ElementRef { kind, id })
+        })
+        .collect()
 }
 
 /// A repeatable flag as the comma-separated value the door's query string takes; none is absent.
@@ -164,6 +202,66 @@ mod tests {
 
     use super::*;
     use crate::cli::Cli;
+
+    #[test]
+    fn positions_parse_in_order_with_their_kinds() {
+        let node = Uuid::now_v7();
+        let edge = Uuid::now_v7();
+        let parsed = parse_elements(&[
+            format!("edge:{edge}"),
+            format!("node:some-slug-{node}"),
+            format!("edge:{edge}"),
+        ])
+        .unwrap();
+        assert_eq!(
+            parsed,
+            vec![
+                ElementRef {
+                    kind: ElementKind::Edge,
+                    id: edge
+                },
+                ElementRef {
+                    kind: ElementKind::Node,
+                    id: node
+                },
+                ElementRef {
+                    kind: ElementKind::Edge,
+                    id: edge
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn positions_refuse_a_missing_or_unknown_kind() {
+        let id = Uuid::now_v7();
+        for bad in [id.to_string(), format!("resource:{id}")] {
+            assert!(
+                matches!(
+                    parse_elements(std::slice::from_ref(&bad)),
+                    Err(TemperError::BadRequest(_))
+                ),
+                "{bad} is refused"
+            );
+        }
+    }
+
+    #[test]
+    fn positions_take_the_cap_and_refuse_one_more() {
+        let one = format!("node:{}", Uuid::now_v7());
+        let at = vec![one.clone(); MAX_ELEMENT_POSITIONS];
+        assert_eq!(parse_elements(&at).unwrap().len(), MAX_ELEMENT_POSITIONS);
+        let over = vec![one; MAX_ELEMENT_POSITIONS + 1];
+        assert!(matches!(
+            parse_elements(&over),
+            Err(TemperError::BadRequest(m)) if m.contains("at most 200")
+        ));
+    }
+
+    #[test]
+    fn positions_needs_at_least_one_element() {
+        assert!(Cli::try_parse_from(["temper", "graph", "positions"]).is_err());
+    }
 
     #[test]
     fn an_edge_kind_parses_in_its_wire_spelling() {

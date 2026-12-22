@@ -19,6 +19,7 @@ tools compose, and what a schema cannot warn you about. The server's `tools/list
 - Tool: `get_block` — one content block: live, folded (and where its content went), or absent.
 - Tool: `get_block_provenance` — the sources each block was distilled from.
 - Tool: `element_trail` — the event history of a resource (node) or a relationship (edge).
+- Tool: `element_positions` — the newest event of up to 200 nodes and edges in one call.
 - Tool: `resource_lineage` — derived_from ancestors and descendants, with folded edges flagged.
 
 **Search and query**

@@ -187,6 +187,71 @@ async fn element_trail_node(pool: &sqlx::PgPool, profile: Uuid, resource: Uuid) 
     .expect("element_trail_node")
 }
 
+type HeadRow = (String, Uuid, Uuid, String, DateTime<Utc>);
+
+/// **Batch parity witness** (`element_trail_heads`, migration 20261221000010). For every profile
+/// in the database, over every resource and edge in it plus an id naming nothing (asked as both
+/// kinds), the batch answers exactly the last row of the single trail
+/// (`element_trail_node` / `element_trail_edge`) for each element with a non-empty trail, and no
+/// row for any other: same event id, kind and time. Called at the end of every test in this file,
+/// so each visibility and keying shape it builds is held for the batch too. Fails if the batch
+/// widens or narrows a gate, misses or adds a key shape, or picks any event but the newest.
+async fn assert_heads_match_trails(pool: &sqlx::PgPool) -> usize {
+    let all = |sql: &'static str| async move {
+        sqlx::query_scalar::<_, Uuid>(sql)
+            .fetch_all(pool)
+            .await
+            .expect("ids")
+    };
+    let profiles = all("SELECT id FROM kb_profiles").await;
+    let absent = Uuid::now_v7();
+    let mut nodes = all("SELECT id FROM kb_resources").await;
+    nodes.push(absent);
+    let mut edges = all("SELECT id FROM kb_edges").await;
+    edges.push(absent);
+
+    let (mut seen, mut empty) = (0, 0);
+    for profile in profiles {
+        let mut expected: Vec<HeadRow> = Vec::new();
+        for (kind, ids) in [("node", &nodes), ("edge", &edges)] {
+            for id in ids {
+                let trail = if kind == "node" {
+                    element_trail_node(pool, profile, *id).await
+                } else {
+                    element_trail_edge(pool, profile, *id).await
+                };
+                match trail.iter().max_by_key(|r| r.0) {
+                    Some(last) => {
+                        seen += 1;
+                        expected.push((kind.to_string(), *id, last.0, last.1.clone(), last.3));
+                    }
+                    None => empty += 1,
+                }
+            }
+        }
+        let mut heads = sqlx::query_as::<_, HeadRow>(
+            "SELECT element_kind, element_id, event_id, kind, occurred_at \
+               FROM element_trail_heads($1, $2, $3)",
+        )
+        .bind(profile)
+        .bind(&nodes)
+        .bind(&edges)
+        .fetch_all(pool)
+        .await
+        .expect("element_trail_heads");
+        heads.sort();
+        expected.sort();
+        assert_eq!(
+            heads, expected,
+            "profile {profile}: the batch answers each element's newest trail event, and nothing else"
+        );
+    }
+    // A denial-only fixture has no non-empty trail, and its parity is the point (the batch denies
+    // too); the readable shapes are the other tests'. Every fixture has empty trails (`absent`).
+    assert!(empty > 0, "parity over no empty trail is vacuous");
+    seen
+}
+
 /// Edge trail: an assert + a later reweight event share the same
 /// `payload->>'edge_id'` (NOT a shared `correlation_id` — that's the bug this
 /// test guards against). Both come back ordered by `e.id`. Folding the edge
@@ -267,6 +332,10 @@ async fn edge_trail_keys_on_edge_id_and_survives_fold(pool: sqlx::PgPool) {
         rows_after_fold.len(),
         2,
         "a folded edge's trail is still visible: {rows_after_fold:?}"
+    );
+    assert!(
+        assert_heads_match_trails(&pool).await > 0,
+        "the batch parity covers a readable trail"
     );
 }
 
@@ -377,6 +446,10 @@ async fn edge_trail_carries_the_edges_own_property_events(pool: sqlx::PgPool) {
         "the edge trail is its lifecycle events plus its own property events, in emission \
          order, and nothing owned by anything else: {rows:?}"
     );
+    assert!(
+        assert_heads_match_trails(&pool).await > 0,
+        "the batch parity covers a readable trail"
+    );
 }
 
 /// Node trail: a `resource_created` event (keyed by `resource_id`), a
@@ -465,6 +538,10 @@ async fn node_trail_unions_three_key_shapes_and_gates_by_visibility(pool: sqlx::
         rows_not_visible.is_empty(),
         "a resource not visible to the caller yields no trail: {rows_not_visible:?}"
     );
+    assert!(
+        assert_heads_match_trails(&pool).await > 0,
+        "the batch parity covers a readable trail"
+    );
 }
 
 /// Security regression: the edge trail is denied when an ENDPOINT is not visible,
@@ -529,6 +606,70 @@ async fn edge_trail_denied_when_an_endpoint_is_private(pool: sqlx::PgPool) {
         rows.is_empty(),
         "edge trail denied when an endpoint is private, despite a readable home — its \
          relationship and property events alike: {rows:?}"
+    );
+    assert_heads_match_trails(&pool).await;
+}
+
+/// Each conjunct of the edge gate denies on its own: a private SOURCE (target readable, home
+/// readable) and an unreadable HOME (both endpoints readable) each empty the trail, while an edge
+/// with all three readable shows it. Held for the batch by [`assert_heads_match_trails`], one
+/// witness per conjunct (the private-target witness is the test above).
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn edge_trail_denied_by_a_private_source_or_an_unreadable_home(pool: sqlx::PgPool) {
+    let reader = mk_profile(&pool, "ett-conj-reader").await;
+    let other = mk_profile(&pool, "ett-conj-other").await;
+    let entity = mk_entity(&pool, reader, "ett-conj-entity").await;
+    let ctx = mk_owned_context(&pool, reader, "ett-conj-ctx").await;
+    let other_ctx = mk_owned_context(&pool, other, "ett-conj-other-ctx").await;
+
+    let a1 = create_resource(&pool, "conj a1", "temper://ett/conj/a1").await;
+    let a2 = create_resource(&pool, "conj a2", "temper://ett/conj/a2").await;
+    home_resource(&pool, a1, ctx, reader).await;
+    home_resource(&pool, a2, ctx, reader).await;
+    let private = create_resource(&pool, "conj private", "temper://ett/conj/p").await;
+    home_resource(&pool, private, other_ctx, other).await;
+
+    let edge = |source: Uuid, target: Uuid, home: Uuid| {
+        let pool = pool.clone();
+        async move {
+            let id = Uuid::now_v7();
+            let asserted = insert_event(
+                &pool,
+                "relationship_asserted",
+                entity,
+                home,
+                json!({"edge_id": id, "weight": 1.0}),
+                json!({}),
+            )
+            .await;
+            insert_edge(
+                &pool,
+                id,
+                source,
+                target,
+                "kb_contexts",
+                home,
+                asserted,
+                false,
+            )
+            .await;
+            id
+        }
+    };
+    let private_source = edge(private, a1, ctx).await;
+    let unreadable_home = edge(a1, a2, other_ctx).await;
+    let readable = edge(a1, a2, ctx).await;
+
+    assert!(element_trail_edge(&pool, reader, private_source)
+        .await
+        .is_empty());
+    assert!(element_trail_edge(&pool, reader, unreadable_home)
+        .await
+        .is_empty());
+    assert!(!element_trail_edge(&pool, reader, readable).await.is_empty());
+    assert!(
+        assert_heads_match_trails(&pool).await > 0,
+        "the batch parity covers a readable trail"
     );
 }
 
@@ -603,6 +744,7 @@ async fn edge_trail_denied_when_an_endpoint_is_soft_deleted(pool: sqlx::PgPool) 
         "an edge touching a soft-deleted resource shows no trail, property events included: \
          {rows:?}"
     );
+    assert_heads_match_trails(&pool).await;
 }
 
 /// N3: the trail carries the replay-sufficient `payload` and a humanized
@@ -676,5 +818,120 @@ async fn node_trail_carries_payload_and_actor(pool: sqlx::PgPool) {
         created.payload["resource_id"],
         json!(resource),
         "non-blocks fields survive trimming: {created:?}"
+    );
+    assert!(
+        assert_heads_match_trails(&pool).await > 0,
+        "the batch parity covers a readable trail"
+    );
+}
+
+/// **Webhook deliveries are on no trail.** A `webhook_received` event is `domain`-category and
+/// anchored, and its payload can carry a `resource_id` or an `edge_id` (a delivery quoting the
+/// element it concerns), so only the type exclusion keeps it out. Each webhook event here is the
+/// newest by id on its element. FAILS IF the single node or edge trail reports it, or the batch
+/// position read ends on it rather than on the element's own newest event.
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn webhook_received_is_on_no_trail_and_no_batch_position(pool: sqlx::PgPool) {
+    let profile = mk_profile(&pool, "wh-tester").await;
+    let entity = mk_entity(&pool, profile, "wh-entity").await;
+    let context = mk_owned_context(&pool, profile, "wh-context").await;
+    let src = create_resource(&pool, "wh-src", "temper://wh/src").await;
+    let tgt = create_resource(&pool, "wh-tgt", "temper://wh/tgt").await;
+    home_resource(&pool, src, context, profile).await;
+    home_resource(&pool, tgt, context, profile).await;
+
+    let node_event = insert_event(
+        &pool,
+        "property_set",
+        entity,
+        context,
+        json!({"owner": {"table": "kb_resources", "id": src}, "property_key": "status"}),
+        json!({}),
+    )
+    .await;
+    let edge_id = Uuid::now_v7();
+    let edge_event = insert_event(
+        &pool,
+        "relationship_asserted",
+        entity,
+        context,
+        json!({"edge_id": edge_id, "weight": 1.0}),
+        json!({}),
+    )
+    .await;
+    insert_edge(
+        &pool,
+        edge_id,
+        src,
+        tgt,
+        "kb_contexts",
+        context,
+        edge_event,
+        false,
+    )
+    .await;
+    let node_webhook = insert_event(
+        &pool,
+        "webhook_received",
+        entity,
+        context,
+        json!({"resource_id": src}),
+        json!({}),
+    )
+    .await;
+    let edge_webhook = insert_event(
+        &pool,
+        "webhook_received",
+        entity,
+        context,
+        json!({"edge_id": edge_id}),
+        json!({}),
+    )
+    .await;
+    assert!(node_webhook > node_event && edge_webhook > edge_event);
+
+    let node_trail: Vec<Uuid> = element_trail_node(&pool, profile, src)
+        .await
+        .iter()
+        .map(|r| r.0)
+        .collect();
+    assert_eq!(
+        node_trail,
+        vec![node_event],
+        "the node trail omits the webhook"
+    );
+    let edge_trail: Vec<Uuid> = element_trail_edge(&pool, profile, edge_id)
+        .await
+        .iter()
+        .map(|r| r.0)
+        .collect();
+    assert_eq!(
+        edge_trail,
+        vec![edge_event],
+        "the edge trail omits the webhook"
+    );
+
+    let mut heads = sqlx::query_as::<_, (String, Uuid, Uuid)>(
+        "SELECT element_kind, element_id, event_id \
+           FROM element_trail_heads($1, ARRAY[$2]::uuid[], ARRAY[$3]::uuid[])",
+    )
+    .bind(profile)
+    .bind(src)
+    .bind(edge_id)
+    .fetch_all(&pool)
+    .await
+    .expect("element_trail_heads");
+    heads.sort();
+    assert_eq!(
+        heads,
+        vec![
+            ("edge".to_string(), edge_id, edge_event),
+            ("node".to_string(), src, node_event),
+        ],
+        "the batch ends on each element's own newest event, never on a webhook"
+    );
+    assert!(
+        assert_heads_match_trails(&pool).await > 0,
+        "the batch parity covers a readable trail"
     );
 }

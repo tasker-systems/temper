@@ -116,6 +116,7 @@ const ADMITTED: &[(&str, &str)] = &[
     ("POST", "/api/contexts/{id}/shapes"),       // handlers::data_artifact_shapes::declare_shape
     ("POST", "/api/data-artifacts/ask"),         // handlers::data_artifacts::ask
     ("POST", "/api/facets"),                     // handlers::facets::set_facet
+    ("POST", "/api/graph/elements/positions"),   // handlers::events::element_positions
     ("POST", "/api/ingest"),                     // handlers::ingest::create
     ("POST", "/api/invocations"),                // handlers::invocations::open
     ("POST", "/api/invocations/{id}/close"),     // handlers::invocations::close

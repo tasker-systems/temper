@@ -444,6 +444,18 @@ impl TemperMcpService {
         tools::trail::element_trail(self, &parts, input).await
     }
 
+    #[tool(
+        description = "Read the newest event position, by event id, of many graph elements in one call. For each element (`kind`: node | edge, `element`: a resource ref for a node, an edge UUID for an edge), the last event its trail shows you (the trail orders by id too) — `event_id`, `kind` and `occurred_at` — or `newest: null` where its trail would be empty: the element does not exist, you cannot read it, or it has no event you may see (one answer, as on `element_trail`). One entry per requested element in request order; a duplicate is answered at each occurrence. At most 200 elements per call; an empty list answers no entries. An event id is assigned when the event is appended, not when its transaction commits, so the position orders by id, as the trail does. Read positions before the bodies they version; an unchanged position does not prove an unchanged element, since a write committing after your read can carry an older id.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn element_positions(
+        &self,
+        Parameters(input): Parameters<tools::trail::ElementPositionsInput>,
+        Extension(parts): Extension<http::request::Parts>,
+    ) -> Result<CallToolResult, rmcp::ErrorData> {
+        tools::trail::element_positions(self, &parts, input).await
+    }
+
     // ── Blob (read 2→1, manage 2→1) ────────────────────────────────────
 
     #[tool(

@@ -183,6 +183,11 @@ from temper.generated.models.edge_filter import EdgeFilter
 from temper.generated.models.edge_kind import EdgeKind
 from temper.generated.models.element_event import ElementEvent
 from temper.generated.models.element_kind import ElementKind
+from temper.generated.models.element_position import ElementPosition
+from temper.generated.models.element_position_entry import ElementPositionEntry
+from temper.generated.models.element_positions_request import ElementPositionsRequest
+from temper.generated.models.element_positions_response import ElementPositionsResponse
+from temper.generated.models.element_ref import ElementRef
 from temper.generated.models.embed_dispatch_summary import EmbedDispatchSummary
 from temper.generated.models.embedding_status import EmbeddingStatus
 from temper.generated.models.enforcement_mode import EnforcementMode

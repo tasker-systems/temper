@@ -35,7 +35,9 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 
 use temper_client::error::ClientError;
-use temper_core::types::element_trail::{ElementKind, EventTrail};
+use temper_core::types::element_trail::{
+    ElementKind, ElementPositionsResponse, ElementRef, EventTrail, MAX_ELEMENT_POSITIONS,
+};
 
 use crate::service::{api_error_cause, AcrossAuth, TemperMcpService};
 
@@ -109,6 +111,79 @@ pub async fn element_trail(
     ]))
 }
 
+/// One element of an `element_positions` call: a kind and a ref, exactly as `element_trail` takes
+/// them.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(inline)]
+pub struct ElementPositionsItem {
+    /// `node` (a resource) or `edge` (a relationship).
+    pub kind: ElementKind,
+
+    /// The element ref: a resource ref (UUID or decorated `slug-<uuid>`) for a node, or the
+    /// edge's UUID for an edge. Resolved trailing-UUID-only.
+    pub element: String,
+}
+
+/// MCP input for `element_positions`: the elements whose newest event positions are read.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ElementPositionsInput {
+    /// The elements, at most 200, duplicates counted. Each occurrence is answered, in this order.
+    #[schemars(length(max = 200))]
+    pub elements: Vec<ElementPositionsItem>,
+}
+
+/// Read the newest event position of many elements in one call: for each, the last event its
+/// trail shows the caller (`event_id`, `kind`, `occurred_at`), or `newest: null` where that trail
+/// would be empty.
+///
+/// Forwards to `POST /api/graph/elements/positions` on the caller's own bearer. Each ref is parsed
+/// MCP-locally, and a list over [`MAX_ELEMENT_POSITIONS`] is refused before the wire, as the API
+/// would refuse it; a bad ref names its position in the list.
+pub async fn element_positions(
+    svc: &TemperMcpService,
+    parts: &http::request::Parts,
+    input: ElementPositionsInput,
+) -> Result<CallToolResult, rmcp::ErrorData> {
+    if input.elements.len() > MAX_ELEMENT_POSITIONS {
+        return Err(rmcp::ErrorData::invalid_params(
+            format!(
+                "`elements` may name at most {MAX_ELEMENT_POSITIONS} elements; this names {}",
+                input.elements.len()
+            ),
+            None,
+        ));
+    }
+    let elements = input
+        .elements
+        .iter()
+        .enumerate()
+        .map(|(i, item)| {
+            temper_workflow::operations::parse_ref(&item.element)
+                .map(|r| ElementRef {
+                    kind: item.kind,
+                    id: r.uuid(),
+                })
+                .map_err(|e| {
+                    rmcp::ErrorData::invalid_params(
+                        format!("bad element ref at elements[{i}]: {e}"),
+                        None,
+                    )
+                })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let client = svc.relay_client(parts)?;
+    let positions: ElementPositionsResponse = client
+        .events()
+        .element_positions(&elements)
+        .await
+        .across_auth(|e| map_err(e, "element_positions"))?;
+
+    Ok(CallToolResult::success(vec![
+        rmcp::model::ContentBlock::text(to_text(&positions)),
+    ]))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -149,6 +224,76 @@ mod tests {
         let err = temper_workflow::operations::parse_ref(bad).expect_err("garbage is not a ref");
         let mapped = rmcp::ErrorData::invalid_params(format!("bad element ref: {err}"), None);
         assert_eq!(mapped.code, rmcp::model::ErrorCode::INVALID_PARAMS);
+    }
+
+    /// A service that cannot relay: a call that reaches `relay_client` answers this refusal, so
+    /// a test seeing any other message knows the tool refused before the request went out.
+    fn offline() -> TemperMcpService {
+        TemperMcpService::unavailable(
+            crate::BlobDoor::Closed {
+                refusal: "no blob store".into(),
+            },
+            "the relay is not configured",
+        )
+    }
+
+    fn positions_input(elements: Vec<serde_json::Value>) -> ElementPositionsInput {
+        serde_json::from_value(serde_json::json!({ "elements": elements })).unwrap()
+    }
+
+    fn node(element: &str) -> serde_json::Value {
+        serde_json::json!({ "kind": "node", "element": element })
+    }
+
+    /// FAILS IF more than the cap is sent on rather than refused here, naming the cap and the
+    /// count, or if exactly the cap is refused.
+    #[tokio::test]
+    async fn element_positions_refuses_past_the_cap_before_relaying() {
+        let parts = http::Request::new(()).into_parts().0;
+        let id = uuid::Uuid::now_v7().to_string();
+
+        let over = positions_input(vec![node(&id); MAX_ELEMENT_POSITIONS + 1]);
+        let err = element_positions(&offline(), &parts, over)
+            .await
+            .expect_err("one past the cap is refused");
+        assert_eq!(err.code, rmcp::model::ErrorCode::INVALID_PARAMS);
+        assert_eq!(
+            err.message,
+            format!(
+                "`elements` may name at most {MAX_ELEMENT_POSITIONS} elements; this names {}",
+                MAX_ELEMENT_POSITIONS + 1
+            )
+        );
+
+        let at = positions_input(vec![node(&id); MAX_ELEMENT_POSITIONS]);
+        let err = element_positions(&offline(), &parts, at)
+            .await
+            .expect_err("the offline relay refuses");
+        assert!(
+            err.message.contains("the relay is not configured"),
+            "exactly the cap passes the local check and reaches the relay: {}",
+            err.message
+        );
+    }
+
+    /// FAILS IF a bad ref is sent on rather than refused here, or the refusal does not name the
+    /// position of the bad element.
+    #[tokio::test]
+    async fn element_positions_names_the_position_of_a_bad_ref() {
+        let parts = http::Request::new(()).into_parts().0;
+        let input = positions_input(vec![
+            node(&uuid::Uuid::now_v7().to_string()),
+            node("not-a-ref"),
+        ]);
+        let err = element_positions(&offline(), &parts, input)
+            .await
+            .expect_err("a bad ref is refused");
+        assert_eq!(err.code, rmcp::model::ErrorCode::INVALID_PARAMS);
+        assert!(
+            err.message.starts_with("bad element ref at elements[1]: "),
+            "{}",
+            err.message
+        );
     }
 
     /// Generate the tool input schema the same way rmcp does at runtime. Asserts `ElementKind`
@@ -196,6 +341,27 @@ mod tests {
         assert!(
             names.contains(&"element"),
             "element must be required: {names:?}"
+        );
+    }
+
+    #[test]
+    fn element_positions_schema_caps_the_list_and_inlines_element_kind() {
+        let schema = rmcp_schema_for::<ElementPositionsInput>();
+        let elements = &schema["properties"]["elements"];
+        assert_eq!(
+            elements["maxItems"].as_u64(),
+            Some(MAX_ELEMENT_POSITIONS as u64),
+            "the published cap is the API's: {elements}"
+        );
+        assert!(
+            schema.get("$defs").is_none(),
+            "the declaration is self-contained, no $defs: {schema}"
+        );
+        let item = &elements["items"];
+        assert!(item.get("$ref").is_none(), "items are inlined: {item}");
+        assert!(
+            item["properties"]["kind"].get("$ref").is_none(),
+            "kind must be inlined, not a $ref: {item}"
         );
     }
 }

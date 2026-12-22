@@ -2329,6 +2329,13 @@ const CONSUMES: &[&str] = &[
     "cogmap_foundations",
     "cogmap_list_rows",
     "element_trail_edge",
+    // element_trail_heads — the batch position read (20261221000010): the newest event of each
+    // requested element, under the same gates as element_trail_node / element_trail_edge restated
+    // over sets (resources_visible_to once per call; anchor_readable_by_profile and
+    // endpoint_readable_by_profile per edge). Its parity with the two trails, gate by gate, is
+    // held by tests/e2e element_trail_sql_test.rs (assert_heads_match_trails) and
+    // public_within_test.rs (the_batch_position_read_ends_where_each_readers_trail_ends).
+    "element_trail_heads",
     "element_trail_node",
     "graph_atlas_nodes",
     "graph_atlas_nodes_cogmap",
