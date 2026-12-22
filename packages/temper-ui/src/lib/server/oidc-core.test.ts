@@ -207,7 +207,10 @@ describe('the end-session chain revocation a server advertises', () => {
 		expect(request?.url).not.toContain('rt-secret');
 		expect(request?.init.method).toBe('POST');
 		const body = new URLSearchParams(String(request?.init.body));
-		expect(Object.fromEntries(body)).toEqual({ client_id: 'temper-ui', refresh_token: 'rt-secret' });
+		expect(Object.fromEntries(body)).toEqual({
+			client_id: 'temper-ui',
+			refresh_token: 'rt-secret',
+		});
 	});
 
 	it('sends nothing to a server that does not advertise it', () => {
