@@ -96,8 +96,11 @@ describe('POST /auth/logout', () => {
 			const pending = (async () => {
 				settled = await signOut();
 			})();
-			// The whole provider portion shares one budget; a deadline per call would need twice this.
-			await vi.advanceTimersByTimeAsync(5000);
+			// The whole provider portion shares one 5 s budget: not over before it, over at it.
+			await vi.advanceTimersByTimeAsync(4999);
+			expect(settled).toBeUndefined();
+			await vi.advanceTimersByTimeAsync(1);
+			expect(settled).toEqual({ continueTo: 'https://app.test' });
 			await pending;
 			expect(settled).toEqual({ continueTo: 'https://app.test' });
 			expect(clearSession).toHaveBeenCalledTimes(1);

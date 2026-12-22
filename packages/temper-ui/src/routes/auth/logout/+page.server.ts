@@ -38,7 +38,7 @@ function providerBudget() {
 			PROVIDER_BUDGET_MS,
 		);
 	});
-	// Handled here so an expiry between steps is not an unhandled rejection; each race still sees it.
+	// A guard: every use goes through `race`, which already handles a rejection of `expired`.
 	expired.catch(() => {});
 	return {
 		race: <T>(step: Promise<T>): Promise<T> => Promise.race([step, expired]),
@@ -53,28 +53,37 @@ export const actions: Actions = {
 		const session = await readSession(cookies);
 		clearSession(cookies);
 		const budget = providerBudget();
-
-		if (session?.refreshToken) {
-			try {
-				await budget.race(endRefreshChain(session.refreshToken));
-			} catch (err) {
-				console.error(
-					'sign-out: the provider did not end the refresh chain; the local session is cleared',
-					err instanceof Error ? err.message : String(err),
-				);
-			}
-		}
-
-		let continueTo = APP_BASE_URL;
 		try {
-			continueTo = await budget.race(logoutUrl(APP_BASE_URL));
+			return { continueTo: await askProvider(session?.refreshToken ?? null, budget) };
+		} finally {
+			budget.close();
+		}
+	},
+};
+
+/** Ends the refresh chain where the provider can, and resolves where the browser goes next. */
+async function askProvider(
+	refreshToken: string | null,
+	budget: ReturnType<typeof providerBudget>,
+): Promise<string> {
+	if (refreshToken) {
+		try {
+			await budget.race(endRefreshChain(refreshToken));
 		} catch (err) {
 			console.error(
-				'sign-out: the provider end-session address could not be resolved; returning home',
+				'sign-out: the provider did not end the refresh chain; the local session is cleared',
 				err instanceof Error ? err.message : String(err),
 			);
 		}
-		budget.close();
-		return { continueTo };
-	},
-};
+	}
+
+	try {
+		return await budget.race(logoutUrl(APP_BASE_URL));
+	} catch (err) {
+		console.error(
+			'sign-out: the provider end-session address could not be resolved; returning home',
+			err instanceof Error ? err.message : String(err),
+		);
+		return APP_BASE_URL;
+	}
+}
