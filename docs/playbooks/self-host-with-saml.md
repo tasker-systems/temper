@@ -368,9 +368,11 @@ Browser ──▶ /oauth/authorize ──▶ /oauth/oidc/login ──(PKCE + non
 2. Set `AS_OIDC_CLIENT_SECRET` to the application's client secret, on the same project or
    processes as the other `AS_*` variables. Scope it to production: a preview deployment needs no
    upstream secret. The secret is never stored in the database.
-3. Set the connector through the operator door. `--issuer` is the provider's issuer exactly as its
-   `id_token`s carry `iss`, trailing slash included. `--provider-tag` must equal `temper-api`'s
-   `AUTH_PROVIDER_NAME`, the name its subjects resolve under:
+3. Set `AUTH_PROVIDER_NAME` where the authorization server runs as well as on `temper-api`, to
+   the same value. The AS compares the connector's provider tag with it before serving a sign-in.
+4. Set the connector through the operator door. `--issuer` is the provider's issuer exactly as its
+   `id_token`s carry `iss`, trailing slash included. `--provider-tag` must equal
+   `AUTH_PROVIDER_NAME`, the name subjects resolve under:
 
    ```sh
    temper admin oidc set upstream \
@@ -386,15 +388,20 @@ Browser ──▶ /oauth/authorize ──▶ /oauth/oidc/login ──(PKCE + non
 
 The AS discovers the provider's endpoints and keys from `<issuer>/.well-known/openid-configuration`,
 and refuses a discovery document that names another issuer. It accepts an `id_token` only with an
-asymmetric signature by a key from that JWKS, `iss` equal to the connector's issuer, `aud` and
-`azp` naming the client id, an unexpired `exp`, and the nonce it sent. The `id_token`'s `sub`
+asymmetric signature by a key from that JWKS, `iss` equal to the connector's issuer, `aud`
+containing the client id (and `azp` equal to it when `aud` names several audiences or `azp` is
+present), an unexpired `exp`, a recent `iat`, and the nonce it sent. The `id_token`'s `sub`
 becomes the token `sub` unchanged, so a person who already signs in through this provider resolves
-to the same profile. An email is required. The upstream's `email_verified` is not believed, so the
+to the same profile. Because subjects resolve under `AUTH_PROVIDER_NAME`, the provider must issue
+them from the namespace that name already holds: a provider whose subjects could equal another
+system's under the same name would sign one person in as another. An email is required. The upstream's `email_verified` is not believed, so the
 email counts as unverified.
 
 Both OIDC routes answer `503` while `AS_OIDC_CLIENT_SECRET` is unset, or while
 `AUTH_PROVIDER_NAME` is unset or differs from the connector's provider tag. A rejected `id_token`
-answers `400` and issues no code.
+answers `400` and issues no code. A deployment whose database holds an active connector but whose
+environment holds no upstream secret, such as a preview on a copy of production's database,
+answers `503` at sign-in rather than falling back to SAML.
 
 ## Environment variables
 

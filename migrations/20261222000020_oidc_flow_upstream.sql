@@ -8,8 +8,14 @@
 --
 -- `upstream_nonce` and `upstream_code_verifier` hold the OIDC nonce and the PKCE verifier this
 -- authorization server presents to the upstream provider for one flow. Both are written at
--- /oauth/oidc/login, read once at /oauth/oidc/callback, and cleared when the flow's code is bound.
+-- /oauth/oidc/login, read at /oauth/oidc/callback, and cleared when the flow's code is bound.
 -- They are NULL on every SAML flow.
+--
+-- lock_timeout: both ALTERs take ACCESS EXCLUSIVE on kb_oauth_flow, which every authorize, callback
+-- and token request writes. Waiting behind a long one would queue all of them behind this
+-- migration; bounded, it fails instead and is re-run.
+
+SET LOCAL lock_timeout = '500ms';
 
 ALTER TABLE kb_oauth_flow
     ADD COLUMN upstream_nonce TEXT,

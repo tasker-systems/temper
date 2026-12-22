@@ -45,6 +45,10 @@ interface UpstreamStub {
   idToken: (nonce: string) => Promise<string>;
   /** Every request the stub answered, in order. */
   calls: { url: string; init?: RequestInit }[];
+  /** Each upstream code issued, with the nonce and PKCE challenge its authorization request sent. */
+  codes: Map<string, { nonce: string; challenge: string }>;
+  /** A token endpoint answer that replaces the normal one, when a test sets it. */
+  tokenResponse?: () => Response;
 }
 
 function authorizeRequest(): Request {
@@ -112,16 +116,34 @@ describe("OIDC upstream sign-in", () => {
     };
   }
 
-  /** authorize → login; answers the relay state and the upstream authorization URL. */
-  async function startSignIn(): Promise<{ rs: string; upstream: URL }> {
-    const auth = await handleAuthorize(authorizeRequest(), db);
-    const rs = relayStateOf(auth);
-    const login = await handleOidcLogin(new Request(`https://as/oauth/oidc/login?rs=${rs}`), db);
-    expect(login.status).toBe(302);
-    return { rs, upstream: new URL(login.headers.get("location") as string) };
+  /**
+   * Plays the upstream authorization endpoint for a login redirect: issues a code bound to the
+   * nonce and PKCE challenge that redirect carried, as a provider does.
+   */
+  function issueUpstreamCode(upstream: URL): string {
+    const code = `upstream-code-${stub.codes.size + 1}`;
+    stub.codes.set(code, {
+      nonce: upstream.searchParams.get("nonce") as string,
+      challenge: upstream.searchParams.get("code_challenge") as string,
+    });
+    return code;
   }
 
-  function callback(rs: string, code = "upstream-code"): Request {
+  /** login for an existing relay state; answers the upstream code its redirect earns. */
+  async function login(rs: string): Promise<{ code: string; upstream: URL }> {
+    const res = await handleOidcLogin(new Request(`https://as/oauth/oidc/login?rs=${rs}`), db);
+    expect(res.status).toBe(302);
+    const upstream = new URL(res.headers.get("location") as string);
+    return { code: issueUpstreamCode(upstream), upstream };
+  }
+
+  /** authorize → login; answers the relay state, the upstream URL and the upstream code. */
+  async function startSignIn(): Promise<{ rs: string; upstream: URL; code: string }> {
+    const rs = relayStateOf(await handleAuthorize(authorizeRequest(), db));
+    return { rs, ...(await login(rs)) };
+  }
+
+  function callback(rs: string, code: string): Request {
     return new Request(
       `${CALLBACK}?code=${encodeURIComponent(code)}&state=${encodeURIComponent(rs)}`,
     );
@@ -164,8 +186,8 @@ describe("OIDC upstream sign-in", () => {
       },
       idToken: (nonce) => signIdToken(goodClaims(nonce)),
       calls: [],
+      codes: new Map(),
     };
-    // The nonce the login sent, read back when the token endpoint is asked for an id_token.
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
@@ -179,10 +201,24 @@ describe("OIDC upstream sign-in", () => {
           return Response.json({ keys: [upstreamJwk] });
         }
         if (url === TOKEN_URL) {
-          const rows = await sql`SELECT upstream_nonce FROM kb_oauth_flow
-                                 WHERE upstream_nonce IS NOT NULL`;
-          const nonce = (rows[0]?.upstream_nonce as string | undefined) ?? "";
-          return Response.json({ id_token: await stub.idToken(nonce), token_type: "Bearer" });
+          if (stub.tokenResponse) {
+            return stub.tokenResponse();
+          }
+          // A code redeems only with the verifier whose challenge its authorization request sent,
+          // and answers an id_token carrying that request's nonce.
+          const form = new URLSearchParams(String(init?.body));
+          const issued = stub.codes.get(form.get("code") ?? "");
+          const verifier = form.get("code_verifier") ?? "";
+          if (
+            !issued ||
+            createHash("sha256").update(verifier).digest("base64url") !== issued.challenge
+          ) {
+            return Response.json({ error: "invalid_grant" }, { status: 400 });
+          }
+          return Response.json({
+            id_token: await stub.idToken(issued.nonce),
+            token_type: "Bearer",
+          });
         }
         return new Response("unexpected upstream call", { status: 599 });
       }),
@@ -285,8 +321,8 @@ describe("OIDC upstream sign-in", () => {
     });
 
     it("redeems the upstream code, verifies the id_token, and the client's code mints a token for the upstream sub", async () => {
-      const { rs } = await startSignIn();
-      const res = await handleOidcCallback(callback(rs), db);
+      const { rs, code: upstreamCode } = await startSignIn();
+      const res = await handleOidcCallback(callback(rs, upstreamCode), db);
       expect(res.status).toBe(302);
       const loc = new URL(res.headers.get("location") as string);
       expect(loc.origin + loc.pathname).toBe(REDIRECT_URI);
@@ -298,19 +334,27 @@ describe("OIDC upstream sign-in", () => {
       const tokenCall = stub.calls.find((c) => c.url === TOKEN_URL);
       const form = new URLSearchParams(String(tokenCall?.init?.body));
       expect(form.get("grant_type")).toBe("authorization_code");
-      expect(form.get("code")).toBe("upstream-code");
+      expect(form.get("code")).toBe(upstreamCode);
       expect(form.get("redirect_uri")).toBe(CALLBACK);
       expect(form.get("client_id")).toBe(CLIENT_ID);
       expect(form.get("client_secret")).toBe(CLIENT_SECRET);
       expect(form.get("code_verifier")).toBeTruthy();
 
       // The upstream secrets do not outlive the bind.
-      const row = await sql`SELECT status, upstream_nonce, upstream_code_verifier FROM kb_oauth_flow
-                            WHERE relay_state = ${rs}`;
-      expect(row[0]).toEqual({
+      const row = await flowRow(rs);
+      expect(row).toMatchObject({
         status: "code_issued",
         upstream_nonce: null,
         upstream_code_verifier: null,
+      });
+      // The upstream asserted email_verified, and the flow still records the email as unverified.
+      // The shared bind stores the claims as a JSON string inside jsonb; read them as the token
+      // endpoint does.
+      const claims = typeof row.claims === "string" ? JSON.parse(row.claims) : row.claims;
+      expect(claims).toEqual({
+        sub: "google-oauth2|1234567890",
+        email: "member@example.com",
+        email_verified: false,
       });
 
       const tok = await handleToken(
@@ -332,12 +376,28 @@ describe("OIDC upstream sign-in", () => {
       });
       expect(payload.sub).toBe("google-oauth2|1234567890");
       expect(payload.email).toBe("member@example.com");
+      expect(payload.email_verified).toBe(false);
+    });
+
+    it("redeems only the newest login's code: a second login supersedes the first", async () => {
+      const { rs, code: first } = await startSignIn();
+      const { code: second } = await login(rs);
+      expect((await handleOidcCallback(callback(rs, first), db)).status).toBe(400);
+      expect((await flowRow(rs)).status).toBe("pending_oidc");
+      expect((await handleOidcCallback(callback(rs, second), db)).status).toBe(302);
+    });
+
+    it("accepts a token for several audiences whose azp is this client", async () => {
+      stub.idToken = (n) =>
+        signIdToken({ ...goodClaims(n), aud: [CLIENT_ID, "someone-else"], azp: CLIENT_ID });
+      const { rs, code } = await startSignIn();
+      expect((await handleOidcCallback(callback(rs, code), db)).status).toBe(302);
     });
 
     it("authenticates with client_secret_basic when the provider does not list client_secret_post", async () => {
       stub.discovery.token_endpoint_auth_methods_supported = ["client_secret_basic"];
-      const { rs } = await startSignIn();
-      expect((await handleOidcCallback(callback(rs), db)).status).toBe(302);
+      const { rs, code } = await startSignIn();
+      expect((await handleOidcCallback(callback(rs, code), db)).status).toBe(302);
       const tokenCall = stub.calls.find((c) => c.url === TOKEN_URL);
       const headers = tokenCall?.init?.headers as Record<string, string>;
       expect(headers.authorization).toBe(
@@ -365,6 +425,13 @@ describe("OIDC upstream sign-in", () => {
         (n) => signIdToken({ ...goodClaims(n), iat: now() - 900, exp: now() - 600 }),
       ],
       ["no email", (n) => signIdToken({ ...goodClaims(n), email: undefined })],
+      ["no iat", (n) => signIdToken({ ...goodClaims(n), iat: undefined })],
+      [
+        "an iat older than a pending flow",
+        (n) => signIdToken({ ...goodClaims(n), iat: now() - 1200, exp: now() + 300 }),
+      ],
+      ["an iat in the future", (n) => signIdToken({ ...goodClaims(n), iat: now() + 600 })],
+      ["an nbf in the future", (n) => signIdToken({ ...goodClaims(n), nbf: now() + 600 })],
       [
         "a signature by a key outside the JWKS",
         async (n) =>
@@ -381,17 +448,44 @@ describe("OIDC upstream sign-in", () => {
       ],
     ])("rejects an id_token with %s and binds no code", async (_why, idToken) => {
       stub.idToken = idToken;
-      const { rs } = await startSignIn();
-      const res = await handleOidcCallback(callback(rs), db);
+      const { rs, code } = await startSignIn();
+      const res = await handleOidcCallback(callback(rs, code), db);
       expect(res.status).toBe(400);
       expect((await flowRow(rs)).status).toBe("pending_oidc");
     });
 
+    it.each<[string, () => Response]>([
+      ["an error status", () => new Response("upstream failure", { status: 500 })],
+      ["no id_token", () => Response.json({ access_token: "a", token_type: "Bearer" })],
+      ["a body that is not JSON", () => new Response("not json")],
+    ])("rejects a token endpoint answer with %s and binds no code", async (_why, answer) => {
+      stub.tokenResponse = answer;
+      const { rs, code } = await startSignIn();
+      expect((await handleOidcCallback(callback(rs, code), db)).status).toBe(400);
+      expect((await flowRow(rs)).status).toBe("pending_oidc");
+    });
+
+    it("answers 503 when the connector is deactivated between login and callback", async () => {
+      const { rs, code } = await startSignIn();
+      await sql`UPDATE kb_oidc_idp SET is_active = false`;
+      expect((await handleOidcCallback(callback(rs, code), db)).status).toBe(503);
+      expect(stub.calls.some((c) => c.url === TOKEN_URL)).toBe(false);
+      expect((await flowRow(rs)).status).toBe("pending_oidc");
+    });
+
+    it("refuses a callback for an expired flow without calling the token endpoint", async () => {
+      const { rs, code } = await startSignIn();
+      await sql`UPDATE kb_oauth_flow SET expires_at = now() - interval '1 second'
+                WHERE relay_state = ${rs}`;
+      expect((await handleOidcCallback(callback(rs, code), db)).status).toBe(400);
+      expect(stub.calls.some((c) => c.url === TOKEN_URL)).toBe(false);
+    });
+
     it("rejects when the discovery document names another issuer", async () => {
-      const { rs } = await startSignIn();
+      const { rs, code } = await startSignIn();
       clearUpstreamCaches();
       stub.discovery.issuer = "https://upstream.example.com";
-      const res = await handleOidcCallback(callback(rs), db);
+      const res = await handleOidcCallback(callback(rs, code), db);
       expect(res.status).toBe(400);
       expect(stub.calls.some((c) => c.url === TOKEN_URL)).toBe(false);
       expect((await flowRow(rs)).status).toBe("pending_oidc");
@@ -402,7 +496,15 @@ describe("OIDC upstream sign-in", () => {
       const rs = relayStateOf(await handleAuthorize(authorizeRequest(), db));
       const res = await handleOidcLogin(new Request(`https://as/oauth/oidc/login?rs=${rs}`), db);
       expect(res.status).toBe(503);
-      expect((await flowRow(rs)).upstream_nonce).toBeNull();
+      expect(res.headers.get("location")).toBeNull();
+    });
+
+    it("refuses the login when the discovery document names a non-https endpoint", async () => {
+      stub.discovery.authorization_endpoint = "http://upstream.example.com/authorize";
+      const rs = relayStateOf(await handleAuthorize(authorizeRequest(), db));
+      const res = await handleOidcLogin(new Request(`https://as/oauth/oidc/login?rs=${rs}`), db);
+      expect(res.status).toBe(503);
+      expect(res.headers.get("location")).toBeNull();
     });
 
     it("rejects an upstream error and an unknown state without calling the token endpoint", async () => {
@@ -412,22 +514,22 @@ describe("OIDC upstream sign-in", () => {
         db,
       );
       expect(refused.status).toBe(400);
-      const unknown = await handleOidcCallback(callback("not-a-relay-state"), db);
+      const unknown = await handleOidcCallback(callback("not-a-relay-state", "any-code"), db);
       expect(unknown.status).toBe(400);
       expect(stub.calls.some((c) => c.url === TOKEN_URL)).toBe(false);
     });
 
     it("binds a flow once: a second callback for the same state is refused", async () => {
-      const { rs } = await startSignIn();
-      expect((await handleOidcCallback(callback(rs), db)).status).toBe(302);
-      expect((await handleOidcCallback(callback(rs), db)).status).toBe(400);
+      const { rs, code } = await startSignIn();
+      expect((await handleOidcCallback(callback(rs, code), db)).status).toBe(302);
+      expect((await handleOidcCallback(callback(rs, code), db)).status).toBe(400);
     });
 
     it("never binds a SAML flow, and the SAML bind never takes an OIDC flow", async () => {
       await sql`UPDATE kb_oidc_idp SET is_active = false`;
       const samlRs = relayStateOf(await handleAuthorize(authorizeRequest(), db));
       await sql`UPDATE kb_oidc_idp SET is_active = true`;
-      expect((await handleOidcCallback(callback(samlRs), db)).status).toBe(400);
+      expect((await handleOidcCallback(callback(samlRs, "any-code"), db)).status).toBe(400);
       expect((await flowRow(samlRs)).status).toBe("pending_saml");
 
       const { rs } = await startSignIn();

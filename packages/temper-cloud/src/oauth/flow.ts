@@ -25,6 +25,9 @@ function normalizeTimestamp(value: unknown): string {
   return value instanceof Date ? value.toISOString() : String(value);
 }
 
+/** How long a freshly-issued authorization code stays redeemable at /oauth/token. */
+export const CODE_TTL_SECONDS = 300;
+
 /**
  * Which upstream a pending flow awaits: the SAML ACS binds only `pending_saml` flows and the OIDC
  * callback only `pending_oidc` ones.

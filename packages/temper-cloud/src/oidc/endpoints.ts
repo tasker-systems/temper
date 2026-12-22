@@ -4,9 +4,8 @@
 import { createHash } from "node:crypto";
 import type { NeonClient } from "../db.js";
 import { logger } from "../logger.js";
-import { CODE_TTL_SECONDS } from "../oauth/endpoints.js";
 import { requireEnv } from "../oauth/env.js";
-import { bindCodeToFlow } from "../oauth/flow.js";
+import { bindCodeToFlow, CODE_TTL_SECONDS } from "../oauth/flow.js";
 import { type MintedClaims, newOpaqueToken } from "../oauth/mint.js";
 import {
   RESOLVE_CHANNEL,
@@ -66,7 +65,8 @@ async function activeServableConnector(
 
 /**
  * `GET /oauth/oidc/login?rs=<relay_state>` — stamps a fresh nonce and PKCE verifier on the pending
- * flow and redirects the browser to the upstream provider's authorization endpoint.
+ * flow and redirects the browser to the upstream provider's authorization endpoint. The flow is
+ * stamped before anything is fetched upstream, so an unknown relay state costs no outbound call.
  */
 export async function handleOidcLogin(req: Request, db: NeonClient): Promise<Response> {
   const rs = new URL(req.url).searchParams.get("rs");
@@ -80,6 +80,12 @@ export async function handleOidcLogin(req: Request, db: NeonClient): Promise<Res
   }
   const { connector } = active.value;
 
+  const nonce = newOpaqueToken();
+  const codeVerifier = newOpaqueToken();
+  if (!(await stampUpstreamSecrets(db, rs, { nonce, codeVerifier }))) {
+    return badRequest("unknown or expired sign-in");
+  }
+
   let discovery: Awaited<ReturnType<typeof discover>>;
   try {
     discovery = await discover(connector.issuer);
@@ -89,12 +95,6 @@ export async function handleOidcLogin(req: Request, db: NeonClient): Promise<Res
       "OIDC login: upstream discovery failed",
     );
     return serviceUnavailable("the upstream sign-in provider is unavailable");
-  }
-
-  const nonce = newOpaqueToken();
-  const codeVerifier = newOpaqueToken();
-  if (!(await stampUpstreamSecrets(db, rs, { nonce, codeVerifier }))) {
-    return badRequest("unknown or expired sign-in");
   }
 
   return redirect(

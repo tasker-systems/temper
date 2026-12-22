@@ -18,6 +18,7 @@ import { isRedirectUriAllowed, loadClientRegistry } from "./clients.js";
 import { requireEnv, servedAudiences } from "./env.js";
 import {
   bindCodeToFlow,
+  CODE_TTL_SECONDS,
   consumeCode,
   createPendingFlow,
   endRefreshChain,
@@ -47,8 +48,6 @@ import { resolvePrincipal } from "./resolve.js";
 
 /** How long a pending flow (awaiting the IdP round-trip) stays valid. */
 const PENDING_FLOW_TTL_SECONDS = 600;
-/** How long a freshly-issued authorization code stays redeemable at /oauth/token. */
-export const CODE_TTL_SECONDS = 300;
 /**
  * How long a consumed SAML assertion ID is retained in the replay guard — stamped as the row's
  * `expires_at` at the `guardReplay` call site below.

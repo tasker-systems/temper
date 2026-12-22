@@ -10,8 +10,9 @@ to `/oauth/oidc/login`, which redirects to the upstream's authorization endpoint
 a nonce and the flow's relay state, requesting `openid email profile` and no API audience. The
 upstream returns to `/oauth/oidc/callback`, which redeems the code at the upstream token endpoint
 and verifies the `id_token`: an asymmetric signature by a key from the upstream's JWKS, `iss` equal
-to the connector's issuer byte for byte, `aud` and `azp` naming the connector's client id, an
-unexpired `exp`, and the flow's nonce. Every upstream endpoint and key is discovered from the
+to the connector's issuer byte for byte, `aud` containing the connector's client id (with `azp`
+equal to it when present or when `aud` names several audiences), an unexpired `exp`, an `iat` no
+older than a pending flow and not in the future, and the flow's nonce. Every upstream endpoint and key is discovered from the
 connector's issuer, whose discovery document must name that same issuer. The `id_token`'s `sub`
 passes through unchanged, an email is required, and the email counts as unverified. The callback
 then resolves the principal and issues the authorization code exactly as the SAML ACS does.

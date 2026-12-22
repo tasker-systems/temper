@@ -222,7 +222,7 @@ declared_count = 180
 "kb_oauth_refresh_tokens.token_hash"              = { disposition = "credential", note = "hashed refresh token" }
 "kb_oauth_flow.code_hash"                         = { disposition = "credential", note = "hashed authorization code" }
 "kb_oauth_flow.oauth_state"                       = { disposition = "credential", note = "client anti-forgery state" }
-"kb_oauth_flow.relay_state"                       = { disposition = "credential", note = "SAML RelayState nonce" }
+"kb_oauth_flow.relay_state"                       = { disposition = "credential", note = "SAML RelayState and OIDC state nonce" }
 "kb_oauth_flow.upstream_code_verifier"            = { disposition = "credential", note = "PKCE verifier presented to the OIDC upstream" }
 "kb_oauth_flow.upstream_nonce"                    = { disposition = "credential", note = "OIDC nonce sent to the upstream" }
 "kb_slack_link_intents.state_nonce"               = { disposition = "credential", note = "OAuth state nonce" }

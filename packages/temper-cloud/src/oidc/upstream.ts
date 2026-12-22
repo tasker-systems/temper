@@ -12,6 +12,11 @@ const DISCOVERY_TTL_MS = 10 * 60 * 1000;
 /** Clock skew tolerated on an id_token's `exp`, `iat` and `nbf`. */
 const CLOCK_TOLERANCE_SECONDS = 60;
 /**
+ * The oldest an id_token's `iat` may be: the pending flow's lifetime, since a token issued before
+ * its flow was created cannot answer that flow's nonce. An `iat` in the future is refused too.
+ */
+const MAX_ID_TOKEN_AGE_SECONDS = 600;
+/**
  * The id_token signature algorithms accepted: asymmetric only. A symmetric (HS*) token would be
  * keyed by the client secret, which this side also holds, and `none` signs nothing.
  */
@@ -38,6 +43,23 @@ export interface OidcDiscovery {
   token_endpoint: string;
   jwks_uri: string;
   token_endpoint_auth_methods_supported?: string[];
+}
+
+/**
+ * A response body parsed as a JSON object. A body that is not one is refused with a fixed message:
+ * a parser's own message quotes the body, and a token response's body holds credentials.
+ */
+async function readJsonObject(res: Response, what: string): Promise<Record<string, unknown>> {
+  let parsed: unknown;
+  try {
+    parsed = await res.json();
+  } catch {
+    throw new Error(`${what} answered a body that is not JSON`);
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new Error(`${what} answered a body that is not a JSON object`);
+  }
+  return parsed as Record<string, unknown>;
 }
 
 const discoveryCache = new Map<string, { doc: OidcDiscovery; fetchedAt: number }>();
@@ -79,12 +101,13 @@ export async function discover(issuer: string): Promise<OidcDiscovery> {
   const url = `${issuer.replace(/\/+$/, "")}/.well-known/openid-configuration`;
   const res = await fetch(url, {
     headers: { accept: "application/json" },
+    redirect: "error",
     signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
   });
   if (!res.ok) {
     throw new Error(`OIDC discovery answered ${res.status}`);
   }
-  const raw = (await res.json()) as Record<string, unknown>;
+  const raw = await readJsonObject(res, "OIDC discovery");
   if (raw.issuer !== issuer) {
     throw new Error("OIDC discovery: the document's issuer differs from the connector's issuer");
   }
@@ -179,16 +202,18 @@ export async function exchangeCode(
       "OIDC token endpoint supports neither client_secret_post nor client_secret_basic",
     );
   }
+  // Never followed: a redirected POST would carry the code, the verifier and the secret elsewhere.
   const res = await fetch(discovery.token_endpoint, {
     method: "POST",
     headers,
     body: body.toString(),
+    redirect: "error",
     signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
   });
   if (!res.ok) {
     throw new Error(`OIDC token endpoint answered ${res.status}`);
   }
-  const json = (await res.json()) as { id_token?: unknown };
+  const json = await readJsonObject(res, "OIDC token endpoint");
   if (typeof json.id_token !== "string" || json.id_token === "") {
     throw new Error("OIDC token response carries no id_token");
   }
@@ -198,7 +223,8 @@ export async function exchangeCode(
 /**
  * Verifies an id_token (OpenID Connect Core §3.1.3.7): an accepted asymmetric signature by a key in
  * the discovered JWKS, `iss` equal to the connector's issuer, `aud` containing its client id, an
- * unexpired `exp`, an `iat`, and a `nonce` equal to the one this flow sent. A token addressed to
+ * unexpired `exp`, an `iat` neither in the future nor older than a pending flow, any `nbf` passed,
+ * and a `nonce` equal to the one this flow sent. A token addressed to
  * several audiences must name this client as its `azp`, and any `azp` present must be this client.
  */
 export async function verifyIdToken(
@@ -213,6 +239,7 @@ export async function verifyIdToken(
     algorithms: ACCEPTED_ID_TOKEN_ALGS,
     requiredClaims: ["sub", "exp", "iat", "nonce"],
     clockTolerance: CLOCK_TOLERANCE_SECONDS,
+    maxTokenAge: MAX_ID_TOKEN_AGE_SECONDS,
   });
   if (payload.nonce !== expectedNonce) {
     throw new Error("id_token nonce differs from the flow's nonce");
