@@ -35,6 +35,9 @@ describe("mapIdTokenToClaims", () => {
     expect(verified("auth0|abcd", true)).toBe(false);
     expect(verified("xgoogle-oauth2|1234", true)).toBe(false);
     expect(verified("google-oauth2|1234", true, [])).toBe(false);
+    // An empty prefix matches nothing, and any one of several prefixes is enough.
+    expect(verified("auth0|abcd", true, [""])).toBe(false);
+    expect(verified("google-oauth2|1234", true, ["github|", "google-oauth2|"])).toBe(true);
   });
 
   it("refuses an id_token without a sub or an email", () => {

@@ -46,7 +46,7 @@ async fn a_google_and_an_auth0_member_each_resolve_to_their_existing_profile(poo
     let auth0 = sign_in(&pool, "auth0|a-1", "a@example.test", true).await;
 
     assert_eq!(
-        sign_in(&pool, "google-oauth2|g-1", "g@example.test", true).await,
+        sign_in(&pool, "google-oauth2|g-1", "g@example.test", false).await,
         google
     );
     assert_eq!(

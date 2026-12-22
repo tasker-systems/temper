@@ -383,10 +383,10 @@ Browser ──▶ /oauth/authorize ──▶ /oauth/oidc/login ──(PKCE + non
      --active
    ```
 
-   `--verified-email-prefix` (repeatable) names the `sub` prefixes whose upstream `email_verified`
-   is believed; see below. Without `--active` the connector is written inactive. `temper admin oidc list` shows it, and
-   `temper admin oidc remove upstream` removes it. Each change is recorded on the admin ledger as
-   `oidc_connector_changed`.
+   `--verified-email-prefix` (repeatable) names the `sub` prefixes whose upstream
+   `email_verified` is believed; see below. Without `--active` the connector is written inactive.
+   `temper admin oidc list` shows it, and `temper admin oidc remove upstream` removes it. Each
+   change is recorded on the admin ledger as `oidc_connector_changed`.
 
 The AS discovers the provider's endpoints and keys from `<issuer>/.well-known/openid-configuration`,
 and refuses a discovery document that names another issuer. It accepts an `id_token` only with an
@@ -401,12 +401,19 @@ system's under the same name would sign one person in as another. An email is re
 
 The email counts as verified only when the `id_token` carries `email_verified: true` (an absent
 claim, or any other value, is false) **and** its `sub` starts with one of the connector's
-verified-email prefixes. List only the subject families whose provider proves the address it
-reports. For an Auth0 tenant that is `google-oauth2|`, and never `auth0|`: a database connection's
-sign-up does not prove the address. The difference matters on a sign-in whose subject has no
+verified-email prefixes. Each prefix names a subject family the provider controls, delimiter
+included (`google-oauth2|`, not `google`), so that no one can choose a `sub` that matches it. List
+only the families whose upstream proves the address it reports. For an Auth0 tenant that is
+`google-oauth2|`, and never `auth0|`: a tenant can set a database-connection user's
+`email_verified` without the user proving the address, by an import or through the Management
+API. A prefix means nothing for an upstream whose subjects carry no such family. The difference
+matters on a sign-in whose subject has no
 profile link yet. A verified email joins it to the profile that already holds that verified
 address. An unverified one never does, and the sign-in gets a new profile. A subject that is
-already linked resolves to its profile either way.
+already linked resolves to its profile either way. A stored link is marked verified only by a
+verified sign-in, and invitation redemption reads that mark: a member whose sign-ins never count as
+verified cannot redeem an email invitation. Removing a prefix takes effect at each person's next
+sign-in; a refresh keeps the claims its chain was minted with.
 
 Both OIDC routes answer `503` while `AS_OIDC_CLIENT_SECRET` is unset, or while
 `AUTH_PROVIDER_NAME` is unset or differs from the connector's provider tag. A rejected `id_token`
