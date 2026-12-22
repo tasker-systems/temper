@@ -1,5 +1,5 @@
 import type postgres from "postgres";
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { NeonClient } from "../../../src/db.js";
 import { verifyDcrClientSecret } from "../../../src/oauth/register.js";
 import { makeTestDb, truncateOauthTables } from "../helpers/oauth-db.js";
@@ -22,6 +22,11 @@ describe("DCR persistence (kb_oauth_dcr_clients)", () => {
 
   beforeEach(async () => {
     await truncateOauthTables(sql);
+    process.env.AS_DCR_CONNECT_ENABLED = "true";
+  });
+
+  afterEach(() => {
+    delete process.env.AS_DCR_CONNECT_ENABLED;
   });
 
   async function registerConnectClient(): Promise<{ clientId: string; secret: string }> {
@@ -64,6 +69,27 @@ describe("DCR persistence (kb_oauth_dcr_clients)", () => {
 
     expect(await verifyDcrClientSecret(db, clientId, secret)).toBe(true);
     expect(await verifyDcrClientSecret(db, clientId, "wrong-secret")).toBe(false);
+  });
+
+  it("refuses a Connect-class registration with 400 and writes no row when AS_DCR_CONNECT_ENABLED is unset", async () => {
+    delete process.env.AS_DCR_CONNECT_ENABLED;
+    const res = await handleClientRegistration(
+      new Request("https://as.test/oauth/clients", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          client_name: "probe connector",
+          redirect_uris: ["https://connect.vercel.com/callback"],
+          grant_types: ["client_credentials"],
+          token_endpoint_auth_method: "client_secret_basic",
+        }),
+      }),
+      db,
+    );
+
+    expect(res.status).toBe(400);
+    const rows = await sql`SELECT 1 FROM kb_oauth_dcr_clients`;
+    expect(rows).toHaveLength(0);
   });
 
   it("never touches kb_machine_clients — the store disjointness is the containment boundary", async () => {

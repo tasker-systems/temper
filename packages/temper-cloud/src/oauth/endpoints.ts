@@ -41,7 +41,7 @@ import {
   recordChannelFailure,
   recordChannelSuccess,
 } from "./reconcile-health.js";
-import { dcrClientGrants, verifyDcrClientSecret } from "./register.js";
+import { connectClassEnabled, dcrClientGrants, verifyDcrClientSecret } from "./register.js";
 import { resolvePrincipal } from "./resolve.js";
 
 /** How long a pending flow (awaiting the IdP round-trip) stays valid. */
@@ -848,10 +848,15 @@ export async function handleToken(req: Request, db: NeonClient): Promise<Respons
       );
     }
     // Not a machine principal. A DCR-registered (Connect) client mints the same claim shape
-    // plus the scope it asked for — the through-path probe's measurement. Its registered
-    // grants gate the mint (the store's own record, not an env allowlist), and the requested
-    // scope rides the token verbatim: enscoping is Phase 1's decision, measured here.
-    if (await verifyDcrClientSecret(db, creds.clientId, creds.clientSecret)) {
+    // plus the scope it asked for — the through-path probe's measurement — and only while the
+    // instance has the Connect class open (`connectClassEnabled`); closed, its credentials are
+    // not looked up and the answer is the same `invalid_client` as an unknown client. Its
+    // registered grants gate the mint (the store's own record, not an env allowlist), and the
+    // requested scope rides the token verbatim: enscoping is Phase 1's decision, measured here.
+    if (
+      (await connectClassEnabled()) &&
+      (await verifyDcrClientSecret(db, creds.clientId, creds.clientSecret))
+    ) {
       const grants = await dcrClientGrants(db, creds.clientId);
       if (!grants?.includes("client_credentials")) {
         return oauthError("unauthorized_client", 401);

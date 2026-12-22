@@ -293,12 +293,14 @@ describe("client_credentials grant — DCR (Connect) clients", () => {
 
   afterAll(async () => {
     await sql.end();
+    delete process.env.AS_DCR_CONNECT_ENABLED;
   });
 
   beforeEach(async () => {
     await sql`TRUNCATE kb_machine_clients CASCADE`;
     await sql`TRUNCATE kb_oauth_dcr_clients`;
     await sql`DELETE FROM kb_profiles WHERE handle LIKE 'agent-%'`;
+    process.env.AS_DCR_CONNECT_ENABLED = "true";
   });
 
   async function registerConnectClient(): Promise<{ clientId: string; secret: string }> {
@@ -381,6 +383,18 @@ describe("client_credentials grant — DCR (Connect) clients", () => {
     const res = await handleToken(mintRequest(clientId, "s3cr3t", "temper:call"), db);
     expect(res.status).toBe(401);
     expect(((await res.json()) as { error: string }).error).toBe("unauthorized_client");
+  });
+
+  it("refuses an existing conn_ client with invalid_client once AS_DCR_CONNECT_ENABLED is unset", async () => {
+    // Registered while the flag was on: a row and a secret that verifies.
+    const { clientId, secret } = await registerConnectClient();
+    delete process.env.AS_DCR_CONNECT_ENABLED;
+
+    const res = await handleToken(mintRequest(clientId, secret, "temper:call"), db);
+    expect(res.status).toBe(401);
+    const body = (await res.json()) as { error: string; access_token?: string };
+    expect(body.error).toBe("invalid_client");
+    expect(body.access_token).toBeUndefined();
   });
 
   it("rejects a DCR client presenting a wrong secret with invalid_client", async () => {
