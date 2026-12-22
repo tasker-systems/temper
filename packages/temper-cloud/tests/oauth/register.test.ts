@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NeonClient } from "../../src/db.js";
 
 // The handler under test lands with this commit; importing it before it exists is the
@@ -170,6 +170,25 @@ describe("handleClientRegistration (AS-mode /oauth/clients)", () => {
         expect(rec.calls).toBe(0);
       },
     );
+
+    it("logs an unrecognized value as an error naming the variable, never its value", async () => {
+      const { logger } = await import("../../src/logger.js");
+      const spy = vi.spyOn(logger, "error").mockImplementation(() => undefined);
+      try {
+        process.env.AS_DCR_CONNECT_ENABLED = "yes please";
+        await register(CONNECT_BODY);
+        expect(spy).toHaveBeenCalledTimes(1);
+        expect(JSON.stringify(spy.mock.calls[0])).toContain("AS_DCR_CONNECT_ENABLED");
+        expect(JSON.stringify(spy.mock.calls[0])).not.toContain("yes please");
+
+        spy.mockClear();
+        process.env.AS_DCR_CONNECT_ENABLED = "false";
+        await register(CONNECT_BODY);
+        expect(spy).not.toHaveBeenCalled();
+      } finally {
+        spy.mockRestore();
+      }
+    });
 
     it.each(["true", "TRUE", " 1 "])(
       "registers when AS_DCR_CONNECT_ENABLED is %j",

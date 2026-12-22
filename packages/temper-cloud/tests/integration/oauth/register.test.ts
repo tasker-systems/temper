@@ -20,13 +20,19 @@ describe("DCR persistence (kb_oauth_dcr_clients)", () => {
     ({ sql, db } = makeTestDb());
   });
 
+  const originalConnectEnabled = process.env.AS_DCR_CONNECT_ENABLED;
+
   beforeEach(async () => {
     await truncateOauthTables(sql);
     process.env.AS_DCR_CONNECT_ENABLED = "true";
   });
 
   afterEach(() => {
-    delete process.env.AS_DCR_CONNECT_ENABLED;
+    if (originalConnectEnabled === undefined) {
+      delete process.env.AS_DCR_CONNECT_ENABLED;
+    } else {
+      process.env.AS_DCR_CONNECT_ENABLED = originalConnectEnabled;
+    }
   });
 
   async function registerConnectClient(): Promise<{ clientId: string; secret: string }> {

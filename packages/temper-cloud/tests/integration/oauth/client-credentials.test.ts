@@ -291,9 +291,15 @@ describe("client_credentials grant — DCR (Connect) clients", () => {
     ({ sql, db } = makeTestDb());
   });
 
+  const originalConnectEnabled = process.env.AS_DCR_CONNECT_ENABLED;
+
   afterAll(async () => {
     await sql.end();
-    delete process.env.AS_DCR_CONNECT_ENABLED;
+    if (originalConnectEnabled === undefined) {
+      delete process.env.AS_DCR_CONNECT_ENABLED;
+    } else {
+      process.env.AS_DCR_CONNECT_ENABLED = originalConnectEnabled;
+    }
   });
 
   beforeEach(async () => {
