@@ -26,6 +26,7 @@ import {
   storeRefreshToken,
   unmarkRotation,
 } from "./flow.js";
+import { type ClientLifetimeMap, loadClientLifetimes, MAX_LIFETIME_SECONDS } from "./lifetimes.js";
 import { touchMachineLastSeen, verifyMachineSecret } from "./machine-clients.js";
 import {
   accessTtlSeconds,
@@ -76,9 +77,9 @@ const DEFAULT_REFRESH_CHAIN_MAX_SECONDS = 7776000;
 /**
  * Ceiling on a configured chain lifetime — ten years. Not a policy, a units check: anything above
  * this is a seconds-vs-milliseconds slip rather than an intent, and a chain that outlives the
- * deployment is not a bound.
+ * deployment is not a bound. The same ceiling holds every per-client lifetime.
  */
-const MAX_REFRESH_CHAIN_SECONDS = 315360000;
+const MAX_REFRESH_CHAIN_SECONDS = MAX_LIFETIME_SECONDS;
 /**
  * Default grace window for a replayed refresh token, when AS_REFRESH_REPLAY_GRACE_SECONDS is unset
  * or unusable. Ten seconds.
@@ -160,6 +161,34 @@ function refreshChainMaxSeconds(): number {
     );
   }
   return parsed;
+}
+
+/** The per-token lifetimes a pair minted for one client carries. */
+interface PairLifetimes {
+  accessTtlSeconds: number;
+  refreshTtlSeconds: number;
+}
+
+/** `clientId`'s `AS_CLIENT_LIFETIMES` entry, or none. Own keys only: a client id is caller text. */
+function entryFor(lifetimes: ClientLifetimeMap, clientId: string) {
+  return Object.hasOwn(lifetimes, clientId) ? lifetimes[clientId] : undefined;
+}
+
+/** The access and refresh TTLs for `clientId`: its entry, field by field, over the global values. */
+function pairLifetimesFor(lifetimes: ClientLifetimeMap, clientId: string): PairLifetimes {
+  const entry = entryFor(lifetimes, clientId);
+  return {
+    accessTtlSeconds: entry?.accessTtlSeconds ?? accessTtlSeconds(),
+    refreshTtlSeconds: entry?.refreshTtlSeconds ?? refreshTtlSeconds(),
+  };
+}
+
+/**
+ * The chain bound for a login by `clientId`: its entry's, else AS_REFRESH_CHAIN_MAX_SECONDS. Read
+ * only when a chain starts, so the global value's refusal stays where it was — on logins.
+ */
+function chainMaxSecondsFor(lifetimes: ClientLifetimeMap, clientId: string): number {
+  return entryFor(lifetimes, clientId)?.refreshChainMaxSeconds ?? refreshChainMaxSeconds();
 }
 
 /**
@@ -305,6 +334,18 @@ export async function handleAuthorize(req: Request, db: NeonClient): Promise<Res
   const registry = loadClientRegistry();
   if (!isRedirectUriAllowed(registry, clientId, redirectUri)) {
     return badRequest("unregistered client_id or redirect_uri");
+  }
+
+  // Checked here as well as at the token endpoint so a bad value stops a login before the user is
+  // sent through the identity provider, rather than after.
+  try {
+    loadClientLifetimes();
+  } catch (configErr) {
+    logger.error(
+      { err: configErr instanceof Error ? configErr.message : String(configErr) },
+      "authorize: AS_CLIENT_LIFETIMES is unusable; refusing to start a login",
+    );
+    return serviceUnavailable("token lifetimes are misconfigured");
   }
 
   // RFC 8707: a caller may name the resource it wants a token FOR. MCP clients always do (they
@@ -554,14 +595,15 @@ async function issueTokenPair(
     profileId: string | null;
     audience: string | null;
   },
+  lifetimes: PairLifetimes,
 ): Promise<TokenResponse> {
-  const accessToken = await mintAccessToken(claims, chain.audience);
+  const accessToken = await mintAccessToken(claims, chain.audience, lifetimes.accessTtlSeconds);
   const refreshToken = newOpaqueToken();
   const chainId = await storeRefreshToken(db, {
     token: refreshToken,
     clientId,
     claims,
-    expiresAt: new Date(Date.now() + refreshTtlSeconds() * 1000),
+    expiresAt: new Date(Date.now() + lifetimes.refreshTtlSeconds * 1000),
     chainExpiresAt: chain.expiresAt,
     chainId: chain.id,
     profileId: chain.profileId,
@@ -582,7 +624,7 @@ async function issueTokenPair(
   return {
     access_token: accessToken,
     token_type: "Bearer",
-    expires_in: accessTtlSeconds(),
+    expires_in: lifetimes.accessTtlSeconds,
     ...(chainId !== null ? { refresh_token: refreshToken } : {}),
   };
 }
@@ -624,6 +666,22 @@ export async function handleToken(req: Request, db: NeonClient): Promise<Respons
   }
   const grantType = String(form.get("grant_type") ?? "");
 
+  // Read before either user grant spends anything — a code, or a rotation that revokes the token
+  // presented — so a refusal here costs the client nothing it can't retry once the value is fixed.
+  // The value is refused as a whole, whichever client is asking.
+  let lifetimes: ClientLifetimeMap = {};
+  if (grantType === "authorization_code" || grantType === "refresh_token") {
+    try {
+      lifetimes = loadClientLifetimes();
+    } catch (configErr) {
+      logger.error(
+        { err: configErr instanceof Error ? configErr.message : String(configErr) },
+        "token: AS_CLIENT_LIFETIMES is unusable; refusing to mint on lifetimes nobody can state",
+      );
+      return oauthError("temporarily_unavailable", 503);
+    }
+  }
+
   if (grantType === "authorization_code") {
     const code = form.get("code");
     const codeVerifier = form.get("code_verifier");
@@ -656,7 +714,9 @@ export async function handleToken(req: Request, db: NeonClient): Promise<Respons
     // environment variable.
     let chainDeadline: string;
     try {
-      chainDeadline = new Date(Date.now() + refreshChainMaxSeconds() * 1000).toISOString();
+      chainDeadline = new Date(
+        Date.now() + chainMaxSecondsFor(lifetimes, clientId) * 1000,
+      ).toISOString();
     } catch (configErr) {
       logger.error(
         { err: configErr instanceof Error ? configErr.message : String(configErr) },
@@ -672,17 +732,23 @@ export async function handleToken(req: Request, db: NeonClient): Promise<Respons
     // an access token and no refresh token, and the revoke that ended their standing is not undone
     // by their next sign-in.
     return oauthJson(
-      await issueTokenPair(db, consumed.claims, clientId, {
-        // A fresh login starts a chain, so it has no identity to inherit — `storeRefreshToken`
-        // roots the new one at this very token.
-        id: null,
-        expiresAt: chainDeadline,
-        profileId: consumed.profileId,
-        // The audience the flow was authorized for — what the PRM promised and the caller
-        // requested. Stamped onto the chain so every rotation mints it too; the refresh grant
-        // below reads it back off the token it rotates rather than re-deriving it.
-        audience: consumed.audience,
-      }),
+      await issueTokenPair(
+        db,
+        consumed.claims,
+        clientId,
+        {
+          // A fresh login starts a chain, so it has no identity to inherit — `storeRefreshToken`
+          // roots the new one at this very token.
+          id: null,
+          expiresAt: chainDeadline,
+          profileId: consumed.profileId,
+          // The audience the flow was authorized for — what the PRM promised and the caller
+          // requested. Stamped onto the chain so every rotation mints it too; the refresh grant
+          // below reads it back off the token it rotates rather than re-deriving it.
+          audience: consumed.audience,
+        },
+        pairLifetimesFor(lifetimes, clientId),
+      ),
       200,
     );
   }
@@ -783,15 +849,21 @@ export async function handleToken(req: Request, db: NeonClient): Promise<Respons
     // the same reasoning as the admission-decline branch below.
     let pair: TokenResponse;
     try {
-      pair = await issueTokenPair(db, rotated.claims, rotated.clientId, {
-        // Handed back UNCHANGED — all of them. The deadline is what makes the bound absolute; the
-        // identity is what lets a later replay of ANY token in this chain reach the live one; the
-        // audience is what keeps a refreshed session on the resource its login was authorized for.
-        id: rotated.chainId,
-        expiresAt: rotated.chainExpiresAt,
-        profileId,
-        audience: rotated.audience,
-      });
+      pair = await issueTokenPair(
+        db,
+        rotated.claims,
+        rotated.clientId,
+        {
+          // Handed back UNCHANGED — all of them. The deadline is what makes the bound absolute; the
+          // identity is what lets a later replay of ANY token in this chain reach the live one; the
+          // audience is what keeps a refreshed session on the resource its login was authorized for.
+          id: rotated.chainId,
+          expiresAt: rotated.chainExpiresAt,
+          profileId,
+          audience: rotated.audience,
+        },
+        pairLifetimesFor(lifetimes, rotated.clientId),
+      );
     } catch (issueErr) {
       logger.error(
         { err: issueErr instanceof Error ? issueErr.message : String(issueErr) },

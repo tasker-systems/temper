@@ -1,0 +1,26 @@
+title    = "On a temper-AS instance, each registered OAuth client can have its own access-token, refresh-token and refresh-chain lifetime"
+pr       = "self"
+classes  = ["additive", "behavioral"]
+surfaces = ["http"]
+status   = "signal-only"
+body = '''
+What changed: a new optional variable, `AS_CLIENT_LIFETIMES`, holds JSON keyed by an
+`AS_CLIENTS` client id. Each entry may set `access_ttl_seconds`, `refresh_ttl_seconds` (the idle
+lifetime, reset by every rotation) and `refresh_chain_max_seconds` (the absolute lifetime from the
+last full login). A field left out takes the global `AS_ACCESS_TTL_SECONDS`,
+`AS_REFRESH_TTL_SECONDS` or `AS_REFRESH_CHAIN_MAX_SECONDS`. `POST /oauth/token` mints the access
+token and the refresh token with the lifetimes of the client the login or chain belongs to, and
+its `expires_in` equals the minted access-token lifetime.
+
+The value is validated as a whole. If it is not that shape, names an unknown field, has a value
+that is not a whole number of seconds from 1 to 315360000, or names a client `AS_CLIENTS` does not
+register, `GET /oauth/authorize` answers 503 and `POST /oauth/token` answers 503
+`temporarily_unavailable` for the authorization-code and refresh grants, with an error log naming
+the client and field. Nothing is spent by that refusal: the authorization code stays redeemable
+and the presented refresh token stays live once the value is fixed. Machine credentials and
+`client_credentials` are unaffected and keep `AS_ACCESS_TTL_SECONDS`.
+
+Who observes: operators of instances running temper's own authorization server who set the new
+variable, and the clients they name. With it unset, every lifetime and every response is
+unchanged. External-IdP instances do not read it. Release relevance: signal-only.
+'''
