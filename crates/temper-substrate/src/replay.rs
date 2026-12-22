@@ -1682,7 +1682,7 @@ pub(crate) async fn last_materialize_event<'e, E: sqlx::PgExecutor<'e>>(
 
 /// [`last_materialize_event`]'s query: `$1` anchor id, `$2` lens id, `$3` exclusive upper bound,
 /// `$4` anchor table.
-const LAST_MATERIALIZE_EVENT_SQL: &str =
+pub(crate) const LAST_MATERIALIZE_EVENT_SQL: &str =
     "SELECT e.id FROM kb_events e JOIN kb_event_types et ON et.id = e.event_type_id \
      WHERE et.name = 'region_materialized' \
        AND e.producing_anchor_table = $4 AND e.producing_anchor_id = $1 \
@@ -1856,6 +1856,3 @@ pub async fn content_touched_resources_since(
     .fetch_all(pool)
     .await?)
 }
-
-#[cfg(all(test, feature = "test-db"))]
-mod last_materialize_event_tests;

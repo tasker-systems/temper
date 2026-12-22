@@ -1,11 +1,11 @@
-//! [`super::last_materialize_event`] against the payload-only probe, over every act shape a writer
-//! has produced, and the plan witness that it is answered from the anchor's own index rows.
+//! [`crate::replay::last_materialize_event`] against the payload-only probe, over every act shape
+//! a writer has produced, and the plan witness that it is answered from the anchor's own index rows.
 
-use super::{last_materialize_event, LAST_MATERIALIZE_EVENT_SQL};
 use crate::events::{fire, SeedAction};
 use crate::ids::{CogmapId, ContextId, EntityId, EventId, LensId};
+use crate::replay::{last_materialize_event, LAST_MATERIALIZE_EVENT_SQL};
 use serde_json::json;
-use sqlx::PgPool;
+use sqlx::{PgPool, Row};
 use temper_core::types::home::HomeAnchor;
 use uuid::Uuid;
 
@@ -209,9 +209,9 @@ fn reads_anchor_index_rows(node: &serde_json::Value) -> bool {
 }
 
 /// The probe's predicate admits an index condition on the producing anchor, in the generic plan a
-/// prepared statement settles on and in a custom one. `enable_seqscan = off` makes a test-sized
-/// ledger show which indexes the predicate can use; which plan a large ledger picks is measured
-/// separately, not here.
+/// prepared statement would settle on (`EXPLAIN (GENERIC_PLAN)`) and in the custom plans its bound
+/// values give. `enable_seqscan = off` makes a test-sized ledger show which indexes the predicate
+/// can use; which plan a large ledger picks is measured separately, not here.
 #[sqlx::test(migrator = "crate::MIGRATOR")]
 async fn the_probe_is_answered_from_the_anchors_index_rows(pool: PgPool) {
     let emitter = system_emitter(&pool).await;
@@ -224,31 +224,46 @@ async fn the_probe_is_answered_from_the_anchors_index_rows(pool: PgPool) {
         .expect("analyze");
 
     let mut conn = pool.acquire().await.expect("connection");
-    sqlx::raw_sql(&format!(
-        "SET enable_seqscan = off; \
-         PREPARE probe (uuid, uuid, uuid, text) AS {LAST_MATERIALIZE_EVENT_SQL};"
+    sqlx::query("SET enable_seqscan = off")
+        .execute(&mut *conn)
+        .await
+        .expect("enable_seqscan");
+
+    // Over the simple protocol: an unbound statement is the point of a generic plan.
+    let generic: serde_json::Value = sqlx::raw_sql(&format!(
+        "EXPLAIN (FORMAT JSON, GENERIC_PLAN) {LAST_MATERIALIZE_EVENT_SQL}"
     ))
-    .execute(&mut *conn)
+    .fetch_one(&mut *conn)
     .await
-    .expect("prepare");
-    for mode in ["force_generic_plan", "force_custom_plan"] {
-        for before in ["NULL", &format!("'{}'", Uuid::now_v7())] {
-            sqlx::raw_sql(&format!("SET plan_cache_mode = {mode}"))
-                .execute(&mut *conn)
-                .await
-                .expect("plan_cache_mode");
-            let plan: serde_json::Value = sqlx::query_scalar(&format!(
-                "EXPLAIN (FORMAT JSON) EXECUTE probe ('{}', '{lens}', {before}, '{}')",
-                ctx.uuid(),
-                ctx.table()
-            ))
-            .fetch_one(&mut *conn)
-            .await
-            .expect("explain");
-            assert!(
-                reads_anchor_index_rows(&plan[0]["Plan"]),
-                "{mode}, before {before}: no index condition on the producing anchor in {plan:#}"
-            );
-        }
+    .expect("explain generic")
+    .get(0);
+    assert!(
+        generic.to_string().contains("$1"),
+        "a generic plan keeps its parameters: {generic:#}"
+    );
+    assert!(
+        reads_anchor_index_rows(&generic[0]["Plan"]),
+        "generic plan: no index condition on the producing anchor in {generic:#}"
+    );
+
+    for before in [None, Some(Uuid::now_v7())] {
+        let custom: serde_json::Value = sqlx::query_scalar(&format!(
+            "EXPLAIN (FORMAT JSON) {LAST_MATERIALIZE_EVENT_SQL}"
+        ))
+        .bind(ctx.uuid())
+        .bind(lens)
+        .bind(before)
+        .bind(ctx.table())
+        .fetch_one(&mut *conn)
+        .await
+        .expect("explain custom");
+        assert!(
+            custom.to_string().contains(&ctx.uuid().to_string()),
+            "a custom plan is planned with its bound anchor: {custom:#}"
+        );
+        assert!(
+            reads_anchor_index_rows(&custom[0]["Plan"]),
+            "custom plan, before {before:?}: no index condition on the producing anchor in {custom:#}"
+        );
     }
 }
