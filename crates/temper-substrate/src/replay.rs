@@ -1651,6 +1651,14 @@ const STRUCTURAL_EVENTS: &[&str] = &[
 /// exactly once, with no error. The `cogmap_id` arm can never false-positive for a context anchor
 /// (uuids don't collide across tables), so the dual-read is safe for both regimes.
 ///
+/// **The producing anchor columns scope the probe; the payload predicates decide it.** The columns
+/// are what `idx_kb_events_producing_anchor` leads with, so the probe reads only this anchor's own
+/// acts, never the ledger's. They narrow without changing the answer: every `region_materialized`
+/// row is appended by `region_materialize`, which sets the producing anchor from the same payload
+/// keys read here (`'kb_cogmaps'` + `cogmap_id` in `20260624000002_canonical_functions.sql`, the
+/// coalesced pair in `20260712000040_region_anchor_functions.sql`), `kb_events` refuses a
+/// half-set anchor pair, and `kb_events_append_only` refuses any update to either column.
+///
 /// One body, two callers (`write::last_materialize_watermark`, `drift::touched_since_last_materialize`)
 /// — the probe is load-bearing and two copies would drift. "Most recent" and "before" are id
 /// order, as every formation clock is (see the section note above).
@@ -1660,21 +1668,26 @@ pub(crate) async fn last_materialize_event<'e, E: sqlx::PgExecutor<'e>>(
     lens_id: Uuid,
     before: Option<Uuid>,
 ) -> Result<Option<Uuid>> {
-    Ok(sqlx::query_scalar(
-        "SELECT e.id FROM kb_events e JOIN kb_event_types et ON et.id = e.event_type_id \
-         WHERE et.name = 'region_materialized' \
-           AND (e.payload->>'lens_id')::uuid = $2 \
-           AND ( (e.payload->>'home_anchor_id')::uuid = $1 \
-              OR (e.payload->>'cogmap_id')::uuid = $1 ) \
-           AND ($3::uuid IS NULL OR e.id < $3) \
-         ORDER BY e.id DESC LIMIT 1",
-    )
-    .bind(anchor.uuid())
-    .bind(lens_id)
-    .bind(before)
-    .fetch_optional(conn)
-    .await?)
+    Ok(sqlx::query_scalar(LAST_MATERIALIZE_EVENT_SQL)
+        .bind(anchor.uuid())
+        .bind(lens_id)
+        .bind(before)
+        .bind(anchor.table())
+        .fetch_optional(conn)
+        .await?)
 }
+
+/// [`last_materialize_event`]'s query: `$1` anchor id, `$2` lens id, `$3` exclusive upper bound,
+/// `$4` anchor table.
+const LAST_MATERIALIZE_EVENT_SQL: &str =
+    "SELECT e.id FROM kb_events e JOIN kb_event_types et ON et.id = e.event_type_id \
+     WHERE et.name = 'region_materialized' \
+       AND e.producing_anchor_table = $4 AND e.producing_anchor_id = $1 \
+       AND (e.payload->>'lens_id')::uuid = $2 \
+       AND ( (e.payload->>'home_anchor_id')::uuid = $1 \
+          OR (e.payload->>'cogmap_id')::uuid = $1 ) \
+       AND ($3::uuid IS NULL OR e.id < $3) \
+     ORDER BY e.id DESC LIMIT 1";
 
 /// Did any event whose type is in `names` touch this anchor after `watermark`? The shared body behind
 /// the formation and content gates — the anchor-scoping predicate is load-bearing and easy to get
@@ -1840,3 +1853,6 @@ pub async fn content_touched_resources_since(
     .fetch_all(pool)
     .await?)
 }
+
+#[cfg(all(test, feature = "test-db"))]
+mod last_materialize_event_tests;
