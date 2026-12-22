@@ -85,19 +85,28 @@ fn resolve_field(
 /// Parse repeated `client_id=redirect_uri` entries into the grouped shape
 /// `Vec<(client_id, Vec<redirect_uri>)>`. Multiple entries with the same id accumulate their URIs.
 /// Errors on any entry missing `=`.
-fn parse_clients(raw: &[String]) -> Result<Vec<(String, Vec<String>)>> {
+pub(crate) fn parse_clients(raw: &[String]) -> Result<Vec<(String, Vec<String>)>> {
+    parse_grouped_pairs(raw, "--client", "client_id=redirect_uri")
+}
+
+/// Parse repeated `key=value` entries of one flag into `Vec<(key, Vec<value>)>`, grouping values
+/// by key in first-seen order. Both sides are trimmed; an entry missing `=` or with an empty side
+/// is refused, naming `flag` and the expected `shape`.
+pub(crate) fn parse_grouped_pairs(
+    raw: &[String],
+    flag: &str,
+    shape: &str,
+) -> Result<Vec<(String, Vec<String>)>> {
     let mut out: Vec<(String, Vec<String>)> = Vec::new();
     for entry in raw {
         let (id, uri) = entry.split_once('=').ok_or_else(|| {
-            TemperError::Config(format!(
-                "--client '{entry}' must be client_id=redirect_uri (missing '=')"
-            ))
+            TemperError::Config(format!("{flag} '{entry}' must be {shape} (missing '=')"))
         })?;
         let id = id.trim().to_string();
         let uri = uri.trim().to_string();
         if id.is_empty() || uri.is_empty() {
             return Err(TemperError::Config(format!(
-                "--client '{entry}' must be client_id=redirect_uri (empty side)"
+                "{flag} '{entry}' must be {shape} (empty side)"
             )));
         }
         match out.iter_mut().find(|(c, _)| *c == id) {

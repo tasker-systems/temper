@@ -3,6 +3,7 @@ pub mod admin_connection;
 pub mod admin_erasure;
 pub mod admin_machine;
 pub mod admin_oidc;
+pub mod admin_oidc_settings;
 pub mod admin_saml;
 pub mod admin_slack;
 pub mod admin_subscription;

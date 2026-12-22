@@ -1,0 +1,308 @@
+{
+  "$comment": [
+    "Accept and refuse cases for the two per-client settings of temper's authorization server,",
+    "AS_CLIENT_LIFETIMES and AS_POST_LOGOUT_REDIRECTS. The authorization server parses them at",
+    "runtime, in TypeScript; `temper admin oidc render-env` checks them before they are deployed,",
+    "in Rust. Both suites read this one list, so a value the renderer passes is a value the server",
+    "accepts, and a value the server refuses is one the renderer refuses too.",
+    "",
+    "Consumed by:",
+    "  - packages/temper-cloud/tests/oauth/client-settings-contract.test.ts",
+    "      (parseClientLifetimes and parsePostLogoutRedirects)",
+    "  - crates/temper-cli/src/oidc_settings/client_settings.rs",
+    "      (the renderer's twins of both parsers)",
+    "",
+    "Each case: `raw` is the variable's value (null for unset); `registered` overrides the",
+    "top-level client ids AS_CLIENTS registers. `accept` is the parsed value, in the variable's",
+    "own wire shape. `refuse.mentions` must each appear in the error message; `never_mentions`",
+    "must not, which is how a case pins that a message does not echo a configured value."
+  ],
+  "registered": ["temper-cli", "temper-ui", "temper-slack-link", "temper-mcp"],
+  "AS_CLIENT_LIFETIMES": [
+    { "name": "unset", "raw": null, "accept": {} },
+    { "name": "empty", "raw": "", "accept": {} },
+    {
+      "name": "four first-party clients with distinct lifetimes",
+      "raw": "{\"temper-cli\":{\"access_ttl_seconds\":86400},\"temper-ui\":{\"refresh_ttl_seconds\":1296000,\"refresh_chain_max_seconds\":2592000},\"temper-slack-link\":{\"refresh_ttl_seconds\":2592000,\"refresh_chain_max_seconds\":31536000},\"temper-mcp\":{\"access_ttl_seconds\":900}}",
+      "accept": {
+        "temper-cli": { "access_ttl_seconds": 86400 },
+        "temper-ui": { "refresh_ttl_seconds": 1296000, "refresh_chain_max_seconds": 2592000 },
+        "temper-slack-link": { "refresh_ttl_seconds": 2592000, "refresh_chain_max_seconds": 31536000 },
+        "temper-mcp": { "access_ttl_seconds": 900 }
+      }
+    },
+    {
+      "name": "an entry with no fields",
+      "raw": "{\"temper-cli\":{}}",
+      "accept": { "temper-cli": {} }
+    },
+    {
+      "name": "the ten-year ceiling",
+      "raw": "{\"temper-cli\":{\"refresh_chain_max_seconds\":315360000}}",
+      "accept": { "temper-cli": { "refresh_chain_max_seconds": 315360000 } }
+    },
+    {
+      "name": "one second",
+      "raw": "{\"temper-cli\":{\"access_ttl_seconds\":1}}",
+      "accept": { "temper-cli": { "access_ttl_seconds": 1 } }
+    },
+    {
+      "name": "a whole number written with a fraction part",
+      "raw": "{\"temper-cli\":{\"access_ttl_seconds\":86400.0}}",
+      "accept": { "temper-cli": { "access_ttl_seconds": 86400 } }
+    },
+    {
+      "name": "a whole number written with an exponent",
+      "raw": "{\"temper-cli\":{\"access_ttl_seconds\":8.64e4}}",
+      "accept": { "temper-cli": { "access_ttl_seconds": 86400 } }
+    },
+    {
+      "name": "a repeated client key, the last of which is valid",
+      "raw": "{\"temper-cli\":{\"bogus\":1},\"temper-cli\":{\"access_ttl_seconds\":60}}",
+      "accept": { "temper-cli": { "access_ttl_seconds": 60 } }
+    },
+    {
+      "name": "surrounding whitespace around valid JSON",
+      "raw": "  {\"temper-cli\":{\"access_ttl_seconds\":60}}\n",
+      "accept": { "temper-cli": { "access_ttl_seconds": 60 } }
+    },
+    {
+      "name": "a registered client named __proto__",
+      "raw": "{\"__proto__\":{\"access_ttl_seconds\":60}}",
+      "registered": ["__proto__"],
+      "accept": { "__proto__": { "access_ttl_seconds": 60 } }
+    },
+    {
+      "name": "whitespace only",
+      "raw": " ",
+      "refuse": { "mentions": ["AS_CLIENT_LIFETIMES"] }
+    },
+    {
+      "name": "not JSON",
+      "raw": "{temper-cli: 1}",
+      "refuse": { "mentions": ["AS_CLIENT_LIFETIMES"] }
+    },
+    { "name": "an array", "raw": "[]", "refuse": { "mentions": ["AS_CLIENT_LIFETIMES"] } },
+    { "name": "null", "raw": "null", "refuse": { "mentions": ["AS_CLIENT_LIFETIMES"] } },
+    { "name": "a number", "raw": "86400", "refuse": { "mentions": ["AS_CLIENT_LIFETIMES"] } },
+    {
+      "name": "an entry that is not an object",
+      "raw": "{\"temper-cli\":86400}",
+      "refuse": { "mentions": ["AS_CLIENT_LIFETIMES", "temper-cli"] }
+    },
+    {
+      "name": "an entry that is an array",
+      "raw": "{\"temper-cli\":[86400]}",
+      "refuse": { "mentions": ["AS_CLIENT_LIFETIMES", "temper-cli"] }
+    },
+    {
+      "name": "a misspelled field",
+      "raw": "{\"temper-cli\":{\"acess_ttl_seconds\":86400}}",
+      "refuse": { "mentions": ["AS_CLIENT_LIFETIMES", "temper-cli", "acess_ttl_seconds"] }
+    },
+    {
+      "name": "an inherited property name as a field",
+      "raw": "{\"temper-cli\":{\"toString\":86400}}",
+      "refuse": { "mentions": ["AS_CLIENT_LIFETIMES", "temper-cli"] }
+    },
+    {
+      "name": "a string of seconds",
+      "raw": "{\"temper-cli\":{\"access_ttl_seconds\":\"86400\"}}",
+      "refuse": { "mentions": ["AS_CLIENT_LIFETIMES", "temper-cli", "access_ttl_seconds"] }
+    },
+    {
+      "name": "a duration with a unit",
+      "raw": "{\"temper-cli\":{\"access_ttl_seconds\":\"1d\"}}",
+      "refuse": { "mentions": ["AS_CLIENT_LIFETIMES", "temper-cli"] }
+    },
+    {
+      "name": "zero",
+      "raw": "{\"temper-cli\":{\"access_ttl_seconds\":0}}",
+      "refuse": { "mentions": ["AS_CLIENT_LIFETIMES", "temper-cli"] }
+    },
+    {
+      "name": "negative zero",
+      "raw": "{\"temper-cli\":{\"access_ttl_seconds\":-0}}",
+      "refuse": { "mentions": ["AS_CLIENT_LIFETIMES", "temper-cli"] }
+    },
+    {
+      "name": "a negative value",
+      "raw": "{\"temper-cli\":{\"access_ttl_seconds\":-1}}",
+      "refuse": { "mentions": ["AS_CLIENT_LIFETIMES", "temper-cli"] }
+    },
+    {
+      "name": "a fraction",
+      "raw": "{\"temper-cli\":{\"access_ttl_seconds\":1.5}}",
+      "refuse": { "mentions": ["AS_CLIENT_LIFETIMES", "temper-cli"] }
+    },
+    {
+      "name": "one second past the ten-year ceiling",
+      "raw": "{\"temper-cli\":{\"refresh_chain_max_seconds\":315360001}}",
+      "refuse": { "mentions": ["AS_CLIENT_LIFETIMES", "refresh_chain_max_seconds"] }
+    },
+    {
+      "name": "milliseconds",
+      "raw": "{\"temper-cli\":{\"access_ttl_seconds\":86400000000}}",
+      "refuse": { "mentions": ["AS_CLIENT_LIFETIMES", "temper-cli"], "never_mentions": ["86400000000"] }
+    },
+    {
+      "name": "a number past the integer range",
+      "raw": "{\"temper-cli\":{\"access_ttl_seconds\":99999999999999999999}}",
+      "refuse": { "mentions": ["AS_CLIENT_LIFETIMES", "temper-cli"] }
+    },
+    {
+      "name": "null seconds",
+      "raw": "{\"temper-cli\":{\"access_ttl_seconds\":null}}",
+      "refuse": { "mentions": ["AS_CLIENT_LIFETIMES", "temper-cli"] }
+    },
+    {
+      "name": "a boolean",
+      "raw": "{\"temper-cli\":{\"access_ttl_seconds\":true}}",
+      "refuse": { "mentions": ["AS_CLIENT_LIFETIMES", "temper-cli"] }
+    },
+    {
+      "name": "an unregistered client",
+      "raw": "{\"temper-cil\":{\"access_ttl_seconds\":86400}}",
+      "refuse": { "mentions": ["AS_CLIENT_LIFETIMES", "temper-cil", "AS_CLIENTS"] }
+    },
+    {
+      "name": "a machine client",
+      "raw": "{\"tmpr_abc\":{\"access_ttl_seconds\":86400}}",
+      "refuse": { "mentions": ["AS_CLIENT_LIFETIMES", "tmpr_abc", "AS_CLIENTS"] }
+    },
+    {
+      "name": "__proto__ when it is not registered",
+      "raw": "{\"__proto__\":{\"access_ttl_seconds\":86400}}",
+      "refuse": { "mentions": ["AS_CLIENT_LIFETIMES", "AS_CLIENTS"] }
+    },
+    {
+      "name": "a valid entry beside one bad one",
+      "raw": "{\"temper-cli\":{\"access_ttl_seconds\":86400},\"temper-ui\":{\"refresh_ttl_seconds\":\"15d\"}}",
+      "refuse": { "mentions": ["AS_CLIENT_LIFETIMES", "temper-ui"] }
+    },
+    {
+      "name": "a client id that differs from a registered one only by case",
+      "raw": "{\"Temper-CLI\":{\"access_ttl_seconds\":86400}}",
+      "refuse": { "mentions": ["AS_CLIENT_LIFETIMES", "AS_CLIENTS"] }
+    },
+    {
+      "name": "a client id with surrounding whitespace",
+      "raw": "{\" temper-cli\":{\"access_ttl_seconds\":86400}}",
+      "refuse": { "mentions": ["AS_CLIENT_LIFETIMES", "AS_CLIENTS"] }
+    }
+  ],
+  "AS_POST_LOGOUT_REDIRECTS": [
+    { "name": "unset", "raw": null, "accept": {} },
+    { "name": "empty", "raw": "", "accept": {} },
+    {
+      "name": "the UI's own address",
+      "raw": "{\"temper-ui\":[\"https://temper.example.com\"]}",
+      "accept": { "temper-ui": ["https://temper.example.com"] }
+    },
+    {
+      "name": "an address with a path and a query",
+      "raw": "{\"temper-ui\":[\"https://temper.example.com/signed-out?x=1\"]}",
+      "accept": { "temper-ui": ["https://temper.example.com/signed-out?x=1"] }
+    },
+    {
+      "name": "several clients and addresses",
+      "raw": "{\"temper-ui\":[\"https://temper.example.com\",\"https://temper.example.com/bye\"],\"temper-cli\":[\"http://127.0.0.1:8123/done\"]}",
+      "accept": {
+        "temper-ui": ["https://temper.example.com", "https://temper.example.com/bye"],
+        "temper-cli": ["http://127.0.0.1:8123/done"]
+      }
+    },
+    {
+      "name": "http on each loopback host",
+      "raw": "{\"temper-cli\":[\"http://localhost:9000\",\"http://127.0.0.1\",\"http://[::1]:9000/x\"]}",
+      "accept": { "temper-cli": ["http://localhost:9000", "http://127.0.0.1", "http://[::1]:9000/x"] }
+    },
+    {
+      "name": "an empty address list",
+      "raw": "{\"temper-ui\":[]}",
+      "accept": { "temper-ui": [] }
+    },
+    {
+      "name": "a repeated client key, the last of which is valid",
+      "raw": "{\"temper-ui\":[\"http://example.com\"],\"temper-ui\":[\"https://temper.example.com\"]}",
+      "accept": { "temper-ui": ["https://temper.example.com"] }
+    },
+    {
+      "name": "an address kept verbatim, not normalized",
+      "raw": "{\"temper-ui\":[\"HTTPS://Temper.Example.com\"]}",
+      "accept": { "temper-ui": ["HTTPS://Temper.Example.com"] }
+    },
+    {
+      "name": "whitespace only",
+      "raw": " ",
+      "refuse": { "mentions": ["AS_POST_LOGOUT_REDIRECTS"] }
+    },
+    {
+      "name": "not JSON",
+      "raw": "{temper-ui: []}",
+      "refuse": { "mentions": ["AS_POST_LOGOUT_REDIRECTS"] }
+    },
+    { "name": "an array", "raw": "[]", "refuse": { "mentions": ["AS_POST_LOGOUT_REDIRECTS"] } },
+    { "name": "null", "raw": "null", "refuse": { "mentions": ["AS_POST_LOGOUT_REDIRECTS"] } },
+    {
+      "name": "a string instead of a list",
+      "raw": "{\"temper-ui\":\"https://temper.example.com\"}",
+      "refuse": { "mentions": ["AS_POST_LOGOUT_REDIRECTS"] }
+    },
+    {
+      "name": "a list holding a non-string",
+      "raw": "{\"temper-ui\":[\"https://temper.example.com\",7]}",
+      "refuse": { "mentions": ["AS_POST_LOGOUT_REDIRECTS"] }
+    },
+    {
+      "name": "plain http on a public host",
+      "raw": "{\"temper-ui\":[\"http://temper.example.com\"]}",
+      "refuse": { "mentions": ["AS_POST_LOGOUT_REDIRECTS", "temper-ui"], "never_mentions": ["temper.example.com"] }
+    },
+    {
+      "name": "an address with a fragment",
+      "raw": "{\"temper-ui\":[\"https://temper.example.com/#bye\"]}",
+      "refuse": { "mentions": ["AS_POST_LOGOUT_REDIRECTS", "temper-ui"] }
+    },
+    {
+      "name": "an address with an empty fragment",
+      "raw": "{\"temper-ui\":[\"https://temper.example.com#\"]}",
+      "refuse": { "mentions": ["AS_POST_LOGOUT_REDIRECTS", "temper-ui"] }
+    },
+    {
+      "name": "a relative address",
+      "raw": "{\"temper-ui\":[\"/signed-out\"]}",
+      "refuse": { "mentions": ["AS_POST_LOGOUT_REDIRECTS", "temper-ui"] }
+    },
+    {
+      "name": "a javascript address",
+      "raw": "{\"temper-ui\":[\"javascript:alert(1)\"]}",
+      "refuse": { "mentions": ["AS_POST_LOGOUT_REDIRECTS", "temper-ui"] }
+    },
+    {
+      "name": "an empty address",
+      "raw": "{\"temper-ui\":[\"\"]}",
+      "refuse": { "mentions": ["AS_POST_LOGOUT_REDIRECTS", "temper-ui"] }
+    },
+    {
+      "name": "http on a host that only starts like a loopback name",
+      "raw": "{\"temper-cli\":[\"http://localhost.example.com\"]}",
+      "refuse": { "mentions": ["AS_POST_LOGOUT_REDIRECTS", "temper-cli"] }
+    },
+    {
+      "name": "an unregistered client",
+      "raw": "{\"temper-iu\":[\"https://temper.example.com\"]}",
+      "refuse": { "mentions": ["AS_POST_LOGOUT_REDIRECTS", "temper-iu", "AS_CLIENTS"] }
+    },
+    {
+      "name": "__proto__ when it is not registered",
+      "raw": "{\"__proto__\":[\"https://temper.example.com\"]}",
+      "refuse": { "mentions": ["AS_POST_LOGOUT_REDIRECTS", "AS_CLIENTS"] }
+    },
+    {
+      "name": "a valid client beside one bad address",
+      "raw": "{\"temper-cli\":[\"http://127.0.0.1\"],\"temper-ui\":[\"https://temper.example.com\",\"ftp://temper.example.com\"]}",
+      "refuse": { "mentions": ["AS_POST_LOGOUT_REDIRECTS", "temper-ui"] }
+    }
+  ]
+}
