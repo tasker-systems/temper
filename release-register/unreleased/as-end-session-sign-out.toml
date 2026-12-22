@@ -23,7 +23,7 @@ What changed:
   extension field it asks the provider to end the refresh chain. Everything sign-out asks of the
   provider shares a 5 s budget; a failure or timeout is logged and sign-out still completes. The
   browser then continues to the provider's end-session address, or to the UI's home when that
-  address cannot be resolved in time. The menu's Sign out entry is now a button that submits that
+  address cannot be resolved, or not within the budget. The menu's Sign out entry is now a button that submits that
   POST.
 
 Who observes it:
