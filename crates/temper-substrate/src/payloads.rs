@@ -2181,7 +2181,7 @@ pub enum SamlGroupMappingAct {
 /// or removed by a system admin. Written only by `_admin_oidc_connector_write`, in the same
 /// statement as the row.
 ///
-/// A connector names which upstream `iss` an instance running its own authorization server trusts,
+/// A connector names the upstream `iss` for an instance running its own authorization server,
 /// under which provider tag its subjects resolve, and which subjects' upstream email assertions are
 /// believed. So each change is an authority record. The
 /// record carries the row's values: as written on `set`, as they were on `removed`. It carries no

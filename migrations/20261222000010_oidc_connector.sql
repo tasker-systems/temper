@@ -6,8 +6,8 @@
 --
 -- What a row pins, and what a later edit must not loosen:
 --
---   * `issuer` is the upstream issuer, exactly as an `id_token` from it carries `iss`, and the one
---     origin of the upstream's discovery document.
+--   * `issuer` is the upstream issuer, exactly as an `id_token` from it carries `iss`, and the
+--     issuer the upstream's discovery document is published under.
 --   * `provider_tag` is the provider tag the upstream's subjects resolve under. The write door
 --     refuses one that differs from the deployment's `AUTH_PROVIDER_NAME`: the API resolves a
 --     token's `sub` under that name, so a different tag would land members on new profiles.
@@ -33,7 +33,7 @@ CREATE TABLE kb_oidc_idp (
                                 CHECK (connector_key ~ '^[a-z0-9][a-z0-9-]{0,62}$'),
     is_active                   BOOLEAN NOT NULL DEFAULT false,
     issuer                      TEXT NOT NULL
-                                CHECK (issuer ~ '^https://[^\s/?#@\\]+(/[^\s?#\\]*)?$'),
+                                CHECK (issuer ~ '^https://[^]\s/?#@\\:[]+(:[0-9]+)?(/[^\s?#\\]*)?$'),
     client_id                   TEXT NOT NULL CHECK (client_id ~ '^\S+$'),
     provider_tag                TEXT NOT NULL CHECK (provider_tag ~ '^\S+$'),
     verified_email_sub_prefixes TEXT[] NOT NULL DEFAULT '{}'
@@ -52,8 +52,8 @@ At most one row is active. Written only by _admin_oidc_connector_write, which re
 oidc_connector_changed. Holds no secret: the upstream client secret is in the deployment's
 environment.$c$;
 COMMENT ON COLUMN kb_oidc_idp.issuer IS
-$c$The upstream issuer, exactly as an id_token from it carries iss, and the one origin of its discovery
-document.$c$;
+$c$The upstream issuer, exactly as an id_token from it carries iss, and the issuer its discovery
+document is published under.$c$;
 COMMENT ON COLUMN kb_oidc_idp.client_id IS
 $c$The client id this instance presents to the upstream.$c$;
 COMMENT ON COLUMN kb_oidc_idp.provider_tag IS
@@ -67,7 +67,7 @@ INSERT INTO kb_event_types (name, payload_schema, schema_version, category) VALU
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "OidcConnectorChanged",
-  "description": "`oidc_connector_changed` — the upstream OpenID Connect sign-in connector (`kb_oidc_idp`) was set\nor removed by a system admin. Written only by `_admin_oidc_connector_write`, in the same\nstatement as the row.\n\nA connector names which upstream `iss` an instance running its own authorization server trusts,\nunder which provider tag its subjects resolve, and which subjects' upstream email assertions are\nbelieved. So each change is an authority record. The\nrecord carries the row's values: as written on `set`, as they were on `removed`. It carries no\nsecret; the upstream client secret is held in the deployment's environment, never in the row.",
+  "description": "`oidc_connector_changed` — the upstream OpenID Connect sign-in connector (`kb_oidc_idp`) was set\nor removed by a system admin. Written only by `_admin_oidc_connector_write`, in the same\nstatement as the row.\n\nA connector names the upstream `iss` for an instance running its own authorization server,\nunder which provider tag its subjects resolve, and which subjects' upstream email assertions are\nbelieved. So each change is an authority record. The\nrecord carries the row's values: as written on `set`, as they were on `removed`. It carries no\nsecret; the upstream client secret is held in the deployment's environment, never in the row.",
   "type": "object",
   "properties": {
     "act": {
@@ -238,6 +238,6 @@ SELECT declare_migration(
     20261222000010,
     'additive',
     'Adds the kb_oidc_idp table, the oidc_connector_changed admin event type and '
-    '_admin_oidc_connector_write. No existing table, column, constraint or function changes. With '
-    'no row nothing reads the table, so a binary without this change behaves as before.'
+    '_admin_oidc_connector_write. No existing table, column, constraint or function changes. '
+    'Nothing reads the table, so a binary without this change behaves as before.'
 );

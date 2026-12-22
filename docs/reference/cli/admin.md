@@ -871,7 +871,7 @@ Options:
       --verified-email-prefix <VERIFIED_EMAIL_PREFIXES>
           A `sub` prefix whose upstream `email_verified: true` is believed (repeatable). None given believes no upstream email assertion
       --active
-          Make this the active connector. Without it the connector is written inactive, so editing a staged connector never activates it by omission
+          Make this the active connector. Without it the connector is written inactive: editing a staged connector never activates it by omission, and editing the active connector without `--active` deactivates it
   -h, --help
           Print help
 ```

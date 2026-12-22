@@ -1,7 +1,7 @@
 //! The upstream OpenID Connect sign-in connector doors: list, set and remove a `kb_oidc_idp` row,
 //! each write a system admin's recorded act.
 //!
-//! A connector names which upstream `iss` an instance running its own authorization server trusts,
+//! A connector names the upstream `iss` for an instance running its own authorization server,
 //! under which provider tag its subjects resolve, and whose upstream email assertions are believed.
 //! So both writes follow the admin re-check pattern: the
 //! [`SystemAdmin`] proof is minted on the pool by the caller, and asked again under the governance
@@ -69,10 +69,10 @@ fn refuse_blank(name: &str, value: &str) -> ApiResult<()> {
     Ok(())
 }
 
-/// The issuer is the value an upstream `id_token`'s `iss` must equal byte for byte, and the origin
-/// its discovery document is fetched from. So it must be an `https://` URL whose authority is a
+/// The issuer is the value an upstream `id_token`'s `iss` must equal byte for byte, and the issuer
+/// its discovery document is published under. So it must be an `https://` URL whose authority is a
 /// bare host with an optional numeric port: no userinfo (`https://a@b/` names host `b`), no
-/// backslash, and no query or fragment. The path is kept as written, trailing slash included.
+/// brackets, no second colon, no backslash, and no query or fragment. The path is kept as written, trailing slash included.
 fn refuse_bad_issuer(issuer: &str) -> ApiResult<()> {
     refuse_blank("issuer", issuer)?;
     let rest = issuer.strip_prefix("https://").unwrap_or("");
@@ -84,12 +84,12 @@ fn refuse_bad_issuer(issuer: &str) -> ApiResult<()> {
     let port_ok = port.is_none_or(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
     if host.is_empty()
         || !port_ok
-        || host.contains(['@', '[', ']'])
+        || host.contains(['@', '[', ']', ':'])
         || issuer.contains(['?', '#', '\\'])
     {
         return Err(bad(
-            "issuer must be an https:// URL with a host and no query or fragment, exactly as the \
-             upstream's id_tokens carry it in `iss`",
+            "issuer must be an https:// URL with a bare host, an optional numeric port, no userinfo \
+             and no query or fragment, exactly as the upstream's id_tokens carry it in `iss`",
         ));
     }
     Ok(())
@@ -179,7 +179,7 @@ fn answered_connector(answer: &mut WriteAnswer) -> ApiResult<OidcConnector> {
 /// Set (create or replace) the connector `key`. `deployment_provider` is this deployment's
 /// `AUTH_PROVIDER_NAME`; a `provider_tag` that differs is refused (`400`, nothing written).
 /// Activating a connector while another is active is refused (`409`, naming the active one); the
-/// operator deactivates or removes that one first, so two connectors never serve sign-in at once.
+/// operator deactivates or removes that one first, so at most one connector is active.
 /// The same values again answer `changed: false` and record nothing. `surface` is the surface the
 /// act arrived on, recorded as its emitter.
 pub async fn set(
@@ -308,6 +308,9 @@ mod tests {
             "https://tenant.example.com:/",
             "https://tenant.example.com\\evil/",
             "https://[::1]/",
+            "https://tenant.example.com:8443:9/",
+            "https://a:b:1/",
+            "https://:443/",
         ] {
             assert!(
                 validate("auth0", &req(issuer, "neon_auth", &[]), "neon_auth").is_err(),

@@ -19,7 +19,8 @@ on the write's transaction; any other caller gets 403 and nothing is written or 
 whose provider tag differs from the deployment's `AUTH_PROVIDER_NAME` is refused with 400.
 Activating a connector while another is active is refused with 409. Each set or remove that
 changes the row appends one `oidc_connector_changed` record naming the actor and the row's
-values; a set that changes nothing records nothing. The erasure policy declares the table's text
+values; a set that changes nothing records nothing. `temper admin oidc set` writes the connector
+inactive unless `--active` is given. The erasure policy declares the table's text
 columns and the event's payload fields as configuration, outside personal-data scope.
 
 Who observes: system admins, through the new doors and the admin ledger. Nothing reads the table

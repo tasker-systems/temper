@@ -2675,8 +2675,9 @@ pub enum AdminOidcAction {
         /// given believes no upstream email assertion.
         #[arg(long = "verified-email-prefix")]
         verified_email_prefixes: Vec<String>,
-        /// Make this the active connector. Without it the connector is written inactive, so
-        /// editing a staged connector never activates it by omission.
+        /// Make this the active connector. Without it the connector is written inactive: editing
+        /// a staged connector never activates it by omission, and editing the active connector
+        /// without `--active` deactivates it.
         #[arg(long)]
         active: bool,
     },
