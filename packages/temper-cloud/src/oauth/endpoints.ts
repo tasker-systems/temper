@@ -19,11 +19,11 @@ import { requireEnv, servedAudiences } from "./env.js";
 import {
   bindCodeToFlow,
   CODE_TTL_SECONDS,
-  PENDING_FLOW_TTL_SECONDS,
   consumeCode,
   createPendingFlow,
   endRefreshChain,
   findRotatedToken,
+  PENDING_FLOW_TTL_SECONDS,
   recordRefreshReplay,
   rotateRefreshToken,
   storeRefreshToken,

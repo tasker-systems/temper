@@ -84,7 +84,10 @@ describe("OIDC upstream sign-in", () => {
   let stub: UpstreamStub;
   let errorLog: ReturnType<typeof vi.spyOn>;
 
-  /** The `err` of every error the endpoints logged, in order. */
+  /**
+   * The `err` of every error the endpoints logged, in order. An error logged without an `err`
+   * (the connector-not-servable line logs a `reason`) is left out.
+   */
   function loggedErrors(): string[] {
     return errorLog.mock.calls
       .map((call) => (call[0] as { err?: unknown }).err)
@@ -519,10 +522,17 @@ describe("OIDC upstream sign-in", () => {
       expect((await flowRow(rs)).status).toBe("pending_oidc");
     });
 
-    it("accepts an id_token issued well inside a pending flow's lifetime", async () => {
-      stub.idToken = (n) => signIdToken({ ...goodClaims(n), iat: now() - 300 });
+    // The accepted iat window is a pending flow's lifetime (600 s) back and nothing forward, each
+    // widened by the 60 s clock tolerance; each case sits 30 s from an edge.
+    it.each<[string, number, number]>([
+      ["inside the skew allowance past the flow's lifetime", -630, 302],
+      ["past the flow's lifetime and the skew allowance", -690, 400],
+      ["ahead of the clock within the skew allowance", 30, 302],
+      ["ahead of the clock past the skew allowance", 90, 400],
+    ])("an iat %s answers the expected status", async (_why, offset, status) => {
+      stub.idToken = (n) => signIdToken({ ...goodClaims(n), iat: now() + offset });
       const { rs, code } = await startSignIn();
-      expect((await handleOidcCallback(callback(rs, code), db)).status).toBe(302);
+      expect((await handleOidcCallback(callback(rs, code), db)).status).toBe(status);
     });
 
     it.each<[string, () => Response, string]>([
@@ -541,14 +551,17 @@ describe("OIDC upstream sign-in", () => {
         () => new Response("secret-bearing-body {"),
         "OIDC token endpoint answered a body that is not JSON",
       ],
-    ])("rejects a token endpoint answer with %s and binds no code", async (_why, answer, reason) => {
-      stub.tokenResponse = answer;
-      const { rs, code } = await startSignIn();
-      expect((await handleOidcCallback(callback(rs, code), db)).status).toBe(400);
-      // The fixed message only: never the body the endpoint answered.
-      expect(loggedErrors()).toEqual([reason]);
-      expect((await flowRow(rs)).status).toBe("pending_oidc");
-    });
+    ])(
+      "rejects a token endpoint answer with %s and binds no code",
+      async (_why, answer, reason) => {
+        stub.tokenResponse = answer;
+        const { rs, code } = await startSignIn();
+        expect((await handleOidcCallback(callback(rs, code), db)).status).toBe(400);
+        // The fixed message only: never the body the endpoint answered.
+        expect(loggedErrors()).toEqual([reason]);
+        expect((await flowRow(rs)).status).toBe("pending_oidc");
+      },
+    );
 
     it("refuses the login when discovery answers a body that is not JSON, without quoting it", async () => {
       const rs = relayStateOf(await handleAuthorize(authorizeRequest(), db));
