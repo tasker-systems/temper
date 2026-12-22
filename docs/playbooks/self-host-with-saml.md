@@ -364,7 +364,10 @@ Browser ──▶ /oauth/authorize ──▶ /oauth/oidc/login ──(PKCE + non
 ```
 
 1. Register a confidential web application with the provider. Its redirect URI is
-   `https://<instance>/oauth/oidc/callback`, and it needs the `openid email profile` scopes.
+   `https://<instance>/oauth/oidc/callback`, and it needs the `openid email profile` scopes. Add
+   `https://<instance>/oauth/oidc/logout-callback`, exactly, as a post-logout redirect address
+   (Auth0: *Allowed Logout URLs*), so that signing out ends the provider's session too; see
+   [Signing out](#signing-out).
 2. Set `AS_OIDC_CLIENT_SECRET` to the application's client secret, on the same project or
    processes as the other `AS_*` variables. Scope it to production: a preview deployment needs no
    upstream secret. The secret is never stored in the database.
@@ -617,8 +620,21 @@ What sign-out ends, and what it does not:
 - **Temper's session ends.** The UI cookie is cleared and the refresh chain is ended, so the
   refresh token the UI held is refused from then on. The AS keeps no session of its own between
   logins, so the next sign-in goes through `/oauth/authorize` and the IdP again.
-- **The IdP's session does not end.** Sign-out does not attempt SAML single logout. If the user's
-  IdP session is still live, the next sign-in may complete at the IdP without a prompt.
+- **A SAML IdP's session does not end.** Sign-out does not attempt SAML single logout. If the
+  user's IdP session is still live, the next sign-in may complete at the IdP without a prompt.
+- **An OpenID Connect provider's session ends, once the person confirms it.** While an OIDC
+  connector is active and the provider's discovery document names an `end_session_endpoint`,
+  `/oauth/logout` sends the browser there before landing it, and the provider sends it back to
+  `/oauth/oidc/logout-callback`. That address must be registered with the provider exactly (step
+  1 of [Sign in through an OpenID Connect upstream](#sign-in-through-an-openid-connect-upstream)).
+  The AS keeps no `id_token` to send as `id_token_hint`, so the provider asks the person to confirm
+  signing out: on Auth0, one confirmation page. Confirming ends the provider's session, and the
+  next sign-in prompts there. Declining leaves the provider's session open and the person at the
+  provider; temper's session has already ended either way. Where the person lands afterwards is
+  still decided only by `AS_POST_LOGOUT_REDIRECTS`, checked again on the way back; an address it
+  does not register lands on the signed-out page. If the provider names no end-session address,
+  or its discovery fails or takes longer than three seconds, sign-out ends temper's session only
+  and lands directly.
 - **Access tokens already issued stay valid until they expire** (`AS_ACCESS_TTL_SECONDS`, 15
   minutes by default). Sign-out ends the chain that would renew them; it does not recall them.
   A refresh already in flight when the chain ends (another open tab, say) can still return one

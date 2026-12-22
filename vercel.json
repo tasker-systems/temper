@@ -50,6 +50,7 @@
     { "src": "/oauth/saml/metadata", "dest": "/api/oauth/saml/metadata" },
     { "src": "/oauth/oidc/login", "dest": "/api/oauth/oidc/login" },
     { "src": "/oauth/oidc/callback", "dest": "/api/oauth/oidc/callback" },
+    { "src": "/oauth/oidc/logout-callback", "dest": "/api/oauth/oidc/logout-callback" },
     { "src": "/oauth/token", "dest": "/api/oauth/token" },
     { "src": "/oauth/clients", "dest": "/api/oauth/clients" },
     { "src": "/oauth/logout", "dest": "/api/oauth/logout" },

@@ -1,0 +1,32 @@
+title    = "On a temper-AS instance signing in through an OpenID Connect connector, signing out also ends the person's session at the upstream provider"
+pr       = "self"
+classes  = ["additive", "behavioral"]
+surfaces = ["http"]
+status   = "signal-only"
+body = '''
+What changed:
+
+- While an OIDC connector is active and the provider's discovery document names an https
+  `end_session_endpoint`, the front channel of `/oauth/logout` (a browser `GET`, or a form `POST`
+  without a token) redirects to that address with the connector's `client_id`,
+  `post_logout_redirect_uri=<issuer>/oauth/oidc/logout-callback`, and a `state` carrying the
+  requested landing when `AS_POST_LOGOUT_REDIRECTS` registers it. No `id_token_hint` is sent.
+- New route `GET /oauth/oidc/logout-callback`: lands the browser on the address its `state`
+  carries, re-checked against `AS_POST_LOGOUT_REDIRECTS`, or on the signed-out page. It reads no
+  connector and calls nothing upstream. AS mode only; 404 elsewhere.
+- A client `state` longer than 512 characters is not carried; the person still lands, without it.
+- With no active connector, a provider that names no end-session address, or discovery that fails
+  or takes longer than 3 s, `/oauth/logout` behaves as before. The back channel is unchanged.
+
+Who observes it:
+
+- Members signing out of the web UI on such an instance pass through the provider. Auth0 asks them
+  to confirm signing out. Confirming ends the provider session, so the next sign-in prompts;
+  declining leaves it open, with temper's session already ended.
+- Operators must register `<issuer>/oauth/oidc/logout-callback` with the provider as a
+  post-logout redirect address (Auth0: Allowed Logout URLs). Until they do, the provider refuses
+  the request and the person stays at the provider, already signed out of temper.
+- SAML instances: unchanged.
+
+Release relevance: signal-only.
+'''

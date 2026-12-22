@@ -45,6 +45,11 @@ export interface OidcDiscovery {
   token_endpoint: string;
   jwks_uri: string;
   token_endpoint_auth_methods_supported?: string[];
+  /**
+   * Where sign-out sends the browser to end the person's session at the provider (OpenID Connect
+   * RP-Initiated Logout). Absent when the provider names none, or names one that is not https.
+   */
+  end_session_endpoint?: string;
 }
 
 /**
@@ -71,6 +76,18 @@ const jwksCache = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
 export function clearUpstreamCaches(): void {
   discoveryCache.clear();
   jwksCache.clear();
+}
+
+/**
+ * An optional endpoint: its https URL, or `undefined` when it is absent or unusable. Sign-in does
+ * not use it, so a bad value never refuses a sign-in; it only leaves that feature out.
+ */
+function optionalHttpsUrl(doc: Record<string, unknown>, field: string): string | undefined {
+  try {
+    return doc[field] === undefined ? undefined : requireHttpsUrl(doc, field);
+  } catch {
+    return undefined;
+  }
 }
 
 function requireHttpsUrl(doc: Record<string, unknown>, field: string): string {
@@ -122,6 +139,7 @@ export async function discover(issuer: string): Promise<OidcDiscovery> {
     token_endpoint_auth_methods_supported: Array.isArray(methods)
       ? methods.filter((m): m is string => typeof m === "string")
       : undefined,
+    end_session_endpoint: optionalHttpsUrl(raw, "end_session_endpoint"),
   };
   discoveryCache.set(issuer, { doc, fetchedAt: Date.now() });
   return doc;
