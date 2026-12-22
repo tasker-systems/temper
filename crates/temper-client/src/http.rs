@@ -760,8 +760,11 @@ impl HttpClient {
                         return Ok(err);
                     };
                     let err = machine_refusal(err);
-                    if matches!(err, ClientError::MachineTokenRefused { .. }) {
-                        store.clear()?;
+                    // A refusal of the principal is not the token's fault: it is kept.
+                    if let ClientError::MachineTokenRefused { message } = &err {
+                        if !names_the_principal(message.as_deref()) {
+                            store.clear()?;
+                        }
                     }
                     Ok(err)
                 };
@@ -872,9 +875,14 @@ async fn send_attempt(
 }
 
 /// Whether an API refusal names the machine principal rather than its token: the identity gate's
-/// `machine credential refused: …`, which a freshly minted token would meet again.
+/// `machine credential refused: …`, which a freshly minted token would meet again. The API's
+/// envelope carries it as `ApiError::Unauthorized` displays it, after `Unauthorized: `.
 fn names_the_principal(message: Option<&str>) -> bool {
-    message.is_some_and(|m| m.starts_with("machine credential refused:"))
+    message.is_some_and(|m| {
+        m.strip_prefix("Unauthorized: ")
+            .unwrap_or(m)
+            .starts_with("machine credential refused:")
+    })
 }
 
 /// Attach `token` as the request's bearer, withheld from any `Debug` of the request.
