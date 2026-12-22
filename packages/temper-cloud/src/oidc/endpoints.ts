@@ -43,24 +43,27 @@ export function callbackUrl(): string {
   return `${requireEnv("AS_ISSUER").trim().replace(/\/+$/, "")}${CALLBACK_PATH}`;
 }
 
-/** The active connector with its secret, or the 503 that refuses to serve a sign-in without one. */
+/**
+ * The active connector with its secret, or the 503 that refuses to serve a sign-in without one.
+ * Callers tell the two apart with `instanceof Response`.
+ */
 async function activeServableConnector(
   db: NeonClient,
   where: string,
-): Promise<{ ok: true; value: ServableConnector } | { ok: false; response: Response }> {
+): Promise<ServableConnector | Response> {
   const connector = await loadActiveConnector(db);
   if (!connector) {
-    return { ok: false, response: serviceUnavailable("no active OIDC connector configured") };
+    return serviceUnavailable("no active OIDC connector configured");
   }
   const servable = servableConnector(connector);
-  if (!servable.ok) {
+  if ("refused" in servable) {
     logger.error(
-      { connector_key: connector.connector_key, reason: servable.reason },
+      { connector_key: connector.connector_key, reason: servable.refused },
       `${where}: the OIDC connector cannot serve a sign-in`,
     );
-    return { ok: false, response: serviceUnavailable("OIDC sign-in is not configured") };
+    return serviceUnavailable("OIDC sign-in is not configured");
   }
-  return servable;
+  return servable.servable;
 }
 
 /**
@@ -75,10 +78,10 @@ export async function handleOidcLogin(req: Request, db: NeonClient): Promise<Res
   }
 
   const active = await activeServableConnector(db, "OIDC login");
-  if (!active.ok) {
-    return active.response;
+  if (active instanceof Response) {
+    return active;
   }
-  const { connector } = active.value;
+  const { connector } = active;
 
   const nonce = newOpaqueToken();
   const codeVerifier = newOpaqueToken();
@@ -129,10 +132,10 @@ export async function handleOidcCallback(req: Request, db: NeonClient): Promise<
   }
 
   const active = await activeServableConnector(db, "OIDC callback");
-  if (!active.ok) {
-    return active.response;
+  if (active instanceof Response) {
+    return active;
   }
-  const { connector, clientSecret } = active.value;
+  const { connector, clientSecret } = active;
 
   const secrets = await readUpstreamSecrets(db, relayState);
   if (!secrets) {
