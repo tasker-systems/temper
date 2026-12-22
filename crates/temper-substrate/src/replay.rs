@@ -1654,12 +1654,13 @@ const STRUCTURAL_EVENTS: &[&str] = &[
 /// **The producing anchor columns scope the probe; the payload predicates decide it.** The columns
 /// are what `idx_kb_events_producing_anchor` leads with, so the probe reads this anchor's events,
 /// never the ledger's. They narrow without changing the answer. `region_materialize` anchors each
-/// act at its payload's `home_anchor_*` pair, else at `('kb_cogmaps', cogmap_id)`
-/// (`20260712000040_region_anchor_functions.sql`); acts carrying only `cogmap_id` were anchored at
-/// `('kb_cogmaps', cogmap_id)` by `20260624000002_canonical_functions.sql`. Its one caller,
-/// `SeedAction::Materialize`, writes `cogmap_id` only for a cogmap anchor and equal to
-/// `home_anchor_id`, so whichever payload key matches also names the producing anchor. `kb_events`
-/// refuses a half-set anchor pair, and `kb_events_append_only` refuses any update to either column.
+/// act at `coalesce(home_anchor_table, 'kb_cogmaps')`, `coalesce(home_anchor_id, cogmap_id)` from
+/// its payload (`20260712000040_region_anchor_functions.sql`); acts carrying only `cogmap_id` were
+/// anchored at `('kb_cogmaps', cogmap_id)` by `20260624000002_canonical_functions.sql`.
+/// `region_materialize`'s one production caller, `SeedAction::Materialize`, always writes both
+/// anchor keys, and `cogmap_id` only for a cogmap anchor, equal to `home_anchor_id`, so whichever
+/// payload key matches also names the producing anchor. `kb_events` refuses a half-set anchor
+/// pair, and `kb_events_append_only` refuses any update to either column.
 ///
 /// One body, two callers (`write::last_materialize_watermark`, `drift::touched_since_last_materialize`)
 /// — the probe is load-bearing and two copies would drift. "Most recent" and "before" are id
