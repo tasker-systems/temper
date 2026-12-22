@@ -16,7 +16,7 @@ The value is validated as a whole. If it is not that shape, names an unknown fie
 that is not a whole number of seconds from 1 to 315360000, or names a client `AS_CLIENTS` does not
 register, `GET /oauth/authorize` answers 503 and `POST /oauth/token` answers 503
 `temporarily_unavailable` for the authorization-code and refresh grants, with an error log naming
-the client and field. Nothing is spent by that refusal: the authorization code stays redeemable
+the variable, and the client and field when one is at fault. Nothing is spent by that refusal: the authorization code stays redeemable
 and the presented refresh token stays live once the value is fixed. Machine credentials and
 `client_credentials` are unaffected and keep `AS_ACCESS_TTL_SECONDS`.
 
