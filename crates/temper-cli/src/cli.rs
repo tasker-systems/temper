@@ -2109,6 +2109,12 @@ pub enum AdminAction {
         #[command(subcommand)]
         action: AdminSamlAction,
     },
+    /// The upstream OpenID Connect sign-in connector: list, set and remove (system admin only;
+    /// each change is recorded on the admin ledger).
+    Oidc {
+        #[command(subcommand)]
+        action: AdminOidcAction,
+    },
     /// Register and rotate machine (client_credentials) principals
     Machine {
         #[command(subcommand)]
@@ -2643,6 +2649,41 @@ pub enum AdminSamlAction {
         /// Also check kb_saml_idp via psql (needs DATABASE_URL).
         #[arg(long)]
         db: bool,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum AdminOidcAction {
+    /// List the OIDC sign-in connectors. At most one is active; with none, sign-in goes to the
+    /// SAML upstream.
+    List,
+    /// Create or replace a connector. Every value is written as given. The upstream client secret
+    /// is not an argument: it is set in the deployment's environment.
+    Set {
+        /// The connector's key: lowercase letters, digits and hyphens.
+        connector_key: String,
+        /// The upstream issuer, exactly as its id_tokens carry `iss` (trailing slash included).
+        #[arg(long)]
+        issuer: String,
+        /// The client id this instance presents to the upstream.
+        #[arg(long)]
+        client_id: String,
+        /// The provider tag the connector's subjects resolve under. Must equal the deployment's
+        /// AUTH_PROVIDER_NAME.
+        #[arg(long)]
+        provider_tag: String,
+        /// A `sub` prefix whose upstream `email_verified: true` is believed (repeatable). None
+        /// given believes no upstream email assertion.
+        #[arg(long = "verified-email-prefix")]
+        verified_email_prefixes: Vec<String>,
+        /// Stage the connector without serving sign-in through it.
+        #[arg(long)]
+        inactive: bool,
+    },
+    /// Remove a connector. Removing the active one returns sign-in to the SAML upstream.
+    Remove {
+        /// The connector's key.
+        connector_key: String,
     },
 }
 

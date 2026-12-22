@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OidcConnectorChanged",
+  "description": "`oidc_connector_changed` — the upstream OpenID Connect sign-in connector (`kb_oidc_idp`) was set\nor removed by a system admin. Written only by `_admin_oidc_connector_write`, in the same\nstatement as the row.\n\nThe active connector decides who may sign in to an instance running its own authorization\nserver, which upstream `iss` is trusted, under which provider tag its subjects resolve, and which\nsubjects' upstream email assertions are believed. So each change is an authority record. The\nrecord carries the row's values: as written on `set`, as they were on `removed`. It carries no\nsecret; the upstream client secret is held in the deployment's environment, never in the row.",
+  "type": "object",
+  "properties": {
+    "act": {
+      "$ref": "#/$defs/OidcConnectorAct"
+    },
+    "actor": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ProfileId"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "client_id": {
+      "description": "The client id this instance presents to the upstream.",
+      "type": "string"
+    },
+    "connector_key": {
+      "description": "The connector's key (`kb_oidc_idp.connector_key`).",
+      "type": "string"
+    },
+    "is_active": {
+      "description": "Whether the connector serves sign-in.",
+      "type": "boolean"
+    },
+    "issuer": {
+      "description": "The upstream issuer, exactly as an upstream `id_token` must carry it in `iss`.",
+      "type": "string"
+    },
+    "provider_tag": {
+      "description": "The provider tag the connector's subjects resolve under. Sign-in through the connector is\nrefused unless it equals the deployment's `AUTH_PROVIDER_NAME`.",
+      "type": "string"
+    },
+    "verified_email_sub_prefixes": {
+      "description": "The `sub` prefixes whose upstream `email_verified: true` is believed.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "act",
+    "connector_key",
+    "issuer",
+    "client_id",
+    "provider_tag",
+    "verified_email_sub_prefixes",
+    "is_active"
+  ],
+  "$defs": {
+    "OidcConnectorAct": {
+      "description": "What happened to the connector in an [`OidcConnectorChanged`] record.",
+      "oneOf": [
+        {
+          "description": "The connector was created or changed; the record carries its values as written.",
+          "type": "string",
+          "const": "set"
+        },
+        {
+          "description": "The connector was removed; the record carries its values as they were.",
+          "type": "string",
+          "const": "removed"
+        }
+      ]
+    },
+    "ProfileId": {
+      "description": "A `kb_profiles.id` value.",
+      "type": "string",
+      "format": "uuid"
+    }
+  }
+}

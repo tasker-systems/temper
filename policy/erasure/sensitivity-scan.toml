@@ -23,9 +23,9 @@
 # temper_services::MIGRATOR (so `_sqlx_migrations` is included). The complement is that set minus
 # every `table.column` declared in personal-data.toml.
 #
-# COUNT at `count_at`: 193 text/varchar columns; 19 declared in the sibling; `declared_count` declared here.
-count_at = "20261202000010"
-declared_count = 174
+# COUNT at `count_at`: 197 text/varchar columns; 19 declared in the sibling; `declared_count` declared here.
+count_at = "20261222000010"
+declared_count = 178
 #
 # THERE IS NO `unadjudicated` CLASS. A class that means "we will decide later" is how a manifest
 # starts accumulating lines nobody reads. A new column is declared by the PR that adds it.
@@ -210,6 +210,10 @@ declared_count = 174
 "kb_saml_seen_groups.idp_key"                     = { disposition = "structural", note = "FK to kb_saml_idp" }
 "kb_saml_principal_reconcile.idp_key"             = { disposition = "structural", note = "FK to kb_saml_idp" }
 "kb_saml_replay.assertion_id"                     = { disposition = "structural", note = "IdP-minted assertion id, the replay key" }
+"kb_oidc_idp.connector_key"                       = { disposition = "structural", note = "OIDC connector config key" }
+"kb_oidc_idp.issuer"                              = { disposition = "structural", note = "upstream OIDC issuer URL" }
+"kb_oidc_idp.client_id"                           = { disposition = "structural", note = "the client id presented to the upstream; not a secret" }
+"kb_oidc_idp.provider_tag"                        = { disposition = "structural", note = "provider vocabulary (AUTH_PROVIDER_NAME)" }
 
 # ── secrets ─────────────────────────────────────────────────────────────────────────────────
 "kb_machine_clients.secret_hash"                  = { disposition = "credential", note = "SHA-256 of the client secret" }

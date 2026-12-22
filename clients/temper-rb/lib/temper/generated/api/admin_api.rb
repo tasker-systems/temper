@@ -860,6 +860,70 @@ module Temper::Generated
       return data, status_code, headers
     end
 
+    # List the OIDC sign-in connectors
+    # Lists the upstream OpenID Connect sign-in connectors, by key. At most one is active; with none, an instance running its own authorization server signs people in through its SAML upstream. A connector holds no secret. Requires a system admin.
+    # @param [Hash] opts the optional parameters
+    # @option opts [String] :x_temper_surface The calling surface, for event-ledger attribution. Accepted values are &#x60;cli&#x60; and &#x60;sdk&#x60;; an absent or unrecognized value attributes the write to &#x60;web&#x60;. This is provenance, never authorization — an unrecognized value degrades, it never rejects.
+    # @return [OidcConnectors]
+    def admin_list_oidc_connectors(opts = {})
+      data, _status_code, _headers = admin_list_oidc_connectors_with_http_info(opts)
+      data
+    end
+
+    # List the OIDC sign-in connectors
+    # Lists the upstream OpenID Connect sign-in connectors, by key. At most one is active; with none, an instance running its own authorization server signs people in through its SAML upstream. A connector holds no secret. Requires a system admin.
+    # @param [Hash] opts the optional parameters
+    # @option opts [String] :x_temper_surface The calling surface, for event-ledger attribution. Accepted values are &#x60;cli&#x60; and &#x60;sdk&#x60;; an absent or unrecognized value attributes the write to &#x60;web&#x60;. This is provenance, never authorization — an unrecognized value degrades, it never rejects.
+    # @return [Array<(OidcConnectors, Integer, Hash)>] OidcConnectors data, response status code and response headers
+    def admin_list_oidc_connectors_with_http_info(opts = {})
+      if @api_client.config.debugging
+        @api_client.config.logger.debug 'Calling API: AdminApi.admin_list_oidc_connectors ...'
+      end
+      allowable_values = ["cli", "sdk"]
+      if @api_client.config.client_side_validation && opts[:'x_temper_surface'] && !allowable_values.include?(opts[:'x_temper_surface'])
+        fail ArgumentError, "invalid value for \"x_temper_surface\", must be one of #{allowable_values}"
+      end
+      # resource path
+      local_var_path = '/api/admin/oidc/connectors'
+
+      # query parameters
+      query_params = opts[:query_params] || {}
+
+      # header parameters
+      header_params = opts[:header_params] || {}
+      # HTTP header 'Accept' (if needed)
+      header_params['Accept'] = @api_client.select_header_accept(['application/json']) unless header_params['Accept']
+      header_params[:'X-Temper-Surface'] = opts[:'x_temper_surface'] if !opts[:'x_temper_surface'].nil?
+
+      # form parameters
+      form_params = opts[:form_params] || {}
+
+      # http body (model)
+      post_body = opts[:debug_body]
+
+      # return_type
+      return_type = opts[:debug_return_type] || 'OidcConnectors'
+
+      # auth_names
+      auth_names = opts[:debug_auth_names] || ['bearer_auth']
+
+      new_options = opts.merge(
+        :operation => :"AdminApi.admin_list_oidc_connectors",
+        :header_params => header_params,
+        :query_params => query_params,
+        :form_params => form_params,
+        :body => post_body,
+        :auth_names => auth_names,
+        :return_type => return_type
+      )
+
+      data, status_code, headers = @api_client.call_api(:GET, local_var_path, new_options)
+      if @api_client.config.debugging
+        @api_client.config.logger.debug "API called: AdminApi#admin_list_oidc_connectors\nData: #{data.inspect}\nStatus code: #{status_code}\nHeaders: #{headers}"
+      end
+      return data, status_code, headers
+    end
+
     # List profiles in the operator directory
     # A filtered, paged directory of profiles with admission state, admin status and default verified email. With `email`, resolves exactly one verified address and answers that profile's state card instead of a page. Requires a system admin.
     # @param [Hash] opts the optional parameters
@@ -1516,6 +1580,76 @@ module Temper::Generated
       return data, status_code, headers
     end
 
+    # Remove an OIDC sign-in connector
+    # Removes the connector `connector_key`. Removing the active connector returns sign-in to the SAML upstream at the next authorize request. Recorded as `oidc_connector_changed`. Requires a system admin.
+    # @param connector_key [String] The connector&#39;s key
+    # @param [Hash] opts the optional parameters
+    # @option opts [String] :x_temper_surface The calling surface, for event-ledger attribution. Accepted values are &#x60;cli&#x60; and &#x60;sdk&#x60;; an absent or unrecognized value attributes the write to &#x60;web&#x60;. This is provenance, never authorization — an unrecognized value degrades, it never rejects.
+    # @return [RemoveOidcConnectorOutcome]
+    def admin_remove_oidc_connector(connector_key, opts = {})
+      data, _status_code, _headers = admin_remove_oidc_connector_with_http_info(connector_key, opts)
+      data
+    end
+
+    # Remove an OIDC sign-in connector
+    # Removes the connector &#x60;connector_key&#x60;. Removing the active connector returns sign-in to the SAML upstream at the next authorize request. Recorded as &#x60;oidc_connector_changed&#x60;. Requires a system admin.
+    # @param connector_key [String] The connector&#39;s key
+    # @param [Hash] opts the optional parameters
+    # @option opts [String] :x_temper_surface The calling surface, for event-ledger attribution. Accepted values are &#x60;cli&#x60; and &#x60;sdk&#x60;; an absent or unrecognized value attributes the write to &#x60;web&#x60;. This is provenance, never authorization — an unrecognized value degrades, it never rejects.
+    # @return [Array<(RemoveOidcConnectorOutcome, Integer, Hash)>] RemoveOidcConnectorOutcome data, response status code and response headers
+    def admin_remove_oidc_connector_with_http_info(connector_key, opts = {})
+      if @api_client.config.debugging
+        @api_client.config.logger.debug 'Calling API: AdminApi.admin_remove_oidc_connector ...'
+      end
+      # verify the required parameter 'connector_key' is set
+      if @api_client.config.client_side_validation && connector_key.nil?
+        fail ArgumentError, "Missing the required parameter 'connector_key' when calling AdminApi.admin_remove_oidc_connector"
+      end
+      allowable_values = ["cli", "sdk"]
+      if @api_client.config.client_side_validation && opts[:'x_temper_surface'] && !allowable_values.include?(opts[:'x_temper_surface'])
+        fail ArgumentError, "invalid value for \"x_temper_surface\", must be one of #{allowable_values}"
+      end
+      # resource path
+      local_var_path = '/api/admin/oidc/connectors/{connector_key}'.sub('{connector_key}', CGI.escape(connector_key.to_s).gsub('.', '%2E'))
+
+      # query parameters
+      query_params = opts[:query_params] || {}
+
+      # header parameters
+      header_params = opts[:header_params] || {}
+      # HTTP header 'Accept' (if needed)
+      header_params['Accept'] = @api_client.select_header_accept(['application/json']) unless header_params['Accept']
+      header_params[:'X-Temper-Surface'] = opts[:'x_temper_surface'] if !opts[:'x_temper_surface'].nil?
+
+      # form parameters
+      form_params = opts[:form_params] || {}
+
+      # http body (model)
+      post_body = opts[:debug_body]
+
+      # return_type
+      return_type = opts[:debug_return_type] || 'RemoveOidcConnectorOutcome'
+
+      # auth_names
+      auth_names = opts[:debug_auth_names] || ['bearer_auth']
+
+      new_options = opts.merge(
+        :operation => :"AdminApi.admin_remove_oidc_connector",
+        :header_params => header_params,
+        :query_params => query_params,
+        :form_params => form_params,
+        :body => post_body,
+        :auth_names => auth_names,
+        :return_type => return_type
+      )
+
+      data, status_code, headers = @api_client.call_api(:DELETE, local_var_path, new_options)
+      if @api_client.config.debugging
+        @api_client.config.logger.debug "API called: AdminApi#admin_remove_oidc_connector\nData: #{data.inspect}\nStatus code: #{status_code}\nHeaders: #{headers}"
+      end
+      return data, status_code, headers
+    end
+
     # Remove a SAML group mapping
     # Removes one mapping. Memberships it already conferred are left in place: the IdP reconcile governs them, and at each member's next login removes those no remaining mapping confers. The answer counts the team's IdP memberships and says so. Recorded as `saml_group_mapping_changed`. Requires a system admin.
     # @param idp_key [String] The IdP whose assertions carry the group.
@@ -1984,6 +2118,87 @@ module Temper::Generated
       data, status_code, headers = @api_client.call_api(:PUT, local_var_path, new_options)
       if @api_client.config.debugging
         @api_client.config.logger.debug "API called: AdminApi#admin_set_erasure_retention\nData: #{data.inspect}\nStatus code: #{status_code}\nHeaders: #{headers}"
+      end
+      return data, status_code, headers
+    end
+
+    # Set an OIDC sign-in connector
+    # Creates or replaces the connector `connector_key`: the upstream issuer whose id_tokens are trusted (byte for byte), the client id presented to it, the provider tag its subjects resolve under, and the `sub` prefixes whose upstream `email_verified` is believed. The provider tag must equal this deployment's `AUTH_PROVIDER_NAME`. Activating a connector while another is active is refused. The upstream client secret is never sent here: it is set in the deployment's environment. Recorded as `oidc_connector_changed`; the same values again record nothing and answer `changed: false`. Requires a system admin.
+    # @param connector_key [String] The connector&#39;s key: lowercase letters, digits and hyphens
+    # @param set_oidc_connector_request [SetOidcConnectorRequest] 
+    # @param [Hash] opts the optional parameters
+    # @option opts [String] :x_temper_surface The calling surface, for event-ledger attribution. Accepted values are &#x60;cli&#x60; and &#x60;sdk&#x60;; an absent or unrecognized value attributes the write to &#x60;web&#x60;. This is provenance, never authorization — an unrecognized value degrades, it never rejects.
+    # @return [SetOidcConnectorOutcome]
+    def admin_set_oidc_connector(connector_key, set_oidc_connector_request, opts = {})
+      data, _status_code, _headers = admin_set_oidc_connector_with_http_info(connector_key, set_oidc_connector_request, opts)
+      data
+    end
+
+    # Set an OIDC sign-in connector
+    # Creates or replaces the connector &#x60;connector_key&#x60;: the upstream issuer whose id_tokens are trusted (byte for byte), the client id presented to it, the provider tag its subjects resolve under, and the &#x60;sub&#x60; prefixes whose upstream &#x60;email_verified&#x60; is believed. The provider tag must equal this deployment&#39;s &#x60;AUTH_PROVIDER_NAME&#x60;. Activating a connector while another is active is refused. The upstream client secret is never sent here: it is set in the deployment&#39;s environment. Recorded as &#x60;oidc_connector_changed&#x60;; the same values again record nothing and answer &#x60;changed: false&#x60;. Requires a system admin.
+    # @param connector_key [String] The connector&#39;s key: lowercase letters, digits and hyphens
+    # @param set_oidc_connector_request [SetOidcConnectorRequest] 
+    # @param [Hash] opts the optional parameters
+    # @option opts [String] :x_temper_surface The calling surface, for event-ledger attribution. Accepted values are &#x60;cli&#x60; and &#x60;sdk&#x60;; an absent or unrecognized value attributes the write to &#x60;web&#x60;. This is provenance, never authorization — an unrecognized value degrades, it never rejects.
+    # @return [Array<(SetOidcConnectorOutcome, Integer, Hash)>] SetOidcConnectorOutcome data, response status code and response headers
+    def admin_set_oidc_connector_with_http_info(connector_key, set_oidc_connector_request, opts = {})
+      if @api_client.config.debugging
+        @api_client.config.logger.debug 'Calling API: AdminApi.admin_set_oidc_connector ...'
+      end
+      # verify the required parameter 'connector_key' is set
+      if @api_client.config.client_side_validation && connector_key.nil?
+        fail ArgumentError, "Missing the required parameter 'connector_key' when calling AdminApi.admin_set_oidc_connector"
+      end
+      # verify the required parameter 'set_oidc_connector_request' is set
+      if @api_client.config.client_side_validation && set_oidc_connector_request.nil?
+        fail ArgumentError, "Missing the required parameter 'set_oidc_connector_request' when calling AdminApi.admin_set_oidc_connector"
+      end
+      allowable_values = ["cli", "sdk"]
+      if @api_client.config.client_side_validation && opts[:'x_temper_surface'] && !allowable_values.include?(opts[:'x_temper_surface'])
+        fail ArgumentError, "invalid value for \"x_temper_surface\", must be one of #{allowable_values}"
+      end
+      # resource path
+      local_var_path = '/api/admin/oidc/connectors/{connector_key}'.sub('{connector_key}', CGI.escape(connector_key.to_s).gsub('.', '%2E'))
+
+      # query parameters
+      query_params = opts[:query_params] || {}
+
+      # header parameters
+      header_params = opts[:header_params] || {}
+      # HTTP header 'Accept' (if needed)
+      header_params['Accept'] = @api_client.select_header_accept(['application/json']) unless header_params['Accept']
+      # HTTP header 'Content-Type'
+      content_type = @api_client.select_header_content_type(['application/json'])
+      if !content_type.nil?
+          header_params['Content-Type'] = content_type
+      end
+      header_params[:'X-Temper-Surface'] = opts[:'x_temper_surface'] if !opts[:'x_temper_surface'].nil?
+
+      # form parameters
+      form_params = opts[:form_params] || {}
+
+      # http body (model)
+      post_body = opts[:debug_body] || @api_client.object_to_http_body(set_oidc_connector_request)
+
+      # return_type
+      return_type = opts[:debug_return_type] || 'SetOidcConnectorOutcome'
+
+      # auth_names
+      auth_names = opts[:debug_auth_names] || ['bearer_auth']
+
+      new_options = opts.merge(
+        :operation => :"AdminApi.admin_set_oidc_connector",
+        :header_params => header_params,
+        :query_params => query_params,
+        :form_params => form_params,
+        :body => post_body,
+        :auth_names => auth_names,
+        :return_type => return_type
+      )
+
+      data, status_code, headers = @api_client.call_api(:PUT, local_var_path, new_options)
+      if @api_client.config.debugging
+        @api_client.config.logger.debug "API called: AdminApi#admin_set_oidc_connector\nData: #{data.inspect}\nStatus code: #{status_code}\nHeaders: #{headers}"
       end
       return data, status_code, headers
     end

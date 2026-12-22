@@ -343,6 +343,8 @@ __all__ = [
     "NoPriorStanding",
     "NoStanding",
     "NodeHome",
+    "OidcConnector",
+    "OidcConnectors",
     "OpenInvocationRequest",
     "OpenMetaConvention",
     "OrdOp",
@@ -435,6 +437,7 @@ __all__ = [
     "RelationshipTarget",
     "RemoteConnection",
     "RemoveMemberOutcome",
+    "RemoveOidcConnectorOutcome",
     "RemoveSamlGroupMappingOutcome",
     "RenameContextOutcome",
     "RenameContextRequest",
@@ -504,6 +507,8 @@ __all__ = [
     "SegmentedBeginResponse",
     "SetAutoJoinOutcome",
     "SetAutoJoinRequest",
+    "SetOidcConnectorOutcome",
+    "SetOidcConnectorRequest",
     "SetToolManifestRequest",
     "SetWebhookEventsRequest",
     "ShapeDeclareRequest",
@@ -903,6 +908,8 @@ from temper.generated.models.narrowed_by import NarrowedBy as NarrowedBy
 from temper.generated.models.no_prior_standing import NoPriorStanding as NoPriorStanding
 from temper.generated.models.no_standing import NoStanding as NoStanding
 from temper.generated.models.node_home import NodeHome as NodeHome
+from temper.generated.models.oidc_connector import OidcConnector as OidcConnector
+from temper.generated.models.oidc_connectors import OidcConnectors as OidcConnectors
 from temper.generated.models.open_invocation_request import OpenInvocationRequest as OpenInvocationRequest
 from temper.generated.models.open_meta_convention import OpenMetaConvention as OpenMetaConvention
 from temper.generated.models.ord_op import OrdOp as OrdOp
@@ -995,6 +1002,7 @@ from temper.generated.models.relationship_ack import RelationshipAck as Relation
 from temper.generated.models.relationship_target import RelationshipTarget as RelationshipTarget
 from temper.generated.models.remote_connection import RemoteConnection as RemoteConnection
 from temper.generated.models.remove_member_outcome import RemoveMemberOutcome as RemoveMemberOutcome
+from temper.generated.models.remove_oidc_connector_outcome import RemoveOidcConnectorOutcome as RemoveOidcConnectorOutcome
 from temper.generated.models.remove_saml_group_mapping_outcome import RemoveSamlGroupMappingOutcome as RemoveSamlGroupMappingOutcome
 from temper.generated.models.rename_context_outcome import RenameContextOutcome as RenameContextOutcome
 from temper.generated.models.rename_context_request import RenameContextRequest as RenameContextRequest
@@ -1064,6 +1072,8 @@ from temper.generated.models.segmented_begin import SegmentedBegin as SegmentedB
 from temper.generated.models.segmented_begin_response import SegmentedBeginResponse as SegmentedBeginResponse
 from temper.generated.models.set_auto_join_outcome import SetAutoJoinOutcome as SetAutoJoinOutcome
 from temper.generated.models.set_auto_join_request import SetAutoJoinRequest as SetAutoJoinRequest
+from temper.generated.models.set_oidc_connector_outcome import SetOidcConnectorOutcome as SetOidcConnectorOutcome
+from temper.generated.models.set_oidc_connector_request import SetOidcConnectorRequest as SetOidcConnectorRequest
 from temper.generated.models.set_tool_manifest_request import SetToolManifestRequest as SetToolManifestRequest
 from temper.generated.models.set_webhook_events_request import SetWebhookEventsRequest as SetWebhookEventsRequest
 from temper.generated.models.shape_declare_request import ShapeDeclareRequest as ShapeDeclareRequest

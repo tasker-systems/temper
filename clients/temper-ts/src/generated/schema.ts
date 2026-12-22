@@ -581,6 +581,56 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/oidc/connectors": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The calling surface, for event-ledger attribution. Accepted values are `cli` and `sdk`; an absent or unrecognized value attributes the write to `web`. This is provenance, never authorization — an unrecognized value degrades, it never rejects. */
+                "X-Temper-Surface"?: "cli" | "sdk";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the OIDC sign-in connectors
+         * @description Lists the upstream OpenID Connect sign-in connectors, by key. At most one is active; with none, an instance running its own authorization server signs people in through its SAML upstream. A connector holds no secret. Requires a system admin.
+         */
+        get: operations["admin_list_oidc_connectors"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/oidc/connectors/{connector_key}": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The calling surface, for event-ledger attribution. Accepted values are `cli` and `sdk`; an absent or unrecognized value attributes the write to `web`. This is provenance, never authorization — an unrecognized value degrades, it never rejects. */
+                "X-Temper-Surface"?: "cli" | "sdk";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set an OIDC sign-in connector
+         * @description Creates or replaces the connector `connector_key`: the upstream issuer whose id_tokens are trusted (byte for byte), the client id presented to it, the provider tag its subjects resolve under, and the `sub` prefixes whose upstream `email_verified` is believed. The provider tag must equal this deployment's `AUTH_PROVIDER_NAME`. Activating a connector while another is active is refused. The upstream client secret is never sent here: it is set in the deployment's environment. Recorded as `oidc_connector_changed`; the same values again record nothing and answer `changed: false`. Requires a system admin.
+         */
+        put: operations["admin_set_oidc_connector"];
+        post?: never;
+        /**
+         * Remove an OIDC sign-in connector
+         * @description Removes the connector `connector_key`. Removing the active connector returns sign-in to the SAML upstream at the next authorize request. Recorded as `oidc_connector_changed`. Requires a system admin.
+         */
+        delete: operations["admin_remove_oidc_connector"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/resources/block-history-scrub": {
         parameters: {
             query?: never;
@@ -8800,6 +8850,26 @@ export interface components {
          * @enum {string}
          */
         NodeHome: "context" | "cogmap";
+        /** @description One `kb_oidc_idp` row. */
+        OidcConnector: {
+            client_id: string;
+            connector_key: string;
+            /** Format: date-time */
+            created: string;
+            is_active: boolean;
+            issuer: string;
+            provider_tag: string;
+            /** Format: date-time */
+            updated: string;
+            verified_email_sub_prefixes: string[];
+        };
+        /**
+         * @description Response body for `GET /api/admin/oidc/connectors`: every connector, by key. Empty means sign-in
+         *     goes to the SAML upstream.
+         */
+        OidcConnectors: {
+            connectors: components["schemas"]["OidcConnector"][];
+        };
         /** @description Request body for `POST /api/invocations`. */
         OpenInvocationRequest: {
             /**
@@ -10115,6 +10185,11 @@ export interface components {
          */
         RemoveMemberOutcome: {
             residual_owned: components["schemas"]["ResidualOwnedReach"];
+        };
+        /** @description Response body for `DELETE /api/admin/oidc/connectors/{connector_key}`. */
+        RemoveOidcConnectorOutcome: {
+            /** @description The connector as it was. */
+            removed: components["schemas"]["OidcConnector"];
         };
         /**
          * @description Response body for `DELETE /api/admin/saml/group-mappings`.
@@ -11711,6 +11786,41 @@ export interface components {
          */
         SetAutoJoinRequest: {
             role?: components["schemas"]["TeamRole"] | null;
+        };
+        /** @description Response body for `PUT /api/admin/oidc/connectors/{connector_key}`. */
+        SetOidcConnectorOutcome: {
+            /**
+             * @description `false` when the connector already held exactly these values: nothing was written or
+             *     recorded.
+             */
+            changed: boolean;
+            /** @description The connector as it now stands. */
+            connector: components["schemas"]["OidcConnector"];
+        };
+        /**
+         * @description Request body for `PUT /api/admin/oidc/connectors/{connector_key}`. Every value is written as
+         *     given; a value left out is a refusal, not a default.
+         */
+        SetOidcConnectorRequest: {
+            /** @description Whether the connector serves sign-in. Activating one while another is active is refused. */
+            active: boolean;
+            /** @description The client id this instance presents to the upstream. */
+            client_id: string;
+            /**
+             * @description The upstream issuer, exactly as its `id_token`s carry `iss` (an `https://` URL, compared
+             *     byte for byte, trailing slash included). Discovery, keys and endpoints come from it.
+             */
+            issuer: string;
+            /**
+             * @description The provider tag the connector's subjects resolve under. It must equal this deployment's
+             *     `AUTH_PROVIDER_NAME`.
+             */
+            provider_tag: string;
+            /**
+             * @description The `sub` prefixes whose upstream `email_verified: true` is believed (for example
+             *     `google-oauth2|`). Empty believes none. No prefix may be empty.
+             */
+            verified_email_sub_prefixes: string[];
         };
         /**
          * @description Declare the read-only remote tools a connection exposes, by name. A non-empty manifest makes
@@ -14607,6 +14717,182 @@ export interface operations {
                 };
             };
             /** @description The caller may read nothing on this axis: no readable act family for the subject, or another profile's acts without being a system admin */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    admin_list_oidc_connectors: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The calling surface, for event-ledger attribution. Accepted values are `cli` and `sdk`; an absent or unrecognized value attributes the write to `web`. This is provenance, never authorization — an unrecognized value degrades, it never rejects. */
+                "X-Temper-Surface"?: "cli" | "sdk";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The connectors */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OidcConnectors"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Caller is not a system admin, or lacks system access (`SYSTEM_ACCESS_REQUIRED`); or the caller is a machine principal (`FORBIDDEN_DETAIL`: this action is not available to a machine principal) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    admin_set_oidc_connector: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The calling surface, for event-ledger attribution. Accepted values are `cli` and `sdk`; an absent or unrecognized value attributes the write to `web`. This is provenance, never authorization — an unrecognized value degrades, it never rejects. */
+                "X-Temper-Surface"?: "cli" | "sdk";
+            };
+            path: {
+                /** @description The connector's key: lowercase letters, digits and hyphens */
+                connector_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetOidcConnectorRequest"];
+            };
+        };
+        responses: {
+            /** @description Set, or already so */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetOidcConnectorOutcome"];
+                };
+            };
+            /** @description A malformed key, issuer, client id, provider tag or prefix, or a provider tag other than this deployment's `AUTH_PROVIDER_NAME`. Nothing is written */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Caller is not a system admin, or lacks system access (`SYSTEM_ACCESS_REQUIRED`); or the caller is a machine principal (`FORBIDDEN_DETAIL`: this action is not available to a machine principal) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Another connector is active; deactivate or remove it first. Nothing is written */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The body is JSON but not the expected shape (a plain-text rejection, not an ErrorBody) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    admin_remove_oidc_connector: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The calling surface, for event-ledger attribution. Accepted values are `cli` and `sdk`; an absent or unrecognized value attributes the write to `web`. This is provenance, never authorization — an unrecognized value degrades, it never rejects. */
+                "X-Temper-Surface"?: "cli" | "sdk";
+            };
+            path: {
+                /** @description The connector's key */
+                connector_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemoveOidcConnectorOutcome"];
+                };
+            };
+            /** @description A malformed key */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Caller is not a system admin, or lacks system access (`SYSTEM_ACCESS_REQUIRED`); or the caller is a machine principal (`FORBIDDEN_DETAIL`: this action is not available to a machine principal) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No connector has this key */
             404: {
                 headers: {
                     [name: string]: unknown;

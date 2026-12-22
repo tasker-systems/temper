@@ -1,0 +1,28 @@
+title    = "A system admin lists, sets and removes the upstream OIDC sign-in connector through /api/admin/oidc/connectors and temper admin oidc, and each change is recorded"
+pr       = "self"
+classes  = ["additive"]
+surfaces = ["http", "cli-stdout", "clients", "schema", "erasure-policy"]
+status   = "signal-only"
+body = '''
+What changed: migration 20261222000010 adds the `kb_oidc_idp` table, the
+`oidc_connector_changed` admin event type and `_admin_oidc_connector_write`, the table's one
+writer. A connector row names an upstream OpenID Connect provider: its issuer, the client id this
+instance presents to it, the provider tag its subjects resolve under, and the `sub` prefixes whose
+upstream `email_verified` is believed. At most one row is active. A row holds no secret.
+
+Three admin doors reach it: `GET /api/admin/oidc/connectors`,
+`PUT /api/admin/oidc/connectors/{connector_key}` and
+`DELETE /api/admin/oidc/connectors/{connector_key}`, with the CLI commands
+`temper admin oidc list | set | remove` and the matching temper-client, temper-rb, temper-ts and
+temper-py operations. Each requires a system admin, who is re-checked under the governance lock
+on the write's transaction; any other caller gets 403 and nothing is written or recorded. A set
+whose provider tag differs from the deployment's `AUTH_PROVIDER_NAME` is refused with 400.
+Activating a connector while another is active is refused with 409. Each set or remove that
+changes the row appends one `oidc_connector_changed` record naming the actor and the row's
+values; a set that changes nothing records nothing. The erasure policy declares the table's text
+columns and the event's payload fields as configuration, outside personal-data scope.
+
+Who observes: system admins, through the new doors and the admin ledger. Nothing reads the table
+yet, so sign-in is unchanged on every install, with or without a row. Release relevance:
+signal-only (additive schema and doors).
+'''

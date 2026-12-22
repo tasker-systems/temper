@@ -2177,6 +2177,47 @@ pub enum SamlGroupMappingAct {
     Unclamped,
 }
 
+/// `oidc_connector_changed` — the upstream OpenID Connect sign-in connector (`kb_oidc_idp`) was set
+/// or removed by a system admin. Written only by `_admin_oidc_connector_write`, in the same
+/// statement as the row.
+///
+/// The active connector decides who may sign in to an instance running its own authorization
+/// server, which upstream `iss` is trusted, under which provider tag its subjects resolve, and which
+/// subjects' upstream email assertions are believed. So each change is an authority record. The
+/// record carries the row's values: as written on `set`, as they were on `removed`. It carries no
+/// secret; the upstream client secret is held in the deployment's environment, never in the row.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "scenario-schema", derive(schemars::JsonSchema))]
+pub struct OidcConnectorChanged {
+    pub act: OidcConnectorAct,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor: Option<ProfileId>,
+    /// The connector's key (`kb_oidc_idp.connector_key`).
+    pub connector_key: String,
+    /// The upstream issuer, exactly as an upstream `id_token` must carry it in `iss`.
+    pub issuer: String,
+    /// The client id this instance presents to the upstream.
+    pub client_id: String,
+    /// The provider tag the connector's subjects resolve under. Sign-in through the connector is
+    /// refused unless it equals the deployment's `AUTH_PROVIDER_NAME`.
+    pub provider_tag: String,
+    /// The `sub` prefixes whose upstream `email_verified: true` is believed.
+    pub verified_email_sub_prefixes: Vec<String>,
+    /// Whether the connector serves sign-in.
+    pub is_active: bool,
+}
+
+/// What happened to the connector in an [`OidcConnectorChanged`] record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "scenario-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum OidcConnectorAct {
+    /// The connector was created or changed; the record carries its values as written.
+    Set,
+    /// The connector was removed; the record carries its values as they were.
+    Removed,
+}
+
 /// `team_public_within_changed` — a `public_within` row was opened, closed, lapsed or cascade-deleted.
 /// The row lets the people under the anchor team read the team's owned contexts. Both the team (T)
 /// and the anchor (A) are the event's `subject` references, so the managers of either side read it
@@ -2470,7 +2511,7 @@ impl FoldDisposition {
 }
 
 /// The typed event names — the registry-stamping and snapshot surfaces iterate this.
-pub const TYPED_EVENT_NAMES: [&str; 48] = [
+pub const TYPED_EVENT_NAMES: [&str; 49] = [
     "cogmap_seeded",
     "resource_created",
     "relationship_asserted",
@@ -2510,6 +2551,7 @@ pub const TYPED_EVENT_NAMES: [&str; 48] = [
     "team_parent_link_changed",
     "team_lifecycle_changed",
     "saml_group_mapping_changed",
+    "oidc_connector_changed",
     "team_public_within_changed",
     "public_within_effect_changed",
     "public_within_policy_changed",
@@ -2582,7 +2624,7 @@ pub const FOREIGN_EVENT_NAMES: [&str; 1] = ["webhook_received"];
 /// `20260718000020`). The migration stamps these on an existing registry; this const is what
 /// re-stamps them on a path that rebuilds the registry from scratch (`bootseed::seed_system` after
 /// a `reset_schema` truncate), so the classification cannot be lost to a reseed.
-pub const ADMIN_EVENT_NAMES: [&str; 26] = [
+pub const ADMIN_EVENT_NAMES: [&str; 27] = [
     "admin_ledger_opened",
     "grant_created",
     "grant_revoked",
@@ -2600,6 +2642,7 @@ pub const ADMIN_EVENT_NAMES: [&str; 26] = [
     "team_parent_link_changed",
     "team_lifecycle_changed",
     "saml_group_mapping_changed",
+    "oidc_connector_changed",
     "team_public_within_changed",
     "public_within_effect_changed",
     "public_within_policy_changed",
@@ -2752,6 +2795,9 @@ pub async fn verify_ledger_roundtrip(pool: &sqlx::PgPool) -> anyhow::Result<()> 
                 }
                 "saml_group_mapping_changed" => {
                     serde_json::from_value::<SamlGroupMappingChanged>(r.payload.clone())?;
+                }
+                "oidc_connector_changed" => {
+                    serde_json::from_value::<OidcConnectorChanged>(r.payload.clone())?;
                 }
                 "team_public_within_changed" => {
                     serde_json::from_value::<TeamPublicWithinChanged>(r.payload.clone())?;
