@@ -253,8 +253,8 @@ pub fn parse_auth_config(
     })
 }
 
-/// `AUTH_RETIRED_ISSUERS`: unset or empty is no retired issuer. Each entry must be a URL and must
-/// not equal `AUTH_ISSUER` once trailing slashes are dropped, the same comparison
+/// `AUTH_RETIRED_ISSUERS`: unset or empty is no retired issuer. Each entry must be an http(s) URL
+/// with a host and must not equal `AUTH_ISSUER` once trailing slashes are dropped, the same comparison
 /// [`AuthConfig::is_retired_issuer`] makes, so no entry can ever match the current `iss`.
 fn parse_retired_issuers(
     lookup: &impl Fn(&str) -> Option<String>,
@@ -268,7 +268,10 @@ fn parse_retired_issuers(
         .map(str::trim)
         .filter(|entry| !entry.is_empty())
         .map(|entry| {
-            let valid = url::Url::parse(entry).is_ok() && entry.trim_end_matches('/') != current;
+            let is_issuer_url = url::Url::parse(entry).is_ok_and(|url| {
+                matches!(url.scheme(), "http" | "https") && url.host_str().is_some()
+            });
+            let valid = is_issuer_url && entry.trim_end_matches('/') != current;
             valid
                 .then(|| entry.to_string())
                 .ok_or(AuthConfigError::InvalidRetiredIssuers)
@@ -676,6 +679,8 @@ mod tests {
             "https://temper.acme.com/",
             "https://tenant.auth0.com/,https://temper.acme.com/",
             "not a url",
+            "mailto:someone@example.com",
+            "urn:example:issuer",
         ] {
             assert_eq!(
                 parse_auth_config(env(&with(temper_as(), "AUTH_RETIRED_ISSUERS", bad))),

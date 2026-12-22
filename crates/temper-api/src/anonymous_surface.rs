@@ -117,7 +117,7 @@ struct AnonymousSurface {
     headers_only: Cors<CorsHeadersOnly>,
     cors: Arc<CorsPolicy>,
     /// Joined on every pre-identity refusal, then read through `is_failing` for the unavailable
-    /// swap.
+    /// swap, and asked whether a retired issuer's bearer names an unpublished `kid`.
     jwks: Arc<JwksKeyStore>,
     /// The instance's auth identity, for its retired issuers.
     auth: Arc<AuthConfig>,
@@ -259,7 +259,8 @@ impl AnonymousSurface {
     }
 
     /// Every answer's tail, routed or refused before routing: a pre-identity refusal joins the key
-    /// store's refresh, is logged, and is swapped while the store is failing; then [`finish`].
+    /// store's refresh, is logged, and is re-rendered "unavailable" while the store is failing, or
+    /// with the way back for a retired issuer's bearer otherwise; then [`finish`].
     async fn finish_answer(
         &self,
         mut response: Response,
