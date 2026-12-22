@@ -108,6 +108,33 @@ temper auth request-review --message "Why you'd like it reconsidered"
 `auth status` shows `standing: "revoked"` and points you at that command. Filing the request does
 not restore access by itself — it asks an admin to look again.
 
+### If the instance changes its sign-in server
+
+The hosted configuration `temper init` writes reads the instance's sign-in server from the
+instance itself, at every login and refresh: `discover = true` in `[[auth.providers]]`. A hosted
+configuration written before that marker existed is recognised by its exact `api_url` and
+`client_id`, and behaves the same. Any other configuration makes no such request and signs in
+where its `config.toml` says.
+
+When the instance changes sign-in server, in either direction, a credential from the previous one
+is not refreshed and its refresh token is sent nowhere. The next command that would refresh stops
+with:
+
+```text
+the sign-in server for this instance has changed — run `temper auth login` to sign in again
+```
+
+Run `temper auth login`. Nothing in `config.toml` needs editing.
+
+A CLI release from before this reads only the endpoints written in `config.toml`, so it keeps
+signing in at the previous sign-in server, whose credentials the instance refuses: every command
+answers `not authenticated — run temper auth login`, and logging in again does not help. Install
+the current release, then run `temper auth login`.
+
+If the instance's description of its sign-in server cannot be read, `temper auth login` stops with
+an error naming the URL it tried. A refresh is skipped with a warning naming the same URL, the
+command goes on with the token it has, and the stored credential is untouched. Try again shortly.
+
 ### 5. Warm up
 
 ```bash

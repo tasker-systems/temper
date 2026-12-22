@@ -226,21 +226,16 @@ pub fn export_token() -> Result<()> {
 
     let rt = tokio::runtime::Runtime::new()
         .map_err(|e| crate::error::TemperError::Config(e.to_string()))?;
-    let token = rt.block_on(export_token_with_store(
-        &store,
-        &oauth.token_url,
-        &oauth.client_id,
-    ))?;
+    let token = rt.block_on(export_token_with_store(&store, &oauth))?;
     println!("{token}");
     Ok(())
 }
 
 async fn export_token_with_store(
     store: &dyn TokenStore,
-    token_url: &str,
-    client_id: &str,
+    oauth: &temper_client::login::OAuthConfig,
 ) -> Result<String> {
-    temper_client::auth::get_valid_token(store, token_url, client_id)
+    temper_client::auth::get_valid_token_for(store, oauth)
         .await
         .map_err(|e| crate::error::TemperError::Config(e.to_string()))
 }
@@ -1018,12 +1013,25 @@ mod tests {
         );
     }
 
+    /// A provider whose sign-in server is not read from the instance.
+    fn unread_oauth() -> temper_client::login::OAuthConfig {
+        temper_client::login::OAuthConfig {
+            authorize_url: "https://example/authorize".into(),
+            token_url: "https://example/token".into(),
+            client_id: "cid".into(),
+            audience: None,
+            callback_url: "https://example/callback".into(),
+            scopes: vec![],
+            instance_url: None,
+        }
+    }
+
     #[tokio::test]
     async fn export_token_with_store_errors_when_unauthenticated() {
         use temper_client::auth::MemoryTokenStore;
         let store = MemoryTokenStore::empty();
         // No token URL / client_id reachable matters — store has no auth.
-        let err = export_token_with_store(&store, "https://example/token", "cid")
+        let err = export_token_with_store(&store, &unread_oauth())
             .await
             .expect_err("empty store must error");
         assert!(matches!(err, crate::error::TemperError::Config(_)));
@@ -1040,7 +1048,7 @@ mod tests {
             profile_id: None,
             device_id: None,
         });
-        let token = export_token_with_store(&store, "https://example/token", "cid")
+        let token = export_token_with_store(&store, &unread_oauth())
             .await
             .expect("fresh token returns");
         assert_eq!(token, "at_fresh");

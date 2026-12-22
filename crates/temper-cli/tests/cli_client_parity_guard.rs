@@ -43,6 +43,7 @@ use std::path::{Path, PathBuf};
 const INFRA_FILES: &[&str] = &[
     "auth.rs",       // token cache/refresh plumbing (`get_valid_token` etc.)
     "config.rs",     // cloud-config loading and client construction
+    "discovery.rs",  // reading the instance's sign-in server (drives login and refresh)
     "http.rs",       // the HTTP seam itself (`send`, `send_json`, …)
     "endpoint.rs",   // endpoint validation
     "error.rs",      // the error type

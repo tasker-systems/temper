@@ -1,0 +1,56 @@
+title    = "The hosted CLI configuration reads its sign-in server from the instance, and never sends a refresh token to a sign-in server that did not issue it"
+pr       = "self"
+classes  = ["additive", "behavioral"]
+surfaces = ["clients"]
+status   = "signal-only"
+body = '''
+What changed: a provider in `[[auth.providers]]` may set `discover = true`. Such a provider reads
+the instance's `/.well-known/oauth-authorization-server` document (under `cloud.api_url`, or
+`TEMPER_API_URL` when set) at every `temper auth login` and before every refresh. A provider whose
+`cloud.api_url` and `client_id` are exactly the hosted preset's reads it too, so hosted
+configurations written before the marker existed need no edit. `temper init`'s hosted preset now
+writes `discover = true` beside the same endpoints it wrote before. Every other configuration,
+self-hosted included, makes no discovery request and behaves as before.
+
+The document chooses the endpoints:
+
+- A document that carries `jwks_uri` describes the instance's own authorization server. Login uses
+  its `authorization_endpoint` and `token_endpoint`. A refresh goes to that `token_endpoint` only
+  when the stored access token's `iss` names the document's `issuer` (a trailing slash ignored).
+  Any other `iss`, or one that cannot be read, sends nothing.
+- A document without `jwks_uri` is an instance fronted by an external provider. Login and refresh
+  use the configured `authorize_url` and `token_url`, except that a refresh sends nothing when the
+  stored access token's `iss` names the instance itself.
+- When a refresh sends nothing for either reason, the command stops with "the sign-in server for
+  this instance has changed — run `temper auth login` to sign in again". The stored credential is
+  untouched.
+
+The `iss` is read without verifying the token and decides only where a refresh token may go.
+
+A discovered issuer, authorization endpoint, token endpoint and `jwks_uri` are accepted only on
+`api_url`'s origin and over https (plaintext only to loopback). Redirects are followed only within
+that origin, at most three. The document may be at most 64 KiB and must arrive within 10 seconds.
+A document that cannot be read or fails these checks stops `temper auth login` with an error
+naming its URL. Before a refresh it prints a warning naming the URL and the command goes on with
+the token it has. Neither case falls back to the configured endpoints.
+
+Rust client: `temper_client::discovery` is new and holds the hosted preset's API URL and client
+id. `OAuthConfig` gains `instance_url: Option<String>`, which `config::oauth_config` sets when the
+provider reads the instance; code that builds an `OAuthConfig` literal must add it.
+`auth::get_valid_token_for` and `auth::get_valid_token_for_blocking` refresh through it, and
+`TemperClient::token` uses them. `auth::get_valid_token` keeps its signature and never reads the
+instance. `ClientError` gains `SignInServerChanged` and `SignInServerUnreadable { url, reason }`.
+temper-core's `AuthProvider` gains `discover: bool`, which defaults to false and is not serialized
+when false.
+
+Witnesses: `crates/temper-client/tests/sign_in_server_test.rs` (before and after the change, an
+unreadable `iss` on each side, the reverse direction, a failed fetch at login and at refresh, and a
+provider that makes no request), the `discovery` module tests (cross-origin endpoints, a
+cross-origin redirect, an unreadable document), the `config` tests (the old hosted pair, the
+marker at another `api_url`, other configurations), the CLI bootstrap tests in
+`actions::runtime`, and the `temper-cloud` metadata test that pins the externally-fronted document
+as having no `jwks_uri`.
+
+Who observes: people using the hosted instance's CLI configuration. Release relevance:
+signal-only.
+'''

@@ -110,6 +110,21 @@ describe("buildAuth0AsMetadata", () => {
     expect(meta.token_endpoint).toBe("https://temperkb.io/oauth/token");
     expect(meta.registration_endpoint).toBe("https://temperkb.io/oauth/register");
   });
+
+  // The temper CLI tells the two documents apart by `jwks_uri` alone (`describes_temper_as` in
+  // crates/temper-client/src/discovery.rs): present means the instance issues its own tokens and
+  // the CLI signs in and refreshes at its endpoints. A `jwks_uri` here would send CLI refresh
+  // tokens from the external provider to the instance's token endpoint.
+  it("carries no jwks_uri, which the CLI reads as the instance issuing its own tokens", () => {
+    const fronted = buildAuth0AsMetadata({
+      base: "https://temperkb.io",
+      audience: "https://api.temperkb.io",
+    });
+    const own = buildAsMetadata("https://temperkb.io");
+
+    expect(fronted).not.toHaveProperty("jwks_uri");
+    expect(own.jwks_uri).toBe("https://temperkb.io/oauth/jwks");
+  });
 });
 
 describe("handleJwks", () => {

@@ -986,10 +986,50 @@ pub async fn refresh_token(
 /// The store is the single source of truth for where tokens live — cloud
 /// sessions use [`MemoryTokenStore`], local sessions use [`DiskTokenStore`].
 /// Callers never reach for the disk path directly.
+///
+/// Refreshes at `token_url` as given. A provider whose sign-in server is read from the instance
+/// refreshes through [`get_valid_token_for`].
 pub async fn get_valid_token(
     store: &dyn TokenStore,
     token_url: &str,
     client_id: &str,
+) -> Result<String> {
+    valid_token(store, token_url, client_id, None).await
+}
+
+/// [`get_valid_token`] for a configured provider, whose sign-in server may be read from the
+/// instance ([`crate::discovery`]).
+///
+/// When it is, a due refresh first reads the instance's document, and the refresh token goes only
+/// to the sign-in server that issued the stored credential:
+///
+/// * the instance issues its own tokens — refreshed at its token endpoint when the stored access
+///   token names it as issuer; otherwise [`ClientError::SignInServerChanged`] and nothing is sent;
+/// * the instance is fronted by an external provider — refreshed at the configured endpoint,
+///   unless the stored access token names the instance itself as issuer, which is
+///   [`ClientError::SignInServerChanged`] and nothing is sent.
+///
+/// The issuer is read from the access token without verifying it; it chooses where a refresh
+/// token may go and is trusted for nothing else. A document that cannot be read is
+/// [`ClientError::SignInServerUnreadable`]: nothing is sent and the stored credential is untouched.
+pub async fn get_valid_token_for(
+    store: &dyn TokenStore,
+    oauth: &crate::login::OAuthConfig,
+) -> Result<String> {
+    valid_token(
+        store,
+        &oauth.token_url,
+        &oauth.client_id,
+        oauth.instance_url.as_deref(),
+    )
+    .await
+}
+
+async fn valid_token(
+    store: &dyn TokenStore,
+    token_url: &str,
+    client_id: &str,
+    instance_url: Option<&str>,
 ) -> Result<String> {
     use secrecy::ExposeSecret;
 
@@ -1006,7 +1046,14 @@ pub async fn get_valid_token(
     }
 
     if needs_refresh(&auth) {
-        let refreshed = refresh_token(store, &auth, token_url, client_id).await?;
+        let token_url = match instance_url {
+            // A grant with no refresh token has nothing to send; `refresh_token` says so.
+            Some(instance_url) if auth.refresh_token.is_some() => {
+                refresh_endpoint(&auth, instance_url, token_url).await?
+            }
+            _ => token_url.to_string(),
+        };
+        let refreshed = refresh_token(store, &auth, &token_url, client_id).await?;
         return Ok(refreshed.access_token.expose_secret().to_string());
     }
 
@@ -1015,6 +1062,67 @@ pub async fn get_valid_token(
     }
 
     Ok(auth.access_token.expose_secret().to_string())
+}
+
+/// Where `auth`'s refresh token may go, read from the instance at `instance_url`.
+async fn refresh_endpoint(
+    auth: &StoredAuth,
+    instance_url: &str,
+    configured_token_url: &str,
+) -> Result<String> {
+    use crate::discovery::{same_issuer, SignInServer};
+    use secrecy::ExposeSecret;
+
+    let issued_by = unverified_issuer(auth.access_token.expose_secret());
+    match crate::discovery::discover(instance_url).await? {
+        // An unreadable issuer is not the instance's, so it is not sent there.
+        SignInServer::Instance {
+            issuer, token_url, ..
+        } => match issued_by {
+            Some(iss) if same_issuer(&iss, &issuer) => Ok(token_url),
+            _ => Err(ClientError::SignInServerChanged),
+        },
+        // Only a positive match stops a refresh here: an unreadable issuer refreshes as it always
+        // has, so nobody is signed out by a token this client cannot read.
+        SignInServer::External { issuer } => match issued_by {
+            Some(iss) if same_issuer(&iss, &issuer) || same_issuer(&iss, instance_url) => {
+                Err(ClientError::SignInServerChanged)
+            }
+            _ => Ok(configured_token_url.to_string()),
+        },
+    }
+}
+
+/// The `iss` claim of `jwt`, read without verifying the token; `None` when it cannot be read.
+fn unverified_issuer(jwt: &str) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Issuer {
+        iss: Option<String>,
+    }
+    let payload = jwt.split('.').nth(1)?;
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(payload)
+        .ok()?;
+    serde_json::from_slice::<Issuer>(&bytes).ok()?.iss
+}
+
+/// Run `fut` to completion on its own thread with its own runtime, so a caller already on a
+/// runtime — where `block_on` would panic — gets the same answer as one that is not.
+fn block_on_own_thread<F>(fut: F) -> Result<String>
+where
+    F: std::future::Future<Output = Result<String>> + Send,
+{
+    std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()?
+                    .block_on(fut)
+            })
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
 }
 
 /// [`get_valid_token`] for a synchronous caller, inside a tokio runtime or not.
@@ -1026,17 +1134,15 @@ pub fn get_valid_token_blocking(
     token_url: &str,
     client_id: &str,
 ) -> Result<String> {
-    std::thread::scope(|scope| {
-        scope
-            .spawn(|| {
-                tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()?
-                    .block_on(get_valid_token(store, token_url, client_id))
-            })
-            .join()
-            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
-    })
+    block_on_own_thread(get_valid_token(store, token_url, client_id))
+}
+
+/// [`get_valid_token_for`] for a synchronous caller, inside a tokio runtime or not.
+pub fn get_valid_token_for_blocking(
+    store: &dyn TokenStore,
+    oauth: &crate::login::OAuthConfig,
+) -> Result<String> {
+    block_on_own_thread(get_valid_token_for(store, oauth))
 }
 
 // ---------------------------------------------------------------------------
