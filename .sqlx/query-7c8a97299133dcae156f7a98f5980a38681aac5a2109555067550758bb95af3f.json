@@ -1,0 +1,62 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT connector_key, is_active, issuer, client_id, provider_tag,\n                  verified_email_sub_prefixes, created, updated\n             FROM kb_oidc_idp ORDER BY connector_key",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "connector_key",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "is_active",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 2,
+        "name": "issuer",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "client_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "provider_tag",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 5,
+        "name": "verified_email_sub_prefixes",
+        "type_info": "TextArray"
+      },
+      {
+        "ordinal": 6,
+        "name": "created",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 7,
+        "name": "updated",
+        "type_info": "Timestamptz"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "7c8a97299133dcae156f7a98f5980a38681aac5a2109555067550758bb95af3f"
+}
