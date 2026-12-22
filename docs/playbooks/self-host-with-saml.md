@@ -388,6 +388,12 @@ Browser ──▶ /oauth/authorize ──▶ /oauth/oidc/login ──(PKCE + non
    `temper admin oidc list` shows it, and `temper admin oidc remove upstream` removes it. Each
    change is recorded on the admin ledger as `oidc_connector_changed`.
 
+A login started by the shared MCP client id (`MCP_CLIENT_ID`) on a redirect that is not a loopback
+address, which is a remote MCP connector, sends the provider `prompt=login`: the person signs in at
+the provider each time, rather than through a provider session already open in that browser. Every
+other login, the MCP client on a loopback redirect included, uses the provider's session as it
+stands.
+
 The AS discovers the provider's endpoints and keys from `<issuer>/.well-known/openid-configuration`,
 and refuses a discovery document that names another issuer. It accepts an `id_token` only with an
 asymmetric signature by a key from that JWKS, `iss` equal to the connector's issuer, `aud`

@@ -142,6 +142,8 @@ export interface AuthorizationRequest {
   state: string;
   nonce: string;
   codeChallenge: string;
+  /** `login` asks the provider to prompt for a fresh sign-in rather than reuse its session. */
+  prompt?: "login";
 }
 
 /** The upstream authorization URL: authorization code with PKCE S256 and a nonce. */
@@ -159,6 +161,9 @@ export function buildAuthorizationUrl(
   url.searchParams.set("nonce", req.nonce);
   url.searchParams.set("code_challenge", req.codeChallenge);
   url.searchParams.set("code_challenge_method", "S256");
+  if (req.prompt) {
+    url.searchParams.set("prompt", req.prompt);
+  }
   return url.toString();
 }
 

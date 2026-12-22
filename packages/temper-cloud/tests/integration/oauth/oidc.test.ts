@@ -57,11 +57,11 @@ interface UpstreamStub {
   enforcePkce: boolean;
 }
 
-function authorizeRequest(): Request {
+function authorizeRequest(clientId = "cli", redirectUri = REDIRECT_URI): Request {
   const params = new URLSearchParams({
     response_type: "code",
-    client_id: "cli",
-    redirect_uri: REDIRECT_URI,
+    client_id: clientId,
+    redirect_uri: redirectUri,
     code_challenge: CHALLENGE,
     code_challenge_method: "S256",
     state: "client-state",
@@ -337,6 +337,44 @@ describe("OIDC upstream sign-in", () => {
       expect(res.status).toBe(400);
       expect((await flowRow(rs)).upstream_nonce).toBeNull();
     });
+
+    // The upstream is asked to prompt for a fresh sign-in only for the shared MCP client id on a
+    // redirect that leaves the machine: a remote connector. Every other client keeps the upstream's
+    // session.
+    const MCP_ID = "mcp-shared";
+    const REMOTE_MCP = "https://connector.example.net/api/mcp/auth_callback";
+    const LOOPBACK_MCP = "http://127.0.0.1:33418/callback";
+    const LOCALHOST_MCP = "http://localhost:33418/callback";
+    const CLI_CALLBACK = "https://issuer.test/cli-callback";
+    const UI_CALLBACK = "https://ui.example.test/auth/callback";
+    const SLACK_CALLBACK = "https://api.example.test/slack/link/callback";
+    it.each<[string, string, string, string | undefined, boolean]>([
+      ["the MCP client id on a remote redirect prompts", MCP_ID, REMOTE_MCP, MCP_ID, true],
+      ["the MCP client id on a 127.0.0.1 redirect", MCP_ID, LOOPBACK_MCP, MCP_ID, false],
+      ["the MCP client id on a localhost redirect", MCP_ID, LOCALHOST_MCP, MCP_ID, false],
+      ["the CLI", "temper-cli", CLI_CALLBACK, MCP_ID, false],
+      ["the UI", "temper-ui", UI_CALLBACK, MCP_ID, false],
+      ["a Slack link", "temper-slack", SLACK_CALLBACK, MCP_ID, false],
+      ["a remote redirect while MCP_CLIENT_ID is unset", MCP_ID, REMOTE_MCP, undefined, false],
+    ])(
+      "asks the upstream to prompt only for a remote MCP login: %s",
+      async (_why, clientId, redirectUri, mcpEnv, prompts) => {
+        vi.stubEnv(
+          "AS_CLIENTS",
+          JSON.stringify({
+            [MCP_ID]: [REMOTE_MCP, LOOPBACK_MCP],
+            "temper-cli": [CLI_CALLBACK],
+            "temper-ui": [UI_CALLBACK],
+            "temper-slack": [SLACK_CALLBACK],
+          }),
+        );
+        vi.stubEnv("MCP_CLIENT_ID", mcpEnv as unknown as string);
+        const auth = await handleAuthorize(authorizeRequest(clientId, redirectUri), db);
+        expect(auth.status).toBe(302);
+        const { upstream } = await login(relayStateOf(auth));
+        expect(upstream.searchParams.getAll("prompt")).toEqual(prompts ? ["login"] : []);
+      },
+    );
   });
 
   describe("/oauth/oidc/callback", () => {

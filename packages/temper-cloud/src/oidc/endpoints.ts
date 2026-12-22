@@ -4,6 +4,7 @@
 import { createHash } from "node:crypto";
 import type { NeonClient } from "../db.js";
 import { logger } from "../logger.js";
+import { isLoopback } from "../oauth/clients.js";
 import { requireEnv } from "../oauth/env.js";
 import { bindCodeToFlow, CODE_TTL_SECONDS } from "../oauth/flow.js";
 import { type MintedClaims, newOpaqueToken } from "../oauth/mint.js";
@@ -14,7 +15,7 @@ import {
 } from "../oauth/reconcile-health.js";
 import { resolvePrincipal } from "../oauth/resolve.js";
 import { loadActiveConnector, type ServableConnector, servableConnector } from "./connector.js";
-import { readUpstreamSecrets, stampUpstreamSecrets } from "./flow.js";
+import { readUpstreamSecrets, type StampedFlow, stampUpstreamSecrets } from "./flow.js";
 import {
   buildAuthorizationUrl,
   discover,
@@ -41,6 +42,27 @@ function redirect(location: string): Response {
 /** The absolute callback URL, on this authorization server's issuer. */
 export function callbackUrl(): string {
   return `${requireEnv("AS_ISSUER").trim().replace(/\/+$/, "")}${CALLBACK_PATH}`;
+}
+
+/**
+ * Whether the upstream is asked to prompt for a fresh sign-in (`prompt=login`): only for a flow
+ * started by the shared MCP client id (`MCP_CLIENT_ID`) whose redirect leaves the machine, which is
+ * a remote connector. Such a login then always takes the person's own sign-in at the provider, never
+ * a provider session that happens to be open in that browser. Every other client, the MCP client
+ * on a loopback redirect included, signs in with the provider's session as it stands.
+ */
+export function upstreamPrompt(flow: StampedFlow): "login" | undefined {
+  const mcpClientId = process.env.MCP_CLIENT_ID;
+  if (!mcpClientId || flow.clientId !== mcpClientId) {
+    return undefined;
+  }
+  let redirect: URL;
+  try {
+    redirect = new URL(flow.redirectUri);
+  } catch {
+    return "login";
+  }
+  return isLoopback(redirect) ? undefined : "login";
 }
 
 /** The active connector with its secret, or the 503 that refuses to serve a sign-in without one. */
@@ -82,7 +104,8 @@ export async function handleOidcLogin(req: Request, db: NeonClient): Promise<Res
 
   const nonce = newOpaqueToken();
   const codeVerifier = newOpaqueToken();
-  if (!(await stampUpstreamSecrets(db, rs, { nonce, codeVerifier }))) {
+  const flow = await stampUpstreamSecrets(db, rs, { nonce, codeVerifier });
+  if (!flow) {
     return badRequest("unknown or expired sign-in");
   }
 
@@ -103,6 +126,7 @@ export async function handleOidcLogin(req: Request, db: NeonClient): Promise<Res
       state: rs,
       nonce,
       codeChallenge: createHash("sha256").update(codeVerifier).digest("base64url"),
+      prompt: upstreamPrompt(flow),
     }),
   );
 }

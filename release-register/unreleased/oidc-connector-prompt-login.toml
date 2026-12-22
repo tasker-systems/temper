@@ -1,0 +1,17 @@
+title    = "An OIDC sign-in for the shared MCP client id on a non-loopback redirect asks the upstream provider to prompt for a fresh sign-in"
+pr       = "self"
+classes  = ["additive"]
+surfaces = ["http"]
+status   = "signal-only"
+body = '''
+What changed: `/oauth/oidc/login` adds `prompt=login` to the upstream authorization request when
+the flow's `client_id` equals the deployment's `MCP_CLIENT_ID` and its `redirect_uri` is not a
+loopback address (`127.0.0.1`, `[::1]` or `localhost` over http), which is a remote MCP connector.
+The provider then asks the person to sign in rather than reuse a session open in that browser.
+Every other login carries no `prompt`.
+
+Who observes: people authorizing a remote MCP connector against an instance with an active OIDC
+connector, who sign in at the provider each time. CLI, desktop, UI, Slack-link and loopback MCP
+logins are unchanged. With no active connector nothing changes; the SAML login is untouched.
+Release relevance: signal-only (the OIDC sign-in is itself unreleased).
+'''

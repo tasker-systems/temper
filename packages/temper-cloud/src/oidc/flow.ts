@@ -8,24 +8,31 @@ export interface UpstreamSecrets {
   codeVerifier: string;
 }
 
+/** The client a stamped flow was started for. */
+export interface StampedFlow {
+  clientId: string;
+  redirectUri: string;
+}
+
 /**
- * Stamps a fresh nonce and PKCE verifier on a live `pending_oidc` flow. Answers `false` when no
- * such flow exists: the relay state is unknown or expired, or the flow is a SAML flow or has
- * already been bound. A second visit replaces the first visit's secrets, so only the newest
- * upstream round trip can complete.
+ * Stamps a fresh nonce and PKCE verifier on a live `pending_oidc` flow and answers the client the
+ * flow was started for. Answers `null` when no such flow exists: the relay state is unknown or
+ * expired, or the flow is a SAML flow or has already been bound. A second visit replaces the first
+ * visit's secrets, so only the newest upstream round trip can complete.
  */
 export async function stampUpstreamSecrets(
   db: NeonClient,
   relayState: string,
   secrets: UpstreamSecrets,
-): Promise<boolean> {
+): Promise<StampedFlow | null> {
   const rows = await db`
     UPDATE kb_oauth_flow
     SET upstream_nonce = ${secrets.nonce}, upstream_code_verifier = ${secrets.codeVerifier}
     WHERE relay_state = ${relayState} AND status = 'pending_oidc' AND expires_at > now()
-    RETURNING 1 AS stamped
+    RETURNING client_id, redirect_uri
   `;
-  return rows.length > 0;
+  const row = rows[0] as { client_id: string; redirect_uri: string } | undefined;
+  return row ? { clientId: row.client_id, redirectUri: row.redirect_uri } : null;
 }
 
 /**
