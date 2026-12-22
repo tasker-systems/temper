@@ -1,9 +1,9 @@
 //! The upstream OpenID Connect sign-in connector doors: list, set and remove a `kb_oidc_idp` row,
 //! each write a system admin's recorded act.
 //!
-//! The active connector decides who may sign in to an instance running its own authorization
-//! server: which upstream `iss` is trusted, under which provider tag its subjects resolve, and whose
-//! upstream email assertions are believed. So both writes follow the admin re-check pattern: the
+//! A connector names which upstream `iss` an instance running its own authorization server trusts,
+//! under which provider tag its subjects resolve, and whose upstream email assertions are believed.
+//! So both writes follow the admin re-check pattern: the
 //! [`SystemAdmin`] proof is minted on the pool by the caller, and asked again under the governance
 //! lock on the write's own transaction before the write (`auth::is_system_admin_locked`). A
 //! demotion committed since the proof refuses; one in flight waits for the act.
@@ -69,12 +69,24 @@ fn refuse_blank(name: &str, value: &str) -> ApiResult<()> {
     Ok(())
 }
 
-/// The issuer is compared byte for byte with every upstream `id_token`'s `iss`, and discovery is
-/// fetched from it, so it must be an `https://` URL with a host and no query or fragment.
+/// The issuer is the value an upstream `id_token`'s `iss` must equal byte for byte, and the origin
+/// its discovery document is fetched from. So it must be an `https://` URL whose authority is a
+/// bare host with an optional numeric port: no userinfo (`https://a@b/` names host `b`), no
+/// backslash, and no query or fragment. The path is kept as written, trailing slash included.
 fn refuse_bad_issuer(issuer: &str) -> ApiResult<()> {
     refuse_blank("issuer", issuer)?;
-    let host = issuer.strip_prefix("https://").unwrap_or("");
-    if host.is_empty() || host.starts_with('/') || issuer.contains(['?', '#']) {
+    let rest = issuer.strip_prefix("https://").unwrap_or("");
+    let authority = rest.split('/').next().unwrap_or("");
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((host, port)) => (host, Some(port)),
+        None => (authority, None),
+    };
+    let port_ok = port.is_none_or(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+    if host.is_empty()
+        || !port_ok
+        || host.contains(['@', '[', ']'])
+        || issuer.contains(['?', '#', '\\'])
+    {
         return Err(bad(
             "issuer must be an https:// URL with a host and no query or fragment, exactly as the \
              upstream's id_tokens carry it in `iss`",
@@ -91,20 +103,20 @@ fn validate(key: &str, req: &SetOidcConnectorRequest, deployment_provider: &str)
     for prefix in &req.verified_email_sub_prefixes {
         refuse_blank("each verified_email_sub_prefixes entry", prefix)?;
     }
-    // The API resolves a token's `sub` under its `AUTH_PROVIDER_NAME`, and sign-in through the
-    // connector is refused unless the tag equals it. Refusing here as well puts a mismatch in
-    // front of the operator who wrote it, rather than in front of the first member to sign in.
+    // The API resolves a token's `sub` under its `AUTH_PROVIDER_NAME`, so a connector with another
+    // tag would land members on new profiles. Refusing it here puts the mismatch in front of the
+    // operator who wrote it, rather than in front of the first member to sign in.
     if req.provider_tag != deployment_provider {
         return Err(bad(format!(
-            "provider_tag `{}` does not equal this deployment's AUTH_PROVIDER_NAME `{}`; sign-in \
-             through the connector would be refused. Nothing was written",
+            "provider_tag `{}` does not equal this deployment's AUTH_PROVIDER_NAME `{}`. Nothing \
+             was written",
             req.provider_tag, deployment_provider
         )));
     }
     Ok(())
 }
 
-/// Every connector, by key. Empty means sign-in goes to the SAML upstream.
+/// Every connector, by key.
 pub async fn list(pool: &PgPool, _admin: &SystemAdmin) -> ApiResult<OidcConnectors> {
     let connectors = sqlx::query_as!(
         OidcConnector,
@@ -201,8 +213,7 @@ pub async fn set(
     Ok(SetOidcConnectorOutcome { connector, changed })
 }
 
-/// Remove the connector `key`. `404` when there is none. Removing the active connector returns
-/// sign-in to the SAML upstream at the next authorize request. `surface` is recorded as the act's
+/// Remove the connector `key`. `404` when there is none. `surface` is recorded as the act's
 /// emitter.
 pub async fn remove(
     pool: &PgPool,
@@ -259,6 +270,17 @@ mod tests {
     }
 
     #[test]
+    fn an_issuer_with_a_port_or_without_a_trailing_slash_passes() {
+        for issuer in [
+            "https://tenant.example.com:8443/",
+            "https://accounts.example.com",
+        ] {
+            validate("auth0", &req(issuer, "neon_auth", &[]), "neon_auth")
+                .unwrap_or_else(|e| panic!("{issuer} should pass: {e:?}"));
+        }
+    }
+
+    #[test]
     fn a_provider_tag_other_than_the_deployments_is_refused() {
         let err = validate(
             "auth0",
@@ -281,6 +303,11 @@ mod tests {
             "https://tenant.example.com/?x=1",
             "https://tenant.example.com/#f",
             "https://tenant example.com/",
+            "https://good.example.com@evil.example.com/",
+            "https://tenant.example.com:x/",
+            "https://tenant.example.com:/",
+            "https://tenant.example.com\\evil/",
+            "https://[::1]/",
         ] {
             assert!(
                 validate("auth0", &req(issuer, "neon_auth", &[]), "neon_auth").is_err(),

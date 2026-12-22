@@ -1257,7 +1257,7 @@ fn run(cli: Cli, output_format: OutputFormat) -> temper_cli::error::Result<()> {
                             client_id,
                             provider_tag,
                             verified_email_prefixes,
-                            inactive,
+                            active,
                         } => {
                             temper_cli::commands::admin_oidc::set(
                                 client,
@@ -1267,7 +1267,7 @@ fn run(cli: Cli, output_format: OutputFormat) -> temper_cli::error::Result<()> {
                                     client_id,
                                     provider_tag,
                                     verified_email_sub_prefixes: verified_email_prefixes,
-                                    active: !inactive,
+                                    active,
                                 },
                                 output_format,
                             )

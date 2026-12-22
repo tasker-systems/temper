@@ -40,7 +40,7 @@ site        = "sql function _admin_oidc_connector_write/10 :: LOCK TABLE kb_oidc
 count       = 1
 key         = "the whole kb_oidc_idp table"
 mode        = "SHARE ROW EXCLUSIVE, no NOWAIT or lock_timeout; held to the end of the admin write's transaction"
-serializes  = "concurrent writes to the OIDC connector table, so the one-active check, the upsert or delete, and its oidc_connector_changed record read one state; sign-in reads (plain SELECT) are not blocked"
+serializes  = "concurrent writes to the OIDC connector table, so the one-active check, the upsert or delete, and its oidc_connector_changed record read one state; plain reads are not blocked"
 rank        = 20
 alternative = "relying on the kb_oidc_idp_one_active unique index alone: it still refuses a second active row, but as a 23505 error instead of the another_active answer naming the active key, and it does not order a noop check against a concurrent change. The table holds at most a handful of rows, written only by an operator, so a table lock costs nothing"
 

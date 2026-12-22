@@ -14,7 +14,7 @@ require 'date'
 require 'time'
 
 module Temper::Generated
-  # Response body for `GET /api/admin/oidc/connectors`: every connector, by key. Empty means sign-in goes to the SAML upstream.
+  # Response body for `GET /api/admin/oidc/connectors`: every connector, by key.
   class OidcConnectors < ApiModelBase
     attr_accessor :connectors
 

@@ -2654,8 +2654,7 @@ pub enum AdminSamlAction {
 
 #[derive(Subcommand)]
 pub enum AdminOidcAction {
-    /// List the OIDC sign-in connectors. At most one is active; with none, sign-in goes to the
-    /// SAML upstream.
+    /// List the OIDC sign-in connectors. At most one is active.
     List,
     /// Create or replace a connector. Every value is written as given. The upstream client secret
     /// is not an argument: it is set in the deployment's environment.
@@ -2676,11 +2675,12 @@ pub enum AdminOidcAction {
         /// given believes no upstream email assertion.
         #[arg(long = "verified-email-prefix")]
         verified_email_prefixes: Vec<String>,
-        /// Stage the connector without serving sign-in through it.
+        /// Make this the active connector. Without it the connector is written inactive, so
+        /// editing a staged connector never activates it by omission.
         #[arg(long)]
-        inactive: bool,
+        active: bool,
     },
-    /// Remove a connector. Removing the active one returns sign-in to the SAML upstream.
+    /// Remove a connector.
     Remove {
         /// The connector's key.
         connector_key: String,

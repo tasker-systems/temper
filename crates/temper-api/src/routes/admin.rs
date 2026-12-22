@@ -102,8 +102,8 @@ pub(super) fn admin_routes() -> OpenApiRouter<AppState> {
             handlers::saml_mappings::create,
             handlers::saml_mappings::remove
         ))
-        // The upstream OIDC sign-in connector: list, and set and remove, each a recorded act. The
-        // AS's authorize leg reads the active row; these are its only writers.
+        // The upstream OIDC sign-in connector: list, and set and remove, each a recorded act. These
+        // are the table's only writers.
         .routes(routes!(handlers::oidc_connectors::list))
         .routes(routes!(
             handlers::oidc_connectors::set,

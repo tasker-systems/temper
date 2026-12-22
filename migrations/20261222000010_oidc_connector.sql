@@ -2,17 +2,15 @@
 -- system admin reaches through a door and that records every change on the admin ledger.
 --
 -- An instance running its own authorization server signs people in through an upstream identity
--- provider. `kb_saml_idp` holds a SAML upstream; this table holds an OpenID Connect one. With no
--- row, nothing reads it and the SAML path is unchanged. With an active row, `/oauth/authorize`
--- hands the browser to `/oauth/oidc/login` instead of `/oauth/saml/login`.
+-- provider. `kb_saml_idp` describes a SAML upstream; this table describes an OpenID Connect one.
 --
 -- What a row pins, and what a later edit must not loosen:
 --
---   * `issuer` is the upstream `iss`, compared byte for byte with every `id_token`. The upstream's
---     keys and endpoints are discovered from this issuer and nowhere else.
---   * `provider_tag` must equal the deployment's `AUTH_PROVIDER_NAME`, or sign-in through the
---     connector is refused. The API resolves a token's `sub` under that name, so the tag is what
---     keeps a connector from silently landing members on new profiles.
+--   * `issuer` is the upstream issuer, exactly as an `id_token` from it carries `iss`, and the one
+--     origin of the upstream's discovery document.
+--   * `provider_tag` is the provider tag the upstream's subjects resolve under. The write door
+--     refuses one that differs from the deployment's `AUTH_PROVIDER_NAME`: the API resolves a
+--     token's `sub` under that name, so a different tag would land members on new profiles.
 --   * `verified_email_sub_prefixes` lists the `sub` prefixes whose upstream `email_verified: true`
 --     is believed. Empty believes none. A prefix is never the empty string, which would believe
 --     every subject.
@@ -34,12 +32,14 @@ CREATE TABLE kb_oidc_idp (
     connector_key               TEXT PRIMARY KEY
                                 CHECK (connector_key ~ '^[a-z0-9][a-z0-9-]{0,62}$'),
     is_active                   BOOLEAN NOT NULL DEFAULT false,
-    issuer                      TEXT NOT NULL CHECK (issuer ~ '^https://[^\s]+$'),
+    issuer                      TEXT NOT NULL
+                                CHECK (issuer ~ '^https://[^\s/?#@\\]+(/[^\s?#\\]*)?$'),
     client_id                   TEXT NOT NULL CHECK (client_id ~ '^\S+$'),
     provider_tag                TEXT NOT NULL CHECK (provider_tag ~ '^\S+$'),
     verified_email_sub_prefixes TEXT[] NOT NULL DEFAULT '{}'
                                 CHECK (array_position(verified_email_sub_prefixes, NULL) IS NULL
-                                       AND '' <> ALL (verified_email_sub_prefixes)),
+                                       AND '' <> ALL (verified_email_sub_prefixes)
+                                       AND array_to_string(verified_email_sub_prefixes, '') !~ '\s'),
     created                     TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated                     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -47,17 +47,18 @@ CREATE TABLE kb_oidc_idp (
 CREATE UNIQUE INDEX kb_oidc_idp_one_active ON kb_oidc_idp ((true)) WHERE is_active;
 
 COMMENT ON TABLE kb_oidc_idp IS
-$c$The upstream OpenID Connect sign-in connector of an instance running its own authorization server.
-At most one row is active; with none, sign-in goes to the SAML upstream. Written only by
-_admin_oidc_connector_write, which records oidc_connector_changed. Holds no secret: the upstream client
-secret is in the deployment's environment.$c$;
+$c$An upstream OpenID Connect sign-in connector of an instance running its own authorization server.
+At most one row is active. Written only by _admin_oidc_connector_write, which records
+oidc_connector_changed. Holds no secret: the upstream client secret is in the deployment's
+environment.$c$;
 COMMENT ON COLUMN kb_oidc_idp.issuer IS
-$c$The upstream iss, compared byte for byte with every id_token; discovery, keys and endpoints come from
-this issuer only.$c$;
+$c$The upstream issuer, exactly as an id_token from it carries iss, and the one origin of its discovery
+document.$c$;
 COMMENT ON COLUMN kb_oidc_idp.client_id IS
 $c$The client id this instance presents to the upstream.$c$;
 COMMENT ON COLUMN kb_oidc_idp.provider_tag IS
-$c$Must equal the deployment's AUTH_PROVIDER_NAME, or sign-in through the connector is refused.$c$;
+$c$The provider tag the upstream's subjects resolve under; the write door holds it equal to the
+deployment's AUTH_PROVIDER_NAME.$c$;
 COMMENT ON COLUMN kb_oidc_idp.verified_email_sub_prefixes IS
 $c$The sub prefixes whose upstream email_verified true is believed. Empty believes none.$c$;
 
@@ -66,7 +67,7 @@ INSERT INTO kb_event_types (name, payload_schema, schema_version, category) VALU
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "OidcConnectorChanged",
-  "description": "`oidc_connector_changed` — the upstream OpenID Connect sign-in connector (`kb_oidc_idp`) was set\nor removed by a system admin. Written only by `_admin_oidc_connector_write`, in the same\nstatement as the row.\n\nThe active connector decides who may sign in to an instance running its own authorization\nserver, which upstream `iss` is trusted, under which provider tag its subjects resolve, and which\nsubjects' upstream email assertions are believed. So each change is an authority record. The\nrecord carries the row's values: as written on `set`, as they were on `removed`. It carries no\nsecret; the upstream client secret is held in the deployment's environment, never in the row.",
+  "description": "`oidc_connector_changed` — the upstream OpenID Connect sign-in connector (`kb_oidc_idp`) was set\nor removed by a system admin. Written only by `_admin_oidc_connector_write`, in the same\nstatement as the row.\n\nA connector names which upstream `iss` an instance running its own authorization server trusts,\nunder which provider tag its subjects resolve, and which subjects' upstream email assertions are\nbelieved. So each change is an authority record. The\nrecord carries the row's values: as written on `set`, as they were on `removed`. It carries no\nsecret; the upstream client secret is held in the deployment's environment, never in the row.",
   "type": "object",
   "properties": {
     "act": {
@@ -91,7 +92,7 @@ INSERT INTO kb_event_types (name, payload_schema, schema_version, category) VALU
       "type": "string"
     },
     "is_active": {
-      "description": "Whether the connector serves sign-in.",
+      "description": "Whether this is the active connector. At most one is.",
       "type": "boolean"
     },
     "issuer": {
@@ -99,7 +100,7 @@ INSERT INTO kb_event_types (name, payload_schema, schema_version, category) VALU
       "type": "string"
     },
     "provider_tag": {
-      "description": "The provider tag the connector's subjects resolve under. Sign-in through the connector is\nrefused unless it equals the deployment's `AUTH_PROVIDER_NAME`.",
+      "description": "The provider tag the connector's subjects resolve under, equal to the deployment's\n`AUTH_PROVIDER_NAME` when written.",
       "type": "string"
     },
     "verified_email_sub_prefixes": {

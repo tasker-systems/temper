@@ -26,7 +26,7 @@ from pydantic_core import to_jsonable_python
 
 class OidcConnectors(BaseModel):
     """
-    Response body for `GET /api/admin/oidc/connectors`: every connector, by key. Empty means sign-in goes to the SAML upstream.
+    Response body for `GET /api/admin/oidc/connectors`: every connector, by key.
     """ # noqa: E501
     connectors: List[OidcConnector]
     __properties: ClassVar[List[str]] = ["connectors"]

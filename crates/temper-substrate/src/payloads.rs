@@ -2181,9 +2181,9 @@ pub enum SamlGroupMappingAct {
 /// or removed by a system admin. Written only by `_admin_oidc_connector_write`, in the same
 /// statement as the row.
 ///
-/// The active connector decides who may sign in to an instance running its own authorization
-/// server, which upstream `iss` is trusted, under which provider tag its subjects resolve, and which
-/// subjects' upstream email assertions are believed. So each change is an authority record. The
+/// A connector names which upstream `iss` an instance running its own authorization server trusts,
+/// under which provider tag its subjects resolve, and which subjects' upstream email assertions are
+/// believed. So each change is an authority record. The
 /// record carries the row's values: as written on `set`, as they were on `removed`. It carries no
 /// secret; the upstream client secret is held in the deployment's environment, never in the row.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2198,12 +2198,12 @@ pub struct OidcConnectorChanged {
     pub issuer: String,
     /// The client id this instance presents to the upstream.
     pub client_id: String,
-    /// The provider tag the connector's subjects resolve under. Sign-in through the connector is
-    /// refused unless it equals the deployment's `AUTH_PROVIDER_NAME`.
+    /// The provider tag the connector's subjects resolve under, equal to the deployment's
+    /// `AUTH_PROVIDER_NAME` when written.
     pub provider_tag: String,
     /// The `sub` prefixes whose upstream `email_verified: true` is believed.
     pub verified_email_sub_prefixes: Vec<String>,
-    /// Whether the connector serves sign-in.
+    /// Whether this is the active connector. At most one is.
     pub is_active: bool,
 }
 

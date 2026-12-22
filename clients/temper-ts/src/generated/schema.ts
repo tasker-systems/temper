@@ -593,7 +593,7 @@ export interface paths {
         };
         /**
          * List the OIDC sign-in connectors
-         * @description Lists the upstream OpenID Connect sign-in connectors, by key. At most one is active; with none, an instance running its own authorization server signs people in through its SAML upstream. A connector holds no secret. Requires a system admin.
+         * @description Lists the upstream OpenID Connect sign-in connectors, by key. At most one is active. A connector holds no secret. Requires a system admin.
          */
         get: operations["admin_list_oidc_connectors"];
         put?: never;
@@ -617,13 +617,13 @@ export interface paths {
         get?: never;
         /**
          * Set an OIDC sign-in connector
-         * @description Creates or replaces the connector `connector_key`: the upstream issuer whose id_tokens are trusted (byte for byte), the client id presented to it, the provider tag its subjects resolve under, and the `sub` prefixes whose upstream `email_verified` is believed. The provider tag must equal this deployment's `AUTH_PROVIDER_NAME`. Activating a connector while another is active is refused. The upstream client secret is never sent here: it is set in the deployment's environment. Recorded as `oidc_connector_changed`; the same values again record nothing and answer `changed: false`. Requires a system admin.
+         * @description Creates or replaces the connector `connector_key`: the upstream issuer, exactly as its id_tokens carry `iss`, the client id presented to it, the provider tag its subjects resolve under, and the `sub` prefixes whose upstream `email_verified` is believed. The provider tag must equal this deployment's `AUTH_PROVIDER_NAME`. Activating a connector while another is active is refused. The upstream client secret is never sent here: it is set in the deployment's environment. Recorded as `oidc_connector_changed`; the same values again record nothing and answer `changed: false`. Requires a system admin.
          */
         put: operations["admin_set_oidc_connector"];
         post?: never;
         /**
          * Remove an OIDC sign-in connector
-         * @description Removes the connector `connector_key`. Removing the active connector returns sign-in to the SAML upstream at the next authorize request. Recorded as `oidc_connector_changed`. Requires a system admin.
+         * @description Removes the connector `connector_key`. Recorded as `oidc_connector_changed`. Requires a system admin.
          */
         delete: operations["admin_remove_oidc_connector"];
         options?: never;
@@ -8863,10 +8863,7 @@ export interface components {
             updated: string;
             verified_email_sub_prefixes: string[];
         };
-        /**
-         * @description Response body for `GET /api/admin/oidc/connectors`: every connector, by key. Empty means sign-in
-         *     goes to the SAML upstream.
-         */
+        /** @description Response body for `GET /api/admin/oidc/connectors`: every connector, by key. */
         OidcConnectors: {
             connectors: components["schemas"]["OidcConnector"][];
         };
@@ -11802,7 +11799,10 @@ export interface components {
          *     given; a value left out is a refusal, not a default.
          */
         SetOidcConnectorRequest: {
-            /** @description Whether the connector serves sign-in. Activating one while another is active is refused. */
+            /**
+             * @description Whether this is to be the active connector. Activating one while another is active is
+             *     refused.
+             */
             active: boolean;
             /** @description The client id this instance presents to the upstream. */
             client_id: string;

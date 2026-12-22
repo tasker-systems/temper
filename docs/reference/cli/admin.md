@@ -815,9 +815,9 @@ The upstream OpenID Connect sign-in connector: list, set and remove (system admi
 Usage: temper admin oidc [OPTIONS] <COMMAND>
 
 Commands:
-  list    List the OIDC sign-in connectors. At most one is active; with none, sign-in goes to the SAML upstream
+  list    List the OIDC sign-in connectors. At most one is active
   set     Create or replace a connector. Every value is written as given. The upstream client secret is not an argument: it is set in the deployment's environment
-  remove  Remove a connector. Removing the active one returns sign-in to the SAML upstream
+  remove  Remove a connector
   help    Print this message or the help of the given subcommand(s)
 
 Options:
@@ -831,7 +831,7 @@ Options:
 #### `temper admin oidc list`
 
 ```text
-List the OIDC sign-in connectors. At most one is active; with none, sign-in goes to the SAML upstream
+List the OIDC sign-in connectors. At most one is active
 
 Usage: temper admin oidc list [OPTIONS]
 
@@ -870,8 +870,8 @@ Options:
           Color output: auto | always | never (default: auto). Precedence: --color → TEMPER_COLOR → cli.color config → NO_COLOR → auto
       --verified-email-prefix <VERIFIED_EMAIL_PREFIXES>
           A `sub` prefix whose upstream `email_verified: true` is believed (repeatable). None given believes no upstream email assertion
-      --inactive
-          Stage the connector without serving sign-in through it
+      --active
+          Make this the active connector. Without it the connector is written inactive, so editing a staged connector never activates it by omission
   -h, --help
           Print help
 ```
@@ -879,7 +879,7 @@ Options:
 #### `temper admin oidc remove`
 
 ```text
-Remove a connector. Removing the active one returns sign-in to the SAML upstream
+Remove a connector
 
 Usage: temper admin oidc remove [OPTIONS] <CONNECTOR_KEY>
 

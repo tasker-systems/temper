@@ -1,11 +1,10 @@
 //! Wire types for the upstream OpenID Connect sign-in connector doors
 //! (`/api/admin/oidc/connectors`).
 //!
-//! An instance running its own authorization server signs people in through one upstream identity
-//! provider. A connector row (`kb_oidc_idp`) names an OpenID Connect upstream: the issuer whose
-//! `id_token`s are trusted, the client id presented to it, the provider tag its subjects resolve
-//! under, and the `sub` prefixes whose email assertions are believed. At most one connector is
-//! active; with none, sign-in goes to the SAML upstream. Setting and removing one are a system
+//! A connector row (`kb_oidc_idp`) names an OpenID Connect upstream for an instance running its own
+//! authorization server: the issuer an `id_token`'s `iss` must equal, the client id presented to
+//! it, the provider tag its subjects resolve under, and the `sub` prefixes whose email assertions
+//! are believed. At most one connector is active. Setting and removing one are a system
 //! admin's acts, each recorded as `oidc_connector_changed`. The upstream client secret is never part
 //! of a connector: it is held in the deployment's environment.
 
@@ -27,7 +26,8 @@ pub struct SetOidcConnectorRequest {
     /// The `sub` prefixes whose upstream `email_verified: true` is believed (for example
     /// `google-oauth2|`). Empty believes none. No prefix may be empty.
     pub verified_email_sub_prefixes: Vec<String>,
-    /// Whether the connector serves sign-in. Activating one while another is active is refused.
+    /// Whether this is to be the active connector. Activating one while another is active is
+    /// refused.
     pub active: bool,
 }
 
@@ -64,8 +64,7 @@ pub struct RemoveOidcConnectorOutcome {
     pub removed: OidcConnector,
 }
 
-/// Response body for `GET /api/admin/oidc/connectors`: every connector, by key. Empty means sign-in
-/// goes to the SAML upstream.
+/// Response body for `GET /api/admin/oidc/connectors`: every connector, by key.
 #[cfg_attr(feature = "web-api", derive(utoipa::ToSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OidcConnectors {

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "OidcConnectorChanged",
-  "description": "`oidc_connector_changed` — the upstream OpenID Connect sign-in connector (`kb_oidc_idp`) was set\nor removed by a system admin. Written only by `_admin_oidc_connector_write`, in the same\nstatement as the row.\n\nThe active connector decides who may sign in to an instance running its own authorization\nserver, which upstream `iss` is trusted, under which provider tag its subjects resolve, and which\nsubjects' upstream email assertions are believed. So each change is an authority record. The\nrecord carries the row's values: as written on `set`, as they were on `removed`. It carries no\nsecret; the upstream client secret is held in the deployment's environment, never in the row.",
+  "description": "`oidc_connector_changed` — the upstream OpenID Connect sign-in connector (`kb_oidc_idp`) was set\nor removed by a system admin. Written only by `_admin_oidc_connector_write`, in the same\nstatement as the row.\n\nA connector names which upstream `iss` an instance running its own authorization server trusts,\nunder which provider tag its subjects resolve, and which subjects' upstream email assertions are\nbelieved. So each change is an authority record. The\nrecord carries the row's values: as written on `set`, as they were on `removed`. It carries no\nsecret; the upstream client secret is held in the deployment's environment, never in the row.",
   "type": "object",
   "properties": {
     "act": {
@@ -26,7 +26,7 @@
       "type": "string"
     },
     "is_active": {
-      "description": "Whether the connector serves sign-in.",
+      "description": "Whether this is the active connector. At most one is.",
       "type": "boolean"
     },
     "issuer": {
@@ -34,7 +34,7 @@
       "type": "string"
     },
     "provider_tag": {
-      "description": "The provider tag the connector's subjects resolve under. Sign-in through the connector is\nrefused unless it equals the deployment's `AUTH_PROVIDER_NAME`.",
+      "description": "The provider tag the connector's subjects resolve under, equal to the deployment's\n`AUTH_PROVIDER_NAME` when written.",
       "type": "string"
     },
     "verified_email_sub_prefixes": {

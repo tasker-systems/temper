@@ -16,7 +16,7 @@ require 'time'
 module Temper::Generated
   # Request body for `PUT /api/admin/oidc/connectors/{connector_key}`. Every value is written as given; a value left out is a refusal, not a default.
   class SetOidcConnectorRequest < ApiModelBase
-    # Whether the connector serves sign-in. Activating one while another is active is refused.
+    # Whether this is to be the active connector. Activating one while another is active is refused.
     attr_accessor :active
 
     # The client id this instance presents to the upstream.

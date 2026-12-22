@@ -3536,7 +3536,7 @@ class AdminApi:
     ) -> OidcConnectors:
         """List the OIDC sign-in connectors
 
-        Lists the upstream OpenID Connect sign-in connectors, by key. At most one is active; with none, an instance running its own authorization server signs people in through its SAML upstream. A connector holds no secret. Requires a system admin.
+        Lists the upstream OpenID Connect sign-in connectors, by key. At most one is active. A connector holds no secret. Requires a system admin.
 
         :param x_temper_surface: The calling surface, for event-ledger attribution. Accepted values are `cli` and `sdk`; an absent or unrecognized value attributes the write to `web`. This is provenance, never authorization — an unrecognized value degrades, it never rejects.
         :type x_temper_surface: str
@@ -3605,7 +3605,7 @@ class AdminApi:
     ) -> ApiResponse[OidcConnectors]:
         """List the OIDC sign-in connectors
 
-        Lists the upstream OpenID Connect sign-in connectors, by key. At most one is active; with none, an instance running its own authorization server signs people in through its SAML upstream. A connector holds no secret. Requires a system admin.
+        Lists the upstream OpenID Connect sign-in connectors, by key. At most one is active. A connector holds no secret. Requires a system admin.
 
         :param x_temper_surface: The calling surface, for event-ledger attribution. Accepted values are `cli` and `sdk`; an absent or unrecognized value attributes the write to `web`. This is provenance, never authorization — an unrecognized value degrades, it never rejects.
         :type x_temper_surface: str
@@ -3674,7 +3674,7 @@ class AdminApi:
     ) -> RESTResponseType:
         """List the OIDC sign-in connectors
 
-        Lists the upstream OpenID Connect sign-in connectors, by key. At most one is active; with none, an instance running its own authorization server signs people in through its SAML upstream. A connector holds no secret. Requires a system admin.
+        Lists the upstream OpenID Connect sign-in connectors, by key. At most one is active. A connector holds no secret. Requires a system admin.
 
         :param x_temper_surface: The calling surface, for event-ledger attribution. Accepted values are `cli` and `sdk`; an absent or unrecognized value attributes the write to `web`. This is provenance, never authorization — an unrecognized value degrades, it never rejects.
         :type x_temper_surface: str
@@ -6505,7 +6505,7 @@ class AdminApi:
     ) -> RemoveOidcConnectorOutcome:
         """Remove an OIDC sign-in connector
 
-        Removes the connector `connector_key`. Removing the active connector returns sign-in to the SAML upstream at the next authorize request. Recorded as `oidc_connector_changed`. Requires a system admin.
+        Removes the connector `connector_key`. Recorded as `oidc_connector_changed`. Requires a system admin.
 
         :param connector_key: The connector's key (required)
         :type connector_key: str
@@ -6580,7 +6580,7 @@ class AdminApi:
     ) -> ApiResponse[RemoveOidcConnectorOutcome]:
         """Remove an OIDC sign-in connector
 
-        Removes the connector `connector_key`. Removing the active connector returns sign-in to the SAML upstream at the next authorize request. Recorded as `oidc_connector_changed`. Requires a system admin.
+        Removes the connector `connector_key`. Recorded as `oidc_connector_changed`. Requires a system admin.
 
         :param connector_key: The connector's key (required)
         :type connector_key: str
@@ -6655,7 +6655,7 @@ class AdminApi:
     ) -> RESTResponseType:
         """Remove an OIDC sign-in connector
 
-        Removes the connector `connector_key`. Removing the active connector returns sign-in to the SAML upstream at the next authorize request. Recorded as `oidc_connector_changed`. Requires a system admin.
+        Removes the connector `connector_key`. Recorded as `oidc_connector_changed`. Requires a system admin.
 
         :param connector_key: The connector's key (required)
         :type connector_key: str
@@ -8665,7 +8665,7 @@ class AdminApi:
     ) -> SetOidcConnectorOutcome:
         """Set an OIDC sign-in connector
 
-        Creates or replaces the connector `connector_key`: the upstream issuer whose id_tokens are trusted (byte for byte), the client id presented to it, the provider tag its subjects resolve under, and the `sub` prefixes whose upstream `email_verified` is believed. The provider tag must equal this deployment's `AUTH_PROVIDER_NAME`. Activating a connector while another is active is refused. The upstream client secret is never sent here: it is set in the deployment's environment. Recorded as `oidc_connector_changed`; the same values again record nothing and answer `changed: false`. Requires a system admin.
+        Creates or replaces the connector `connector_key`: the upstream issuer, exactly as its id_tokens carry `iss`, the client id presented to it, the provider tag its subjects resolve under, and the `sub` prefixes whose upstream `email_verified` is believed. The provider tag must equal this deployment's `AUTH_PROVIDER_NAME`. Activating a connector while another is active is refused. The upstream client secret is never sent here: it is set in the deployment's environment. Recorded as `oidc_connector_changed`; the same values again record nothing and answer `changed: false`. Requires a system admin.
 
         :param connector_key: The connector's key: lowercase letters, digits and hyphens (required)
         :type connector_key: str
@@ -8745,7 +8745,7 @@ class AdminApi:
     ) -> ApiResponse[SetOidcConnectorOutcome]:
         """Set an OIDC sign-in connector
 
-        Creates or replaces the connector `connector_key`: the upstream issuer whose id_tokens are trusted (byte for byte), the client id presented to it, the provider tag its subjects resolve under, and the `sub` prefixes whose upstream `email_verified` is believed. The provider tag must equal this deployment's `AUTH_PROVIDER_NAME`. Activating a connector while another is active is refused. The upstream client secret is never sent here: it is set in the deployment's environment. Recorded as `oidc_connector_changed`; the same values again record nothing and answer `changed: false`. Requires a system admin.
+        Creates or replaces the connector `connector_key`: the upstream issuer, exactly as its id_tokens carry `iss`, the client id presented to it, the provider tag its subjects resolve under, and the `sub` prefixes whose upstream `email_verified` is believed. The provider tag must equal this deployment's `AUTH_PROVIDER_NAME`. Activating a connector while another is active is refused. The upstream client secret is never sent here: it is set in the deployment's environment. Recorded as `oidc_connector_changed`; the same values again record nothing and answer `changed: false`. Requires a system admin.
 
         :param connector_key: The connector's key: lowercase letters, digits and hyphens (required)
         :type connector_key: str
@@ -8825,7 +8825,7 @@ class AdminApi:
     ) -> RESTResponseType:
         """Set an OIDC sign-in connector
 
-        Creates or replaces the connector `connector_key`: the upstream issuer whose id_tokens are trusted (byte for byte), the client id presented to it, the provider tag its subjects resolve under, and the `sub` prefixes whose upstream `email_verified` is believed. The provider tag must equal this deployment's `AUTH_PROVIDER_NAME`. Activating a connector while another is active is refused. The upstream client secret is never sent here: it is set in the deployment's environment. Recorded as `oidc_connector_changed`; the same values again record nothing and answer `changed: false`. Requires a system admin.
+        Creates or replaces the connector `connector_key`: the upstream issuer, exactly as its id_tokens carry `iss`, the client id presented to it, the provider tag its subjects resolve under, and the `sub` prefixes whose upstream `email_verified` is believed. The provider tag must equal this deployment's `AUTH_PROVIDER_NAME`. Activating a connector while another is active is refused. The upstream client secret is never sent here: it is set in the deployment's environment. Recorded as `oidc_connector_changed`; the same values again record nothing and answer `changed: false`. Requires a system admin.
 
         :param connector_key: The connector's key: lowercase letters, digits and hyphens (required)
         :type connector_key: str

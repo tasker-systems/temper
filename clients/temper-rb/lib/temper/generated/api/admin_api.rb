@@ -861,7 +861,7 @@ module Temper::Generated
     end
 
     # List the OIDC sign-in connectors
-    # Lists the upstream OpenID Connect sign-in connectors, by key. At most one is active; with none, an instance running its own authorization server signs people in through its SAML upstream. A connector holds no secret. Requires a system admin.
+    # Lists the upstream OpenID Connect sign-in connectors, by key. At most one is active. A connector holds no secret. Requires a system admin.
     # @param [Hash] opts the optional parameters
     # @option opts [String] :x_temper_surface The calling surface, for event-ledger attribution. Accepted values are &#x60;cli&#x60; and &#x60;sdk&#x60;; an absent or unrecognized value attributes the write to &#x60;web&#x60;. This is provenance, never authorization — an unrecognized value degrades, it never rejects.
     # @return [OidcConnectors]
@@ -871,7 +871,7 @@ module Temper::Generated
     end
 
     # List the OIDC sign-in connectors
-    # Lists the upstream OpenID Connect sign-in connectors, by key. At most one is active; with none, an instance running its own authorization server signs people in through its SAML upstream. A connector holds no secret. Requires a system admin.
+    # Lists the upstream OpenID Connect sign-in connectors, by key. At most one is active. A connector holds no secret. Requires a system admin.
     # @param [Hash] opts the optional parameters
     # @option opts [String] :x_temper_surface The calling surface, for event-ledger attribution. Accepted values are &#x60;cli&#x60; and &#x60;sdk&#x60;; an absent or unrecognized value attributes the write to &#x60;web&#x60;. This is provenance, never authorization — an unrecognized value degrades, it never rejects.
     # @return [Array<(OidcConnectors, Integer, Hash)>] OidcConnectors data, response status code and response headers
@@ -1581,7 +1581,7 @@ module Temper::Generated
     end
 
     # Remove an OIDC sign-in connector
-    # Removes the connector `connector_key`. Removing the active connector returns sign-in to the SAML upstream at the next authorize request. Recorded as `oidc_connector_changed`. Requires a system admin.
+    # Removes the connector `connector_key`. Recorded as `oidc_connector_changed`. Requires a system admin.
     # @param connector_key [String] The connector&#39;s key
     # @param [Hash] opts the optional parameters
     # @option opts [String] :x_temper_surface The calling surface, for event-ledger attribution. Accepted values are &#x60;cli&#x60; and &#x60;sdk&#x60;; an absent or unrecognized value attributes the write to &#x60;web&#x60;. This is provenance, never authorization — an unrecognized value degrades, it never rejects.
@@ -1592,7 +1592,7 @@ module Temper::Generated
     end
 
     # Remove an OIDC sign-in connector
-    # Removes the connector &#x60;connector_key&#x60;. Removing the active connector returns sign-in to the SAML upstream at the next authorize request. Recorded as &#x60;oidc_connector_changed&#x60;. Requires a system admin.
+    # Removes the connector &#x60;connector_key&#x60;. Recorded as &#x60;oidc_connector_changed&#x60;. Requires a system admin.
     # @param connector_key [String] The connector&#39;s key
     # @param [Hash] opts the optional parameters
     # @option opts [String] :x_temper_surface The calling surface, for event-ledger attribution. Accepted values are &#x60;cli&#x60; and &#x60;sdk&#x60;; an absent or unrecognized value attributes the write to &#x60;web&#x60;. This is provenance, never authorization — an unrecognized value degrades, it never rejects.
@@ -2123,7 +2123,7 @@ module Temper::Generated
     end
 
     # Set an OIDC sign-in connector
-    # Creates or replaces the connector `connector_key`: the upstream issuer whose id_tokens are trusted (byte for byte), the client id presented to it, the provider tag its subjects resolve under, and the `sub` prefixes whose upstream `email_verified` is believed. The provider tag must equal this deployment's `AUTH_PROVIDER_NAME`. Activating a connector while another is active is refused. The upstream client secret is never sent here: it is set in the deployment's environment. Recorded as `oidc_connector_changed`; the same values again record nothing and answer `changed: false`. Requires a system admin.
+    # Creates or replaces the connector `connector_key`: the upstream issuer, exactly as its id_tokens carry `iss`, the client id presented to it, the provider tag its subjects resolve under, and the `sub` prefixes whose upstream `email_verified` is believed. The provider tag must equal this deployment's `AUTH_PROVIDER_NAME`. Activating a connector while another is active is refused. The upstream client secret is never sent here: it is set in the deployment's environment. Recorded as `oidc_connector_changed`; the same values again record nothing and answer `changed: false`. Requires a system admin.
     # @param connector_key [String] The connector&#39;s key: lowercase letters, digits and hyphens
     # @param set_oidc_connector_request [SetOidcConnectorRequest] 
     # @param [Hash] opts the optional parameters
@@ -2135,7 +2135,7 @@ module Temper::Generated
     end
 
     # Set an OIDC sign-in connector
-    # Creates or replaces the connector &#x60;connector_key&#x60;: the upstream issuer whose id_tokens are trusted (byte for byte), the client id presented to it, the provider tag its subjects resolve under, and the &#x60;sub&#x60; prefixes whose upstream &#x60;email_verified&#x60; is believed. The provider tag must equal this deployment&#39;s &#x60;AUTH_PROVIDER_NAME&#x60;. Activating a connector while another is active is refused. The upstream client secret is never sent here: it is set in the deployment&#39;s environment. Recorded as &#x60;oidc_connector_changed&#x60;; the same values again record nothing and answer &#x60;changed: false&#x60;. Requires a system admin.
+    # Creates or replaces the connector &#x60;connector_key&#x60;: the upstream issuer, exactly as its id_tokens carry &#x60;iss&#x60;, the client id presented to it, the provider tag its subjects resolve under, and the &#x60;sub&#x60; prefixes whose upstream &#x60;email_verified&#x60; is believed. The provider tag must equal this deployment&#39;s &#x60;AUTH_PROVIDER_NAME&#x60;. Activating a connector while another is active is refused. The upstream client secret is never sent here: it is set in the deployment&#39;s environment. Recorded as &#x60;oidc_connector_changed&#x60;; the same values again record nothing and answer &#x60;changed: false&#x60;. Requires a system admin.
     # @param connector_key [String] The connector&#39;s key: lowercase letters, digits and hyphens
     # @param set_oidc_connector_request [SetOidcConnectorRequest] 
     # @param [Hash] opts the optional parameters
