@@ -784,8 +784,9 @@ fn a_write_refused_for_its_minted_token_is_sent_once_more() {
 fn a_refusal_naming_the_machine_principal_is_not_sent_again() {
     for refusal in [
         // The registration gate.
-        "Unauthorized: machine client 'tmpr_client' is not registered with this instance.",
-        "Unauthorized: machine client 'tmpr_client' was revoked at 2026-12-01T00:00:00Z",
+        "Unauthorized: machine client 'tmpr_client' is not registered with this instance, and its \
+         id is in a namespace temper mints, so it cannot be registered by hand",
+        "Unauthorized: machine client 'tmpr_client' was revoked at 2026-12-01T00:00:00+00:00",
         // The identity gate.
         "Unauthorized: machine credential refused: token subject is machine-shaped (@clients) but \
          does not declare the client_credentials grant",
