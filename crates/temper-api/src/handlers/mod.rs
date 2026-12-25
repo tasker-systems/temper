@@ -28,6 +28,7 @@ pub mod invocations;
 pub mod machine_clients;
 pub mod me;
 pub mod meta;
+pub mod oidc_connectors;
 pub mod profiles;
 pub mod query;
 pub mod reassign;

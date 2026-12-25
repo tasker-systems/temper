@@ -102,6 +102,13 @@ pub(super) fn admin_routes() -> OpenApiRouter<AppState> {
             handlers::saml_mappings::create,
             handlers::saml_mappings::remove
         ))
+        // The upstream OIDC sign-in connector: list, and set and remove, each a recorded act. These
+        // are the table's only writers.
+        .routes(routes!(handlers::oidc_connectors::list))
+        .routes(routes!(
+            handlers::oidc_connectors::set,
+            handlers::oidc_connectors::remove
+        ))
 }
 
 #[cfg(test)]
@@ -115,7 +122,7 @@ mod tests {
     /// The admin group's documented surface, pinned by operation id. A route added here, dropped
     /// from here, or moved back to an undocumented plain mount changes this set and fails —
     /// the review the move deserves happens at the diff of this list.
-    const ADMIN_OPERATIONS: [&str; 34] = [
+    const ADMIN_OPERATIONS: [&str; 37] = [
         "admin_list_join_requests",
         "admin_count_join_requests",
         "admin_review_join_request",
@@ -150,6 +157,9 @@ mod tests {
         "admin_rebind_machine_client",
         "admin_create_saml_group_mapping",
         "admin_remove_saml_group_mapping",
+        "admin_list_oidc_connectors",
+        "admin_set_oidc_connector",
+        "admin_remove_oidc_connector",
     ];
 
     fn operations() -> Vec<(String, Operation)> {
