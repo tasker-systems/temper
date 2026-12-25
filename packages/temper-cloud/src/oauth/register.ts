@@ -19,6 +19,11 @@
  *   redirect_uris through the `AS_CLIENTS` allowlist with the RFC 8252 §7.3 loopback
  *   flexibility (`clients.ts`), mint nothing, return no secret.
  *
+ * The Connect class is closed unless the instance sets `AS_DCR_CONNECT_ENABLED`
+ * (`connectClassEnabled`): closed, a Connect-class request is refused `invalid_client_metadata`
+ * before anything is written, and an existing `conn_` client cannot mint at `/oauth/token`. The
+ * MCP-compat class does not read the flag.
+ *
  * Everything else is refused `invalid_client_metadata` — fail-closed, including the remote
  * redirect_uri case that `isRedirectUriAllowed` exists to prevent at `/oauth/authorize`.
  * RFC 7592 management is deferred; the response omits `registration_client_uri` /
@@ -66,6 +71,30 @@ function stringArray(value: unknown): string[] | null {
 }
 
 type ClientClass = "connect" | "mcp-compat" | "refused";
+
+/**
+ * Whether this instance registers Connect-class clients and lets existing ones mint.
+ *
+ * `AS_DCR_CONNECT_ENABLED`, read on every call so both doors (`handleClientRegistration` and the
+ * `client_credentials` arm of `handleToken`) answer from the same value. `true` or `1` opens it,
+ * case-insensitive and whitespace-trimmed. Unset, empty, `false` or `0` keep it closed. Any other
+ * value also keeps it closed, and is logged as an error naming the variable, because an operator
+ * who wrote it meant something and the class stays shut until they say `true`.
+ */
+export async function connectClassEnabled(): Promise<boolean> {
+  const raw = process.env.AS_DCR_CONNECT_ENABLED?.trim().toLowerCase() ?? "";
+  if (raw === "true" || raw === "1") {
+    return true;
+  }
+  if (raw !== "" && raw !== "false" && raw !== "0") {
+    const { logger } = await import("../logger.js");
+    logger.error(
+      { variable: "AS_DCR_CONNECT_ENABLED" },
+      "AS_DCR_CONNECT_ENABLED is not one of true/false/1/0; Connect-class registration and minting stay closed",
+    );
+  }
+  return false;
+}
 
 /**
  * The load-bearing dispatch. A request's class decides whether a client is minted, echoed, or
@@ -224,6 +253,16 @@ export async function handleClientRegistration(req: Request, db: NeonClient): Pr
   }
 
   // ── Connect class ──────────────────────────────────────────────────────────
+  if (!(await connectClassEnabled())) {
+    return respond(
+      error(
+        400,
+        "invalid_client_metadata",
+        "this server does not register client_credentials clients",
+      ),
+    );
+  }
+
   const method =
     typeof parsed.token_endpoint_auth_method === "string" ? parsed.token_endpoint_auth_method : "";
   if (!CONFIDENTIAL_METHODS.has(method)) {
