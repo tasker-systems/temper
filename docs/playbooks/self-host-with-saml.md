@@ -348,6 +348,80 @@ Users whose reach predates the record show `last_reconciled_at` as NULL: the col
 backfilled, because there is nothing on disk to backfill it from and a synthesized timestamp
 would report agreement that was never performed. They take a real value on their next login.
 
+## Sign in through an OpenID Connect upstream
+
+The authorization server can sign people in through an OpenID Connect provider instead of a SAML
+IdP. While an OIDC connector is active, `/oauth/authorize` hands the browser to that provider;
+with none active, sign-in goes through the SAML IdP as described above. The rest of the flow is
+the same: the AS issues the one-time code and mints the token.
+
+```text
+Browser ──▶ /oauth/authorize ──▶ /oauth/oidc/login ──(PKCE + nonce)──▶ OpenID Connect provider
+                                                                            │
+   ┌────────── code ◀── /oauth/oidc/callback ◀──── upstream code ───────────┘
+   ▼
+/oauth/token ──▶ EdDSA JWT ──▶ temper-api
+```
+
+1. Register a confidential web application with the provider. Its redirect URI is
+   `https://<instance>/oauth/oidc/callback`, and it needs the `openid email profile` scopes.
+2. Set `AS_OIDC_CLIENT_SECRET` to the application's client secret, on the same project or
+   processes as the other `AS_*` variables. Scope it to production: a preview deployment needs no
+   upstream secret. The secret is never stored in the database.
+3. Set `AUTH_PROVIDER_NAME` where the authorization server runs as well as on `temper-api`, to
+   the same value. The AS compares the connector's provider tag with it before serving a sign-in.
+4. Set the connector through the operator door. `--issuer` is the provider's issuer exactly as its
+   `id_token`s carry `iss`, trailing slash included. `--provider-tag` must equal
+   `AUTH_PROVIDER_NAME`, the name subjects resolve under:
+
+   ```sh
+   temper admin oidc set upstream \
+     --issuer https://<provider-domain>/ \
+     --client-id <client-id> \
+     --provider-tag <AUTH_PROVIDER_NAME> \
+     --verified-email-prefix 'google-oauth2|' \
+     --active
+   ```
+
+   `--verified-email-prefix` (repeatable) names the `sub` prefixes whose upstream
+   `email_verified` is believed; see below. Without `--active` the connector is written inactive.
+   `temper admin oidc list` shows it, and `temper admin oidc remove upstream` removes it. Each
+   change is recorded on the admin ledger as `oidc_connector_changed`.
+
+The AS discovers the provider's endpoints and keys from `<issuer>/.well-known/openid-configuration`,
+and refuses a discovery document that names another issuer. It accepts an `id_token` only with an
+asymmetric signature by a key from that JWKS, `iss` equal to the connector's issuer, `aud`
+containing the client id (and `azp` equal to it when `aud` names several audiences or `azp` is
+present), an unexpired `exp`, an `iat` no older than a pending flow (ten minutes), and the nonce it
+sent. Each time check allows sixty seconds of clock skew. The `id_token`'s `sub`
+becomes the token `sub` unchanged, so a person who already signs in through this provider resolves
+to the same profile. Because subjects resolve under `AUTH_PROVIDER_NAME`, the provider must issue
+them from the namespace that name already holds: a provider whose subjects could equal another
+system's under the same name would sign one person in as another. An email is required.
+
+The email counts as verified only when the `id_token` carries `email_verified: true` (an absent
+claim, or any other value, is false) **and** its `sub` starts with one of the connector's
+verified-email prefixes. Each prefix names a subject family the provider controls, delimiter
+included (`google-oauth2|`, not `google`), so that no one can choose a `sub` that matches it. List
+only the families whose upstream proves the address it reports. For an Auth0 tenant that is
+`google-oauth2|`, and never `auth0|`: a tenant can set a database-connection user's
+`email_verified` without the user proving the address, by an import or through the Management
+API. An upstream whose subjects carry no provider-controlled family has no safe prefix: list none,
+and its emails never count as verified. The difference matters on a sign-in whose subject has no
+profile link yet. A verified email joins it to the profile that already holds that verified
+address. An unverified one never does, and the sign-in gets a new profile. A subject that is
+already linked resolves to its profile either way. A stored link is marked verified only by a
+verified sign-in, and invitation redemption reads that mark: a member whose sign-ins never count as
+verified cannot redeem an email invitation. Removing a prefix takes effect at each person's next
+sign-in (a refresh keeps the claims its chain was minted with). A link already marked verified
+stays marked: removing a prefix does not revoke it.
+
+Both OIDC routes answer `503` while `AS_OIDC_CLIENT_SECRET` is unset, or while
+`AUTH_PROVIDER_NAME` is unset or differs from the connector's provider tag. A rejected `id_token`
+answers `400` and issues no code. A deployment whose database holds an active connector but whose
+environment holds no upstream secret, such as a preview on a copy of production's database,
+answers `503` at sign-in rather than falling back to SAML.
+
 ## Environment variables
 
 ### Authorization Server (temper-cloud / the API deployment)
@@ -371,6 +445,7 @@ openssl genpkey -algorithm ed25519 -out as_signing_key.pem
 | `AS_REFRESH_CHAIN_MAX_SECONDS` | `7776000` (default, 90d) | **Absolute** lifetime of a refresh chain, from the last full SAML login. Rotation never moves it, so this — not the two TTLs above — is the bound on how long IdP-removed reach can persist. See [Limitations](#limitations). |
 | `AS_SAML_ASSERTION_MAX_SECONDS` | `3600` (default, 1h) | **The widest assertion validity window your IdP issues** — read it off the IdP, not off Temper. It is the floor below which a consumed assertion is never forgotten, so the retention sweep cannot delete a replay row that could still be replayed. Too large costs a little storage; too small re-opens replay. A value that is present but not a usable number of seconds **fails the sweep rather than substituting the default** — rows stay on disk until you fix it; unset or blank uses the default. **Read by `temper-api`, not by the AS** — if you run the two as separate processes, set it on `temper-api`. See [What is kept, and for how long](#what-is-kept-and-for-how-long). |
 | `AS_REFRESH_REPLAY_GRACE_SECONDS` | `10` (default) | How soon after a rotation a client may present the spent refresh token again and be treated as a retry rather than a thief. Later than this and the whole chain is ended. `0` ends the chain on any replay; the widest value honoured is `3600`. See [Watch for replayed refresh tokens](#watch-for-replayed-refresh-tokens). |
+| `AS_OIDC_CLIENT_SECRET` | *(the upstream client secret)* | Only with an [OpenID Connect upstream](#sign-in-through-an-openid-connect-upstream). The client secret of the application registered with the provider. Keep secret; never stored in the database. |
 
 `AS_CLIENTS` registers the exact redirect URIs each client may use (exact string match — this
 is the control that prevents authorization-code exfiltration):
