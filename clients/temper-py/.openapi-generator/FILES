@@ -321,6 +321,8 @@ temper/generated/models/narrowed_by.py
 temper/generated/models/no_prior_standing.py
 temper/generated/models/no_standing.py
 temper/generated/models/node_home.py
+temper/generated/models/oidc_connector.py
+temper/generated/models/oidc_connectors.py
 temper/generated/models/open_invocation_request.py
 temper/generated/models/open_meta_convention.py
 temper/generated/models/ord_op.py
@@ -413,6 +415,7 @@ temper/generated/models/relationship_ack.py
 temper/generated/models/relationship_target.py
 temper/generated/models/remote_connection.py
 temper/generated/models/remove_member_outcome.py
+temper/generated/models/remove_oidc_connector_outcome.py
 temper/generated/models/remove_saml_group_mapping_outcome.py
 temper/generated/models/rename_context_outcome.py
 temper/generated/models/rename_context_request.py
@@ -482,6 +485,8 @@ temper/generated/models/segmented_begin.py
 temper/generated/models/segmented_begin_response.py
 temper/generated/models/set_auto_join_outcome.py
 temper/generated/models/set_auto_join_request.py
+temper/generated/models/set_oidc_connector_outcome.py
+temper/generated/models/set_oidc_connector_request.py
 temper/generated/models/set_tool_manifest_request.py
 temper/generated/models/set_webhook_events_request.py
 temper/generated/models/shape_declare_request.py

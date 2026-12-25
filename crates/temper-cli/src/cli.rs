@@ -2132,6 +2132,12 @@ pub enum AdminAction {
         #[command(subcommand)]
         action: AdminSamlAction,
     },
+    /// The upstream OpenID Connect sign-in connector: list, set and remove (system admin only;
+    /// each change is recorded on the admin ledger).
+    Oidc {
+        #[command(subcommand)]
+        action: AdminOidcAction,
+    },
     /// Register and rotate machine (client_credentials) principals
     Machine {
         #[command(subcommand)]
@@ -2667,6 +2673,125 @@ pub enum AdminSamlAction {
         #[arg(long)]
         db: bool,
     },
+}
+
+#[derive(Subcommand)]
+pub enum AdminOidcAction {
+    /// List the OIDC sign-in connectors. At most one is active.
+    List,
+    /// Create or replace a connector. Every value is written as given. The upstream client secret
+    /// is not an argument: it is set in the deployment's environment.
+    Set {
+        /// The connector's key: lowercase letters, digits and hyphens.
+        connector_key: String,
+        /// The upstream issuer, exactly as its id_tokens carry `iss` (trailing slash included).
+        #[arg(long)]
+        issuer: String,
+        /// The client id this instance presents to the upstream.
+        #[arg(long)]
+        client_id: String,
+        /// The provider tag the connector's subjects resolve under. Must equal the deployment's
+        /// AUTH_PROVIDER_NAME.
+        #[arg(long)]
+        provider_tag: String,
+        /// A `sub` prefix whose upstream `email_verified: true` is believed (repeatable). None
+        /// given believes no upstream email assertion.
+        #[arg(long = "verified-email-prefix")]
+        verified_email_prefixes: Vec<String>,
+        /// Make this the active connector. Without it the connector is written inactive: editing
+        /// a staged connector never activates it by omission, and editing the active connector
+        /// without `--active` deactivates it.
+        #[arg(long)]
+        active: bool,
+    },
+    /// Remove a connector.
+    Remove {
+        /// The connector's key.
+        connector_key: String,
+    },
+    /// Print every non-secret setting for an instance on temper's own authorization server with
+    /// an OpenID Connect upstream, derived from one base URL: the API, UI and steward projects and
+    /// the connector row. Secrets are listed by name only. Refuses, naming the setting, a set the
+    /// deployment would refuse. Needs no sign-in and changes nothing. Prints `NAME=value` text
+    /// whatever `--format` says.
+    RenderEnv {
+        #[command(flatten)]
+        args: Box<AdminOidcRenderEnvArgs>,
+    },
+}
+
+/// `temper admin oidc render-env`. No argument takes a secret.
+#[derive(clap::Args, Debug, Clone)]
+pub struct AdminOidcRenderEnvArgs {
+    /// The instance's issuer, exactly as its tokens will carry `iss` (a trailing slash is kept).
+    #[arg(long)]
+    pub base_url: String,
+    /// The UI's origin, when it is not the base URL (no trailing slash).
+    #[arg(long)]
+    pub app_url: Option<String>,
+    /// AUTH_PROVIDER_NAME, the provider tag every human subject resolves under. The connector's
+    /// provider tag is set to it.
+    #[arg(long)]
+    pub provider_name: Option<String>,
+    /// The CLI's hosted client id.
+    #[arg(long)]
+    pub cli_client_id: String,
+    /// The UI's client id (OIDC_CLIENT_ID).
+    #[arg(long)]
+    pub ui_client_id: String,
+    /// MCP_CLIENT_ID.
+    #[arg(long)]
+    pub mcp_client_id: String,
+    /// A redirect the MCP client id may use (repeatable): each loopback path and remote callback.
+    #[arg(long = "mcp-redirect")]
+    pub mcp_redirects: Vec<String>,
+    /// SLACK_LINK_CLIENT_ID. Must differ from the UI's client id.
+    #[arg(long)]
+    pub slack_link_client_id: Option<String>,
+    /// The desktop app's client id.
+    #[arg(long)]
+    pub desktop_client_id: Option<String>,
+    /// A further AS_CLIENTS entry, `client_id=redirect_uri` (repeatable).
+    #[arg(long = "client")]
+    pub clients: Vec<String>,
+    /// A per-client lifetime, `client_id:field=seconds` (repeatable), where field is
+    /// access_ttl_seconds, refresh_ttl_seconds or refresh_chain_max_seconds.
+    #[arg(long = "lifetime")]
+    pub lifetimes: Vec<String>,
+    /// A further post-logout address, `client_id=address` (repeatable). The UI's own, its
+    /// APP_URL, is always registered.
+    #[arg(long = "post-logout")]
+    pub post_logout: Vec<String>,
+    /// AS_ACCESS_TTL_SECONDS.
+    #[arg(long, default_value_t = 900)]
+    pub access_ttl: u64,
+    /// AS_REFRESH_TTL_SECONDS.
+    #[arg(long, default_value_t = 2_592_000)]
+    pub refresh_ttl: u64,
+    /// AS_REFRESH_CHAIN_MAX_SECONDS.
+    #[arg(long, default_value_t = 7_776_000)]
+    pub refresh_chain_max: u64,
+    /// AS_REFRESH_REPLAY_GRACE_SECONDS.
+    #[arg(long, default_value_t = 10)]
+    pub refresh_replay_grace: u64,
+    /// MCP_AUDIENCE, to render it. Omitted, the present value is kept.
+    #[arg(long)]
+    pub mcp_audience: Option<String>,
+    /// An issuer this instance no longer trusts (repeatable), rendered as AUTH_RETIRED_ISSUERS.
+    #[arg(long = "retired-issuer")]
+    pub retired_issuers: Vec<String>,
+    /// The connector's key.
+    #[arg(long)]
+    pub connector_key: String,
+    /// The upstream issuer, exactly as its id_tokens carry `iss`.
+    #[arg(long)]
+    pub upstream_issuer: String,
+    /// The client id this instance presents to the upstream.
+    #[arg(long)]
+    pub upstream_client_id: String,
+    /// A `sub` prefix whose upstream `email_verified: true` is believed (repeatable).
+    #[arg(long = "verified-email-prefix")]
+    pub verified_email_prefixes: Vec<String>,
 }
 
 #[derive(Subcommand)]
