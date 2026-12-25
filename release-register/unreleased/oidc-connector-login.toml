@@ -1,0 +1,35 @@
+title    = "While an OIDC connector is active, /oauth/authorize signs people in through the upstream OpenID Connect provider at /oauth/oidc/login and /oauth/oidc/callback"
+pr       = "self"
+classes  = ["additive"]
+surfaces = ["http", "schema", "erasure-policy"]
+status   = "signal-only"
+body = '''
+What changed: an instance running its own authorization server signs people in through its active
+OpenID Connect connector (`kb_oidc_idp`) when one is active. `/oauth/authorize` hands the browser
+to `/oauth/oidc/login`, which redirects to the upstream's authorization endpoint with PKCE (S256),
+a nonce and the flow's relay state, requesting `openid email profile` and no API audience. The
+upstream returns to `/oauth/oidc/callback`, which redeems the code at the upstream token endpoint
+and verifies the `id_token`: an asymmetric signature by a key from the upstream's JWKS, `iss` equal
+to the connector's issuer byte for byte, `aud` containing the connector's client id (with `azp`
+equal to it when present or when `aud` names several audiences), an unexpired `exp`, an `iat` no
+older than a pending flow and not in the future (each within sixty seconds of clock skew), and the
+flow's nonce. Every upstream endpoint and key is discovered from the connector's issuer, whose
+discovery document must name that same issuer. Discovery and the code exchange never follow a
+redirect. The `id_token`'s `sub` passes through unchanged and an email is required. The
+callback then resolves the principal and issues the authorization code exactly as the SAML ACS does.
+
+Both OIDC routes answer 503 unless the deployment's `AUTH_PROVIDER_NAME` equals the connector's
+provider tag and `AS_OIDC_CLIENT_SECRET` holds the upstream client secret. A rejected `id_token`, an
+upstream error, or an unknown, expired or already-bound relay state answers 400 and binds no code.
+
+Migration 20261222000020 adds the nullable `kb_oauth_flow.upstream_nonce` and
+`kb_oauth_flow.upstream_code_verifier` columns, cleared when a flow's code is bound, and the
+`pending_oidc` flow status. The SAML ACS binds only `pending_saml` flows and the OIDC callback only
+`pending_oidc` ones. The erasure policy declares both columns as credentials. `/oauth/authorize`
+reads `kb_oidc_idp` and every code bind writes the new columns, SAML's included, so migrations
+20261222000010 and 20261222000020 are applied before this binary is deployed.
+
+Who observes: people signing in to an instance with an active OIDC connector. With no active
+connector, `/oauth/authorize` answers exactly as before and sign-in goes through the SAML IdP.
+Release relevance: signal-only (additive routes, columns and status).
+'''

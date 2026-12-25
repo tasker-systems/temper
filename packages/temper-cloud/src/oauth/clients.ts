@@ -52,7 +52,7 @@ export function loadClientRegistry(): ClientRegistry {
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "[::1]", "localhost"]);
 
 /** True for `http://` redirect URIs whose host is a loopback host (RFC 8252 §7.3). */
-function isLoopback(u: URL): boolean {
+export function isLoopback(u: URL): boolean {
   return u.protocol === "http:" && LOOPBACK_HOSTS.has(u.hostname);
 }
 

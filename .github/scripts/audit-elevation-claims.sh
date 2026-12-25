@@ -643,16 +643,18 @@ claim crates/temper-api/src/handlers/machine_clients.rs 11 is_system_admin,machi
 claim crates/temper-api/src/handlers/reblock.rs 2 is_system_admin
 claim crates/temper-api/src/handlers/resource_erasure.rs 5 is_system_admin
 claim crates/temper-api/src/handlers/resources.rs 2 grant
+claim crates/temper-api/src/handlers/oidc_connectors.rs 7 is_system_admin
 claim crates/temper-api/src/handlers/saml_mappings.rs 5 is_system_admin
 claim crates/temper-api/src/handlers/slack_disconnect.rs 1 -
 claim crates/temper-api/src/handlers/subscriptions.rs 7 subscription
 claim crates/temper-api/src/handlers/teams.rs 32 team_membership,is_system_admin
 claim crates/temper-api/src/openapi.rs 5 is_system_admin,machine,connection,subscription,read_gates,grant,ledger_subject
-claim crates/temper-cli/src/cli.rs 38 context_share_read,team_membership
+claim crates/temper-cli/src/cli.rs 39 context_share_read,team_membership
 claim crates/temper-cli/src/commands/admin.rs 4 -
 claim crates/temper-cli/src/commands/admin_connection.rs 2 connection
 claim crates/temper-cli/src/commands/admin_erasure.rs 1 -
 claim crates/temper-cli/src/commands/admin_machine.rs 2 machine
+claim crates/temper-cli/src/commands/admin_oidc.rs 1 is_system_admin
 claim crates/temper-cli/src/commands/admin_saml.rs 1 -
 claim crates/temper-cli/src/commands/admin_slack.rs 1 -
 claim crates/temper-cli/src/commands/admin_subscription.rs 2 subscription
@@ -688,6 +690,7 @@ claim crates/temper-services/src/services/machine_authz.rs 8 machine,team_member
 claim crates/temper-services/src/services/machine_client_service.rs 6 machine
 claim crates/temper-services/src/services/machine_registration_service.rs 5 machine
 claim crates/temper-services/src/services/resource_erasure_service.rs 2 is_system_admin
+claim crates/temper-services/src/services/oidc_connector_service.rs 1 is_system_admin
 claim crates/temper-services/src/services/saml_mapping_service.rs 1 -
 claim crates/temper-services/src/services/saml_provisioning_service.rs 1 team_membership
 claim crates/temper-services/src/services/slack_disconnect_service.rs 2 -
