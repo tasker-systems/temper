@@ -46,3 +46,8 @@ pub use temper_migrate::MIGRATOR;
 /// The ledger-recording migration runner, re-exported from temper-migrate under the name it had
 /// while it lived here (`temper_substrate::migrate_ledger`).
 pub use temper_migrate::ledger as migrate_ledger;
+
+/// Tests of `replay::last_materialize_event`, the last-materialization lookup. This stays the last
+/// item in the file: the source audits read a file only up to its first test-gated module.
+#[cfg(all(test, feature = "test-db"))]
+mod last_materialize_event_tests;
