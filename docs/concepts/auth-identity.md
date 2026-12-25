@@ -102,6 +102,8 @@ token's `iss` and `aud` are matched as exact strings:
   one.
 - Under an external IdP, `AUTH_ISSUER` must be spelled exactly as the IdP mints `iss` — Auth0
   issuers end in `/`.
+- `AUTH_RETIRED_ISSUERS` is the one issuer list compared loosely: a trailing slash is ignored,
+  because an entry only chooses the wording of a refusal and never admits a token.
 
 ## What this means for integrators
 

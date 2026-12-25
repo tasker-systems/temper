@@ -390,6 +390,19 @@ pub fn unavailable_response() -> Response {
     (StatusCode::UNAUTHORIZED, axum::Json(body)).into_response()
 }
 
+/// What temper-api's outer service answers a pre-identity refusal with instead of the uniform
+/// body, on every path alike, when the request's bearer comes from an issuer the instance lists
+/// as retired and names an unpublished `kid`: 401 `UNAUTHORIZED` with
+/// [`crate::auth::retired_issuer::RETIRED_ISSUER_MESSAGE`]. It replaces the body of a refusal
+/// already made; it never makes one.
+pub fn retired_issuer_response() -> Response {
+    let body = ErrorBody::new(
+        "UNAUTHORIZED",
+        crate::auth::retired_issuer::RETIRED_ISSUER_MESSAGE.to_string(),
+    );
+    (StatusCode::UNAUTHORIZED, axum::Json(body)).into_response()
+}
+
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let (status, code) = match &self {
@@ -845,6 +858,20 @@ mod tests {
             .unwrap()
             .to_vec();
         (status, headers, body)
+    }
+
+    // FAILS IF: the retired-issuer answer stops being a 401 in the house envelope naming the way
+    // back.
+    #[tokio::test]
+    async fn the_retired_issuer_answer_names_the_way_back() {
+        let (status, _, body) = bytes_of(retired_issuer_response()).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["error"]["code"], "UNAUTHORIZED");
+        assert_eq!(
+            body["error"]["message"],
+            crate::auth::retired_issuer::RETIRED_ISSUER_MESSAGE
+        );
     }
 
     // FAILS IF: the pre-identity refusal's bytes depend on its cause (a cause reached the body or a
