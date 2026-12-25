@@ -17,6 +17,8 @@ describe("buildAsMetadata", () => {
       code_challenge_methods_supported: ["S256"],
       token_endpoint_auth_methods_supported: ["none", "client_secret_basic", "client_secret_post"],
       client_id_metadata_document_supported: false,
+      end_session_endpoint: "https://saml.example.com/oauth/logout",
+      temper_end_session_ends_refresh_chain: true,
     });
   });
 

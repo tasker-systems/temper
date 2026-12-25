@@ -465,8 +465,8 @@ export async function findRotatedToken(
  * and `storeRefreshToken` refuses to mint into a chain that carries one — so the count below is an
  * honest report of what this statement took, and never the thing the ending depends on.
  *
- * Written by this responder and by a person erasure, which ends every chain of the erased principal
- * (migration 20261023100000). The standing revokers keep the one-token-pair excursion
+ * Written by this responder, by sign-out (`endRefreshChainOfToken`), and by a person erasure, which
+ * ends every chain of the erased principal (migration 20261023100000). The standing revokers keep the one-token-pair excursion
  * `standing_service::apply` states for itself; widening the marker to them would change a
  * documented behaviour in another crate.
  */
@@ -484,6 +484,46 @@ export async function endRefreshChain(db: NeonClient, chainId: string): Promise<
     RETURNING id
   `;
   return rows.length;
+}
+
+/**
+ * Ends the refresh chain `token` belongs to, at sign-out, when that chain was issued to `clientId`.
+ * Answers how many live tokens it took, or `null` when no token of that client matched.
+ *
+ * Any token the chain ever held counts, live or already rotated: a client whose sign-out raced
+ * its own refresh can still hold the predecessor, and its sign-out must end the session the
+ * successor carries. Possession of a token of the chain is what authorizes ending it, so the
+ * match is on the token's hash and the client recorded on its row, never on anything else the
+ * request says. The ending goes through the same `kb_oauth_refresh_chain_ends` marker as
+ * `endRefreshChain`, so a rotation in flight cannot mint a successor behind it.
+ */
+export async function endRefreshChainOfToken(
+  db: NeonClient,
+  token: string,
+  clientId: string,
+): Promise<number | null> {
+  const rows = await db`
+    WITH target AS (
+      SELECT chain_id FROM kb_oauth_refresh_tokens
+       WHERE token_hash = ${hashToken(token)} AND client_id = ${clientId}
+    ),
+    marked AS (
+      INSERT INTO kb_oauth_refresh_chain_ends (chain_id)
+      SELECT chain_id FROM target
+      ON CONFLICT (chain_id) DO NOTHING
+    ),
+    ended AS (
+      UPDATE kb_oauth_refresh_tokens
+         SET revoked_at = now()
+       WHERE chain_id IN (SELECT chain_id FROM target)
+         AND revoked_at IS NULL
+      RETURNING id
+    )
+    SELECT (SELECT count(*) FROM target)::int AS matched,
+           (SELECT count(*) FROM ended)::int AS ended
+  `;
+  const row = rows[0] as { matched: number; ended: number };
+  return row.matched > 0 ? row.ended : null;
 }
 
 /**

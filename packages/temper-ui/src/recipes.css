@@ -149,6 +149,24 @@
 .ed-footnote a:hover {
   color: var(--tp-text);
 }
+/* A sign-out button in the footnote, styled as the link it replaces. */
+.ed-footnote form {
+  display: inline;
+}
+.ed-footnote form button {
+  font: inherit;
+  text-transform: inherit;
+  letter-spacing: inherit;
+  color: var(--tp-accent);
+  background: none;
+  border: 0;
+  padding: 0;
+  margin-left: 0.6rem;
+  cursor: pointer;
+}
+.ed-footnote form button:hover {
+  color: var(--tp-text);
+}
 
 /* ─── Atlas canvas focus ring ─────────────────────────────────────
    Interactive canvas marks (chips, territory hulls, team zones, node dots, edges, home doors)
