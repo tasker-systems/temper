@@ -1,6 +1,9 @@
 //! Slack account-link client surface.
 
-use temper_core::types::slack::{SlackDisconnectRequest, SlackDisconnectResponse};
+use temper_core::types::slack::{
+    SlackDisconnectRequest, SlackDisconnectResponse, SlackVaultRetireRequest,
+    SlackVaultRetireResponse,
+};
 
 use crate::error::Result;
 use crate::http::HttpClient;
@@ -44,6 +47,22 @@ impl<'a> SlackClient<'a> {
             slack_principal_id: slack_principal_id.to_string(),
         };
         let req = self.http.request(op, &path).json(&body);
+        self.http
+            .send_json(&op.method(), &path, req, token.as_deref())
+            .await
+    }
+
+    /// Retire the vaulted Slack grants last sealed before a cutoff: revoke each refresh token at
+    /// the named endpoint, then delete its vault row. A dry run unless `execute` is set. Requires
+    /// system admin.
+    pub async fn admin_retire_vault(
+        &self,
+        body: &SlackVaultRetireRequest,
+    ) -> Result<SlackVaultRetireResponse> {
+        let token = self.http.resolve_token()?;
+        let op = &ops::ADMIN_RETIRE_SLACK_VAULT;
+        let path = op.path(&[])?;
+        let req = self.http.request(op, &path).json(body);
         self.http
             .send_json(&op.method(), &path, req, token.as_deref())
             .await

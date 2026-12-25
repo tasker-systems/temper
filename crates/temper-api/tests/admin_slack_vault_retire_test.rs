@@ -1,0 +1,90 @@
+#![cfg(feature = "test-db")]
+//! The Slack vault retirement door (`POST /api/admin/slack/vault/retire`) at the wire: a caller who
+//! is not a system admin is answered 404 with nothing recorded, and the same caller made an admin
+//! reaches the door.
+
+mod common;
+
+use serde_json::Value;
+use sqlx::PgPool;
+use uuid::Uuid;
+
+async fn profile_of_sub(pool: &PgPool, sub: &str) -> Uuid {
+    sqlx::query_scalar(
+        "SELECT profile_id FROM kb_profile_auth_links WHERE auth_provider_user_id = $1",
+    )
+    .bind(sub)
+    .fetch_one(pool)
+    .await
+    .expect("the provisioned profile")
+}
+
+/// FAILS IF a non-admin learns anything but 404 from the door, or the attempt records anything;
+/// and, as the bite, if the 404 came from anywhere but the door's gate: the same caller with the
+/// gate granted is answered by the door itself.
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn a_non_admin_gets_404_and_nothing_recorded_until_made_an_admin(pool: PgPool) {
+    let app = common::setup_test_app(pool).await;
+    let token = common::generate_test_jwt("vault-retire-nonadmin", "nonadmin@example.com");
+    let resp = app
+        .client
+        .get(app.url("/api/profile"))
+        .header("Authorization", format!("Bearer {token}"))
+        .send()
+        .await
+        .expect("provisioning request");
+    assert_eq!(resp.status().as_u16(), 200);
+    let profile = profile_of_sub(&app.pool, "vault-retire-nonadmin").await;
+    common::fixtures::approve_standing(&app.pool, profile).await;
+
+    let body = serde_json::json!({
+        "revoke_url": "https://idp.example.org/oauth/revoke",
+        "client_id": "old-client",
+        "sealed_before": "2026-12-22T00:00:00Z",
+        "execute": true,
+    });
+    let events_before: i64 = sqlx::query_scalar("SELECT count(*) FROM kb_events")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+
+    let resp = app
+        .client
+        .post(app.url("/api/admin/slack/vault/retire"))
+        .header("Authorization", format!("Bearer {token}"))
+        .json(&body)
+        .send()
+        .await
+        .expect("the door answers");
+    assert_eq!(resp.status().as_u16(), 404);
+    let answer: Value = resp.json().await.expect("the 404 body");
+    assert_eq!(answer["error"]["message"], "not found");
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM kb_events")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap(),
+        events_before,
+        "a refused caller appends nothing"
+    );
+
+    // The bite: only `is_system_admin` moves, and the door itself answers. This instance has no
+    // Slack link configured, so the door's own answer is a 400 naming that.
+    temper_services::test_support::grant_governance(&app.pool, profile).await;
+    let resp = app
+        .client
+        .post(app.url("/api/admin/slack/vault/retire"))
+        .header("Authorization", format!("Bearer {token}"))
+        .json(&body)
+        .send()
+        .await
+        .expect("the door answers again");
+    assert_eq!(resp.status().as_u16(), 400);
+    let answer: Value = resp.json().await.expect("the 400 body");
+    assert!(
+        answer["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("Slack linking is not configured")),
+        "{answer}"
+    );
+}

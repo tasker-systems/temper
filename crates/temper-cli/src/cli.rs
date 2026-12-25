@@ -2410,6 +2410,32 @@ pub enum AdminTeamAction {
 pub enum AdminSlackAction {
     /// Disconnect a Slack principal from its temper profile. Idempotent.
     Disconnect { principal: String },
+    /// Retire vaulted Slack grants after the identity provider they came from is replaced.
+    ///
+    /// Each refresh token last sealed before --sealed-before is revoked at --revoke-url under
+    /// --client-id, then its vault row is deleted. The Slack identity links are kept, so each
+    /// person stays linked and authorizes again on their next mention. A dry run unless --execute
+    /// is given: it prints the counts and changes nothing. An executed run records the endpoint,
+    /// client id and cutoff on the admin ledger before it sends any token. A revocation the
+    /// endpoint does not answer with success keeps its grant, and a run stops starting
+    /// revocations before the request time limit, so running again finishes the job. Never
+    /// prints a token.
+    RetireVault {
+        /// The identity provider's revocation endpoint: https (http only on a loopback host), no
+        /// credentials, query or fragment. Redirects are not followed, and an HTML page in answer
+        /// is a failed revocation.
+        #[arg(long)]
+        revoke_url: String,
+        /// The client id the tokens were issued to.
+        #[arg(long)]
+        client_id: String,
+        /// RFC 3339 cutoff, no later than now: only grants last sealed before it are retired.
+        #[arg(long)]
+        sealed_before: chrono::DateTime<chrono::Utc>,
+        /// Revoke and delete. Without it, nothing changes.
+        #[arg(long)]
+        execute: bool,
+    },
 }
 
 #[derive(Debug, clap::Subcommand)]

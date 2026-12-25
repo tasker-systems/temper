@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT _admin_slack_vault_retire_grant(\n                  p_emitter => $1, p_actor => $2, p_vault_id => $3, p_rt_ciphertext => $4,\n                  p_revoke_url => $5, p_client_id => $6, p_sealed_before => $7,\n                  p_correlation => $8) AS \"deleted!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "deleted!",
+        "type_info": "Bool"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Bytea",
+        "Text",
+        "Text",
+        "Timestamptz",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "325fd2dc8dd9b7a26433b393af884ececb3c883b7aa9c1dc739c1629fb1128ae"
+}

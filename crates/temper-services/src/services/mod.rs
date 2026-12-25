@@ -53,6 +53,7 @@ pub mod slack_link_complete_service;
 pub mod slack_link_service;
 pub mod slack_link_state;
 pub mod slack_mint_service;
+pub mod slack_vault_retire_service;
 pub mod standing_service;
 pub mod steward_service;
 pub mod subscription_service;

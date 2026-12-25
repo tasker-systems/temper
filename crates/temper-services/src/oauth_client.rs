@@ -17,6 +17,15 @@ use crate::error::{ApiError, ApiResult};
 /// row lock (see `slack_grant_vault_service::mint_access_token`). Cloning is cheap (`Arc`).
 static HTTP: LazyLock<reqwest::Client> = LazyLock::new(reqwest::Client::new);
 
+/// A client that follows no redirect, for a call whose body carries a token to an address an
+/// operator typed: a 307 or 308 would send the same body to wherever the response pointed.
+static HTTP_NO_REDIRECT: LazyLock<Result<reqwest::Client, String>> = LazyLock::new(|| {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|e| e.to_string())
+});
+
 /// Exchange an authorization code for tokens (RFC 6749 §4.1.3) with PKCE.
 ///
 /// Never logs the code, the verifier, or any token.
@@ -174,7 +183,69 @@ pub async fn refresh_grant(
 /// Auth0's revocation endpoint returns 200 with an empty body; there is nothing
 /// to decode. A public client (no secret) sends only `client_id`.
 pub async fn revoke_grant(revoke_url: &str, client_id: &str, refresh_token: &str) -> ApiResult<()> {
-    let res = HTTP
+    revoke_with(&HTTP, revoke_url, client_id, refresh_token)
+        .await
+        .map(drop)
+}
+
+/// [`revoke_grant`] without following redirects: a redirect answers as a failure, and the token
+/// is sent to `revoke_url` only. For a revocation endpoint an operator names. A success answered
+/// with a non-empty HTML page also counts as a failure: a revocation endpoint answers with an
+/// empty or JSON body, and a page means the address is not one. The body is read only as far as
+/// its first byte that is not whitespace, and is never logged.
+pub async fn revoke_grant_without_redirects(
+    revoke_url: &str,
+    client_id: &str,
+    refresh_token: &str,
+) -> ApiResult<()> {
+    let client = HTTP_NO_REDIRECT
+        .as_ref()
+        .map_err(|e| ApiError::Internal(format!("building the revoke client: {e}")))?;
+    let mut res = revoke_with(client, revoke_url, client_id, refresh_token).await?;
+    let html = res
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|ct| {
+            let ct = ct.trim_start().to_ascii_lowercase();
+            ct.starts_with("text/html") || ct.starts_with("application/xhtml+xml")
+        });
+    if !html {
+        return Ok(());
+    }
+    // Read until the first byte that is not whitespace; a body that cannot be read is no proof
+    // the page is empty.
+    let page = loop {
+        match res.chunk().await {
+            Ok(Some(chunk)) if chunk.trim_ascii().is_empty() => continue,
+            Ok(Some(_)) => {
+                tracing::warn!(
+                    "token revoke answered success with an HTML page; not a revocation endpoint"
+                );
+                break true;
+            }
+            Err(_) => {
+                tracing::warn!(
+                    "token revoke answered success labelled HTML, and its body could not be read"
+                );
+                break true;
+            }
+            Ok(None) => break false,
+        }
+    };
+    if page {
+        return Err(ApiError::Unauthorized("revoke grant failed".to_string()));
+    }
+    Ok(())
+}
+
+async fn revoke_with(
+    client: &reqwest::Client,
+    revoke_url: &str,
+    client_id: &str,
+    refresh_token: &str,
+) -> ApiResult<reqwest::Response> {
+    let res = client
         .post(revoke_url)
         .timeout(Duration::from_secs(5))
         .form(&[("client_id", client_id), ("token", refresh_token)])
@@ -189,7 +260,7 @@ pub async fn revoke_grant(revoke_url: &str, client_id: &str, refresh_token: &str
         return Err(ApiError::Unauthorized("revoke grant failed".to_string()));
     }
 
-    Ok(())
+    Ok(res)
 }
 
 #[cfg(test)]
@@ -197,6 +268,155 @@ mod tests {
     use super::*;
     use wiremock::matchers::{body_string_contains, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    /// FAILS IF: the operator-named revoke follows a redirect, which would resend the token to the
+    /// address the response named.
+    #[tokio::test]
+    async fn the_operator_named_revoke_follows_no_redirect() {
+        let server = MockServer::start().await;
+        let elsewhere = format!("{}/elsewhere", server.uri());
+        Mock::given(method("POST"))
+            .and(path("/oauth/revoke"))
+            .respond_with(ResponseTemplate::new(307).insert_header("location", elsewhere.as_str()))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/elsewhere"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(0)
+            .mount(&server)
+            .await;
+
+        let url = format!("{}/oauth/revoke", server.uri());
+        revoke_grant_without_redirects(&url, "test-client", "rt-value")
+            .await
+            .expect_err("a redirect is a failed revoke");
+    }
+
+    /// FAILS IF: an HTML page answered with success counts as a revocation at an operator-named
+    /// address, so a mistyped address that serves a page would have every grant deleted while its
+    /// token stays live.
+    #[tokio::test]
+    async fn an_html_page_is_not_a_revocation() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_raw("<html></html>", "text/html; charset=utf-8"),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/oauth/revoke"))
+            .respond_with(
+                ResponseTemplate::new(200).insert_header("content-type", "application/json"),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        revoke_grant_without_redirects(&format!("{}/", server.uri()), "test-client", "rt-value")
+            .await
+            .expect_err("an HTML page is a failed revoke");
+        revoke_grant_without_redirects(
+            &format!("{}/oauth/revoke", server.uri()),
+            "test-client",
+            "rt-value",
+        )
+        .await
+        .expect("a JSON success is a revoke");
+    }
+
+    /// FAILS IF: an empty success is refused because a framework labelled it HTML, which would
+    /// leave every grant at an endpoint that answers that way unretired.
+    #[tokio::test]
+    async fn an_empty_success_labelled_html_is_a_revocation() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/oauth/revoke"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw("", "text/html; charset=utf-8"))
+            .expect(1)
+            .mount(&server)
+            .await;
+        revoke_grant_without_redirects(
+            &format!("{}/oauth/revoke", server.uri()),
+            "test-client",
+            "rt-value",
+        )
+        .await
+        .expect("an empty success is a revoke");
+    }
+
+    /// FAILS IF: whitespace before the end of an HTML-labelled body counts as a page.
+    #[tokio::test]
+    async fn a_whitespace_body_labelled_html_is_a_revocation() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(" \r\n\t", "text/html"))
+            .expect(1)
+            .mount(&server)
+            .await;
+        revoke_grant_without_redirects(&format!("{}/r", server.uri()), "test-client", "rt-value")
+            .await
+            .expect("a whitespace success is a revoke");
+    }
+
+    /// FAILS IF: an XHTML page answered with success counts as a revocation.
+    #[tokio::test]
+    async fn an_xhtml_page_is_not_a_revocation() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(
+                "<html xmlns=\"http://www.w3.org/1999/xhtml\"></html>",
+                "application/xhtml+xml",
+            ))
+            .expect(1)
+            .mount(&server)
+            .await;
+        revoke_grant_without_redirects(&format!("{}/r", server.uri()), "test-client", "rt-value")
+            .await
+            .expect_err("an XHTML page is a failed revoke");
+    }
+
+    /// FAILS IF: an HTML-labelled body that breaks off before it ends counts as empty. The
+    /// server promises 100 bytes, sends whitespace, and closes.
+    #[tokio::test]
+    async fn an_unreadable_body_labelled_html_is_not_a_revocation() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            // Read the whole request, whose form body ends with the token, so the close below
+            // breaks off the response body rather than the request.
+            let mut request = Vec::new();
+            let mut buf = [0u8; 4096];
+            while !request.ends_with(b"token=rt-value") {
+                let n = socket.read(&mut buf).await.unwrap();
+                assert!(n > 0, "the request ended early");
+                request.extend_from_slice(&buf[..n]);
+            }
+            socket
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: 100\r\n\r\n   ",
+                )
+                .await
+                .unwrap();
+            socket.shutdown().await.unwrap();
+        });
+        let err =
+            revoke_grant_without_redirects(&format!("http://{addr}/r"), "test-client", "rt-value")
+                .await
+                .expect_err("a body that cannot be read is a failed revoke");
+        assert!(
+            matches!(err, ApiError::Unauthorized(_)),
+            "the request was answered, and only its body broke off: {err:?}"
+        );
+        server.await.unwrap();
+    }
 
     /// The body matchers are the point of this test, not the 200. Auth0's
     /// revocation endpoint identifies the grant *from the token in the body* —

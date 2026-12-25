@@ -493,6 +493,8 @@ lib/temper/generated/models/slack_disconnect_request.rb
 lib/temper/generated/models/slack_disconnect_response.rb
 lib/temper/generated/models/slack_disconnected_principal.rb
 lib/temper/generated/models/slack_revocation_tally.rb
+lib/temper/generated/models/slack_vault_retire_request.rb
+lib/temper/generated/models/slack_vault_retire_response.rb
 lib/temper/generated/models/slice_request.rb
 lib/temper/generated/models/sort_order.rb
 lib/temper/generated/models/stage_disposition.rb

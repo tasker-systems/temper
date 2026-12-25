@@ -1615,6 +1615,26 @@ fn run(cli: Cli, output_format: OutputFormat) -> temper_cli::error::Result<()> {
                         })
                     })
                 }
+                AdminSlackAction::RetireVault {
+                    revoke_url,
+                    client_id,
+                    sealed_before,
+                    execute,
+                } => temper_cli::actions::runtime::with_client(|client| {
+                    Box::pin(async move {
+                        temper_cli::commands::admin_slack::retire_vault_remote(
+                            client,
+                            temper_core::types::slack::SlackVaultRetireRequest {
+                                revoke_url,
+                                client_id,
+                                sealed_before,
+                                execute,
+                            },
+                            output_format,
+                        )
+                        .await
+                    })
+                }),
             },
             AdminAction::Connection { action } => match action {
                 AdminConnectionAction::Provision {

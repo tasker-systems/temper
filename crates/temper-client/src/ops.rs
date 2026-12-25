@@ -209,6 +209,7 @@ registry! {
         GET_SETTINGS = Get "/api/access/settings" => "get_settings";
         LIST_ADMIN_LEDGER = Get "/api/admin/ledger" => "list_admin_ledger";
         ADMIN_DISCONNECT = Post "/api/admin/slack/links/disconnect" => "admin_disconnect";
+        ADMIN_RETIRE_SLACK_VAULT = Post "/api/admin/slack/vault/retire" => "admin_retire_slack_vault";
         DISCONNECT_ME = Delete "/api/auth/slack/link/me" => "disconnect_me";
         COMMIT_BLOB = Post "/api/blobs" => "commit_blob";
         LIST_BLOBS = Get "/api/blobs" => "list_blobs";

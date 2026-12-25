@@ -276,3 +276,65 @@ pub struct SlackDisconnectRequest {
     /// Never split this value.
     pub slack_principal_id: String,
 }
+
+/// Request body for the admin door that retires vaulted Slack grants: each refresh token last
+/// sealed before `sealed_before` is revoked at `revoke_url` under `client_id`, then its vault row
+/// is deleted. The identity bindings are kept. A dry run (`execute: false`, the default) counts
+/// and changes nothing. An unknown field is refused, so a misspelt field never reads as a dry run.
+#[cfg_attr(feature = "web-api", derive(utoipa::ToSchema))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SlackVaultRetireRequest {
+    /// The identity provider's revocation endpoint: `https`, or `http` on a loopback host, with
+    /// no credentials, query or fragment. The call follows no redirect.
+    pub revoke_url: String,
+    /// The client id the tokens were issued to, sent with each revocation.
+    pub client_id: String,
+    /// Only grants last sealed before this instant are retired. Refused when it is later than
+    /// now: a grant sealed since the identity provider was replaced came from the new one.
+    pub sealed_before: chrono::DateTime<chrono::Utc>,
+    /// Revoke and delete. Absent or false is a dry run.
+    #[serde(default)]
+    pub execute: bool,
+}
+
+/// What a vault retirement found and did. Counts only; no token and no Slack principal.
+#[cfg_attr(feature = "web-api", derive(utoipa::ToSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SlackVaultRetireResponse {
+    /// Whether this run revoked and deleted (`false`: a dry run that changed nothing).
+    pub executed: bool,
+    /// The revocation endpoint, as the run used it.
+    pub revoke_url: String,
+    /// The client id, as the run used it.
+    pub client_id: String,
+    /// The run's cutoff.
+    pub sealed_before: chrono::DateTime<chrono::Utc>,
+    /// Grants last sealed before the cutoff, including those marked revoked locally.
+    pub eligible: u32,
+    /// Grants sealed at or after the cutoff, left untouched.
+    pub skipped_newer: u32,
+    /// The earliest last-sealed time among the eligible grants. Absent when none is eligible.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eligible_sealed_from: Option<chrono::DateTime<chrono::Utc>>,
+    /// The latest last-sealed time among the eligible grants. Absent when none is eligible.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eligible_sealed_to: Option<chrono::DateTime<chrono::Utc>>,
+    /// Eligible grants that will not open under the configured vault key: nothing to revoke, so
+    /// they are kept.
+    pub unopenable: u32,
+    /// The revocation endpoint answered success, and the grant was deleted.
+    pub retired: u32,
+    /// The revocation endpoint did not answer success, or answered with an HTML page; kept, so a
+    /// rerun retries them.
+    pub revoke_failed: u32,
+    /// The endpoint answered success, but the grant was resealed or removed since it was read, or
+    /// a lock its delete needed was held too long; this run did not delete it.
+    pub changed: u32,
+    /// Openable eligible grants this run did not reach before its deadline; a rerun
+    /// reaches them.
+    pub remaining: u32,
+    /// The correlation id of this run's ledger records. Absent on a dry run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub correlation: Option<uuid::Uuid>,
+}
