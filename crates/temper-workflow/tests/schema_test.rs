@@ -1,4 +1,5 @@
 use serde_yaml::Value;
+use std::str::FromStr;
 use temper_workflow::frontmatter::{DocType, Frontmatter};
 use temper_workflow::schema::{check_unknown_temper_fields, load_schema, validate_frontmatter};
 
@@ -251,7 +252,7 @@ fn test_check_unknown_temper_fields_known_fields_ok() {
 
 #[test]
 fn test_hash_tiers_separate_managed_and_open() {
-    let fm1 = Frontmatter::try_from(
+    let fm1 = Frontmatter::from_str(
         r#"---
 temper-id: "01930000-0000-7000-8000-000000000040"
 temper-type: task
@@ -263,7 +264,7 @@ open-field: "hello"
 "#,
     )
     .expect("parse task fixture");
-    let fm2 = Frontmatter::try_from(
+    let fm2 = Frontmatter::from_str(
         r#"---
 temper-id: "01930000-0000-7000-8000-000000000041"
 temper-type: goal
@@ -304,7 +305,7 @@ open-field: "hello"
 
 #[test]
 fn test_hash_tiers_open_hash_changes_with_open_fields() {
-    let fm1 = Frontmatter::try_from(
+    let fm1 = Frontmatter::from_str(
         r#"---
 temper-id: "01930000-0000-7000-8000-000000000050"
 temper-type: task
@@ -316,7 +317,7 @@ custom: "hello"
 "#,
     )
     .expect("parse fm1");
-    let fm2 = Frontmatter::try_from(
+    let fm2 = Frontmatter::from_str(
         r#"---
 temper-id: "01930000-0000-7000-8000-000000000050"
 temper-type: task

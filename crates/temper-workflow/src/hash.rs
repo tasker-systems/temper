@@ -32,6 +32,8 @@ pub fn compute_managed_hash(doc_type: &str, managed_meta: &serde_json::Value) ->
 
 #[cfg(test)]
 mod tests {
+    use std::str::FromStr;
+
     use super::*;
     use serde_json::json;
 
@@ -101,7 +103,7 @@ temper-slug: my-task
 temper-stage: in-progress
 ---
 "#;
-        let fm = Frontmatter::try_from(content).unwrap();
+        let fm = Frontmatter::from_str(content).unwrap();
         let cli_hash = compute_managed_hash("task", &fm.managed_json());
 
         // Simulate API path: JSON without tier-1 fields
@@ -133,7 +135,7 @@ temper-title: "My Task"
 temper-slug: my-task
 ---
 "#;
-        let fm = Frontmatter::try_from(content).unwrap();
+        let fm = Frontmatter::from_str(content).unwrap();
         let cli_hash = compute_managed_hash("task", &fm.managed_json());
 
         // API: JSON with explicit default temper-stage: "backlog"
@@ -242,7 +244,7 @@ date: "{today}"
         ];
 
         for (doc_type, content, api_json) in &cases {
-            let fm = Frontmatter::try_from(content.as_str()).unwrap();
+            let fm = Frontmatter::from_str(content.as_str()).unwrap();
             let cli_hash = compute_managed_hash(doc_type, &fm.managed_json());
             let api_hash = compute_managed_hash(doc_type, api_json);
 

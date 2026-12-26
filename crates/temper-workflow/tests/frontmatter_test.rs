@@ -7,6 +7,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
 
 use temper_workflow::frontmatter::{DocType, Frontmatter};
 use temper_workflow::types::graph::ResourceRelationships;
@@ -61,7 +62,7 @@ const ROUND_TRIP_CASES: &[(&str, DocType)] = &[
 fn every_fixture_parses_and_matches_its_golden() {
     for (stem, expected_doctype) in ROUND_TRIP_CASES {
         let content = load_fixture(&format!("{stem}.md"));
-        let fm = Frontmatter::try_from(content.as_str())
+        let fm = Frontmatter::from_str(content.as_str())
             .unwrap_or_else(|e| panic!("parse failed for {stem}: {e}"));
         assert_eq!(
             fm.doc_type(),
@@ -85,7 +86,7 @@ fn golden_is_a_fixed_point_of_parse_serialize() {
     for (stem, _) in ROUND_TRIP_CASES {
         let golden_text = fs::read_to_string(golden_path(stem))
             .unwrap_or_else(|e| panic!("read golden {stem}: {e}"));
-        let fm = Frontmatter::try_from(golden_text.as_str())
+        let fm = Frontmatter::from_str(golden_text.as_str())
             .unwrap_or_else(|e| panic!("re-parse golden {stem}: {e}"));
         let re_serialized = fm
             .serialize()
@@ -152,7 +153,7 @@ fn fixture_hashes_match_goldens() {
     let mut drift = Vec::new();
     for (stem, expected_managed, expected_open) in FIXTURE_HASH_GOLDENS {
         let content = load_fixture(&format!("{stem}.md"));
-        let fm = Frontmatter::try_from(content.as_str()).unwrap();
+        let fm = Frontmatter::from_str(content.as_str()).unwrap();
         let (managed_hash, open_hash) = fm.hashes();
         if managed_hash != *expected_managed {
             drift.push(format!(
@@ -174,7 +175,7 @@ fn fixture_hashes_match_goldens() {
 
 #[test]
 fn alias_form_hashes_match_canonical_form() {
-    let alias = Frontmatter::try_from(load_fixture("task_with_aliases.md").as_str()).unwrap();
+    let alias = Frontmatter::from_str(load_fixture("task_with_aliases.md").as_str()).unwrap();
     let canonical = r#"---
 temper-id: "019d8110-8ff3-70c2-85ae-57e04ed62885"
 temper-type: task
@@ -190,7 +191,7 @@ derived_from: [d]
 ---
 body
 "#;
-    let c = Frontmatter::try_from(canonical).unwrap();
+    let c = Frontmatter::from_str(canonical).unwrap();
     assert_eq!(
         alias.hashes(),
         c.hashes(),
@@ -233,9 +234,9 @@ temper-slug: t
 temper-type: task
 ---
 "#;
-    let h_a = Frontmatter::try_from(a).unwrap().hashes();
-    let h_b = Frontmatter::try_from(b).unwrap().hashes();
-    let h_c = Frontmatter::try_from(c).unwrap().hashes();
+    let h_a = Frontmatter::from_str(a).unwrap().hashes();
+    let h_b = Frontmatter::from_str(b).unwrap().hashes();
+    let h_c = Frontmatter::from_str(c).unwrap().hashes();
     assert_eq!(h_a, h_b);
     assert_eq!(h_b, h_c);
 }
@@ -245,7 +246,7 @@ fn mutate_then_write_round_trips_through_parse() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("task.md");
 
-    let mut fm = Frontmatter::try_from(load_fixture("task_full.md").as_str()).unwrap();
+    let mut fm = Frontmatter::from_str(load_fixture("task_full.md").as_str()).unwrap();
     let new_rels = ResourceRelationships {
         relates_to: vec!["brand-new".to_string()],
         ..ResourceRelationships::default()
@@ -265,13 +266,13 @@ fn mutate_then_write_round_trips_through_parse() {
 #[test]
 fn malformed_yaml_errors() {
     let content = load_fixture("malformed_yaml.md");
-    assert!(Frontmatter::try_from(content.as_str()).is_err());
+    assert!(Frontmatter::from_str(content.as_str()).is_err());
 }
 
 #[test]
 fn wrong_doc_type_errors() {
     let content = load_fixture("wrong_doc_type.md");
-    assert!(Frontmatter::try_from(content.as_str()).is_err());
+    assert!(Frontmatter::from_str(content.as_str()).is_err());
 }
 
 #[test]
@@ -279,7 +280,7 @@ fn missing_required_parses_but_fails_validation() {
     // Parsing succeeds because the file is structurally valid — validation
     // surfaces the missing `title` field.
     let content = load_fixture("missing_required.md");
-    let fm = Frontmatter::try_from(content.as_str()).unwrap();
+    let fm = Frontmatter::from_str(content.as_str()).unwrap();
     let issues = fm.validate().unwrap();
     assert!(
         !issues.is_empty(),
@@ -294,7 +295,7 @@ fn tags_as_strings_do_not_become_parent_of_relationships() {
     // the `tags` field from `ResourceRelationships` entirely; the only
     // typed read path is now `Frontmatter::tags()`.
     let content = load_fixture("tags_as_strings.md");
-    let fm = Frontmatter::try_from(content.as_str()).unwrap();
+    let fm = Frontmatter::from_str(content.as_str()).unwrap();
     let rels = ResourceRelationships::from(&fm);
     assert!(rels.relates_to.is_empty());
     assert!(rels.depends_on.is_empty());

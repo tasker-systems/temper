@@ -134,7 +134,7 @@ impl Frontmatter {
     pub fn parse_file(path: &std::path::Path) -> Result<Self> {
         let content = std::fs::read_to_string(path)
             .map_err(|e| TemperError::Config(format!("failed to read {}: {e}", path.display())))?;
-        Self::try_from(content.as_str())
+        content.parse()
     }
 
     /// Schema-validate this frontmatter against its doc-type schema.
@@ -310,10 +310,10 @@ fn write_atomic(path: &std::path::Path, content: &str) -> Result<()> {
     Ok(())
 }
 
-impl TryFrom<&str> for Frontmatter {
-    type Error = TemperError;
+impl std::str::FromStr for Frontmatter {
+    type Err = TemperError;
 
-    fn try_from(content: &str) -> Result<Self> {
+    fn from_str(content: &str) -> Result<Self> {
         let (yaml_text, body) = split_frontmatter_block(content)?;
         let mut value = parse_yaml(&yaml_text)?;
         normalize_aliases(&mut value);
@@ -339,6 +339,8 @@ impl TryFrom<&str> for Frontmatter {
 
 #[cfg(test)]
 mod tests {
+    use std::str::FromStr;
+
     use super::*;
 
     const TASK_FIXTURE: &str = r#"---
@@ -390,7 +392,7 @@ body content here
 
     #[test]
     fn try_from_str_parses_task_fixture() {
-        let fm = Frontmatter::try_from(TASK_FIXTURE).expect("parse ok");
+        let fm = Frontmatter::from_str(TASK_FIXTURE).expect("parse ok");
         assert_eq!(fm.doc_type(), DocType::Task);
         assert!(fm.body().starts_with("body content"));
     }
@@ -398,13 +400,13 @@ body content here
     #[test]
     fn try_from_str_fails_on_missing_temper_type() {
         let bad = "---\ntitle: T\nslug: t\n---\n";
-        assert!(Frontmatter::try_from(bad).is_err());
+        assert!(Frontmatter::from_str(bad).is_err());
     }
 
     #[test]
     fn try_from_str_fails_on_unknown_temper_type() {
         let bad = "---\ntemper-type: bogus\ntitle: T\nslug: t\n---\n";
-        assert!(Frontmatter::try_from(bad).is_err());
+        assert!(Frontmatter::from_str(bad).is_err());
     }
 
     #[test]
@@ -420,7 +422,7 @@ relates-to: [a]
 depends-on: [b]
 ---
 "#;
-        let fm = Frontmatter::try_from(input).expect("parse ok");
+        let fm = Frontmatter::from_str(input).expect("parse ok");
         let m = fm.value().as_mapping().unwrap();
         assert!(m.contains_key(serde_yaml::Value::String("relates_to".into())));
         assert!(m.contains_key(serde_yaml::Value::String("depends_on".into())));
@@ -429,7 +431,7 @@ depends-on: [b]
 
     #[test]
     fn managed_json_contains_title_slug_and_temper_fields() {
-        let fm = Frontmatter::try_from(TASK_FIXTURE).unwrap();
+        let fm = Frontmatter::from_str(TASK_FIXTURE).unwrap();
         let m = fm.managed_json();
         let obj = m.as_object().unwrap();
         assert_eq!(
@@ -448,7 +450,7 @@ depends-on: [b]
 
     #[test]
     fn open_json_contains_relationships_and_tags() {
-        let fm = Frontmatter::try_from(TASK_FIXTURE).unwrap();
+        let fm = Frontmatter::from_str(TASK_FIXTURE).unwrap();
         let o = fm.open_json();
         let obj = o.as_object().unwrap();
         assert!(obj.contains_key("relates_to"));
@@ -462,7 +464,7 @@ depends-on: [b]
         // compute_frontmatter_hashes_from_yaml API was deleted. If these
         // change, either the schema or canonicalization moved; investigate
         // before regenerating.
-        let fm = Frontmatter::try_from(TASK_FIXTURE).unwrap();
+        let fm = Frontmatter::from_str(TASK_FIXTURE).unwrap();
         let (managed_hash, open_hash) = fm.hashes();
         assert_eq!(
             managed_hash, "sha256:fc4093304d9da0bb8e24ae5e71a986fa4cfa71dd1b1991816057888bb40758ca",
@@ -476,7 +478,7 @@ depends-on: [b]
 
     #[test]
     fn hashes_are_independent_of_input_key_ordering() {
-        let a = Frontmatter::try_from(TASK_FIXTURE).unwrap();
+        let a = Frontmatter::from_str(TASK_FIXTURE).unwrap();
         let permuted = r#"---
 temper-type: task
 temper-created: "2026-04-13T00:00:00Z"
@@ -492,7 +494,7 @@ temper-slug: my-task
 ---
 body content here
 "#;
-        let b = Frontmatter::try_from(permuted).unwrap();
+        let b = Frontmatter::from_str(permuted).unwrap();
         assert_eq!(
             a.hashes(),
             b.hashes(),
@@ -524,8 +526,8 @@ relates-to: [a]
 depends-on: [b]
 ---
 "#;
-        let a = Frontmatter::try_from(canonical_input).unwrap();
-        let b = Frontmatter::try_from(alias_input).unwrap();
+        let a = Frontmatter::from_str(canonical_input).unwrap();
+        let b = Frontmatter::from_str(alias_input).unwrap();
         assert_eq!(
             a.hashes(),
             b.hashes(),
@@ -547,7 +549,7 @@ temper-created: "2026-04-13T00:00:00Z"
 ---
 body
 "#;
-        let fm = Frontmatter::try_from(permuted).unwrap();
+        let fm = Frontmatter::from_str(permuted).unwrap();
         let out = fm.serialize().unwrap();
 
         // Prefix contains identity, tier1, then managed in the right order.
@@ -566,9 +568,9 @@ body
 
     #[test]
     fn serialize_is_idempotent_fixed_point() {
-        let fm = Frontmatter::try_from(TASK_FIXTURE).unwrap();
+        let fm = Frontmatter::from_str(TASK_FIXTURE).unwrap();
         let once = fm.serialize().unwrap();
-        let twice = Frontmatter::try_from(once.as_str())
+        let twice = Frontmatter::from_str(once.as_str())
             .unwrap()
             .serialize()
             .unwrap();
@@ -583,7 +585,7 @@ body
         // The mapping has at least temper-type set, so try_from on the serialized
         // form would round-trip.
         let serialized = fm.serialize().expect("serialize ok");
-        let parsed = Frontmatter::try_from(serialized.as_str()).expect("round-trip ok");
+        let parsed = Frontmatter::from_str(serialized.as_str()).expect("round-trip ok");
         assert_eq!(parsed.doc_type(), DocType::Task);
         assert_eq!(parsed.body(), "body content\n");
     }
@@ -600,7 +602,7 @@ body
         fm.set_managed_field("temper-context", serde_json::json!("temper"));
         fm.set_managed_field("temper-created", serde_json::json!("2026-04-14T00:00:00Z"));
         let serialized = fm.serialize().expect("serialize ok");
-        let parsed = Frontmatter::try_from(serialized.as_str()).expect("round-trip ok");
+        let parsed = Frontmatter::from_str(serialized.as_str()).expect("round-trip ok");
         assert_eq!(parsed.doc_type(), DocType::Goal);
         assert_eq!(
             parsed.value().get("temper-title").and_then(|v| v.as_str()),
@@ -614,7 +616,7 @@ body
 
     #[test]
     fn set_body_replaces_body_preserving_frontmatter() {
-        let mut fm = Frontmatter::try_from(TASK_FIXTURE).unwrap();
+        let mut fm = Frontmatter::from_str(TASK_FIXTURE).unwrap();
         let original_value_keys: Vec<String> = fm
             .value()
             .as_mapping()
@@ -654,7 +656,7 @@ body
 
     #[test]
     fn tags_accessor_reads_open_meta_tags() {
-        let fm = Frontmatter::try_from(TASK_FIXTURE).unwrap();
+        let fm = Frontmatter::from_str(TASK_FIXTURE).unwrap();
         assert_eq!(fm.tags(), vec!["auth".to_string()]);
     }
 
@@ -669,7 +671,7 @@ temper-title: T
 temper-slug: t
 ---
 "#;
-        let fm = Frontmatter::try_from(input).unwrap();
+        let fm = Frontmatter::from_str(input).unwrap();
         assert_eq!(fm.tags(), Vec::<String>::new());
     }
 
@@ -685,14 +687,14 @@ title: T
 temper-stage: in-progress
 ---
 "#;
-        let fm = Frontmatter::try_from(input).unwrap();
+        let fm = Frontmatter::from_str(input).unwrap();
         let issues = fm.validate().unwrap();
         assert!(!issues.is_empty(), "expected validation issues, got none");
     }
 
     #[test]
     fn set_managed_field_inserts_new_key() {
-        let mut fm = Frontmatter::try_from(TASK_FIXTURE).unwrap();
+        let mut fm = Frontmatter::from_str(TASK_FIXTURE).unwrap();
         fm.set_managed_field("temper-seq", serde_json::json!(42));
         let m = fm.managed_json();
         assert_eq!(m["temper-seq"], serde_json::json!(42));
@@ -700,7 +702,7 @@ temper-stage: in-progress
 
     #[test]
     fn set_managed_field_overwrites_existing() {
-        let mut fm = Frontmatter::try_from(TASK_FIXTURE).unwrap();
+        let mut fm = Frontmatter::from_str(TASK_FIXTURE).unwrap();
         fm.set_managed_field("temper-stage", serde_json::json!("done"));
         let m = fm.managed_json();
         assert_eq!(m["temper-stage"], serde_json::json!("done"));
@@ -710,7 +712,7 @@ temper-stage: in-progress
     fn set_managed_meta_applies_all_some_fields() {
         use crate::types::ManagedMeta;
 
-        let mut fm = Frontmatter::try_from(TASK_FIXTURE).unwrap();
+        let mut fm = Frontmatter::from_str(TASK_FIXTURE).unwrap();
         let meta = ManagedMeta {
             stage: Some("in-progress".to_string()),
             mode: Some("build".to_string()),
@@ -735,7 +737,7 @@ temper-stage: in-progress
     fn set_managed_meta_skips_none_fields() {
         use crate::types::ManagedMeta;
 
-        let mut fm = Frontmatter::try_from(TASK_FIXTURE).unwrap();
+        let mut fm = Frontmatter::from_str(TASK_FIXTURE).unwrap();
         // Capture original stage from TASK_FIXTURE before mutation
         let original_stage = fm.managed_json()["temper-stage"].clone();
 
@@ -784,7 +786,7 @@ temper-stage: in-progress
 
     #[test]
     fn set_open_field_inserts_at_top_level() {
-        let mut fm = Frontmatter::try_from(TASK_FIXTURE).unwrap();
+        let mut fm = Frontmatter::from_str(TASK_FIXTURE).unwrap();
         fm.set_open_field("custom_key", serde_json::json!("v"));
         let o = fm.open_json();
         assert_eq!(o["custom_key"], serde_json::json!("v"));
@@ -792,7 +794,7 @@ temper-stage: in-progress
 
     #[test]
     fn remove_field_deletes_key() {
-        let mut fm = Frontmatter::try_from(TASK_FIXTURE).unwrap();
+        let mut fm = Frontmatter::from_str(TASK_FIXTURE).unwrap();
         fm.remove_field("tags");
         let o = fm.open_json();
         assert!(o.get("tags").is_none());
@@ -802,7 +804,7 @@ temper-stage: in-progress
     fn set_relationships_replaces_canonical_relationship_keys() {
         use crate::types::graph::ResourceRelationships;
 
-        let mut fm = Frontmatter::try_from(TASK_FIXTURE).unwrap();
+        let mut fm = Frontmatter::from_str(TASK_FIXTURE).unwrap();
         let rels = ResourceRelationships {
             relates_to: vec!["new-one".to_string(), "new-two".to_string()],
             depends_on: vec!["dep".to_string()],
@@ -819,7 +821,7 @@ temper-stage: in-progress
     fn set_relationships_removes_empty_fields() {
         use crate::types::graph::ResourceRelationships;
 
-        let mut fm = Frontmatter::try_from(TASK_FIXTURE).unwrap();
+        let mut fm = Frontmatter::from_str(TASK_FIXTURE).unwrap();
         // Input fixture has relates_to: [other-task]. Clear it via empty rels.
         let rels = ResourceRelationships::default();
         fm.set_relationships(&rels);
@@ -835,7 +837,7 @@ temper-stage: in-progress
     fn set_relationships_does_not_touch_tags() {
         use crate::types::graph::ResourceRelationships;
 
-        let mut fm = Frontmatter::try_from(TASK_FIXTURE).unwrap();
+        let mut fm = Frontmatter::from_str(TASK_FIXTURE).unwrap();
         let before_tags = fm.tags();
         let rels = ResourceRelationships::default();
         fm.set_relationships(&rels);
@@ -848,7 +850,7 @@ temper-stage: in-progress
 
     #[test]
     fn value_mut_allows_in_place_mutation() {
-        let mut fm = Frontmatter::try_from(TASK_FIXTURE).unwrap();
+        let mut fm = Frontmatter::from_str(TASK_FIXTURE).unwrap();
         if let Some(mapping) = fm.value_mut().as_mapping_mut() {
             mapping.insert(
                 serde_yaml::Value::String("injected".into()),
