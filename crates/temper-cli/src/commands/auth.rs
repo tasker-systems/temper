@@ -67,15 +67,25 @@ async fn resolve_login_profile(
 ///
 /// `act` completes "there is nothing here to …". A misconfigured ambient contract refuses too
 /// (via [`runtime::ambient_auth`]) rather than letting the command touch disk.
+///
+/// A machine credential in `TEMPER_M2M_*` refuses the same way: the process mints its own token,
+/// and a local grant would never be read.
 fn refuse_when_ambient(command: &str, act: &str) -> Result<()> {
-    if runtime::ambient_auth()?.is_none() {
-        return Ok(());
+    if runtime::ambient_auth()?.is_some() {
+        return Err(crate::error::TemperError::Config(format!(
+            "`temper auth {command}` manages a credential held by this process, but \
+             TEMPER_AUTH=ambient says it is held outside the process and attached in transit — \
+             there is nothing here to {act}. Unset TEMPER_AUTH to use a local grant."
+        )));
     }
-    Err(crate::error::TemperError::Config(format!(
-        "`temper auth {command}` manages a credential held by this process, but \
-         TEMPER_AUTH=ambient says it is held outside the process and attached in transit — \
-         there is nothing here to {act}. Unset TEMPER_AUTH to use a local grant."
-    )))
+    if runtime::machine_credentials()?.is_some() {
+        return Err(crate::error::TemperError::Config(format!(
+            "`temper auth {command}` manages a local grant, but TEMPER_M2M_* names a machine \
+             credential this process mints its own token from — there is nothing here to {act}. \
+             Unset TEMPER_M2M_* to use a local grant."
+        )));
+    }
+    Ok(())
 }
 
 /// Run the OAuth2 PKCE login flow, persist the token, and print auth status.
@@ -372,13 +382,16 @@ async fn resolve_access(client: &TemperClient) -> (Option<Identity>, SystemAcces
                 (AccessQuery::Unreachable, Some(err.to_string()))
             } else {
                 match &err {
-                    // Every 401 shape: the stock one, the one carrying the API's envelope, and
-                    // the ambient rewrite. An enveloped 401 classified as `error` would report a
-                    // refused credential as a server fault.
+                    // Every 401 shape: the stock one, the one carrying the API's envelope, the
+                    // ambient and machine rewrites, and a machine credential its token endpoint
+                    // refused. Any of them classified as `error` would report a refused
+                    // credential as a server fault.
                     ClientError::NotAuthenticated
                     | ClientError::TokenExpired
                     | ClientError::UnauthorizedDetails { .. }
-                    | ClientError::AmbientRefused { .. } => {
+                    | ClientError::AmbientRefused { .. }
+                    | ClientError::MachineTokenRefused { .. }
+                    | ClientError::MachineCredentialRefused { .. } => {
                         (AccessQuery::Unauthenticated, Some(err.to_string()))
                     }
                     _ => (AccessQuery::Error, Some(err.to_string())),
@@ -409,8 +422,9 @@ struct AuthStatusReport {
     /// `[cloud] api_url`) without restating it. Present signed in and signed out: it is
     /// configuration, not grant. `null` only for an in-process client, which has no wire origin.
     api_url: Option<String>,
-    /// `"ambient"` when the credential is held outside the process (`TEMPER_AUTH=ambient`);
-    /// absent otherwise, so the default shape is unchanged.
+    /// `"ambient"` when the credential is held outside the process (`TEMPER_AUTH=ambient`), and
+    /// `"machine"` when this process mints its token from `TEMPER_M2M_*`; absent otherwise, so the
+    /// default shape is unchanged.
     #[serde(skip_serializing_if = "Option::is_none")]
     credential: Option<&'static str>,
     /// Absent when not logged in, or when the server could not be asked.
@@ -496,7 +510,13 @@ async fn status_report(client: &TemperClient) -> Result<AuthStatusReport> {
     Ok(AuthStatusReport {
         auth,
         api_url: client.base_url().map(str::to_owned),
-        credential: ambient.then_some("ambient"),
+        credential: if ambient {
+            Some("ambient")
+        } else if client.mints_own_token() {
+            Some("machine")
+        } else {
+            None
+        },
         identity,
         system_access,
     })
@@ -717,6 +737,55 @@ mod tests {
         );
     }
 
+    // FAILS IF: an auth subcommand that manages a local grant runs while TEMPER_M2M_* names a
+    // machine credential. Same seeded-grant guard as the ambient test above.
+    #[test]
+    fn grant_commands_refuse_under_a_machine_credential() {
+        let dir = tempfile::tempdir().unwrap();
+        let auth_path = dir.path().join("auth.json");
+        DiskTokenStore::at(auth_path.clone())
+            .save(&temper_client::auth::StoredAuth {
+                provider: temper_client::auth::Provider::auth0("test.auth0.com"),
+                access_token: "tok_on_disk".to_string().into(),
+                refresh_token: None,
+                expires_at: chrono::Utc::now() + chrono::Duration::hours(1),
+                profile_id: None,
+                device_id: None,
+            })
+            .unwrap();
+        temp_env::with_vars(
+            [
+                ("TEMPER_AUTH", None::<&str>),
+                ("TEMPER_TOKEN", None),
+                ("TEMPER_M2M_CLIENT_ID", Some("tmpr_client")),
+                ("TEMPER_M2M_CLIENT_SECRET", Some("secret")),
+                (
+                    "TEMPER_M2M_TOKEN_URL",
+                    Some("https://issuer.example.com/oauth/token"),
+                ),
+                ("TEMPER_M2M_AUDIENCE", None),
+                ("TEMPER_AUTH_PATH", Some(auth_path.to_str().unwrap())),
+            ],
+            || {
+                for result in [
+                    login(OutputFormat::Json),
+                    logout(OutputFormat::Json),
+                    export_token(),
+                ] {
+                    let err = result.expect_err("refused under a machine credential");
+                    let msg = err.to_string();
+                    assert!(msg.contains("Unset TEMPER_M2M_*"), "{msg}");
+                }
+                let err = refuse_when_ambient("token", "store").expect_err("refused");
+                assert!(err.to_string().contains("nothing here to store"), "{err}");
+            },
+        );
+        assert!(
+            DiskTokenStore::at(auth_path).load().unwrap().is_some(),
+            "the disk grant must survive every refused command"
+        );
+    }
+
     /// An ambient client against a real server answering `GET /api/profile` with `status`, and
     /// that server's URI.
     async fn ambient_status_against(
@@ -787,6 +856,10 @@ mod tests {
                 ("TEMPER_GLOBAL_CONFIG", Some(config_path.to_str().unwrap())),
                 ("TEMPER_AUTH_PATH", Some(auth_path.to_str().unwrap())),
                 ("TEMPER_AUTH", None),
+                ("TEMPER_M2M_CLIENT_ID", None),
+                ("TEMPER_M2M_CLIENT_SECRET", None),
+                ("TEMPER_M2M_TOKEN_URL", None),
+                ("TEMPER_M2M_AUDIENCE", None),
                 ("TEMPER_TOKEN", None),
                 ("TEMPER_API_URL", api_url_env),
             ],
@@ -846,9 +919,68 @@ mod tests {
 
     #[test]
     fn grant_commands_are_not_refused_by_default() {
-        temp_env::with_vars([("TEMPER_AUTH", None::<&str>)], || {
-            refuse_when_ambient("login", "log in to").expect("default custody")
+        temp_env::with_vars(
+            [
+                ("TEMPER_AUTH", None::<&str>),
+                ("TEMPER_M2M_CLIENT_ID", None),
+                ("TEMPER_M2M_CLIENT_SECRET", None),
+                ("TEMPER_M2M_TOKEN_URL", None),
+                ("TEMPER_M2M_AUDIENCE", None),
+            ],
+            || refuse_when_ambient("login", "log in to").expect("default custody"),
+        );
+    }
+
+    // FAILS IF: `auth status` under a machine set does not say the credential is minted here.
+    #[test]
+    fn a_machine_credential_is_named_in_the_status_payload() {
+        use crate::actions::runtime::machine_credential_tests::{
+            fixed_token_endpoint, with_machine_env,
+        };
+        let (rt, server) = fixed_token_endpoint();
+        let report = with_machine_env(&server, &[], || {
+            let (_config, _store, client) =
+                runtime::build_config_store_and_client().expect("builds");
+            rt.block_on(status_report(&client)).expect("a report")
         });
+        assert_eq!(report.credential, Some("machine"));
+        assert!(report.auth.authenticated);
+    }
+
+    // FAILS IF: a minted token the API refuses is reported as a server fault.
+    #[test]
+    fn a_refused_machine_token_is_unauthenticated_in_the_status_payload() {
+        use crate::actions::runtime::machine_credential_tests::with_machine_env;
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let rt = tokio::runtime::Runtime::new().expect("test runtime");
+        let server = rt.block_on(async {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/oauth/token"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "access_token": "tok", "token_type": "Bearer", "expires_in": 3600
+                })))
+                .mount(&server)
+                .await;
+            Mock::given(method("GET"))
+                .respond_with(ResponseTemplate::new(401).set_body_json(serde_json::json!({
+                    "error": {"code": "UNAUTHORIZED", "message": "token not accepted"}
+                })))
+                .mount(&server)
+                .await;
+            server
+        });
+        let report = with_machine_env(&server, &[], || {
+            let (_config, _store, client) =
+                runtime::build_config_store_and_client().expect("builds");
+            rt.block_on(status_report(&client)).expect("a report")
+        });
+        assert!(matches!(
+            report.system_access.as_ref().map(|a| &a.query),
+            Some(AccessQuery::Unauthenticated)
+        ));
     }
 
     #[test]

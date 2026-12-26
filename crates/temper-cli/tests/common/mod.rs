@@ -14,7 +14,8 @@ static AUTH_INIT: Once = Once::new();
 /// - Points `TEMPER_AUTH_PATH` at a non-existent path so the publish-tail
 ///   helper finds no token and no-ops without touching
 ///   `~/.config/temper/auth.json` or making network calls.
-/// - Removes `TEMPER_TOKEN` / `TEMPER_PROVIDER` / `TEMPER_DEVICE_ID`. A
+/// - Removes `TEMPER_TOKEN` / `TEMPER_PROVIDER` / `TEMPER_DEVICE_ID` /
+///   `TEMPER_AUTH` / `TEMPER_M2M_*`. A
 ///   developer who uses the `temper` CLI in cloud mode has these exported;
 ///   inherited into a test process they cause auth side-effects. CI has none
 ///   of these set, which is why the failures only reproduce on configured dev
@@ -39,6 +40,10 @@ pub fn init_isolated_auth() {
                 "TEMPER_PROVIDER",
                 "TEMPER_DEVICE_ID",
                 "TEMPER_AUTH",
+                "TEMPER_M2M_CLIENT_ID",
+                "TEMPER_M2M_CLIENT_SECRET",
+                "TEMPER_M2M_TOKEN_URL",
+                "TEMPER_M2M_AUDIENCE",
             ] {
                 std::env::remove_var(var);
             }

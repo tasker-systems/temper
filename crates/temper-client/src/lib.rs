@@ -26,6 +26,7 @@ pub mod ingest;
 pub mod invocations;
 pub mod login;
 mod login_page;
+pub mod m2m;
 pub mod machine;
 pub mod me;
 pub(crate) mod ops;
@@ -138,6 +139,12 @@ impl TemperClient {
     /// Whether this client's credential is held outside the process.
     pub fn is_ambient(&self) -> bool {
         self.http.is_ambient()
+    }
+
+    /// Whether this client mints its own token from a machine credential
+    /// ([`auth::TokenStore::mints_on_load`]).
+    pub fn mints_own_token(&self) -> bool {
+        self.store.mints_on_load()
     }
 
     /// The API base URL this client sends every request to: the URL it was constructed with,

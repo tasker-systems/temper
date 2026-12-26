@@ -49,6 +49,13 @@ pub trait TokenStore: Send + Sync {
     fn lock_refresh(&self) -> Result<Option<RefreshLock>> {
         Ok(None)
     }
+
+    /// Whether [`load`](Self::load) itself obtains a fresh credential when the one held is due,
+    /// as [`crate::m2m::MachineTokenStore`] does. A client over such a store reads it for every
+    /// request rather than capturing one token for its lifetime.
+    fn mints_on_load(&self) -> bool {
+        false
+    }
 }
 
 /// An exclusive hold on a store's refresh lock; dropping it releases the lock.
@@ -271,7 +278,8 @@ impl AmbientAuth {
     ///
     /// Fails closed on every ambiguity rather than picking a custody:
     /// - an unknown `TEMPER_AUTH` value — a typo must not fall back to disk;
-    /// - `TEMPER_AUTH=ambient` beside a non-empty `TEMPER_TOKEN` — two custody claims;
+    /// - `TEMPER_AUTH=ambient` beside a non-empty `TEMPER_TOKEN`, or beside any `TEMPER_M2M_*`
+    ///   variable — two custody claims;
     /// - a value that is not UTF-8 — unreadable must not read as unset.
     ///
     /// An unknown mode is echoed only when it looks like a mode name: an operator who put a
@@ -286,6 +294,15 @@ impl AmbientAuth {
                     return Err(ClientError::NotConfigured(format!(
                         "{TEMPER_AUTH_ENV}={AMBIENT_AUTH_MODE} says the credential is held \
                          outside this process, but {TEMPER_TOKEN_ENV} is also set — unset one"
+                    )));
+                }
+                let machine = crate::m2m::machine_variables_set()?;
+                if !machine.is_empty() {
+                    return Err(ClientError::NotConfigured(format!(
+                        "{TEMPER_AUTH_ENV}={AMBIENT_AUTH_MODE} says the credential is held \
+                         outside this process, but {} {} also set — unset one",
+                        machine.join(", "),
+                        if machine.len() == 1 { "is" } else { "are" }
                     )));
                 }
                 Ok(Some(Self::new(read_env_var(TEMPER_DEVICE_ID_ENV)?)))
@@ -305,10 +322,15 @@ impl AmbientAuth {
     }
 }
 
+/// `TEMPER_DEVICE_ID`: `None` when unset or empty, refused when it is not UTF-8.
+pub fn device_id_from_env() -> Result<Option<String>> {
+    read_env_var(TEMPER_DEVICE_ID_ENV)
+}
+
 /// A variable of the ambient contract: `None` when unset or empty, refused when it is not
 /// UTF-8. `std::env::var(..).ok()` would read an unreadable value as unset, and unset means
 /// "fall back to the default custody" — the one outcome a misconfiguration must not reach.
-fn read_env_var(name: &str) -> Result<Option<String>> {
+pub(crate) fn read_env_var(name: &str) -> Result<Option<String>> {
     match std::env::var(name) {
         Ok(v) if v.is_empty() => Ok(None),
         Ok(v) => Ok(Some(v)),
@@ -1036,6 +1058,10 @@ async fn valid_token(
     use secrecy::ExposeSecret;
 
     let mut auth = store.load()?.ok_or(ClientError::NotAuthenticated)?;
+    // A store that mints answered with a live token, and holds no refresh token to use.
+    if store.mints_on_load() {
+        return Ok(auth.access_token.expose_secret().to_string());
+    }
 
     // Held until return, so the refresh below happens under it. Taking it blocks the calling
     // thread for at most one other refresher's discovery and grant, which the discovery timeout
