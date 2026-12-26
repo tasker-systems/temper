@@ -287,7 +287,7 @@ pub fn merge_open_meta(existing: &mut Value, patch: Value) {
 /// specific error. `Ok(())` if `open_meta` is not an object or is empty.
 ///
 /// Server-side safety net for typo-d or unknown open-meta keys coming
-/// from MCP / API clients that bypass the CLI's `Frontmatter::try_from`
+/// from MCP / API clients that bypass the CLI's `Frontmatter::from_str`
 /// alias normalization. The CLI's strict `Frontmatter` pipeline already
 /// rejects unknown keys client-side, so well-formed CLI payloads pass
 /// this check unchanged. Used by DbBackend's update path.

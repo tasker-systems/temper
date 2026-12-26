@@ -109,6 +109,8 @@ impl TryFrom<&Frontmatter> for ResourceFrontmatter {
 
 #[cfg(test)]
 mod tests {
+    use std::str::FromStr;
+
     use super::*;
 
     const TASK_FIXTURE: &str = r#"---
@@ -132,7 +134,7 @@ body
 
     #[test]
     fn projects_to_resource_relationships() {
-        let fm = Frontmatter::try_from(TASK_FIXTURE).unwrap();
+        let fm = Frontmatter::from_str(TASK_FIXTURE).unwrap();
         let rels = ResourceRelationships::from(&fm);
         assert_eq!(rels.relates_to, vec!["peer-a", "peer-b"]);
         assert_eq!(rels.depends_on, vec!["dep-c"]);
@@ -148,7 +150,7 @@ body
 
     #[test]
     fn projects_to_managed_meta() {
-        let fm = Frontmatter::try_from(TASK_FIXTURE).unwrap();
+        let fm = Frontmatter::from_str(TASK_FIXTURE).unwrap();
         // ManagedMeta is Property-only — identity (title/slug) projects via
         // ResourceFrontmatter, not here.
         let mm = ManagedMeta::try_from(&fm).unwrap();
@@ -159,7 +161,7 @@ body
 
     #[test]
     fn projects_to_resource_frontmatter() {
-        let fm = Frontmatter::try_from(TASK_FIXTURE).unwrap();
+        let fm = Frontmatter::from_str(TASK_FIXTURE).unwrap();
         let rf = ResourceFrontmatter::try_from(&fm).unwrap();
         assert_eq!(rf.title, "My Task");
         assert_eq!(rf.context, "temper");
@@ -177,7 +179,7 @@ temper-slug: t
 ---
 "#;
         // Missing `title`, which ResourceFrontmatter requires.
-        let fm = Frontmatter::try_from(input).unwrap();
+        let fm = Frontmatter::from_str(input).unwrap();
         assert!(ResourceFrontmatter::try_from(&fm).is_err());
     }
 
@@ -193,7 +195,7 @@ temper-slug: t
 temper-stage: in-progress
 ---
 "#;
-        let fm = Frontmatter::try_from(input).unwrap();
+        let fm = Frontmatter::from_str(input).unwrap();
         let rels = ResourceRelationships::from(&fm);
         assert!(rels.is_empty());
     }

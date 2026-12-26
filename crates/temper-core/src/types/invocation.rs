@@ -26,8 +26,8 @@ pub enum Disposition {
     Abandoned,
 }
 
-impl TryFrom<&str> for Disposition {
-    type Error = String;
+impl std::str::FromStr for Disposition {
+    type Err = String;
 
     /// Parse a terminal `kb_invocations.status` into its disposition.
     ///
@@ -39,7 +39,7 @@ impl TryFrom<&str> for Disposition {
     /// constraint admits exactly `open|completed|failed|abandoned`, so an unparseable
     /// terminal status means an invariant broke and must be loud. Callers map `open`
     /// to `None` before calling.
-    fn try_from(status: &str) -> Result<Self, Self::Error> {
+    fn from_str(status: &str) -> Result<Self, Self::Err> {
         match status {
             "completed" => Ok(Self::Completed),
             "failed" => Ok(Self::Failed),
@@ -443,15 +443,15 @@ mod disposition_tests {
     #[test]
     fn disposition_parses_every_terminal_status() {
         assert_eq!(
-            Disposition::try_from("completed").unwrap(),
+            "completed".parse::<Disposition>().unwrap(),
             Disposition::Completed
         );
         assert_eq!(
-            Disposition::try_from("failed").unwrap(),
+            "failed".parse::<Disposition>().unwrap(),
             Disposition::Failed
         );
         assert_eq!(
-            Disposition::try_from("abandoned").unwrap(),
+            "abandoned".parse::<Disposition>().unwrap(),
             Disposition::Abandoned
         );
     }
@@ -459,8 +459,8 @@ mod disposition_tests {
     #[test]
     fn disposition_rejects_open_and_unknown() {
         // `open` is not a disposition — it is the absence of one.
-        assert!(Disposition::try_from("open").is_err());
+        assert!("open".parse::<Disposition>().is_err());
         // An unknown status means the DB CHECK was violated: escalate, never silently degrade.
-        assert!(Disposition::try_from("cancelled").is_err());
+        assert!("cancelled".parse::<Disposition>().is_err());
     }
 }
