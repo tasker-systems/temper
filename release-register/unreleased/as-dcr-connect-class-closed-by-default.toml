@@ -1,0 +1,27 @@
+title    = "On an AS instance, Connect-class client registration and `conn_` minting are closed unless `AS_DCR_CONNECT_ENABLED` is set"
+pr       = "self"
+classes  = ["behavioral"]
+surfaces = ["http"]
+status   = "signal-only"
+body = '''
+What changed: on an instance running temper's own authorization server (`AS_ISSUER` set),
+`AS_DCR_CONNECT_ENABLED` decides whether the Connect class of dynamic client registration is
+open. It is closed by default. Closed:
+
+- `POST /oauth/clients` with `client_credentials` among its `grant_types` answers
+  `400 invalid_client_metadata` and stores nothing;
+- `POST /oauth/token` with `grant_type=client_credentials` for a `conn_` client already in
+  `kb_oauth_dcr_clients` answers `401 invalid_client`, the same answer as an unknown client.
+
+`true` or `1` (case-insensitive) opens both. `false`, `0`, unset or empty keep them closed, and
+any other value also keeps them closed and is logged as an error naming the variable.
+
+Unchanged: MCP-compat registration at `/oauth/clients` (public `authorization_code` clients, which
+receive the pre-registered `MCP_CLIENT_ID`) does not read the flag. Temper-issued machine
+credentials (`tmpr_`) mint as before. An instance fronted by an external IdP does not serve
+`/oauth/clients`.
+
+Who observes: an AS instance that registers Connect-class clients, which must set
+`AS_DCR_CONNECT_ENABLED=true` to keep doing so. An instance whose `kb_oauth_dcr_clients` table is
+empty needs no action. Release relevance: signal-only.
+'''
