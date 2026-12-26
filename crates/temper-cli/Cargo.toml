@@ -44,6 +44,7 @@ sigstore-trust-root = "0.17"
 sigstore-types = "0.17"
 sigstore-verify = "0.17"
 similar = "3"
+temperkb-auth.workspace = true
 temperkb-client = { workspace = true, features = ["telemetry"] }
 temperkb-core.workspace = true
 temperkb-principal.workspace = true
