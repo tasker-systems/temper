@@ -229,6 +229,18 @@ pub struct AuthProvider {
     /// client does not share.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub desktop_client_id: Option<String>,
+    /// Read the sign-in server from the instance at `cloud.api_url` (its
+    /// `/.well-known/oauth-authorization-server` document) at every login and
+    /// refresh. When that document describes the instance's own authorization
+    /// server, its endpoints are used; otherwise this provider's
+    /// `authorize_url` and `token_url` are. `temper init`'s hosted preset sets
+    /// it; a provider whose `client_id` and `cloud.api_url` are exactly the
+    /// hosted instance's reads the document without it. The document is read
+    /// at `{cloud.api_url}/.well-known/oauth-authorization-server` only; the
+    /// RFC 8414 location for an issuer with a path (the path after the
+    /// well-known segment) is not tried.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub discover: bool,
 }
 
 fn default_callback_url() -> String {
@@ -805,6 +817,7 @@ scopes = ["openid", "profile", "email", "offline_access"]
             callback_url: "https://temperkb.io/api/auth/cli-callback".to_string(),
             scopes: vec!["openid".to_string()],
             desktop_client_id: Some("desktop-client-abc".to_string()),
+            discover: false,
         };
         let payload = toml::to_string(&provider).expect("provider serializes");
         assert!(payload.contains("desktop_client_id"));
@@ -893,6 +906,7 @@ path = "~/vault"
             callback_url: "https://example.com/callback".to_string(),
             scopes: vec![],
             desktop_client_id: None,
+            discover: false,
         });
         let err = cfg.validate().unwrap_err();
         let s = format!("{err}");
@@ -914,6 +928,7 @@ path = "~/vault"
             callback_url: "https://example.com/callback".to_string(),
             scopes: vec![],
             desktop_client_id: None,
+            discover: false,
         });
         assert!(cfg.validate().is_err());
     }

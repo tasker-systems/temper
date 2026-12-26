@@ -33,6 +33,31 @@ pub struct OAuthConfig {
     pub callback_url: String,
     /// OAuth2 scopes (e.g., `["openid", "profile", "email", "offline_access"]`)
     pub scopes: Vec<String>,
+    /// The instance's API URL when this provider's sign-in server is read from the instance
+    /// ([`crate::discovery`]); `None` signs in and refreshes at the endpoints above, unread.
+    pub instance_url: Option<String>,
+}
+
+impl OAuthConfig {
+    /// The endpoints to sign in at: the instance's own when its document describes Temper's own
+    /// authorization server, otherwise the configured ones.
+    async fn sign_in_endpoints(&self) -> Result<OAuthConfig> {
+        let Some(instance_url) = self.instance_url.as_deref() else {
+            return Ok(self.clone());
+        };
+        Ok(match crate::discovery::discover(instance_url).await? {
+            crate::discovery::SignInServer::Instance {
+                authorize_url,
+                token_url,
+                ..
+            } => OAuthConfig {
+                authorize_url,
+                token_url,
+                ..self.clone()
+            },
+            crate::discovery::SignInServer::External { .. } => self.clone(),
+        })
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -92,6 +117,10 @@ pub async fn login(config: &OAuthConfig, store: &dyn auth::TokenStore) -> Result
             "OAuth callback URL is not configured — run `temper init`".to_string(),
         ));
     }
+
+    // Read before the browser opens, so a document that cannot be read stops the login with its
+    // URL named rather than sending the person to a sign-in server this instance may not use.
+    let config = &config.sign_in_endpoints().await?;
 
     let (code_verifier, code_challenge) = generate_pkce_pair();
 
@@ -331,6 +360,7 @@ mod tests {
                 audience: None,
                 callback_url: "http://127.0.0.1:1/callback".into(),
                 scopes: vec![],
+                instance_url: None,
             };
 
             let result = exchange_code(&config, "code", "verifier", "http://127.0.0.1:1/cb").await;
@@ -338,6 +368,66 @@ mod tests {
             assert!(result.is_err(), "a 307 is not a successful exchange");
             elsewhere.verify().await;
         });
+    }
+
+    /// The endpoints a login uses, against an instance serving `doc` at its well-known path.
+    async fn sign_in_against(doc: serde_json::Value) -> (String, OAuthConfig) {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let instance = MockServer::start().await;
+        let base = instance.uri();
+        let doc = serde_json::from_str(&doc.to_string().replace("{base}", &base)).unwrap();
+        Mock::given(method("GET"))
+            .and(path("/.well-known/oauth-authorization-server"))
+            .respond_with(ResponseTemplate::new(200).set_body_json::<serde_json::Value>(doc))
+            .mount(&instance)
+            .await;
+        let config = OAuthConfig {
+            authorize_url: "https://configured.example/authorize".into(),
+            token_url: "https://configured.example/oauth/token".into(),
+            client_id: "cli".into(),
+            audience: None,
+            callback_url: "https://configured.example/callback".into(),
+            scopes: vec![],
+            instance_url: Some(base.clone()),
+        };
+        let endpoints = config.sign_in_endpoints().await.expect("discovered");
+        (base, endpoints)
+    }
+
+    #[tokio::test]
+    async fn after_the_switch_login_uses_the_instances_own_endpoints() {
+        let (base, endpoints) = sign_in_against(serde_json::json!({
+            "issuer": "{base}",
+            "authorization_endpoint": "{base}/oauth/authorize",
+            "token_endpoint": "{base}/oauth/token",
+            "jwks_uri": "{base}/oauth/jwks",
+        }))
+        .await;
+
+        assert_eq!(endpoints.authorize_url, format!("{base}/oauth/authorize"));
+        assert_eq!(endpoints.token_url, format!("{base}/oauth/token"));
+        assert_eq!(endpoints.client_id, "cli");
+    }
+
+    #[tokio::test]
+    async fn before_the_switch_login_uses_the_configured_endpoints() {
+        let (_, endpoints) = sign_in_against(serde_json::json!({
+            "issuer": "{base}/",
+            "authorization_endpoint": "{base}/oauth/authorize",
+            "token_endpoint": "{base}/oauth/token",
+        }))
+        .await;
+
+        assert_eq!(
+            endpoints.authorize_url,
+            "https://configured.example/authorize"
+        );
+        assert_eq!(
+            endpoints.token_url,
+            "https://configured.example/oauth/token"
+        );
     }
 
     #[test]
@@ -405,6 +495,7 @@ mod tests {
             audience: None,
             callback_url: String::new(),
             scopes: vec!["openid".to_string()],
+            instance_url: None,
         };
         let store = auth::MemoryTokenStore::empty();
         let err = login(&config, &store)
