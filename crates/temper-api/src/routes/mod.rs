@@ -532,6 +532,7 @@ fn apply_transport_layers(app: Router<AppState>, state: AppState, fallback: Fall
     // OUTSIDE routing (`anonymous_surface`), because a `Router::layer` runs inside axum's `Allow`
     // stamp and a CORS layer here answers every `OPTIONS` 200 with the path's methods.
     let jwks = state.jwks_store.clone();
+    let auth = std::sync::Arc::new(state.config.auth.clone());
     let app = match fallback {
         Fallback::LookupThenNotFound => {
             temper_services::transport::apply_base_layers(app, fallback::lookup_then_not_found)
@@ -543,7 +544,7 @@ fn apply_transport_layers(app: Router<AppState>, state: AppState, fallback: Fall
     let inner = app
         .layer(axum::middleware::from_fn(root_span))
         .with_state(state);
-    crate::anonymous_surface::wrap(inner, cors, jwks)
+    crate::anonymous_surface::wrap(inner, cors, jwks, auth)
 }
 
 /// The `http_request` root span, and the end of its life.
