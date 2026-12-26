@@ -2,11 +2,11 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { buildAsMetadata, buildAuth0AsMetadata } from "../../src/oauth/metadata.js";
 
 describe("buildAsMetadata", () => {
-  it("builds the Temper AS's own metadata, trimming a trailing slash from the issuer", () => {
+  it("builds the Temper AS's own metadata, single-slashing every endpoint", () => {
     const meta = buildAsMetadata("https://saml.example.com/");
 
     expect(meta).toEqual({
-      issuer: "https://saml.example.com",
+      issuer: "https://saml.example.com/",
       authorization_endpoint: "https://saml.example.com/oauth/authorize",
       token_endpoint: "https://saml.example.com/oauth/token",
       registration_endpoint: "https://saml.example.com/oauth/clients",
@@ -33,12 +33,20 @@ describe("buildAsMetadata", () => {
     expect(meta.token_endpoint_auth_methods_supported).toContain("client_secret_basic");
   });
 
-  it("leaves an issuer with no trailing slash unchanged", () => {
-    const meta = buildAsMetadata("https://saml.example.com");
+  // RFC 8414 §3.3 and the PRM: the protected-resource metadata names `AS_ISSUER` verbatim as its
+  // authorization server (`discovery::authorization_server`, temper-mcp-server), and the tokens
+  // this AS mints carry `AS_ISSUER` verbatim as `iss` (`mintAccessToken`). The document a client
+  // fetches must carry that same string, trailing slash or not, or strict clients abort discovery.
+  it.each(["https://saml.example.com", "https://saml.example.com/"])(
+    "serves AS_ISSUER verbatim as issuer (%s)",
+    (asIssuer) => {
+      const meta = buildAsMetadata(asIssuer);
 
-    expect(meta.issuer).toBe("https://saml.example.com");
-    expect(meta.authorization_endpoint).toBe("https://saml.example.com/oauth/authorize");
-  });
+      expect(meta.issuer).toBe(asIssuer);
+      expect(meta.authorization_endpoint).toBe("https://saml.example.com/oauth/authorize");
+      expect(meta.jwks_uri).toBe("https://saml.example.com/oauth/jwks");
+    },
+  );
 
   it("points registration_endpoint at the real DCR handler, not the MCP thin proxy", () => {
     // `/oauth/register` routes to the MCP service's thin Auth0-echo proxy (vercel.json
@@ -172,6 +180,19 @@ describe("handleAuthorizationServer (RFC 8414 §3.1 path-suffixed form)", () => 
       }
     }
   });
+
+  it.each(["https://temper.example.com", "https://temper.example.com/"])(
+    "serves AS_ISSUER verbatim as the document's issuer (%s)",
+    async (asIssuer) => {
+      process.env.AS_ISSUER = asIssuer;
+      const { handleAuthorizationServer } = await import("../../src/oauth/metadata.js");
+      const res = await handleAuthorizationServer(requestFor(""));
+      const body = (await res.json()) as { issuer: string };
+
+      expect(res.status).toBe(200);
+      expect(body.issuer).toBe(asIssuer);
+    },
+  );
 
   it("serves the bare well-known for a pathless issuer (unchanged behavior)", async () => {
     const { handleAuthorizationServer } = await import("../../src/oauth/metadata.js");
