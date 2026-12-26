@@ -14,6 +14,7 @@ use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 use temper_client::auth::{AmbientAuth, TokenStore};
 use temper_client::error::ClientError;
+use temper_client::login::OAuthConfig;
 use temper_client::m2m::{MachineCredentials, MachineTokenStore};
 use temper_client::TemperClient;
 
@@ -734,11 +735,16 @@ fn a_token_request_on_a_minting_store_never_refreshes() {
     // refresh token, and answers a live token itself.
     let (rt, server, minted) = token_endpoint(200);
     let store = MachineTokenStore::new(credentials(&server, None), None);
-    let token = rt.block_on(temper_client::auth::get_valid_token(
-        &store,
-        "https://unused.example.com/oauth/token",
-        "unused",
-    ));
+    let unused = OAuthConfig {
+        authorize_url: "https://unused.example.com/authorize".into(),
+        token_url: "https://unused.example.com/oauth/token".into(),
+        client_id: "unused".into(),
+        audience: None,
+        callback_url: "http://127.0.0.1:1/callback".into(),
+        scopes: vec![],
+        instance_url: Some("https://unused.example.com".into()),
+    };
+    let token = rt.block_on(temper_client::auth::get_valid_token_for(&store, &unused));
     assert_eq!(token.expect("live"), "tok-1");
     assert_eq!(minted.load(Ordering::SeqCst), 1);
 }
