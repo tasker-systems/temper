@@ -22,7 +22,7 @@ module Temper::Generated
     # Revoke and delete. Absent or false is a dry run.
     attr_accessor :execute
 
-    # The identity provider's revocation endpoint: `https`, or `http` on a loopback host, with no credentials, query or fragment. The call follows no redirect.
+    # The identity provider's revocation endpoint. It must equal, character for character, one the operator approved in the server's `SLACK_VAULT_RETIRE_REVOKE_URLS`; any other is refused, on a dry run too. The call follows no redirect.
     attr_accessor :revoke_url
 
     # Only grants last sealed before this instant are retired. Refused when it is later than now: a grant sealed since the identity provider was replaced came from the new one.

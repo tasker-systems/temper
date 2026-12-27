@@ -201,6 +201,8 @@ async fn setup_slack_app_with(
             public_base_url: "https://temper.test".to_string(),
             vault_key: vault_key(),
             retired_vault_keys: Default::default(),
+            vault_retire_revoke_urls:
+                temper_services::services::slack_vault_retire_service::ApprovedRevokeUrls::parse(""),
         }),
         slack_mint_secret: mint_secret.map(str::to_owned),
         rate_limit: None,

@@ -1,13 +1,14 @@
 //! Retiring the Slack link's vaulted grants: revoke each refresh token last sealed before a cutoff
-//! at the identity provider an operator names, then delete its vault row. The identity bindings
+//! at an approved revocation endpoint, then delete its vault row. The identity bindings
 //! (`kb_profile_auth_links`) are kept, so each person stays linked and authorizes again on their
 //! next mention.
 //!
-//! This is for replacing the identity provider the vaulted tokens came from. It never reads the
-//! deployment's own revocation settings: the operator names the endpoint and the client id, and
-//! the call to that endpoint follows no redirect, because its body carries the token. A system
-//! admin can send the stored tokens to any https endpoint they name; the `run_started` record
-//! names it before anything is sent.
+//! This is for replacing the identity provider the vaulted tokens came from, so it never reads the
+//! deployment's own sign-in settings: the admin names the endpoint and the client id. The endpoint
+//! must be one the operator approved in the server's environment ([`APPROVED_REVOKE_URLS_VAR`]),
+//! which no API writes, and the URL requested, recorded and answered is the approved entry
+//! ([`ApprovedRevokeUrls`]). A run naming any other endpoint is refused, dry or executed,
+//! before the vault is read. The call follows no redirect, because its body carries the token.
 //!
 //! A system admin's act. The [`SystemAdmin`] proof is minted by the door; the admin is asked again
 //! before each revocation, and under the governance lock on each writer's transaction. Before the
@@ -58,10 +59,77 @@ pub const RUN_BUDGET: std::time::Duration = std::time::Duration::from_secs(25);
 /// row, counted `changed`; a rerun revokes it again and deletes it.
 const DELETE_LOCK_TIMEOUT: &str = "2s";
 
+/// The variable holding the revocation endpoints a run may send tokens to, comma-separated.
+pub const APPROVED_REVOKE_URLS_VAR: &str = "SLACK_VAULT_RETIRE_REVOKE_URLS";
+
+/// The revocation endpoints approved in [`APPROVED_REVOKE_URLS_VAR`], or the position of the entry
+/// that made the list unreadable.
+///
+/// A malformed entry closes the whole list rather than being dropped: every run is then refused
+/// with a message naming the variable and the entry's position. The entry's text is never repeated,
+/// since it may be a credential pasted into the wrong variable.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApprovedRevokeUrls(Result<Vec<String>, usize>);
+
+impl ApprovedRevokeUrls {
+    /// Parse the variable's value. Entries are trimmed and blank ones skipped, so an unset, empty
+    /// or all-blank value approves nothing.
+    pub fn parse(raw: &str) -> Self {
+        let mut urls = Vec::new();
+        for (i, entry) in raw.split(',').map(str::trim).enumerate() {
+            if entry.is_empty() {
+                continue;
+            }
+            if !is_revoke_url(entry) {
+                return Self(Err(i + 1));
+            }
+            urls.push(entry.to_owned());
+        }
+        Self(Ok(urls))
+    }
+
+    /// The position, from 1, of the entry that made the list unreadable.
+    pub fn malformed_entry(&self) -> Option<usize> {
+        self.0.as_ref().err().copied()
+    }
+
+    /// The approved entry equal to `named`, character for character. The answer borrows from the
+    /// list, never from `named`.
+    fn approve(&self, named: &str) -> ApiResult<&str> {
+        let urls = self.0.as_ref().map_err(|entry| {
+            bad(format!(
+                "{APPROVED_REVOKE_URLS_VAR} on the server is invalid: entry {entry} is not \
+                 {REVOKE_URL_RULE}. No endpoint is approved until it is corrected, and nothing was \
+                 sent or recorded"
+            ))
+        })?;
+        if urls.is_empty() {
+            return Err(bad(format!(
+                "no revocation endpoint is approved on this server: {APPROVED_REVOKE_URLS_VAR} is \
+                 unset or empty. Nothing was sent or recorded. Set it to the identity provider's \
+                 revocation endpoint and redeploy"
+            )));
+        }
+        urls.iter()
+            .find(|url| *url == named)
+            .map(String::as_str)
+            .ok_or_else(|| {
+                bad(format!(
+                    "revoke_url is not one of the endpoints approved in {APPROVED_REVOKE_URLS_VAR} \
+                     on the server; the whole URL must match exactly. Nothing was sent or recorded"
+                ))
+            })
+    }
+}
+
 /// What one retirement run is held to.
 #[derive(Debug, Clone, Copy)]
 pub struct RetireRequest<'a> {
     pub key: &'a VaultKey,
+    /// The endpoints the operator approved.
+    pub approved: &'a ApprovedRevokeUrls,
+    /// The endpoint the admin names. [`retire_vault_grants`] replaces it with the approved entry
+    /// it equals before anything else reads it.
     pub revoke_url: &'a str,
     pub client_id: &'a str,
     pub sealed_before: DateTime<Utc>,
@@ -74,29 +142,25 @@ fn bad(msg: impl Into<String>) -> ApiError {
     ApiError::BadRequest(msg.into())
 }
 
+/// [`is_revoke_url`]'s rule, as a refusal states it.
+const REVOKE_URL_RULE: &str =
+    "an https URL (http only on a loopback host) with no credentials, query or fragment";
+
 /// The revocation endpoint receives the token in its body, so it must be `https` (or `http` on a
 /// loopback host) and carry no credentials, query or fragment.
-fn refuse_bad_revoke_url(raw: &str) -> ApiResult<()> {
-    let refused = || {
-        bad(
-            "revoke_url must be an https URL (http only on a loopback host) with no credentials, \
-             query or fragment",
-        )
-    };
+fn is_revoke_url(raw: &str) -> bool {
     if raw.contains('#') || raw.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return Err(refused());
+        return false;
     }
-    let url = reqwest::Url::parse(raw).map_err(|_| refused())?;
+    let Ok(url) = reqwest::Url::parse(raw) else {
+        return false;
+    };
     let scheme_ok = match url.scheme() {
         "https" => url.host_str().is_some(),
         "http" => matches!(url.host_str(), Some("127.0.0.1" | "[::1]" | "localhost")),
         _ => false,
     };
-    if !scheme_ok || !url.username().is_empty() || url.password().is_some() || url.query().is_some()
-    {
-        return Err(refused());
-    }
-    Ok(())
+    scheme_ok && url.username().is_empty() && url.password().is_none() && url.query().is_none()
 }
 
 fn refuse_bad_client_id(client_id: &str) -> ApiResult<()> {
@@ -124,7 +188,10 @@ pub async fn retire_vault_grants(
     surface: Surface,
     req: RetireRequest<'_>,
 ) -> ApiResult<SlackVaultRetireResponse> {
-    refuse_bad_revoke_url(req.revoke_url)?;
+    let req = RetireRequest {
+        revoke_url: req.approved.approve(req.revoke_url)?,
+        ..req
+    };
     refuse_bad_client_id(req.client_id)?;
     if req.sealed_before > Utc::now() {
         return Err(bad(

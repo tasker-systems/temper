@@ -91,6 +91,15 @@ not secret and is not part of the four:
 |---|---|
 | `SLACK_VAULT_RETIRED_KEY_FINGERPRINTS` | Comma-separated fingerprints (16 hex characters each) of previous `SLACK_VAULT_ENC_KEY`s, plus optionally `unstamped`. A stored grant sealed under one of them is answered with a reconnect link instead of an error. Copy each fingerprint from the boot log line `slack vault key fingerprint: …` **before** you rotate the key. A malformed list is ignored, with an error in the log. See [After a vault key rotation](../concepts/slack-identity-and-revocation.md#after-a-vault-key-rotation). |
 
+Another optional variable approves the revocation endpoints
+[`temper admin slack retire-vault`](../reference/cli/admin.md#temper-admin-slack-retire-vault)
+may send stored refresh tokens to. Set it before you retire the grants of an
+identity provider you have replaced. It can be set only here, never through the API:
+
+| Variable | What it is |
+|---|---|
+| `SLACK_VAULT_RETIRE_REVOKE_URLS` | Comma-separated revocation endpoints, each a full URL, e.g. `https://old-idp.example.com/oauth/revoke`: `https` (or `http` on a loopback host), with no credentials, query or fragment. `--revoke-url` must equal one of them exactly. Unset, every run is refused, a dry run included, and nothing is sent or recorded. One malformed entry refuses every run too, with an error in the boot log. Not secret. Remove it when you are done. |
+
 A fifth secret gates the **mint** (vending an access token acting as the
 mentioning human) and is deliberately *not* part of the all-or-nothing four, so
 an instance that has not set it keeps a fully working link flow and loses only

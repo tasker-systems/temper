@@ -853,7 +853,7 @@ export interface paths {
         put?: never;
         /**
          * Retire vaulted Slack grants
-         * @description Revokes each vaulted Slack refresh token last sealed before `sealed_before` at the named revocation endpoint, under the named client id, then deletes its vault row. The Slack identity bindings are kept, so each person stays linked and authorizes again on their next mention. A dry run (the default) counts and changes nothing. An executed run first records the endpoint, client id and cutoff on the admin ledger, then sends tokens; each deleted grant is recorded too. A revocation the endpoint does not answer with success, or answers with an HTML page, keeps its grant, and a run stops starting revocations before the request time limit, so a rerun finishes the job. The call to the endpoint follows no redirect. `sealed_before` may not be later than now. A system admin may run it; a person with system access who is not one, sending a well-formed body, gets 404.
+         * @description Revokes each vaulted Slack refresh token last sealed before `sealed_before` at the named revocation endpoint, under the named client id, then deletes its vault row. The endpoint must be one the operator approved in the server's `SLACK_VAULT_RETIRE_REVOKE_URLS`, matching the whole URL exactly; any other is refused with 400, on a dry run too, with nothing sent or recorded. An unset or invalid list approves none. The Slack identity bindings are kept, so each person stays linked and authorizes again on their next mention. A dry run (the default) counts and changes nothing. An executed run first records the endpoint, client id and cutoff on the admin ledger, then sends tokens; each deleted grant is recorded too. A revocation the endpoint does not answer with success, or answers with an HTML page, keeps its grant, and a run stops starting revocations before the request time limit, so a rerun finishes the job. The call to the endpoint follows no redirect. `sealed_before` may not be later than now. A system admin may run it; a person with system access who is not one, sending a well-formed body, gets 404.
          */
         post: operations["admin_retire_slack_vault"];
         delete?: never;
@@ -12063,8 +12063,9 @@ export interface components {
             /** @description Revoke and delete. Absent or false is a dry run. */
             execute?: boolean;
             /**
-             * @description The identity provider's revocation endpoint: `https`, or `http` on a loopback host, with
-             *     no credentials, query or fragment. The call follows no redirect.
+             * @description The identity provider's revocation endpoint. It must equal, character for character, one
+             *     the operator approved in the server's `SLACK_VAULT_RETIRE_REVOKE_URLS`; any other is
+             *     refused, on a dry run too. The call follows no redirect.
              */
             revoke_url: string;
             /**
@@ -15705,7 +15706,7 @@ export interface operations {
                     "application/json": components["schemas"]["SlackVaultRetireResponse"];
                 };
             };
-            /** @description The revocation endpoint, client id or cutoff is refused, or Slack linking is not configured on this instance; or the body is not JSON (a plain-text rejection, not an ErrorBody) */
+            /** @description The revocation endpoint is not approved in the server's `SLACK_VAULT_RETIRE_REVOKE_URLS` (or that list is unset or invalid), the client id or cutoff is refused, or Slack linking is not configured on this instance; or the body is not JSON (a plain-text rejection, not an ErrorBody) */
             400: {
                 headers: {
                     [name: string]: unknown;

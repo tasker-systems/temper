@@ -30,7 +30,7 @@ class SlackVaultRetireRequest(BaseModel):
     """ # noqa: E501
     client_id: StrictStr = Field(description="The client id the tokens were issued to, sent with each revocation.")
     execute: Optional[StrictBool] = Field(default=None, description="Revoke and delete. Absent or false is a dry run.")
-    revoke_url: StrictStr = Field(description="The identity provider's revocation endpoint: `https`, or `http` on a loopback host, with no credentials, query or fragment. The call follows no redirect.")
+    revoke_url: StrictStr = Field(description="The identity provider's revocation endpoint. It must equal, character for character, one the operator approved in the server's `SLACK_VAULT_RETIRE_REVOKE_URLS`; any other is refused, on a dry run too. The call follows no redirect.")
     sealed_before: datetime = Field(description="Only grants last sealed before this instant are retired. Refused when it is later than now: a grant sealed since the identity provider was replaced came from the new one.")
     __properties: ClassVar[List[str]] = ["client_id", "execute", "revoke_url", "sealed_before"]
 

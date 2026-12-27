@@ -17,8 +17,9 @@ use crate::error::{ApiError, ApiResult};
 /// row lock (see `slack_grant_vault_service::mint_access_token`). Cloning is cheap (`Arc`).
 static HTTP: LazyLock<reqwest::Client> = LazyLock::new(reqwest::Client::new);
 
-/// A client that follows no redirect, for a call whose body carries a token to an address an
-/// operator typed: a 307 or 308 would send the same body to wherever the response pointed.
+/// A client that follows no redirect, for a call whose body carries a token to a revocation
+/// endpoint an operator approved: a 307 or 308 would send the same body to wherever the response
+/// pointed.
 static HTTP_NO_REDIRECT: LazyLock<Result<reqwest::Client, String>> = LazyLock::new(|| {
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
@@ -189,8 +190,8 @@ pub async fn revoke_grant(revoke_url: &str, client_id: &str, refresh_token: &str
 }
 
 /// [`revoke_grant`] without following redirects: a redirect answers as a failure, and the token
-/// is sent to `revoke_url` only. For a revocation endpoint an operator names. A success answered
-/// with a non-empty HTML page also counts as a failure: a revocation endpoint answers with an
+/// is sent to `revoke_url` only. For a revocation endpoint an operator approved. A success
+/// answered with a non-empty HTML page also counts as a failure: a revocation endpoint answers with an
 /// empty or JSON body, and a page means the address is not one. The body is read only as far as
 /// its first byte that is not whitespace, and is never logged.
 pub async fn revoke_grant_without_redirects(
@@ -269,10 +270,10 @@ mod tests {
     use wiremock::matchers::{body_string_contains, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    /// FAILS IF: the operator-named revoke follows a redirect, which would resend the token to the
+    /// FAILS IF: the revoke at an approved endpoint follows a redirect, which would resend the token to the
     /// address the response named.
     #[tokio::test]
-    async fn the_operator_named_revoke_follows_no_redirect() {
+    async fn the_approved_endpoint_revoke_follows_no_redirect() {
         let server = MockServer::start().await;
         let elsewhere = format!("{}/elsewhere", server.uri());
         Mock::given(method("POST"))
@@ -294,7 +295,7 @@ mod tests {
             .expect_err("a redirect is a failed revoke");
     }
 
-    /// FAILS IF: an HTML page answered with success counts as a revocation at an operator-named
+    /// FAILS IF: an HTML page answered with success counts as a revocation at an approved
     /// address, so a mistyped address that serves a page would have every grant deleted while its
     /// token stays live.
     #[tokio::test]

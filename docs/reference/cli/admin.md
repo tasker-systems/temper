@@ -1179,13 +1179,13 @@ Options:
 ```text
 Retire vaulted Slack grants after the identity provider they came from is replaced.
 
-Each refresh token last sealed before --sealed-before is revoked at --revoke-url under --client-id, then its vault row is deleted. The Slack identity links are kept, so each person stays linked and authorizes again on their next mention. A dry run unless --execute is given: it prints the counts and changes nothing. An executed run records the endpoint, client id and cutoff on the admin ledger before it sends any token. A revocation the endpoint does not answer with success keeps its grant, and a run stops starting revocations before the request time limit, so running again finishes the job. Never prints a token.
+Each refresh token last sealed before --sealed-before is revoked at --revoke-url under --client-id, then its vault row is deleted. The Slack identity links are kept, so each person stays linked and authorizes again on their next mention. --revoke-url must be one of the endpoints the operator approved in the server's SLACK_VAULT_RETIRE_REVOKE_URLS; any other is refused, on a dry run too, with nothing sent or recorded. A dry run unless --execute is given: it prints the counts and changes nothing. An executed run records the endpoint, client id and cutoff on the admin ledger before it sends any token. A revocation the endpoint does not answer with success keeps its grant, and a run stops starting revocations before the request time limit, so running again finishes the job. Never prints a token.
 
 Usage: temper admin slack retire-vault [OPTIONS] --revoke-url <REVOKE_URL> --client-id <CLIENT_ID> --sealed-before <SEALED_BEFORE>
 
 Options:
       --revoke-url <REVOKE_URL>
-          The identity provider's revocation endpoint: https (http only on a loopback host), no credentials, query or fragment. Redirects are not followed, and an HTML page in answer is a failed revocation
+          The identity provider's revocation endpoint, exactly as the server's SLACK_VAULT_RETIRE_REVOKE_URLS spells it. Redirects are not followed, and an HTML page in answer is a failed revocation
 
       --vault <VAULT>
           Path to vault (overrides TEMPER_VAULT and auto-detection)
