@@ -63,6 +63,22 @@ async fn resolve_login_profile(
     carried.map(|id| id.to_string())
 }
 
+/// [`resolve_login_profile`] under the sign-in just saved.
+///
+/// `login_client` was built before the login and carries the grant it replaced, which the server
+/// may no longer accept. A client built now reads the new one; if it cannot be built, the old one
+/// still asks.
+async fn profile_after_login(
+    login_client: &TemperClient,
+    carried: Option<uuid::Uuid>,
+) -> Option<String> {
+    let signed_in = runtime::build_config_store_and_client_for_login();
+    let client = signed_in
+        .as_ref()
+        .map_or(login_client, |(_, _, client)| client);
+    resolve_login_profile(client, carried, LOGIN_PROFILE_DEADLINE).await
+}
+
 /// Refuse a command that manages an in-process grant when the credential is ambient.
 ///
 /// `act` completes "there is nothing here to …". A misconfigured ambient contract refuses too
@@ -100,10 +116,8 @@ pub fn login(fmt: OutputFormat) -> Result<()> {
                 }
                 e => crate::error::TemperError::Config(e.to_string()),
             })?;
-            // The token is already saved, so this resolves under it. A miss here does not undo
-            // the login.
-            let profile =
-                resolve_login_profile(client, stored.profile_id, LOGIN_PROFILE_DEADLINE).await;
+            // The token is already saved, so a miss here does not undo the login.
+            let profile = profile_after_login(client, stored.profile_id).await;
             let action = AuthAction {
                 status: "logged_in",
                 profile,
@@ -349,6 +363,30 @@ struct Identity {
     handle: String,
 }
 
+/// Where a failed profile read lands on the "could the server be asked?" axis, and only there.
+fn classify_refusal(err: &ClientError) -> AccessQuery {
+    // `is_network` is the client's own predicate for "could not reach the server" — asking it
+    // beats restating the match here, which would drift the moment a new transport variant is
+    // added.
+    if err.is_network() {
+        return AccessQuery::Unreachable;
+    }
+    match err {
+        // Every 401 shape: the stock one, the one carrying the API's envelope, the ambient and
+        // machine rewrites, and a machine credential its token endpoint refused, plus a sign-in
+        // from a server the instance no longer uses. Any of them classified as `error` would
+        // report a refused credential as a server fault.
+        ClientError::NotAuthenticated
+        | ClientError::TokenExpired
+        | ClientError::SignInServerChanged
+        | ClientError::UnauthorizedDetails { .. }
+        | ClientError::AmbientRefused { .. }
+        | ClientError::MachineTokenRefused { .. }
+        | ClientError::MachineCredentialRefused { .. } => AccessQuery::Unauthenticated,
+        _ => AccessQuery::Error,
+    }
+}
+
 /// One `GET /api/profile`, both answers.
 ///
 /// Returns identity **and** the access report together because they come from the same response;
@@ -375,29 +413,7 @@ async fn resolve_access(client: &TemperClient) -> (Option<Identity>, SystemAcces
             )
         }
         Err(err) => {
-            // Classify onto axis 1 only. Note `is_network` is the client's own predicate for
-            // "could not reach the server" — asking it beats restating the match here, which would
-            // drift the moment a new transport variant is added.
-            let (query, detail) = if err.is_network() {
-                (AccessQuery::Unreachable, Some(err.to_string()))
-            } else {
-                match &err {
-                    // Every 401 shape: the stock one, the one carrying the API's envelope, the
-                    // ambient and machine rewrites, and a machine credential its token endpoint
-                    // refused, plus a sign-in from a server the instance no longer uses. Any of them classified as `error` would report a refused
-                    // credential as a server fault.
-                    ClientError::NotAuthenticated
-                    | ClientError::TokenExpired
-                    | ClientError::SignInServerChanged
-                    | ClientError::UnauthorizedDetails { .. }
-                    | ClientError::AmbientRefused { .. }
-                    | ClientError::MachineTokenRefused { .. }
-                    | ClientError::MachineCredentialRefused { .. } => {
-                        (AccessQuery::Unauthenticated, Some(err.to_string()))
-                    }
-                    _ => (AccessQuery::Error, Some(err.to_string())),
-                }
-            };
+            let (query, detail) = (classify_refusal(&err), Some(err.to_string()));
             (
                 None,
                 SystemAccessReport {
@@ -691,6 +707,16 @@ mod tests {
             "got {:?}",
             report.query
         );
+    }
+
+    // FAILS IF: a sign-in from a server the instance no longer uses is reported as a server fault.
+    #[test]
+    fn a_changed_sign_in_server_is_unauthenticated_not_an_error() {
+        let err = ClientError::SignInServerChanged;
+        assert!(matches!(
+            classify_refusal(&err),
+            AccessQuery::Unauthenticated
+        ));
     }
 
     // FAILS IF: an auth subcommand that manages an in-process grant runs under ambient mode.
@@ -1017,6 +1043,72 @@ mod tests {
             std::time::Duration::ZERO,
         );
         let got = resolve_login_profile(&client, None, LOGIN_PROFILE_DEADLINE).await;
+        assert_eq!(got.as_deref(), Some(SERVER_PROFILE));
+    }
+
+    // FAILS IF: the profile is asked for under the grant the login replaced, which a server that
+    // has changed its signing key or its sign-in server refuses.
+    #[test]
+    fn login_reads_the_profile_under_the_new_sign_in() {
+        use wiremock::matchers::{header, method};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = rt.block_on(async {
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .and(header("authorization", "Bearer tok_new"))
+                .respond_with(
+                    ResponseTemplate::new(200).set_body_raw(profile_body(), "application/json"),
+                )
+                .mount(&server)
+                .await;
+            Mock::given(method("GET"))
+                .and(header("authorization", "Bearer tok_old"))
+                .respond_with(ResponseTemplate::new(401))
+                .mount(&server)
+                .await;
+            server
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let auth_path = dir.path().join("auth.json");
+        let sign_in = |token: &str| {
+            DiskTokenStore::at(auth_path.clone())
+                .save(&temper_client::auth::StoredAuth {
+                    provider: temper_client::auth::Provider::auth0("test.auth0.com"),
+                    access_token: token.to_string().into(),
+                    refresh_token: None,
+                    expires_at: chrono::Utc::now() + chrono::Duration::hours(1),
+                    profile_id: None,
+                    device_id: None,
+                })
+                .unwrap();
+        };
+        sign_in("tok_old");
+        let missing_config = dir.path().join("no-config.toml");
+        let got = temp_env::with_vars(
+            [
+                ("TEMPER_AUTH", None::<&str>),
+                ("TEMPER_TOKEN", None),
+                ("TEMPER_DEVICE_ID", None),
+                ("TEMPER_M2M_CLIENT_ID", None),
+                ("TEMPER_M2M_CLIENT_SECRET", None),
+                ("TEMPER_M2M_TOKEN_URL", None),
+                ("TEMPER_M2M_AUDIENCE", None),
+                ("TEMPER_API_URL", Some(server.uri().as_str())),
+                ("TEMPER_AUTH_PATH", Some(auth_path.to_str().unwrap())),
+                (
+                    "TEMPER_GLOBAL_CONFIG",
+                    Some(missing_config.to_str().unwrap()),
+                ),
+            ],
+            || {
+                let (_config, _store, login_client) =
+                    runtime::build_config_store_and_client_for_login().expect("builds");
+                sign_in("tok_new");
+                rt.block_on(profile_after_login(&login_client, None))
+            },
+        );
         assert_eq!(got.as_deref(), Some(SERVER_PROFILE));
     }
 
