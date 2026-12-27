@@ -5,7 +5,7 @@
  * reconfigured, or replaced, without any change to this repository. A control that holds only while
  * something in front of the app keeps behaving is not a control this codebase can claim. The Rust
  * surfaces set the same baseline in `temper_services::transport::apply_base_layers`, for the same
- * reason and with the same values.
+ * reason and with the same values except `referrer-policy`, whose difference is explained below.
  *
  * **Content-Security-Policy is set by `kit.csp` in `svelte.config.js`, not here.** SvelteKit emits
  * it inside `resolve` — with the per-request nonce its inline hydration script needs — so it lands
@@ -26,8 +26,12 @@ export const SECURITY_HEADERS: ReadonlyArray<readonly [string, string]> = [
 	// what actually enforces this in a modern browser — this is for the ones that never learned.
 	['x-frame-options', 'DENY'],
 	// The auth callback routes carry state in their URLs. A referrer leak from one of them is the
-	// clearest path this app has to handing a URL to a third party.
-	['referrer-policy', 'no-referrer'],
+	// clearest path this app has to handing a URL to a third party, so nothing is sent cross-origin.
+	//
+	// `same-origin`, not `no-referrer` as on the Rust surfaces: under `no-referrer` a browser sends
+	// `Origin: null` on a plain form POST even to the page's own origin, and the origin guard
+	// (`./csrf`) then refuses this app's own forms. Those surfaces serve no forms; this one does.
+	['referrer-policy', 'same-origin'],
 	// Two years — the usual floor for preload eligibility. `preload` itself is NOT sent: it is a
 	// submission to a browser-vendor list that is painful to reverse, and so an operator's
 	// decision rather than a default this repository makes for every install.
