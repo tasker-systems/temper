@@ -426,8 +426,9 @@ impl EdgeHome {
 }
 
 /// One seeding mutation, carrying its params (typed ids — bare `Uuid` only at the SQL-bind boundary).
-/// One variant per reusable SQL mutation function, plus `Materialize` (whose event has no SQL function —
-/// it is the raw `region_materialized` INSERT, reconciled here so it shares the one firing surface).
+/// Most variants fire a reusable SQL mutation function; `PropertyRetract` and `PropertyUnset` append
+/// their event directly. `Materialize` fires `region_materialize`, the one writer of
+/// `region_materialized` acts.
 #[derive(Debug)]
 pub enum SeedAction<'a> {
     CogmapGenesis {
