@@ -278,6 +278,51 @@ describe("handleClientRegistration (AS-mode /oauth/clients)", () => {
       expect(res.body.redirect_uris).toEqual(["http://localhost:53682/callback"]);
     });
 
+    // Each of these registers at `/oauth/register` on an instance fronted by an external IdP, and
+    // the client reads `none` and the absent secret off the response.
+    it.each([
+      ["client_secret_post", { token_endpoint_auth_method: "client_secret_post" }],
+      ["client_secret_basic", { token_endpoint_auth_method: "client_secret_basic" }],
+      ["no grant_types", { grant_types: undefined }],
+      ["empty grant_types", { grant_types: [] }],
+      [
+        "a grant this server does not serve beside authorization_code",
+        { grant_types: ["authorization_code", "urn:ietf:params:oauth:grant-type:device_code"] },
+      ],
+    ])("registers a remote connector asking for %s as the public client", async (_label, ask) => {
+      process.env.AS_CLIENTS = JSON.stringify({
+        "temper-mcp": ["https://connector.example/callback"],
+      });
+      const res = await register({
+        client_name: "connector",
+        redirect_uris: ["https://connector.example/callback"],
+        grant_types: ["authorization_code", "refresh_token"],
+        ...ask,
+      });
+
+      expect(res.status).toBe(201);
+      expect(res.body.client_id).toBe("temper-mcp");
+      expect(res.body.redirect_uris).toEqual(["https://connector.example/callback"]);
+      expect(res.body.grant_types).toEqual(["authorization_code", "refresh_token"]);
+      expect(res.body.token_endpoint_auth_method).toBe("none");
+      expect(res.body.client_secret).toBeUndefined();
+    });
+
+    it.each([
+      ["only a grant this server does not serve", ["implicit"]],
+      ["grant_types that is not a list of strings", "authorization_code"],
+    ])("refuses %s", async (_label, grant_types) => {
+      const res = await register({
+        client_name: "connector",
+        redirect_uris: ["http://localhost:53682/callback"],
+        grant_types,
+        token_endpoint_auth_method: "none",
+      });
+
+      expect(res.status).toBe(400);
+      expect(res.body.error).toBe("invalid_client_metadata");
+    });
+
     it("503s when MCP_CLIENT_ID is not configured, matching the old proxy", async () => {
       delete process.env.MCP_CLIENT_ID;
       const res = await register({
