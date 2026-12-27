@@ -1,6 +1,6 @@
 use clap::Parser;
 use temper_cli::cli::{
-    AdminAction, AdminConnectionAction, AdminErasureAction, AdminMachineAction,
+    AdminAction, AdminConnectionAction, AdminErasureAction, AdminMachineAction, AdminOidcAction,
     AdminProfilesAction, AdminRequestsAction, AdminReviewsAction, AdminSamlAction,
     AdminSlackAction, AdminSubscriptionAction, AdminTeamAction, AuthAction, Cli, CogmapCmd,
     Commands, ConfigAction, ContextAction, DataArtifactAction, InvocationCmd, MemoryAction,
@@ -1245,6 +1245,45 @@ fn run(cli: Cli, output_format: OutputFormat) -> temper_cli::error::Result<()> {
                     })
                 }
             },
+            AdminAction::Oidc { action } => temper_cli::actions::runtime::with_client(|client| {
+                Box::pin(async move {
+                    match action {
+                        AdminOidcAction::List => {
+                            temper_cli::commands::admin_oidc::list(client, output_format).await
+                        }
+                        AdminOidcAction::Set {
+                            connector_key,
+                            issuer,
+                            client_id,
+                            provider_tag,
+                            verified_email_prefixes,
+                            active,
+                        } => {
+                            temper_cli::commands::admin_oidc::set(
+                                client,
+                                &connector_key,
+                                temper_core::types::oidc_connector::SetOidcConnectorRequest {
+                                    issuer,
+                                    client_id,
+                                    provider_tag,
+                                    verified_email_sub_prefixes: verified_email_prefixes,
+                                    active,
+                                },
+                                output_format,
+                            )
+                            .await
+                        }
+                        AdminOidcAction::Remove { connector_key } => {
+                            temper_cli::commands::admin_oidc::remove(
+                                client,
+                                &connector_key,
+                                output_format,
+                            )
+                            .await
+                        }
+                    }
+                })
+            }),
             AdminAction::Saml { action } => match action {
                 AdminSamlAction::Provision {
                     no_interactive,

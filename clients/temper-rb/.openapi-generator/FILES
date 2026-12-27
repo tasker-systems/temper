@@ -319,6 +319,8 @@ lib/temper/generated/models/narrowed_by.rb
 lib/temper/generated/models/no_prior_standing.rb
 lib/temper/generated/models/no_standing.rb
 lib/temper/generated/models/node_home.rb
+lib/temper/generated/models/oidc_connector.rb
+lib/temper/generated/models/oidc_connectors.rb
 lib/temper/generated/models/open_invocation_request.rb
 lib/temper/generated/models/open_meta_convention.rb
 lib/temper/generated/models/ord_op.rb
@@ -411,6 +413,7 @@ lib/temper/generated/models/relationship_ack.rb
 lib/temper/generated/models/relationship_target.rb
 lib/temper/generated/models/remote_connection.rb
 lib/temper/generated/models/remove_member_outcome.rb
+lib/temper/generated/models/remove_oidc_connector_outcome.rb
 lib/temper/generated/models/remove_saml_group_mapping_outcome.rb
 lib/temper/generated/models/rename_context_outcome.rb
 lib/temper/generated/models/rename_context_request.rb
@@ -480,6 +483,8 @@ lib/temper/generated/models/segmented_begin.rb
 lib/temper/generated/models/segmented_begin_response.rb
 lib/temper/generated/models/set_auto_join_outcome.rb
 lib/temper/generated/models/set_auto_join_request.rb
+lib/temper/generated/models/set_oidc_connector_outcome.rb
+lib/temper/generated/models/set_oidc_connector_request.rb
 lib/temper/generated/models/set_tool_manifest_request.rb
 lib/temper/generated/models/set_webhook_events_request.rb
 lib/temper/generated/models/shape_declare_request.rb

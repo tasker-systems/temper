@@ -36,6 +36,7 @@ pub(crate) mod machine_authz;
 pub mod machine_client_service;
 pub mod machine_registration_service;
 pub mod materialize_service;
+pub mod oidc_connector_service;
 pub mod profile_service;
 pub mod reassign_service;
 pub mod region_service;
