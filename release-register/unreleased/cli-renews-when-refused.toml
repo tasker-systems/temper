@@ -16,15 +16,16 @@ expired or `temper auth login` was run.
   upload is not.
 - A sign-in another command has already renewed is used as it is, without a second renewal, when
   it is the same person's.
-- The refresh token goes only to the origin the access token names as its issuer. A sign-in from
-  a server the instance no longer uses sends nothing, and the answer is "the sign-in server for this
-  instance has changed — run `temper auth login` to sign in again".
+- The refresh token goes only to the origin the access token names as its issuer; a sign-in from any
+  other server sends nothing. When the instance's own sign-in document shows the change, the answer
+  is "the sign-in server for this instance has changed — run `temper auth login` to sign in again".
 - Any other renewal that fails leaves the API's refusal as the answer and the stored sign-in as
   it was.
 
 `temper auth status` reports a sign-in from a server the instance no longer uses as
-`unauthenticated`. `temper auth login` reads the profile it prints with the new sign-in, not the
-one it replaced.
+`unauthenticated` when that document shows the change. `temper auth login` reads the profile it prints
+with the sign-in it just stored, not the one it replaced; with `TEMPER_TOKEN` set, it still reads it
+with that token.
 
 Unchanged: `TEMPER_TOKEN` (no refresh token), `TEMPER_AUTH=ambient` and `TEMPER_M2M_*`.
 

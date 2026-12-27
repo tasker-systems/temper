@@ -67,7 +67,7 @@ async fn resolve_login_profile(
 ///
 /// `login_client` was built before the login and carries the grant it replaced, which the server
 /// may no longer accept. A client built now reads the new one; if it cannot be built, the old one
-/// still asks.
+/// still asks. With `TEMPER_TOKEN` set, both carry that token.
 async fn profile_after_login(
     login_client: &TemperClient,
     carried: Option<uuid::Uuid>,
