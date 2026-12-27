@@ -43,6 +43,7 @@ describe("OAuth entry points agree on the deployment mode", () => {
     }));
     vi.doMock("../../src/oauth/end-session.js", () => ({
       handleEndSession: async () => asResponse(),
+      handleUpstreamLogoutReturn: () => asResponse(),
     }));
     vi.doMock("../../src/db.js", () => ({ getDb: () => ({}) }));
     return () => {
@@ -107,6 +108,13 @@ describe("OAuth entry points agree on the deployment mode", () => {
       ).toBe(404);
     });
 
+    it("/oauth/oidc/logout-callback is absent", async () => {
+      const { GET } = await import("../../../../api/oauth/oidc/logout-callback.js");
+      expect(
+        (await GET(new Request("https://temperkb.io/oauth/oidc/logout-callback"))).status,
+      ).toBe(404);
+    });
+
     it("the relay is served", async () => {
       const { handleMcpCallback } = await import("../../src/oauth/auth0-proxy.js");
       const res = handleMcpCallback(
@@ -159,6 +167,13 @@ describe("OAuth entry points agree on the deployment mode", () => {
         await (
           await POST(new Request("https://temper.acme.com/oauth/logout", { method: "POST" }))
         ).text(),
+      ).toBe(AS_MARKER);
+    });
+
+    it("/oauth/oidc/logout-callback goes to the AS", async () => {
+      const { GET } = await import("../../../../api/oauth/oidc/logout-callback.js");
+      expect(
+        await (await GET(new Request("https://temper.acme.com/oauth/oidc/logout-callback"))).text(),
       ).toBe(AS_MARKER);
     });
 

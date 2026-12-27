@@ -1,0 +1,20 @@
+title    = "On an AS instance, an MCP client may register whatever client authentication method it asks for"
+pr       = "self"
+classes  = ["behavioral"]
+surfaces = ["http"]
+status   = "signal-only"
+body = '''
+What changed: on an instance running temper's own authorization server (`AS_ISSUER` set),
+`POST /oauth/clients` registers an `authorization_code` client that asks for
+`client_secret_post` or `client_secret_basic`, that omits `grant_types`, or that lists a grant
+this server does not serve beside `authorization_code`. These answered
+`400 invalid_client_metadata`. The answer is the one a public client already receives: the
+pre-registered `MCP_CLIENT_ID`, `token_endpoint_auth_method: "none"` and no secret.
+
+Unchanged: nothing is stored for these clients, redirect addresses are still filtered through
+`AS_CLIENTS`, and a request naming only grants this server does not serve is still refused. Requests that include
+`client_credentials` are decided as before.
+
+Who observes: remote MCP connectors that choose a secret-bearing method from the server's
+metadata, which could not register. Release relevance: signal-only.
+'''

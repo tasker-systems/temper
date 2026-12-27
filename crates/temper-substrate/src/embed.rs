@@ -138,21 +138,8 @@ pub const STALE_CHUNK_PREDICATE: &str = "ch.is_current \
           WHERE er.id = ch.resource_id AND er.erased_at IS NOT NULL)";
 
 // STALE_CHUNK_PREDICATE cannot itself interpolate the exclusion const (`const &str` has no
-// concatenation), so its inline copy is pinned to the const by the test below — the pin is
-// what makes them one spelling in practice.
-#[cfg(test)]
-mod predicate_pins {
-    use super::*;
-
-    #[test]
-    fn stale_chunk_predicate_carries_the_erased_hash_exclusion() {
-        assert!(
-            STALE_CHUNK_PREDICATE.contains(ERASED_HASH_EXCLUSION),
-            "STALE_CHUNK_PREDICATE drifted from ERASED_HASH_EXCLUSION — the exclusion is ONE \
-             clause (D4 arm 2); interpolate the const, never re-spell it"
-        );
-    }
-}
+// concatenation), so its inline copy is pinned to the const by the test in
+// `predicate_pins` — the pin is what makes them one spelling in practice.
 
 /// The drain's vector write-back: the vector and its `embedded_with` provenance, together, for one
 /// chunk. The drain reads its candidates under [`STALE_CHUNK_PREDICATE`] long before it writes: it
@@ -389,4 +376,18 @@ pub async fn count_stale_chunks(pool: &PgPool, resource_id: Uuid) -> Result<u64>
         .fetch_one(pool)
         .await?;
     Ok(n as u64)
+}
+
+#[cfg(test)]
+mod predicate_pins {
+    use super::*;
+
+    #[test]
+    fn stale_chunk_predicate_carries_the_erased_hash_exclusion() {
+        assert!(
+            STALE_CHUNK_PREDICATE.contains(ERASED_HASH_EXCLUSION),
+            "STALE_CHUNK_PREDICATE drifted from ERASED_HASH_EXCLUSION — the exclusion is ONE \
+             clause (D4 arm 2); interpolate the const, never re-spell it"
+        );
+    }
 }
