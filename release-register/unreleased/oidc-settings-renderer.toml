@@ -1,0 +1,26 @@
+title    = "temper admin oidc render-env prints the checked, non-secret settings for an instance on temper's own authorization server with an OpenID Connect upstream"
+pr       = "self"
+classes  = ["additive"]
+surfaces = ["cli-stdout"]
+status   = "signal-only"
+body = '''
+What changed: `temper admin oidc render-env` derives every issuer-shaped value from one base URL
+and prints the settings for the API project, the UI project (`OIDC_DISCOVERY_URL` included) and
+the steward's machine settings, followed by the `temper admin oidc set` command that writes the
+connector row. Secrets are listed by name only: no flag takes a secret, and none is read,
+generated or printed. It needs no sign-in and changes nothing.
+
+Before printing, the bundle is held to the API's boot rules and to the authorization server's
+parsers of `AS_CLIENT_LIFETIMES` and `AS_POST_LOGOUT_REDIRECTS`; both those parsers and the
+renderer's read one set of accept and refuse cases, `tests/contracts/as-client-settings.json`.
+It refuses, naming the setting: `AS_ISSUER` and `AUTH_ISSUER` that differ by a byte or carry
+surrounding whitespace; an `MCP_CLIENT_ID`, lifetimes key or post-logout key that `AS_CLIENTS`
+does not register; a `SLACK_LINK_CLIENT_ID` equal to the UI's client id, or a Slack link entry
+holding anything but its callback; a connector provider tag that differs from
+`AUTH_PROVIDER_NAME`, or no `AUTH_PROVIDER_NAME`; a UI post-logout address other than its
+`APP_URL`; a missing `INTERNAL_RESOLVE_URL`; an `AUTH_RETIRED_ISSUERS` entry that is
+`AUTH_ISSUER`; and a set `AS_DCR_CONNECT_ENABLED`.
+
+Who observes: operators who run the command. Nothing changes for an instance that does not.
+Release relevance: signal-only (a new operator command).
+'''
