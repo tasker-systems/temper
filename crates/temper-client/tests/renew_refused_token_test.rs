@@ -23,10 +23,15 @@ const READ: &str = "/api/contexts";
 const WRITE: &str = "/api/auth/slack/link/me";
 const TOKEN: &str = "/oauth/token";
 
-/// An unsigned access token whose payload names `iss`.
+/// An unsigned access token whose payload names `iss` and one person.
 fn access_token(iss: &str) -> String {
+    token_for(iss, "person", 1)
+}
+
+/// As [`access_token`], for `sub`; `serial` sets one token of theirs apart from another.
+fn token_for(iss: &str, sub: &str, serial: u32) -> String {
     let engine = base64::engine::general_purpose::URL_SAFE_NO_PAD;
-    let claims = serde_json::json!({ "iss": iss });
+    let claims = serde_json::json!({ "iss": iss, "sub": sub, "jti": serial });
     format!(
         "{}.{}.sig",
         engine.encode(br#"{"alg":"none"}"#),
@@ -109,6 +114,15 @@ impl Instance {
     }
 
     fn client(&self, store: Arc<dyn TokenStore>) -> TemperClient {
+        self.client_refreshing_at("https://configured.example/oauth/token", true, store)
+    }
+
+    fn client_refreshing_at(
+        &self,
+        token_url: &str,
+        discover: bool,
+        store: Arc<dyn TokenStore>,
+    ) -> TemperClient {
         let base = self.0.uri();
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("config.toml");
@@ -126,10 +140,10 @@ provider = "instance"
 [[auth.providers]]
 name = "instance"
 authorize_url = "https://configured.example/authorize"
-token_url = "https://configured.example/oauth/token"
+token_url = "{token_url}"
 client_id = "cli-client"
 audience = "https://configured.example/api"
-discover = true
+discover = {discover}
 "#
         );
         std::fs::write(&file, text).unwrap();
@@ -248,19 +262,108 @@ async fn a_grant_with_no_refresh_token_stands_refused() {
     assert_eq!(instance.hits(TOKEN).await, 0);
 }
 
-#[tokio::test]
-async fn a_grant_another_command_renewed_is_used_without_spending_the_refresh_token() {
-    let instance = Instance::accepting("theirs").await.renewing().await;
-    let store = Arc::new(MemoryTokenStore::with_auth(instance.own_grant()));
-    let client = instance.client(store.clone());
+/// Another command replaces the stored grant with `theirs` while this client holds the old token;
+/// answers what a read then does, having checked the refresh token was not spent.
+async fn read_after_another_command_stored(
+    theirs: impl Fn(&str) -> String,
+) -> Result<(), ClientError> {
+    let server = Instance::accepting("placeholder").await.renewing().await;
+    let theirs = theirs(&server.0.uri());
+    Mock::given(path(READ))
+        .and(header("authorization", format!("Bearer {theirs}").as_str()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([])))
+        .with_priority(1)
+        .mount(&server.0)
+        .await;
+    let store = Arc::new(MemoryTokenStore::with_auth(server.own_grant()));
+    let client = server.client(store.clone());
     store
-        .save(&grant("theirs".into(), Some("their-refresh")))
+        .save(&grant(theirs.clone(), Some("their-refresh")))
         .unwrap();
 
-    client.contexts().list().await.unwrap();
+    let answer = client.contexts().list().await.map(|_| ());
 
+    assert_eq!(server.hits(TOKEN).await, 0);
+    assert_eq!(held(&*store), (theirs, "their-refresh".into()));
+    answer
+}
+
+#[tokio::test]
+async fn a_grant_another_command_renewed_is_used_without_spending_the_refresh_token() {
+    read_after_another_command_stored(|iss| token_for(iss, "person", 2))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_request_is_not_sent_again_as_someone_else() {
+    let err = read_after_another_command_stored(|iss| token_for(iss, "someone-else", 2))
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(err, ClientError::UnauthorizedDetails { .. }),
+        "{err:?}"
+    );
+}
+
+/// A configuration that does not read its sign-in server from the instance, pointed at an instance
+/// that never issued the credential: the refusal must not send the refresh token anywhere.
+#[tokio::test]
+async fn a_refresh_token_is_not_sent_to_a_server_that_did_not_issue_it() {
+    let instance = Instance::accepting("renewed").await.renewing().await;
+    let token_url = format!("{}{TOKEN}", instance.0.uri());
+    let auth = grant(access_token("https://issuer.example/"), Some("original"));
+    let store = Arc::new(MemoryTokenStore::with_auth(auth));
+
+    let err = instance
+        .client_refreshing_at(&token_url, false, store)
+        .contexts()
+        .list()
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(err, ClientError::UnauthorizedDetails { .. }),
+        "{err:?}"
+    );
     assert_eq!(instance.hits(TOKEN).await, 0);
-    assert_eq!(held(&*store), ("theirs".into(), "their-refresh".into()));
+}
+
+#[tokio::test]
+async fn a_configured_server_that_issued_the_credential_renews_it() {
+    let instance = Instance::accepting("renewed").await.renewing().await;
+    let token_url = format!("{}{TOKEN}", instance.0.uri());
+    let store = Arc::new(MemoryTokenStore::with_auth(instance.own_grant()));
+
+    instance
+        .client_refreshing_at(&token_url, false, store)
+        .contexts()
+        .list()
+        .await
+        .unwrap();
+
+    assert_eq!(instance.hits(TOKEN).await, 1);
+}
+
+#[tokio::test]
+async fn a_failed_renewal_is_not_tried_again_by_the_same_client() {
+    let instance = Instance::accepting("renewed").await;
+    // A success the client cannot use: the refresh token may be spent.
+    Mock::given(path(TOKEN))
+        .respond_with(ResponseTemplate::new(200).set_body_string("not json"))
+        .mount(&instance.0)
+        .await;
+    let store = Arc::new(MemoryTokenStore::with_auth(instance.own_grant()));
+    let client = instance.client(store);
+
+    let contexts = client.contexts();
+    let (a, b) = tokio::join!(contexts.list(), contexts.list());
+
+    a.unwrap_err();
+    b.unwrap_err();
+    contexts.list().await.unwrap_err();
+    assert_eq!(instance.hits(TOKEN).await, 1);
 }
 
 #[tokio::test]

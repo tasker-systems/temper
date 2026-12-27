@@ -219,8 +219,8 @@ impl HttpClient {
 struct Renewal {
     store: Arc<dyn TokenStore>,
     oauth: crate::login::OAuthConfig,
-    /// The token the renewal produced, once it has.
-    renewed: std::sync::OnceLock<String>,
+    /// How the one renewal ended, once it has: the token it produced, or `None`.
+    outcome: std::sync::OnceLock<Option<String>>,
     /// Held across a renewal, so one task at a time reaches the store's blocking refresh lock:
     /// two on one runtime thread would leave the holder unable to finish.
     gate: tokio::sync::Mutex<()>,
@@ -229,16 +229,17 @@ struct Renewal {
 impl Renewal {
     /// The token to send in place of `refused`, or `None` when the refusal stands.
     ///
-    /// A renewed token that is refused in turn is not renewed again: the refusal is not about
-    /// the token.
+    /// Tried once, whatever comes of it. A renewed token refused in turn says the refusal is not
+    /// about the token, and a renewal that failed may have spent the refresh token, which must
+    /// not be presented twice.
     async fn renew(&self, refused: &str) -> Result<Option<String>> {
         let _gate = self.gate.lock().await;
-        if let Some(renewed) = self.renewed.get() {
-            return Ok((renewed != refused).then(|| renewed.clone()));
+        if let Some(outcome) = self.outcome.get() {
+            return Ok(outcome.clone().filter(|renewed| renewed != refused));
         }
-        match crate::auth::renew_refused(&*self.store, &self.oauth, refused).await {
-            Ok(Some(token)) => Ok(Some(self.renewed.get_or_init(|| token).clone())),
-            Ok(None) => Ok(None),
+        let renewed = crate::auth::renew_refused(&*self.store, &self.oauth, refused).await;
+        let _ = self.outcome.set(renewed.as_ref().ok().cloned().flatten());
+        match renewed {
             // Signing in again is the remedy, and this names why.
             Err(e @ ClientError::SignInServerChanged) => Err(e),
             // The API's refusal is the answer; why the renewal failed is detail.
@@ -246,7 +247,13 @@ impl Renewal {
                 tracing::debug!("renewing a refused token failed: {e}");
                 Ok(None)
             }
+            ok => ok,
         }
+    }
+
+    /// The renewed token, once there is one.
+    fn token(&self) -> Option<String> {
+        self.outcome.get().cloned().flatten()
     }
 }
 
@@ -511,7 +518,7 @@ impl HttpClient {
         self.renewal = Some(Arc::new(Renewal {
             store,
             oauth,
-            renewed: std::sync::OnceLock::new(),
+            outcome: std::sync::OnceLock::new(),
             gate: tokio::sync::Mutex::new(()),
         }));
         self
@@ -589,8 +596,8 @@ impl HttpClient {
     /// when there is no override, no store, and the client is not ambient: `None` means
     /// "attached elsewhere", never "missing".
     pub fn resolve_token(&self) -> Result<Option<String>> {
-        if let Some(renewed) = self.renewal.as_ref().and_then(|r| r.renewed.get()) {
-            return Ok(Some(renewed.clone()));
+        if let Some(renewed) = self.renewal.as_ref().and_then(|r| r.token()) {
+            return Ok(Some(renewed));
         }
         if let Some(tok) = &self.token_override {
             return Ok(Some(tok.clone()));
@@ -673,7 +680,7 @@ impl HttpClient {
     /// Send a request, injecting `Bearer` auth if `token` is provided. Over a store that mints,
     /// a retry carries the token the store holds then, and a `401` is sent once more with a
     /// fresh one when the body can be sent again. A client that renews its stored grant does the
-    /// same with the renewed token.
+    /// same with the renewed token, when the body can be sent again.
     ///
     /// Transient failures retry only for **safe** methods (GET/HEAD); a write is
     /// never replayed on this path, because it could double-apply. Callers with a

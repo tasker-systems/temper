@@ -384,10 +384,11 @@ async fn resolve_access(client: &TemperClient) -> (Option<Identity>, SystemAcces
                 match &err {
                     // Every 401 shape: the stock one, the one carrying the API's envelope, the
                     // ambient and machine rewrites, and a machine credential its token endpoint
-                    // refused. Any of them classified as `error` would report a refused
+                    // refused, plus a sign-in from a server the instance no longer uses. Any of them classified as `error` would report a refused
                     // credential as a server fault.
                     ClientError::NotAuthenticated
                     | ClientError::TokenExpired
+                    | ClientError::SignInServerChanged
                     | ClientError::UnauthorizedDetails { .. }
                     | ClientError::AmbientRefused { .. }
                     | ClientError::MachineTokenRefused { .. }

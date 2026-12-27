@@ -10,14 +10,19 @@ stored sign-in was renewed only when its access token was within five minutes of
 instance that changed its signing key left the CLI answering "not authenticated" until the token
 expired or `temper auth login` was run.
 
-- One renewal per command. A renewed token that is refused in turn is not renewed again.
-- Reads and writes are both sent again: a `401` applied nothing.
-- A sign-in another command has already renewed is used as it is, without a second renewal.
-- The refresh token goes only where an ordinary refresh would send it. A sign-in from a server
-  the instance no longer uses sends nothing, and the answer is "the sign-in server for this
+- One renewal per command, whether or not it succeeds. A renewed token that is refused in turn is
+  not renewed again.
+- Reads and writes are both sent again: a `401` applied nothing. A file upload, whose body is sent
+  as it is read, is not.
+- A sign-in another command has already renewed is used as it is, without a second renewal, when
+  it is the same person's.
+- The refresh token goes only to the server the access token names as its issuer. A sign-in from
+  a server the instance no longer uses sends nothing, and the answer is "the sign-in server for this
   instance has changed — run `temper auth login` to sign in again".
 - Any other renewal that fails leaves the API's refusal as the answer and the stored sign-in as
   it was.
+
+`temper auth status` reports that last case as `unauthenticated`.
 
 Unchanged: `TEMPER_TOKEN` (no refresh token), `TEMPER_AUTH=ambient` and `TEMPER_M2M_*`.
 
