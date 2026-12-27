@@ -237,11 +237,6 @@ const NO_UNUSABLE: &str = "0::bigint";
 /// gate: this parameter exists for anchor readability only, and must never gain another use.
 const PRINCIPAL_BIND: &str = "$1";
 
-/// The ANN candidate width handed to the wide core. Carried over from `/api/search`'s own draw and
-/// matched by that function's `hnsw.ef_search` pin (200 >= 100) — a k above the pin would make
-/// `LIMIT p_k` unreachable and truncate the draw silently.
-const ANN_DRAW_K: i32 = 100;
-
 /// Compile a validated composition into one statement. `principal` is bound as `$1` and drives the
 /// single visibility relation every stage joins.
 ///
@@ -802,7 +797,7 @@ fn emit_act_body(
             let ei = binds.len() + 1;
             binds.push(QueryBind::Embedding(emb.to_vec()));
             let ki = binds.len() + 1;
-            binds.push(QueryBind::Int(i64::from(ANN_DRAW_K)));
+            binds.push(QueryBind::Int(i64::from(super::WIDE_DRAW_K)));
             let call = emit_ungated_core_call(&CoreCall::Find {
                 core: EMIT_FIND_WIDE,
                 doc_type: doc_type.clone(),

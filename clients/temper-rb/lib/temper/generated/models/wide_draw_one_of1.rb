@@ -14,7 +14,7 @@ require 'date'
 require 'time'
 
 module Temper::Generated
-  # The `chunks` nearest chunks were drawn before anything else narrowed the answer.
+  # At least the `chunks` nearest chunks the caller can see were ranked.
   class WideDrawOneOf1 < ApiModelBase
     attr_accessor :chunks
 

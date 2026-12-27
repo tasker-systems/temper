@@ -2231,17 +2231,21 @@ pub async fn search_exact(
         .collect())
 }
 
+/// How many of the caller's own nearest chunks an unscoped wide draw keeps before resources are
+/// scored. It governs ADMISSION, never ranking: too few and a long resource whose best passage is not
+/// among them is never scored.
+///
+/// `hnsw.ef_search` is pinned at or above this on `__temper_ungated_wide_draw`; see
+/// `every_ann_drawing_function_pins_ef_search_at_or_above_its_k`.
+pub const WIDE_DRAW_K: i32 = 400;
+
 /// The wide arm. Runtime `sqlx::query_as` — the `::vector` cast forbids the compile-time macros
 /// (module note).
 ///
-/// `k` bounds the ANN draw in CHUNKS on the UNSCOPED branch only; the scoped branch is exhaustive
-/// and ignores it. [`ArmQuery::limit`] is a different unit — it bounds the answer in RESOURCES,
-/// after aggregation, on both branches. Collapsing the two would change what the shrinkage factor
-/// is computed over.
-///
-/// `hnsw.ef_search` is pinned on the SQL function at or above the `k` used here — see
-/// `search_wide_pins_ef_search_at_or_above_the_k_it_is_asked_for`. Raising `k` past the pin
-/// re-introduces the silent truncation the pin exists to prevent.
+/// `k` bounds the index draw in CHUNKS, and only for an UNSCOPED call whose principal can see more
+/// than `wide_exhaustive_ceiling()` chunks; every other call scores all it may return and ignores it.
+/// [`ArmQuery::limit`] is a different unit — it bounds the answer in RESOURCES, after aggregation, on
+/// every path. Collapsing the two would change what the shrinkage factor is computed over.
 pub async fn search_wide(
     pool: &PgPool,
     embedding: Option<&[f32]>,
@@ -2252,8 +2256,7 @@ pub async fn search_wide(
     // `query_find_wide`, not the `search_wide` of the same name as this function — the twin that
     // takes `p_bound_ids`. `search_wide` (8 args) is that twin with `p_bound_ids => NULL`
     // (`20260808000030`), so one body still serves both and the incumbent keeps its signature for
-    // callers that supply no bound. Its `hnsw.ef_search = 200` pin is on `query_find_wide` too —
-    // proconfig binds to a signature, and each entry point in this family carries its own.
+    // callers that supply no bound.
     let hits = sqlx::query_as::<_, WideHit>(
         "SELECT resource_id, vec_norm \
            FROM query_find_wide($1, $2::vector, $3, $4, $5, $6, $7, $8, $9)",

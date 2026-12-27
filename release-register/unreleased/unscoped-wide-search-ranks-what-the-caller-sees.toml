@@ -1,0 +1,25 @@
+title    = "An unscoped similarity search ranks from what the caller can see, so other people's content can no longer empty its answer"
+pr       = "self"
+classes  = ["additive", "behavioral"]
+surfaces = ["http", "mcp", "clients"]
+status   = "signal-only"
+body = '''
+The wide arm of `/api/search`, and the unscoped wide act of `/api/query`, used to draw the nearest
+chunks of the whole instance and then apply visibility, liveness and doc type to that draw. They now
+narrow first and rank second. No field is added, removed or retyped.
+
+`draw` on an unscoped read now says `{ "kind": "nearest", "chunks": 400 }`, up from 100, and means
+the 400 nearest chunks among those the caller can see. A caller who can see 20,000 chunks or fewer
+has all of them scored; the read still says `nearest`, which never overstates it. Scoped reads are
+exhaustive, as before.
+
+Who observes it:
+- Every caller of an unscoped similarity search, over HTTP, MCP, the CLI and the SDKs: an answer that
+  was empty or short because nearer chunks belonged to someone else is now filled from the caller's
+  own resources, and results may reorder.
+- A reader of the web's palette: "from a draw of the 400 nearest passages".
+- The SDKs' and the contract's doc comments on `WideDraw`.
+
+User-visible: yes. Release relevance: behavioral (the answers), and additive because `openapi.json` moves in
+its descriptions only. Needs pgvector 0.8 or later.
+'''
