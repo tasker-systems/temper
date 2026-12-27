@@ -28,6 +28,7 @@
 import { env } from '$env/dynamic/private';
 import {
 	buildAuthorizeUrl,
+	buildEndSessionRevocation,
 	buildLogoutUrl,
 	decodeIdToken,
 	identityClaimsFromTokens,
@@ -95,6 +96,28 @@ export async function authorizeUrl(state: string, codeChallenge: string): Promis
 export async function logoutUrl(returnTo: string, idToken?: string): Promise<string> {
 	const { end_session_endpoint } = await discovery();
 	return buildLogoutUrl(end_session_endpoint, { clientId: config.clientId, returnTo, idToken });
+}
+
+/** How long sign-out waits for the authorization server to end the refresh chain. */
+export const END_SESSION_TIMEOUT_MS = 3000;
+
+/**
+ * Ask the provider to end the refresh chain `refreshToken` belongs to, when it advertises that it
+ * can (temper's own authorization server). Does nothing for any other provider. Throws when the
+ * request fails or times out; the error never carries the token.
+ */
+export async function endRefreshChain(refreshToken: string): Promise<void> {
+	const request = buildEndSessionRevocation(await discovery(), config.clientId, refreshToken);
+	if (!request) {
+		return;
+	}
+	const res = await fetch(request.url, {
+		...request.init,
+		signal: AbortSignal.timeout(END_SESSION_TIMEOUT_MS),
+	});
+	if (!res.ok) {
+		throw new Error(`end-session request failed (${res.status})`);
+	}
 }
 
 /**

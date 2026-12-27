@@ -369,6 +369,8 @@ openssl genpkey -algorithm ed25519 -out as_signing_key.pem
 | `AS_ACCESS_TTL_SECONDS` | `900` (default) | Access-token lifetime. |
 | `AS_REFRESH_TTL_SECONDS` | `2592000` (default, 30d) | Refresh-token lifetime. Slides on every rotation. |
 | `AS_REFRESH_CHAIN_MAX_SECONDS` | `7776000` (default, 90d) | **Absolute** lifetime of a refresh chain, from the last full SAML login. Rotation never moves it, so this — not the two TTLs above — is the bound on how long IdP-removed reach can persist. See [Limitations](#limitations). |
+| `AS_CLIENT_LIFETIMES` | *(JSON, optional)* | Per-client overrides of the three lifetimes above, keyed by an `AS_CLIENTS` client id: `{"<client_id>": {"access_ttl_seconds": n, "refresh_ttl_seconds": n, "refresh_chain_max_seconds": n}}`. Any field may be left out and takes the global value; unset means every client uses the global values. `refresh_ttl_seconds` is the idle lifetime (each rotation resets it) and `refresh_chain_max_seconds` the absolute one. Each value is a whole number of seconds from 1 to 315360000. **The whole value is refused** — `/oauth/authorize`, and the authorization-code and refresh grants at `/oauth/token`, answer 503 and log which client and field is at fault — if it is not that shape, names an unknown field, or names a client `AS_CLIENTS` does not register. While it is set, it is checked against `AS_CLIENTS`, so a malformed `AS_CLIENTS` refuses refreshes as well as logins. Machine credentials always use `AS_ACCESS_TTL_SECONDS`. |
+| `AS_POST_LOGOUT_REDIRECTS` | *(JSON, optional)* | Addresses each client may be sent back to after sign-out: `{"<client_id>": ["https://<app-url>"]}`, keys being `AS_CLIENTS` client ids. Matched exactly; each address must be `https` (or `http` on a loopback host) with no fragment. Kept apart from `AS_CLIENTS` so a sign-out landing page never becomes an address an authorization code can be sent to. Unset, or a value refused as a whole for any of those reasons (logged as an error naming the variable), means sign-out ends on the AS's own signed-out page instead of redirecting. See [Signing out](#signing-out). |
 | `AS_SAML_ASSERTION_MAX_SECONDS` | `3600` (default, 1h) | **The widest assertion validity window your IdP issues** — read it off the IdP, not off Temper. It is the floor below which a consumed assertion is never forgotten, so the retention sweep cannot delete a replay row that could still be replayed. Too large costs a little storage; too small re-opens replay. A value that is present but not a usable number of seconds **fails the sweep rather than substituting the default** — rows stay on disk until you fix it; unset or blank uses the default. **Read by `temper-api`, not by the AS** — if you run the two as separate processes, set it on `temper-api`. See [What is kept, and for how long](#what-is-kept-and-for-how-long). |
 | `AS_REFRESH_REPLAY_GRACE_SECONDS` | `10` (default) | How soon after a rotation a client may present the spent refresh token again and be treated as a retry rather than a thief. Later than this and the whole chain is ended. `0` ends the chain on any replay; the widest value honoured is `3600`. See [Watch for replayed refresh tokens](#watch-for-replayed-refresh-tokens). |
 
@@ -513,6 +515,34 @@ the UI fails fast at startup rather than silently running with no client secret.
 > destination/recipient, replay guard), not by an `Origin` match. **No operator action is
 > required** — this is built in. The **OIDC path does not hit this** at all: its callback
 > completes as a `GET` redirect, which CSRF does not touch.
+
+### Signing out
+
+The AS advertises `end_session_endpoint` (`/oauth/logout`). The UI's **Sign out** button posts to
+the UI, which ends the session's refresh chain at the AS server to server, clears its cookie, and
+sends the browser through `/oauth/logout` back to the UI. To land users back on the UI rather than
+on the AS's signed-out page, register the UI's address:
+
+```bash
+AS_POST_LOGOUT_REDIRECTS='{"temper-ui":["https://<app-url>"]}'
+```
+
+The UI sends its `APP_URL` as the address, and the AS matches it exactly, so the entry must be the
+UI's `APP_URL` character for character (a trailing `/` on one and not the other does not match).
+Until the entry is set, sign-out still ends the session and lands on the AS's signed-out page.
+
+What sign-out ends, and what it does not:
+
+- **Temper's session ends.** The UI cookie is cleared and the refresh chain is ended, so the
+  refresh token the UI held is refused from then on. The AS keeps no session of its own between
+  logins, so the next sign-in goes through `/oauth/authorize` and the IdP again.
+- **The IdP's session does not end.** Sign-out does not attempt SAML single logout. If the user's
+  IdP session is still live, the next sign-in may complete at the IdP without a prompt.
+- **Access tokens already issued stay valid until they expire** (`AS_ACCESS_TTL_SECONDS`, 15
+  minutes by default). Sign-out ends the chain that would renew them; it does not recall them.
+  A refresh already in flight when the chain ends (another open tab, say) can still return one
+  access token, and the browser that made it can stay signed in until that token expires; nothing
+  can renew it.
 
 ## Connect MCP clients (Claude Desktop / Claude Code)
 

@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT _admin_oidc_connector_write(\n                  p_emitter => $1, p_actor => $2, p_act => $3, p_key => $4, p_issuer => $5,\n                  p_client_id => $6, p_provider_tag => $7, p_prefixes => $8,\n                  p_active => $9) AS \"w!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "w!",
+        "type_info": "Jsonb"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "TextArray",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "893c7209d9fa9bfe57d4375e15c9bec8102ca7667bb4c7ef1a3414f7ab108014"
+}

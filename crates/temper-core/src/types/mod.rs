@@ -49,6 +49,7 @@ pub mod machine;
 pub mod managed_meta;
 pub mod materialize;
 pub mod merge;
+pub mod oidc_connector;
 pub mod ownership;
 pub mod precondition;
 pub mod profile;

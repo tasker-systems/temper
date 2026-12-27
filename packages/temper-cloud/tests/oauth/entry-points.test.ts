@@ -41,9 +41,13 @@ describe("OAuth entry points agree on the deployment mode", () => {
       handleAuthorize: async () => asResponse(),
       handleToken: async () => asResponse(),
     }));
+    vi.doMock("../../src/oauth/end-session.js", () => ({
+      handleEndSession: async () => asResponse(),
+    }));
     vi.doMock("../../src/db.js", () => ({ getDb: () => ({}) }));
     return () => {
       vi.doUnmock("../../src/oauth/endpoints.js");
+      vi.doUnmock("../../src/oauth/end-session.js");
       vi.doUnmock("../../src/db.js");
       for (const [k, v] of Object.entries(saved)) {
         if (v === undefined) delete process.env[k];
@@ -95,6 +99,14 @@ describe("OAuth entry points agree on the deployment mode", () => {
       }
     });
 
+    it("/oauth/logout is absent, for both methods", async () => {
+      const { GET, POST } = await import("../../../../api/oauth/logout.js");
+      expect((await GET(new Request("https://temperkb.io/oauth/logout"))).status).toBe(404);
+      expect(
+        (await POST(new Request("https://temperkb.io/oauth/logout", { method: "POST" }))).status,
+      ).toBe(404);
+    });
+
     it("the relay is served", async () => {
       const { handleMcpCallback } = await import("../../src/oauth/auth0-proxy.js");
       const res = handleMcpCallback(
@@ -136,6 +148,18 @@ describe("OAuth entry points agree on the deployment mode", () => {
       } finally {
         globalThis.fetch = origFetch;
       }
+    });
+
+    it("/oauth/logout goes to the AS, for both methods", async () => {
+      const { GET, POST } = await import("../../../../api/oauth/logout.js");
+      expect(await (await GET(new Request("https://temper.acme.com/oauth/logout"))).text()).toBe(
+        AS_MARKER,
+      );
+      expect(
+        await (
+          await POST(new Request("https://temper.acme.com/oauth/logout", { method: "POST" }))
+        ).text(),
+      ).toBe(AS_MARKER);
     });
 
     it("the relay is absent", async () => {

@@ -1,12 +1,12 @@
 //! The builders the edge-erasure witnesses share: `edge_erasure_trail_test.rs`,
 //! `edge_erasure_authority_test.rs`, `edge_erasure_unit_test.rs`, `edge_erasure_replay_test.rs`,
-//! `sensitivity_edge_erasure_bridge_test.rs`, `person_erasure_estate_edges_test.rs` and
-//! `write_lock_bound_test.rs`. One copy, so the seven build the same world: a profile whose `@me`
-//! context is in its estate, resources homed there or in a team's context outside it, and edges,
-//! facets and folds written through the real write paths. Profiles, entities, teams and contexts
-//! come from `test_support`.
+//! `sensitivity_edge_erasure_bridge_test.rs`, `person_erasure_estate_edges_test.rs`,
+//! `write_lock_bound_test.rs` and `element_trail_edge_acts_test.rs`. One copy, so the eight build
+//! the same world: a profile whose `@me` context is in its estate, resources homed there or in a
+//! team's context outside it, and edges, facets and folds written through the real write paths.
+//! Profiles, entities, teams and contexts come from `test_support`.
 
-// `allow`, not `expect` (RUST-LINT-3's shared-module exception): this file is compiled into seven
+// `allow`, not `expect` (RUST-LINT-3's shared-module exception): this file is compiled into eight
 // test binaries, each using a different subset of it (the authority witnesses never fold or
 // facet; the lock-bound witness never replays), so `dead_code` fires in some binaries and not
 // others, and an `expect` would be unfulfilled in whichever binary uses everything.

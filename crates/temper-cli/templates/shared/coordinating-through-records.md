@@ -75,8 +75,18 @@ Temper does not stop you, but an enforcing new version would refuse older agents
 ## The three shapes
 
 Copy these as they are. They carry no workflow policy: no states, attempt numbers, deadlines or
-budgets, and `additionalProperties` stays open, so you can add your own fields. Ids are lowercase
-UUIDs. Integers stay within 2^53 − 1.
+budgets, and `additionalProperties` stays open, so you can add your own fields. Integers stay within
+2^53 − 1.
+
+**Every id in these shapes is a bare lowercase UUID**, `subject` included. A decorated
+`slug-<uuid>` ref, the form other commands print, fails the pattern: the enforcing claim and
+outcome shapes refuse the commit, and the advisory agent shape lands it as
+`declared_not_satisfied`. Get the bare id from the resource read's `id`:
+{%- if surface == "cli" %}
+`temper resource show <ref> --without body --fields id --format json` answers `{"id": "<uuid>"}`.
+{%- else %}
+`get_resource {"id": "<ref>", "fields": ["id"]}` answers `{"id": "<uuid>"}`.
+{%- endif %}
 
 ```json
 {"kind": "coordination-claim", "enforcement": "enforcing", "schema": {
@@ -152,6 +162,14 @@ UUIDs. Integers stay within 2^53 − 1.
   content-block change), actor, time and `act`, and never authorship. It carries no position of its
   own: the page's `through` is the only position, so resume from a page, never from an entry. On a
   relevant entry, re-read the subject.
+- **If you record the version of a work item you read as its trail position**, the last event id
+  and the event count of {% if surface == "cli" %}`temper trail node <work-item>`{% else %}`element_trail {"kind": "node", "element": "<work item>"}`{% endif %},
+  it moves only on acts that name the item: its create, update, finalize, reblock, move,
+  reassignment or delete; a write to one of its blocks; a property write on it (an `open_meta` or
+  managed key set or cleared, or a facet set); and a data artifact committed on it, so a claim, a
+  heartbeat and an outcome record each move it. **An edge does not count as a change to the items
+  it touches.** Asserting, retyping, reweighting or retracting an edge, or setting or retracting
+  one of its facets, moves only the edge's own trail.
 - **Re-query on a timer as well.** The feed is a change hint, not a guarantee, and it never
   announces an admin act. So periodically re-read the work items you hold, and drop any your read
   now refuses. Re-read your candidate work even when nothing woke you.
@@ -255,7 +273,8 @@ its `reason` and, if it has one, its stage:
 (opaque) and `claimed_at` (an ISO-8601 UTC string). Any key works the same way. The names are only
 a default, so that participants and operators all know where to look.
 
-1. **Mint a claim value `C`:** a fresh lowercase UUIDv7 for every attempt. Never reuse one.
+1. **Mint a claim value `C`:** any fresh lowercase UUID for every attempt{% if surface == "cli" %}
+   (e.g. `uuidgen | tr A-Z a-z`){% endif %}. Never reuse one.
 2. **Write the claim keys, expecting `claim_id` to be absent:**
 {%- if surface == "cli" %}
 
@@ -283,7 +302,7 @@ a default, so that participants and operators all know where to look.
      section).
 4. **Record the claim.** Commit a `coordination-claim` artifact,
    `{"claim_id": "<C>", "subject": "<work item>", "model": "<model>"}`, with intent `member` and
-   `correlation_id` `C`.
+   `correlation_id` `C`. `subject` is the work item's bare UUID, never its `slug-<uuid>` ref.
    - The record is not what decides the claim; the guarded write is.
    - A commit takes no idempotency key, so a retried commit can leave two records with one
      `claim_id`. Readers dedupe by `claim_id`.
