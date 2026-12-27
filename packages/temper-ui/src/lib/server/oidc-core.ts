@@ -41,6 +41,12 @@ export interface OidcEndpoints {
 	token_endpoint: string;
 	/** Absent when the provider has no RP-initiated logout. */
 	end_session_endpoint?: string;
+	/**
+	 * `true` only when the provider advertises `temper_end_session_ends_refresh_chain: true`
+	 * (temper's own authorization server): a server-to-server POST of the refresh token to
+	 * `end_session_endpoint` ends its refresh chain. Absent for every other provider.
+	 */
+	end_session_ends_refresh_chain?: true;
 	jwks_uri?: string;
 }
 
@@ -138,7 +144,15 @@ export function parseDiscovery(payload: unknown): OidcEndpoints {
 		typeof doc.end_session_endpoint === 'string' ? doc.end_session_endpoint : undefined;
 	const jwks_uri = typeof doc.jwks_uri === 'string' ? doc.jwks_uri : undefined;
 
-	return { authorization_endpoint, token_endpoint, end_session_endpoint, jwks_uri };
+	return {
+		authorization_endpoint,
+		token_endpoint,
+		end_session_endpoint,
+		...(doc.temper_end_session_ends_refresh_chain === true
+			? { end_session_ends_refresh_chain: true as const }
+			: {}),
+		jwks_uri,
+	};
 }
 
 /** Params needed to build an /authorize redirect, independent of provider. */
@@ -176,6 +190,29 @@ export function buildAuthorizeUrl(
 		search.set('audience', params.audience);
 	}
 	return `${authorizationEndpoint}?${search.toString()}`;
+}
+
+/**
+ * The server-to-server request that ends a session's refresh chain at sign-out, or `null` when the
+ * provider does not advertise one — an issuer that has not said it accepts a refresh token there is
+ * never sent one. The token travels in the form body, never in the URL.
+ */
+export function buildEndSessionRevocation(
+	endpoints: OidcEndpoints,
+	clientId: string,
+	refreshToken: string,
+): { url: string; init: RequestInit } | null {
+	if (!endpoints.end_session_ends_refresh_chain || !endpoints.end_session_endpoint) {
+		return null;
+	}
+	return {
+		url: endpoints.end_session_endpoint,
+		init: {
+			method: 'POST',
+			headers: { 'content-type': 'application/x-www-form-urlencoded' },
+			body: new URLSearchParams({ client_id: clientId, refresh_token: refreshToken }).toString(),
+		},
+	};
 }
 
 /** Params needed for an RP-initiated logout. */
