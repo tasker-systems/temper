@@ -2339,6 +2339,253 @@
         "x-apidog-folder": "Reference/API Reference/Admin Ledger"
       }
     },
+    "/api/admin/oidc/connectors": {
+      "parameters": [
+        {
+          "name": "X-Temper-Surface",
+          "in": "header",
+          "description": "The calling surface, for event-ledger attribution. Accepted values are `cli` and `sdk`; an absent or unrecognized value attributes the write to `web`. This is provenance, never authorization — an unrecognized value degrades, it never rejects.",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": [
+              "cli",
+              "sdk"
+            ]
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "List the OIDC sign-in connectors",
+        "description": "Lists the upstream OpenID Connect sign-in connectors, by key. At most one is active. A connector holds no secret. Requires a system admin.",
+        "operationId": "admin_list_oidc_connectors",
+        "responses": {
+          "200": {
+            "description": "The connectors",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OidcConnectors"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller is not a system admin, or lacks system access (`SYSTEM_ACCESS_REQUIRED`); or the caller is a machine principal (`FORBIDDEN_DETAIL`: this action is not available to a machine principal)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "x-apidog-folder": "Reference/API Reference/Admin"
+      }
+    },
+    "/api/admin/oidc/connectors/{connector_key}": {
+      "parameters": [
+        {
+          "name": "X-Temper-Surface",
+          "in": "header",
+          "description": "The calling surface, for event-ledger attribution. Accepted values are `cli` and `sdk`; an absent or unrecognized value attributes the write to `web`. This is provenance, never authorization — an unrecognized value degrades, it never rejects.",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": [
+              "cli",
+              "sdk"
+            ]
+          }
+        }
+      ],
+      "put": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Set an OIDC sign-in connector",
+        "description": "Creates or replaces the connector `connector_key`: the upstream issuer, exactly as its id_tokens carry `iss`, the client id presented to it, the provider tag its subjects resolve under, and the `sub` prefixes whose upstream `email_verified` is believed. The provider tag must equal this deployment's `AUTH_PROVIDER_NAME`. Activating a connector while another is active is refused. The upstream client secret is never sent here: it is set in the deployment's environment. Recorded as `oidc_connector_changed`; the same values again record nothing and answer `changed: false`. Requires a system admin.",
+        "operationId": "admin_set_oidc_connector",
+        "parameters": [
+          {
+            "name": "connector_key",
+            "in": "path",
+            "description": "The connector's key: lowercase letters, digits and hyphens",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetOidcConnectorRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Set, or already so",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetOidcConnectorOutcome"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A malformed key, issuer, client id, provider tag or prefix, or a provider tag other than this deployment's `AUTH_PROVIDER_NAME`. Nothing is written",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller is not a system admin, or lacks system access (`SYSTEM_ACCESS_REQUIRED`); or the caller is a machine principal (`FORBIDDEN_DETAIL`: this action is not available to a machine principal)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another connector is active; deactivate or remove it first. Nothing is written",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The body is JSON but not the expected shape (a plain-text rejection, not an ErrorBody)"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "x-apidog-folder": "Reference/API Reference/Admin"
+      },
+      "delete": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Remove an OIDC sign-in connector",
+        "description": "Removes the connector `connector_key`. Recorded as `oidc_connector_changed`. Requires a system admin.",
+        "operationId": "admin_remove_oidc_connector",
+        "parameters": [
+          {
+            "name": "connector_key",
+            "in": "path",
+            "description": "The connector's key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Removed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoveOidcConnectorOutcome"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A malformed key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller is not a system admin, or lacks system access (`SYSTEM_ACCESS_REQUIRED`); or the caller is a machine principal (`FORBIDDEN_DETAIL`: this action is not available to a machine principal)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No connector has this key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "x-apidog-folder": "Reference/API Reference/Admin"
+      }
+    },
     "/api/admin/resources/block-history-scrub": {
       "parameters": [
         {
@@ -24845,6 +25092,66 @@
           "cogmap"
         ]
       },
+      "OidcConnector": {
+        "type": "object",
+        "description": "One `kb_oidc_idp` row.",
+        "required": [
+          "connector_key",
+          "is_active",
+          "issuer",
+          "client_id",
+          "provider_tag",
+          "verified_email_sub_prefixes",
+          "created",
+          "updated"
+        ],
+        "properties": {
+          "client_id": {
+            "type": "string"
+          },
+          "connector_key": {
+            "type": "string"
+          },
+          "created": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "is_active": {
+            "type": "boolean"
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "provider_tag": {
+            "type": "string"
+          },
+          "updated": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "verified_email_sub_prefixes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "OidcConnectors": {
+        "type": "object",
+        "description": "Response body for `GET /api/admin/oidc/connectors`: every connector, by key.",
+        "required": [
+          "connectors"
+        ],
+        "properties": {
+          "connectors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OidcConnector"
+            }
+          }
+        }
+      },
       "OpenInvocationRequest": {
         "type": "object",
         "description": "Request body for `POST /api/invocations`.",
@@ -27526,6 +27833,19 @@
           }
         }
       },
+      "RemoveOidcConnectorOutcome": {
+        "type": "object",
+        "description": "Response body for `DELETE /api/admin/oidc/connectors/{connector_key}`.",
+        "required": [
+          "removed"
+        ],
+        "properties": {
+          "removed": {
+            "$ref": "#/components/schemas/OidcConnector",
+            "description": "The connector as it was."
+          }
+        }
+      },
       "RemoveSamlGroupMappingOutcome": {
         "type": "object",
         "description": "Response body for `DELETE /api/admin/saml/group-mappings`.\n\nRemoving a mapping deletes no membership. The team's IdP memberships stay until each member's\nnext login, when the reconcile removes those that no remaining mapping confers.",
@@ -29795,6 +30115,60 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "SetOidcConnectorOutcome": {
+        "type": "object",
+        "description": "Response body for `PUT /api/admin/oidc/connectors/{connector_key}`.",
+        "required": [
+          "connector",
+          "changed"
+        ],
+        "properties": {
+          "changed": {
+            "type": "boolean",
+            "description": "`false` when the connector already held exactly these values: nothing was written or\nrecorded."
+          },
+          "connector": {
+            "$ref": "#/components/schemas/OidcConnector",
+            "description": "The connector as it now stands."
+          }
+        }
+      },
+      "SetOidcConnectorRequest": {
+        "type": "object",
+        "description": "Request body for `PUT /api/admin/oidc/connectors/{connector_key}`. Every value is written as\ngiven; a value left out is a refusal, not a default.",
+        "required": [
+          "issuer",
+          "client_id",
+          "provider_tag",
+          "verified_email_sub_prefixes",
+          "active"
+        ],
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Whether this is to be the active connector. Activating one while another is active is\nrefused."
+          },
+          "client_id": {
+            "type": "string",
+            "description": "The client id this instance presents to the upstream."
+          },
+          "issuer": {
+            "type": "string",
+            "description": "The upstream issuer, exactly as its `id_token`s carry `iss` (an `https://` URL, compared\nbyte for byte, trailing slash included), and the issuer its discovery document is\npublished under."
+          },
+          "provider_tag": {
+            "type": "string",
+            "description": "The provider tag the connector's subjects resolve under. It must equal this deployment's\n`AUTH_PROVIDER_NAME`."
+          },
+          "verified_email_sub_prefixes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The `sub` prefixes whose upstream `email_verified: true` is believed (for example\n`google-oauth2|`). Empty believes none. No prefix may be empty."
           }
         }
       },

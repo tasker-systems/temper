@@ -41,6 +41,7 @@ characters, copied from a state card's `profile_id` (the card also names the ena
 | `admin profiles` | The operator directory: `list` and `show` (by UUID or exact verified email). |
 | `admin ledger` | Who granted what, to whom, when. Every standing and governance act lands here; read it after acting. |
 | `admin saml` | `provision` (keys, env bundle, SQL), `map-group` (IdP group to team, a recorded act; watcher only onto temper-system or the gating team; above `maintainer`, or an authoring role onto a team with a pool beneath it, needs `--confirm-elevated`), `unmap-group`, `verify`. |
+| `admin oidc` | The OpenID Connect sign-in connector: `list`, `set` (issuer, client id, provider tag equal to the deployment's `AUTH_PROVIDER_NAME`, verified-email `sub` prefixes; written inactive unless `--active`; activating a second while one is active is refused), `remove`. Each change is a recorded act. The client secret lives in the environment, never in the connector. |
 | `admin machine` | Machine principals (client_credentials); see below. |
 | `admin slack` | Account links: `disconnect` (idempotent). |
 | `admin team` | `auto-join <team> <member\|watcher\|none>`. Every approved person (never a machine) is enrolled and reads what the team and its ancestors hold; existing memberships never change. Refused on temper-system, the gating team and personal teams. |

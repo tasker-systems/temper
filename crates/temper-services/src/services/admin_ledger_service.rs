@@ -105,6 +105,9 @@ const ADMIN_EVENT_TYPES: &[&str] = &[
     // for a team manager, so it is admin-only by the fail-closed default: the mapping is an
     // instance act about the IdP, not one of the team's own.
     "saml_group_mapping_changed",
+    // The upstream OIDC sign-in connector set or removed. It names no subject, so only a system
+    // admin reads it (the fail-closed default): it is an instance act about sign-in.
+    "oidc_connector_changed",
     // A public_within row opened, closed, lapsed or cascade-deleted, its effect changed, or a
     // team's forbid changed. Each row record names BOTH the team and the anchor as `subject`
     // references, so a manager of either side reads it through the same arm. A forbid record names

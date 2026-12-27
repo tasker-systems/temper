@@ -461,6 +461,13 @@ refine = [
 "/idp_key"     = { disposition = "out-of-scope", note = "an IdP's configured key: instance SAML configuration, anchored on no resource; not the resource's text" }
 "/group_value" = { disposition = "out-of-scope", note = "a group value the IdP asserts: instance SAML configuration, anchored on no resource; not the resource's text" }
 
+[payload."oidc_connector_changed"]
+"/connector_key"                 = { disposition = "out-of-scope", note = "an OIDC connector's configured key: instance sign-in configuration, anchored on no resource; not the resource's text" }
+"/issuer"                        = { disposition = "out-of-scope", note = "an upstream issuer URL: instance sign-in configuration, anchored on no resource; not the resource's text" }
+"/client_id"                     = { disposition = "out-of-scope", note = "the client id presented to the upstream: instance sign-in configuration; not the resource's text" }
+"/provider_tag"                  = { disposition = "out-of-scope", note = "provider vocabulary: instance sign-in configuration; not the resource's text" }
+"/verified_email_sub_prefixes/*" = { disposition = "out-of-scope", note = "subject prefixes whose email assertions are believed: instance sign-in configuration; not the resource's text" }
+
 [payload."public_within_effect_changed"]
 "/act" = { disposition = "structural", note = "the admin event type of the act that changed a row's effect: vocabulary, anchored on no resource" }
 
