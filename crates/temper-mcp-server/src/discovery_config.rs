@@ -104,8 +104,10 @@ pub fn parse_discovery_config(
     let mut oauth = server_file.oauth;
 
     // Trailing slashes trimmed so every `{base}/…` derivation is single-slashed — in particular the
-    // PRM's `authorization_servers` entry, which must equal the issuer temper-cloud serves (that
-    // side trims the same way; RFC 8414 §3.3 compares them as exact strings).
+    // PRM's `authorization_servers` entry on an external-IdP instance, which must equal the
+    // `<base>/` issuer temper-cloud serves there (that side trims the same way; RFC 8414 §3.3
+    // compares them as exact strings). An AS instance names `AS_ISSUER` instead
+    // (`discovery::authorization_server`).
     let mcp_base_url = get("MCP_BASE_URL")
         .map(|v| v.trim_end_matches('/').to_string())
         .filter(|v| !v.is_empty())
@@ -332,9 +334,10 @@ mod tests {
         );
     }
 
-    /// A trailing slash on `MCP_BASE_URL` is trimmed at parse. Kept, the PRM would advertise
-    /// `https://x//` as its authorization server while temper-cloud's AS metadata says
-    /// `https://x/`, and strict MCP clients abort discovery on that RFC 8414 §3.3 mismatch.
+    /// A trailing slash on `MCP_BASE_URL` is trimmed at parse. Kept, an external-IdP instance's
+    /// PRM would advertise `https://x//` as its authorization server while temper-cloud's AS
+    /// metadata says `https://x/`, and strict MCP clients abort discovery on that RFC 8414 §3.3
+    /// mismatch.
     #[test]
     fn a_trailing_slash_on_the_base_url_is_trimmed() {
         let cfg = parse(vec![("MCP_BASE_URL", "https://temperkb.io//".to_string())])
