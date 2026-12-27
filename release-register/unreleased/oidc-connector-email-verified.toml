@@ -1,0 +1,19 @@
+title    = "An OIDC sign-in's email counts as verified only when the upstream asserts email_verified for a sub prefix the connector allowlists"
+pr       = "self"
+classes  = ["additive"]
+surfaces = ["http"]
+status   = "signal-only"
+body = '''
+What changed: `/oauth/oidc/callback` sets `email_verified` on the principal resolve and on the
+minted token's claims to true only when the verified `id_token` carries `email_verified: true` (the
+boolean; an absent claim or any other value is false) and its `sub` starts with one of the active
+connector's `verified_email_sub_prefixes`. Otherwise it is false. The `sub` passes through
+unchanged either way.
+
+Who observes: people signing in through an active OIDC connector. A sign-in whose subject is
+already linked resolves to its profile whatever the email says. A sign-in whose subject has no link
+yet joins the profile holding the same verified address only when its email counts as verified;
+otherwise it gets a new profile. A connector with no prefixes believes no upstream
+`email_verified`. With no active connector nothing changes.
+Release relevance: signal-only (the OIDC sign-in is itself unreleased).
+'''

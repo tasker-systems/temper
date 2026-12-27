@@ -555,6 +555,29 @@ pub enum Commands {
     /// confidence, and replay-sufficient payload. An element you cannot read (or that
     /// does not exist) yields an empty trail, never an error. For the newest position of
     /// many elements in one call, use `temper graph positions`.
+    ///
+    /// A resource's trail holds the events that name the resource itself, so its last
+    /// event id and its event count move only on: the resource's create, update,
+    /// finalize, reblock, move, reassignment and delete (`resource_created`,
+    /// `resource_updated`, `resource_finalized`, `resource_reblocked`,
+    /// `resource_rehomed`, `resource_departed`, `resource_reassigned`,
+    /// `resource_deleted`); a write to one of its content blocks (`block_created`,
+    /// `block_mutated`, `block_provenance_annotated`, `citation_audited`); a property
+    /// write on it, an `open_meta` or managed key set or cleared (`property_set`,
+    /// `property_unset`) or a facet set (`property_asserted`); and a data artifact
+    /// committed on it (`data_artifact_committed`).
+    ///
+    /// An edge is its own element. Asserting, retyping, reweighting or retracting an
+    /// edge, or setting or retracting one of its facets (`property_retracted`), moves
+    /// the edge's trail (`temper trail edge <id>`) and leaves the trails of the
+    /// resources it connects unchanged.
+    ///
+    /// Blob, context, shape and cognitive-map events, administrative events and
+    /// received webhooks are on no resource's trail. So a cognitive map's charter
+    /// resource, which cognitive-map events create and rewrite, shows neither act on
+    /// its trail. Of the administrative acts, only a field scrub moves a resource's
+    /// trail: it clears the field with the ordinary `resource_updated`, `property_set`
+    /// and `property_unset` events.
     Trail {
         /// Which element to trail: `node` (a resource) or `edge` (a relationship).
         kind: CliElementKind,
@@ -2109,6 +2132,12 @@ pub enum AdminAction {
         #[command(subcommand)]
         action: AdminSamlAction,
     },
+    /// The upstream OpenID Connect sign-in connector: list, set and remove (system admin only;
+    /// each change is recorded on the admin ledger).
+    Oidc {
+        #[command(subcommand)]
+        action: AdminOidcAction,
+    },
     /// Register and rotate machine (client_credentials) principals
     Machine {
         #[command(subcommand)]
@@ -2643,6 +2672,42 @@ pub enum AdminSamlAction {
         /// Also check kb_saml_idp via psql (needs DATABASE_URL).
         #[arg(long)]
         db: bool,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum AdminOidcAction {
+    /// List the OIDC sign-in connectors. At most one is active.
+    List,
+    /// Create or replace a connector. Every value is written as given. The upstream client secret
+    /// is not an argument: it is set in the deployment's environment.
+    Set {
+        /// The connector's key: lowercase letters, digits and hyphens.
+        connector_key: String,
+        /// The upstream issuer, exactly as its id_tokens carry `iss` (trailing slash included).
+        #[arg(long)]
+        issuer: String,
+        /// The client id this instance presents to the upstream.
+        #[arg(long)]
+        client_id: String,
+        /// The provider tag the connector's subjects resolve under. Must equal the deployment's
+        /// AUTH_PROVIDER_NAME.
+        #[arg(long)]
+        provider_tag: String,
+        /// A `sub` prefix whose upstream `email_verified: true` is believed (repeatable). None
+        /// given believes no upstream email assertion.
+        #[arg(long = "verified-email-prefix")]
+        verified_email_prefixes: Vec<String>,
+        /// Make this the active connector. Without it the connector is written inactive: editing
+        /// a staged connector never activates it by omission, and editing the active connector
+        /// without `--active` deactivates it.
+        #[arg(long)]
+        active: bool,
+    },
+    /// Remove a connector.
+    Remove {
+        /// The connector's key.
+        connector_key: String,
     },
 }
 

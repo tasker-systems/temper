@@ -364,6 +364,8 @@ pub async fn snapshot(pool: &PgPool) -> Result<LedgerSnapshot> {
             | EventKind::TeamLifecycleChanged
             // A SAML group mapping act: the same posture.
             | EventKind::SamlGroupMappingChanged
+            // An OIDC connector act: the same posture.
+            | EventKind::OidcConnectorChanged
             // The public_within records: the same posture.
             | EventKind::TeamPublicWithinChanged
             | EventKind::PublicWithinEffectChanged
@@ -1205,6 +1207,9 @@ pub async fn replay(pool: &PgPool, snap: &LedgerSnapshot) -> Result<()> {
             // A SAML group mapping act: the same posture. Replay rebuilds no SAML configuration;
             // kb_saml_group_mappings is not one of its input tables.
             | EventKind::SamlGroupMappingChanged
+            // An OIDC connector act: the same posture. kb_oidc_idp is not one of replay's input
+            // tables.
+            | EventKind::OidcConnectorChanged
             // The public_within records: the same posture. Row STATE is replayed from the
             // kb_team_public_within input table; the forbid rides kb_teams, which replay does not
             // rebuild from events either.

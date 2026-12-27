@@ -1,0 +1,54 @@
+// The OIDC upstream's per-flow secrets on `kb_oauth_flow`: the nonce and PKCE verifier this
+// authorization server presents to the upstream provider. Written at /oauth/oidc/login, read at
+// /oauth/oidc/callback, and cleared by `bindCodeToFlow` when the flow's code is bound.
+import type { NeonClient } from "../db.js";
+
+export interface UpstreamSecrets {
+  nonce: string;
+  codeVerifier: string;
+}
+
+/** The client a stamped flow was started for. */
+export interface StampedFlow {
+  clientId: string;
+  redirectUri: string;
+}
+
+/**
+ * Stamps a fresh nonce and PKCE verifier on a live `pending_oidc` flow and answers the client the
+ * flow was started for. Answers `null` when no such flow exists: the relay state is unknown or
+ * expired, or the flow is a SAML flow or has already been bound. A second visit replaces the first
+ * visit's secrets, so only the newest upstream round trip can complete.
+ */
+export async function stampUpstreamSecrets(
+  db: NeonClient,
+  relayState: string,
+  secrets: UpstreamSecrets,
+): Promise<StampedFlow | null> {
+  const rows = await db`
+    UPDATE kb_oauth_flow
+    SET upstream_nonce = ${secrets.nonce}, upstream_code_verifier = ${secrets.codeVerifier}
+    WHERE relay_state = ${relayState} AND status = 'pending_oidc' AND expires_at > now()
+    RETURNING client_id, redirect_uri
+  `;
+  const row = rows[0] as { client_id: string; redirect_uri: string } | undefined;
+  return row ? { clientId: row.client_id, redirectUri: row.redirect_uri } : null;
+}
+
+/**
+ * The secrets stamped on a live `pending_oidc` flow, or `null` when there is no such flow or it
+ * was never stamped.
+ */
+export async function readUpstreamSecrets(
+  db: NeonClient,
+  relayState: string,
+): Promise<UpstreamSecrets | null> {
+  const rows = await db`
+    SELECT upstream_nonce, upstream_code_verifier
+    FROM kb_oauth_flow
+    WHERE relay_state = ${relayState} AND status = 'pending_oidc' AND expires_at > now()
+      AND upstream_nonce IS NOT NULL AND upstream_code_verifier IS NOT NULL
+  `;
+  const row = rows[0] as { upstream_nonce: string; upstream_code_verifier: string } | undefined;
+  return row ? { nonce: row.upstream_nonce, codeVerifier: row.upstream_code_verifier } : null;
+}
