@@ -1,0 +1,30 @@
+title    = "The CLI renews its sign-in once when the API refuses an unexpired access token"
+pr       = "self"
+classes  = ["behavioral"]
+surfaces = ["clients"]
+status   = "signal-only"
+body = '''
+What changed: when the API answers `401` to a command using a stored sign-in that holds a refresh
+token, the CLI renews that sign-in and sends the request again with the new token. Before, a
+stored sign-in was renewed only when its access token was within five minutes of expiry, so an
+instance that changed its signing key left the CLI answering "not authenticated" until the token
+expired or `temper auth login` was run.
+
+- One renewal per command. A renewed token that is refused in turn is not renewed again.
+- Reads and writes are both sent again: a `401` applied nothing.
+- A sign-in another command has already renewed is used as it is, without a second renewal.
+- The refresh token goes only where an ordinary refresh would send it. A sign-in from a server
+  the instance no longer uses sends nothing, and the answer is "the sign-in server for this
+  instance has changed — run `temper auth login` to sign in again".
+- Any other renewal that fails leaves the API's refusal as the answer and the stored sign-in as
+  it was.
+
+Unchanged: `TEMPER_TOKEN` (no refresh token), `TEMPER_AUTH=ambient` and `TEMPER_M2M_*`.
+
+Rust client: `config::build_client_from` builds clients that do this. A `TemperClient` from any
+other constructor does not.
+
+Witnesses: `crates/temper-client/tests/renew_refused_token_test.rs`.
+
+Who observes: people signed in with `temper auth login`. Release relevance: signal-only.
+'''

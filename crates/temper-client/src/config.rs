@@ -94,7 +94,9 @@ pub fn oauth_config(config: &TemperConfig) -> crate::error::Result<crate::login:
 /// When the store resolves a current [`crate::auth::StoredAuth`], its access
 /// token is set as a request-path override on the underlying `HttpClient`,
 /// except over a store that mints ([`crate::auth::TokenStore::mints_on_load`]),
-/// which the client reads for every request instead. The store is still held
+/// which the client reads for every request instead. A stored grant that carries
+/// a refresh token is renewed once when the API refuses its access token, and
+/// the refused request is sent again. The store is still held
 /// for refresh / logout / status, so cloud sessions never reach for a disk
 /// fallback.
 pub fn build_client_from(
@@ -105,6 +107,11 @@ pub fn build_client_from(
     let url = validated_api_url(config)?;
     let auth = store.load()?;
     let device_id = auth.as_ref().and_then(|a| a.device_id.clone());
+
+    let renewable = !store.mints_on_load()
+        && auth
+            .as_ref()
+            .is_some_and(|auth| auth.refresh_token.is_some());
 
     // A store that mints is read for every request, so a token it re-mints reaches the wire.
     let client = if store.mints_on_load() {
@@ -122,6 +129,7 @@ pub fn build_client_from(
     };
 
     let client = match oauth_config(config) {
+        Ok(oauth) if renewable => client.with_oauth(oauth).renewing_refused_tokens(),
         Ok(oauth) => client.with_oauth(oauth),
         Err(e) => {
             tracing::debug!("OAuth config not available: {e}");

@@ -1093,6 +1093,41 @@ async fn valid_token(
     Ok(auth.access_token.expose_secret().to_string())
 }
 
+/// Renew a stored grant whose access token the API answered `401`, whatever its expiry says.
+///
+/// `refused` is the access token the refused request carried. Returns the token to send instead,
+/// or `None` when this store has none to offer: nothing stored, or no refresh token. A stored
+/// token that is no longer `refused` was replaced by another command, and is returned as it is
+/// without presenting the refresh token again.
+///
+/// The refresh token goes only where [`get_valid_token_for`] would send it, so a credential from
+/// a sign-in server the instance no longer uses is [`ClientError::SignInServerChanged`].
+pub(crate) async fn renew_refused(
+    store: &dyn TokenStore,
+    oauth: &crate::login::OAuthConfig,
+    refused: &str,
+) -> Result<Option<String>> {
+    use secrecy::ExposeSecret;
+
+    let _refresh_lock = store.lock_refresh()?;
+    let Some(auth) = store.load()? else {
+        return Ok(None);
+    };
+    let stored = auth.access_token.expose_secret();
+    if stored != refused && !auth.is_expired() {
+        return Ok(Some(stored.to_string()));
+    }
+    if auth.refresh_token.is_none() {
+        return Ok(None);
+    }
+    let token_url = match oauth.instance_url.as_deref() {
+        Some(instance_url) => refresh_endpoint(&auth, instance_url, &oauth.token_url).await?,
+        None => oauth.token_url.clone(),
+    };
+    let renewed = refresh_token(store, &auth, &token_url, &oauth.client_id).await?;
+    Ok(Some(renewed.access_token.expose_secret().to_string()))
+}
+
 /// Where `auth`'s refresh token may go, read from the instance at `instance_url`.
 async fn refresh_endpoint(
     auth: &StoredAuth,
