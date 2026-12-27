@@ -54,4 +54,17 @@ describe('applySecurityHeaders', () => {
 
 		expect(names).not.toContain('content-security-policy');
 	});
+
+	/**
+	 * Two controls meet here. Under `no-referrer` a browser sends `Origin: null` on a plain form POST
+	 * even to the page's own origin, and the origin guard (`./csrf`) refuses `null`, so every form
+	 * this app submits without `use:enhance` answers 403. The other half of the assertion is what the
+	 * header is for: neither value sends a referrer to another origin.
+	 */
+	it('keeps the origin on this app\u2019s own form posts and sends no referrer elsewhere', () => {
+		const policy = new Map(SECURITY_HEADERS).get('referrer-policy');
+
+		expect(policy).not.toBe('no-referrer');
+		expect(policy).toBe('same-origin');
+	});
 });

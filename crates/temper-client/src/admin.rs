@@ -23,6 +23,9 @@ use temper_core::types::erasure::{
     ResourceErasureExecuteResponse, ResourceErasureSurvey, ResourceErasureSurveyRequest,
     RetentionCategory, RetentionPolicies, RetentionPolicySet,
 };
+use temper_core::types::oidc_connector::{
+    OidcConnectors, RemoveOidcConnectorOutcome, SetOidcConnectorOutcome, SetOidcConnectorRequest,
+};
 use temper_core::types::reblock::{ReblockReceipt, ReblockRequest};
 use temper_core::types::saml_mapping::{
     CreateSamlGroupMappingOutcome, CreateSamlGroupMappingRequest, RemoveSamlGroupMappingOutcome,
@@ -497,6 +500,49 @@ impl<'a> AdminClient<'a> {
         let op = &ops::ADMIN_REMOVE_SAML_GROUP_MAPPING;
         let path = op.path(&[])?;
         let req = self.http.request(op, &path).query(params);
+        self.http
+            .send_json(&op.method(), &path, req, token.as_deref())
+            .await
+    }
+
+    /// Every upstream OIDC sign-in connector (system admin only).
+    pub async fn list_oidc_connectors(&self) -> Result<OidcConnectors> {
+        let token = self.http.resolve_token()?;
+        let op = &ops::ADMIN_LIST_OIDC_CONNECTORS;
+        let path = op.path(&[])?;
+        let req = self.http.request(op, &path);
+        self.http
+            .send_json(&op.method(), &path, req, token.as_deref())
+            .await
+    }
+
+    /// Create or replace the OIDC sign-in connector `connector_key` (system admin only). The
+    /// provider tag must equal the deployment's `AUTH_PROVIDER_NAME`, and activating a connector
+    /// while another is active is refused. Recorded as `oidc_connector_changed`.
+    pub async fn set_oidc_connector(
+        &self,
+        connector_key: &str,
+        body: &SetOidcConnectorRequest,
+    ) -> Result<SetOidcConnectorOutcome> {
+        let token = self.http.resolve_token()?;
+        let op = &ops::ADMIN_SET_OIDC_CONNECTOR;
+        let path = op.path(&[&connector_key])?;
+        let req = self.http.request(op, &path).json(body);
+        self.http
+            .send_json(&op.method(), &path, req, token.as_deref())
+            .await
+    }
+
+    /// Remove the OIDC sign-in connector `connector_key` (system admin only). Recorded as
+    /// `oidc_connector_changed`.
+    pub async fn remove_oidc_connector(
+        &self,
+        connector_key: &str,
+    ) -> Result<RemoveOidcConnectorOutcome> {
+        let token = self.http.resolve_token()?;
+        let op = &ops::ADMIN_REMOVE_OIDC_CONNECTOR;
+        let path = op.path(&[&connector_key])?;
+        let req = self.http.request(op, &path);
         self.http
             .send_json(&op.method(), &path, req, token.as_deref())
             .await
