@@ -63,6 +63,20 @@ pub enum ClientError {
     #[error("token expired")]
     TokenExpired,
 
+    /// The stored credential came from a sign-in server this instance no longer uses, so its
+    /// refresh token is not sent anywhere. Holds in either direction of a change of sign-in
+    /// server; the remedy is the same.
+    #[error("the sign-in server for this instance has changed — run `temper auth login` to sign in again")]
+    SignInServerChanged,
+
+    /// The instance's description of its sign-in server could not be read or did not pass the
+    /// checks it must. Nothing was sent and the stored credential is untouched; trying again
+    /// later may succeed.
+    #[error(
+        "could not read this instance's sign-in server from {url}: {reason}; try again shortly"
+    )]
+    SignInServerUnreadable { url: String, reason: String },
+
     /// The token endpoint in `TEMPER_M2M_TOKEN_URL` refused the machine credential with a `4xx`.
     /// `code` is the RFC 6749 `error` it named, when it named one; nothing else of its answer is
     /// kept.
