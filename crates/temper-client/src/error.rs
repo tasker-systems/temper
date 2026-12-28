@@ -343,8 +343,8 @@ fn machine_token_refused_text(message: Option<&str>) -> String {
         return "the machine credential in TEMPER_M2M_* belongs to a sign-in service this \
                 instance no longer uses — get a new credential from the instance's operator, and \
                 set TEMPER_M2M_CLIENT_ID, TEMPER_M2M_CLIENT_SECRET and TEMPER_M2M_TOKEN_URL from \
-                it"
-        .to_owned();
+                it, with TEMPER_M2M_AUDIENCE if it names one"
+            .to_owned();
     }
     let cause = message.map(|m| format!(": {m}")).unwrap_or_default();
     format!(

@@ -64,8 +64,8 @@ CLI's: a token you hand it, a token store, a machine credential it mints from, o
   [contract](https://github.com/tasker-systems/temper/blob/main/tests/contracts/m2m-token-request.json)
   pins, and holds it in memory. The client reads the store for every request and retry, minting
   again when the token is within a minute of expiry. On a 401 it mints once more and sends the
-  request again, unless the refusal names the machine principal itself or the request's body
-  cannot be sent twice. A mint the token endpoint refuses is `ClientError::MachineCredentialRefused`,
+  request again, unless the refusal names the machine principal itself, or says the
+  credential's issuer is retired, or the request's body cannot be sent twice. A mint the token endpoint refuses is `ClientError::MachineCredentialRefused`,
   and a refusal of a minted token that stands is `ClientError::MachineTokenRefused`. A mint blocks
   the calling thread (the store's `load` is synchronous), so serve a test token endpoint from a
   runtime other than the caller's. The two mint paths are tabled in

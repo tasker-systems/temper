@@ -366,7 +366,7 @@ to its on-disk token store. Under a machine set each `temper` process mints its 
 the `client_credentials` grant and holds it in memory only. It reads the token again for every
 request and retry, minting again when the token is within a minute of expiry. On a `401` it
 mints once more and sends the request again, unless the refusal names the machine principal
-itself or the request's body cannot be sent twice. `temper auth login`, `logout`, `token` and
+itself, or says the credential's issuer is retired, or the request's body cannot be sent twice. `temper auth login`, `logout`, `token` and
 `export-token` refuse, as there is no local grant to manage.
 
 The Rust client has no single selector over the four rules; it has their parts.
