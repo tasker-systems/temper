@@ -182,6 +182,7 @@ async fn setup_slack_app_with(
             audience: common::TEST_AUDIENCE.to_string(),
             mcp_audience: common::TEST_AUDIENCE.to_string(),
             mode,
+            retired_issuers: Vec::new(),
         },
         auth_provider_name: PROVIDER.to_string(),
         cors_origins: vec![],
