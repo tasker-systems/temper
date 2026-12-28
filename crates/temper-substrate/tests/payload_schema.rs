@@ -53,6 +53,7 @@ fn payload_schemas_match_snapshots() {
     check::<p::GrantCreated>("grant_created");
     check::<p::GrantRevoked>("grant_revoked");
     check::<p::SlackPrincipalDisconnected>("slack_principal_disconnected");
+    check::<p::SlackVaultRetire>("slack_vault_retire");
     check::<p::PrincipalStandingChanged>("principal_standing_changed");
     check::<p::PrincipalGovernanceChanged>("principal_governance_changed");
     check::<p::SubscriptionDeliveryDisposed>("subscription_delivery_disposed");
@@ -248,6 +249,10 @@ fn the_migration_literal_matches_the_committed_fixture() {
         (
             "20261222000010_oidc_connector.sql",
             &["oidc_connector_changed.v1.schema.json"],
+        ),
+        (
+            "20261222000030_slack_vault_retire.sql",
+            &["slack_vault_retire.v1.schema.json"],
         ),
     ] {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../migrations/");

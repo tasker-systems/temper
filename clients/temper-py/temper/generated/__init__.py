@@ -522,6 +522,8 @@ __all__ = [
     "SlackDisconnectResponse",
     "SlackDisconnectedPrincipal",
     "SlackRevocationTally",
+    "SlackVaultRetireRequest",
+    "SlackVaultRetireResponse",
     "SliceRequest",
     "SortOrder",
     "StageDisposition",
@@ -1087,6 +1089,8 @@ from temper.generated.models.slack_disconnect_request import SlackDisconnectRequ
 from temper.generated.models.slack_disconnect_response import SlackDisconnectResponse as SlackDisconnectResponse
 from temper.generated.models.slack_disconnected_principal import SlackDisconnectedPrincipal as SlackDisconnectedPrincipal
 from temper.generated.models.slack_revocation_tally import SlackRevocationTally as SlackRevocationTally
+from temper.generated.models.slack_vault_retire_request import SlackVaultRetireRequest as SlackVaultRetireRequest
+from temper.generated.models.slack_vault_retire_response import SlackVaultRetireResponse as SlackVaultRetireResponse
 from temper.generated.models.slice_request import SliceRequest as SliceRequest
 from temper.generated.models.sort_order import SortOrder as SortOrder
 from temper.generated.models.stage_disposition import StageDisposition as StageDisposition

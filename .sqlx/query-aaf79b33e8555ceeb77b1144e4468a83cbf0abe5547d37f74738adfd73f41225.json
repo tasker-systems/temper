@@ -1,0 +1,46 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT id, slack_principal_id, rt_nonce, rt_ciphertext, updated_at\n          FROM kb_slack_grant_vault\n         WHERE updated_at < $1\n         ORDER BY random()\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "slack_principal_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "rt_nonce",
+        "type_info": "Bytea"
+      },
+      {
+        "ordinal": 3,
+        "name": "rt_ciphertext",
+        "type_info": "Bytea"
+      },
+      {
+        "ordinal": 4,
+        "name": "updated_at",
+        "type_info": "Timestamptz"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "aaf79b33e8555ceeb77b1144e4468a83cbf0abe5547d37f74738adfd73f41225"
+}

@@ -1144,8 +1144,9 @@ Administer Slack account links
 Usage: temper admin slack [OPTIONS] <COMMAND>
 
 Commands:
-  disconnect  Disconnect a Slack principal from its temper profile. Idempotent
-  help        Print this message or the help of the given subcommand(s)
+  disconnect    Disconnect a Slack principal from its temper profile. Idempotent
+  retire-vault  Retire vaulted Slack grants after the identity provider they came from is replaced
+  help          Print this message or the help of the given subcommand(s)
 
 Options:
       --vault <VAULT>      Path to vault (overrides TEMPER_VAULT and auto-detection)
@@ -1171,6 +1172,44 @@ Options:
       --embed-threads <N>  ONNX intra-op threads for embedding. `0` = let ONNX Runtime decide. Default: this machine's performance-core count (NOT its total core count — efficiency cores measurably slow the batch down). Precedence: --embed-threads → TEMPER_ONNX_INTRA_THREADS → detected → 1
       --color <COLOR>      Color output: auto | always | never (default: auto). Precedence: --color → TEMPER_COLOR → cli.color config → NO_COLOR → auto
   -h, --help               Print help
+```
+
+#### `temper admin slack retire-vault`
+
+```text
+Retire vaulted Slack grants after the identity provider they came from is replaced.
+
+Each refresh token last sealed before --sealed-before is revoked at --revoke-url under --client-id, then its vault row is deleted. The Slack identity links are kept, so each person stays linked and authorizes again on their next mention. --revoke-url must be one of the endpoints the operator approved in the server's SLACK_VAULT_RETIRE_REVOKE_URLS; any other is refused, on a dry run too, with nothing sent or recorded. A dry run unless --execute is given: it prints the counts and changes nothing. An executed run records the endpoint, client id and cutoff on the admin ledger before it sends any token. A revocation the endpoint does not answer with success keeps its grant, and a run stops starting revocations before the request time limit, so running again finishes the job. A success answer is all the run can see: an endpoint that did not issue a token may answer success for it too, and the grant is then deleted while its token stays live. Name only the provider that issued the grants. Never prints a token.
+
+Usage: temper admin slack retire-vault [OPTIONS] --revoke-url <REVOKE_URL> --client-id <CLIENT_ID> --sealed-before <SEALED_BEFORE>
+
+Options:
+      --revoke-url <REVOKE_URL>
+          The identity provider's revocation endpoint, exactly as the server's SLACK_VAULT_RETIRE_REVOKE_URLS spells it. Redirects are not followed, and an HTML page in answer is a failed revocation
+
+      --vault <VAULT>
+          Path to vault (overrides TEMPER_VAULT and auto-detection)
+
+      --client-id <CLIENT_ID>
+          The client id the tokens were issued to
+
+      --format <FORMAT>
+          Output format: json | toon (default: toon on a TTY, json otherwise). Precedence: --format → TEMPER_FORMAT → cli.format config → TTY default
+
+      --embed-threads <N>
+          ONNX intra-op threads for embedding. `0` = let ONNX Runtime decide. Default: this machine's performance-core count (NOT its total core count — efficiency cores measurably slow the batch down). Precedence: --embed-threads → TEMPER_ONNX_INTRA_THREADS → detected → 1
+
+      --sealed-before <SEALED_BEFORE>
+          RFC 3339 cutoff, no later than now: only grants last sealed before it are retired
+
+      --color <COLOR>
+          Color output: auto | always | never (default: auto). Precedence: --color → TEMPER_COLOR → cli.color config → NO_COLOR → auto
+
+      --execute
+          Revoke and delete. Without it, nothing changes
+
+  -h, --help
+          Print help (see a summary with '-h')
 ```
 
 ### `temper admin team`

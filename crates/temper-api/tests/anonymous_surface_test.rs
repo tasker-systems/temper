@@ -336,6 +336,8 @@ fn slack_link_config() -> temper_services::config::SlackLinkConfig {
         )
         .expect("a 32-byte key"),
         retired_vault_keys: Default::default(),
+        vault_retire_revoke_urls:
+            temper_services::services::slack_vault_retire_service::ApprovedRevokeUrls::parse(""),
     }
 }
 
