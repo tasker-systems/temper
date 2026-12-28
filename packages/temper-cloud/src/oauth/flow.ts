@@ -25,6 +25,18 @@ function normalizeTimestamp(value: unknown): string {
   return value instanceof Date ? value.toISOString() : String(value);
 }
 
+/** How long a freshly-issued authorization code stays redeemable at /oauth/token. */
+export const CODE_TTL_SECONDS = 300;
+
+/** How long a pending flow (awaiting the IdP round-trip) stays valid. */
+export const PENDING_FLOW_TTL_SECONDS = 600;
+
+/**
+ * Which upstream a pending flow awaits: the SAML ACS binds only `pending_saml` flows and the OIDC
+ * callback only `pending_oidc` ones.
+ */
+export type PendingStatus = "pending_saml" | "pending_oidc";
+
 export interface CreatePendingFlowParams {
   relayState: string;
   clientId: string;
@@ -34,16 +46,19 @@ export interface CreatePendingFlowParams {
   oauthState: string;
   audience: string;
   expiresAt: Date;
+  /** The upstream the flow awaits. Defaults to `pending_saml`. */
+  pendingStatus?: PendingStatus;
 }
 
-/** Creates a pending OAuth flow row awaiting the SAML ACS callback to bind a code. */
+/** Creates a pending OAuth flow row awaiting its upstream's callback to bind a code. */
 export async function createPendingFlow(db: NeonClient, p: CreatePendingFlowParams): Promise<void> {
   await db`
     INSERT INTO kb_oauth_flow (
       relay_state, status, client_id, redirect_uri, code_challenge,
       code_challenge_method, oauth_state, audience, expires_at
     ) VALUES (
-      ${p.relayState}, 'pending_saml', ${p.clientId}, ${p.redirectUri}, ${p.codeChallenge},
+      ${p.relayState}, ${p.pendingStatus ?? "pending_saml"}, ${p.clientId}, ${p.redirectUri},
+      ${p.codeChallenge},
       ${p.codeChallengeMethod}, ${p.oauthState}, ${p.audience}, ${p.expiresAt.toISOString()}
     )
   `;
@@ -59,6 +74,8 @@ export interface BindCodeToFlowArgs {
    * the chain is bounded by its absolute lifetime alone until a rotation re-resolves it.
    */
   profileId: string | null;
+  /** The status the flow must be in: the binding callback's upstream. Defaults to `pending_saml`. */
+  pendingStatus?: PendingStatus;
 }
 
 export interface BindCodeToFlowResult {
@@ -68,9 +85,10 @@ export interface BindCodeToFlowResult {
 
 /**
  * Atomically binds a freshly-minted one-time authorization code to a pending
- * flow (found by `relayState`), moving it from `pending_saml` to
- * `code_issued`. Throws if there is no matching pending flow (unknown
- * relay_state, the flow was already bound, or the pending flow's
+ * flow (found by `relayState`), moving it from `args.pendingStatus` to
+ * `code_issued` and clearing any upstream nonce and verifier it held. Throws if
+ * there is no matching pending flow (unknown relay_state, a flow awaiting the
+ * other upstream, the flow was already bound, or the pending flow's
  * `expires_at` has already passed).
  */
 export async function bindCodeToFlow(
@@ -84,8 +102,11 @@ export async function bindCodeToFlow(
         claims = ${JSON.stringify(args.claims)}::jsonb,
         status = 'code_issued',
         profile_id = ${args.profileId},
-        expires_at = ${args.expiresAt.toISOString()}
-    WHERE relay_state = ${relayState} AND status = 'pending_saml' AND expires_at > now()
+        expires_at = ${args.expiresAt.toISOString()},
+        upstream_nonce = NULL,
+        upstream_code_verifier = NULL
+    WHERE relay_state = ${relayState} AND status = ${args.pendingStatus ?? "pending_saml"}
+      AND expires_at > now()
     RETURNING redirect_uri, oauth_state
   `;
   const row = rows[0] as { redirect_uri: string; oauth_state: string } | undefined;
