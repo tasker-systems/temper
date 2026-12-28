@@ -1,0 +1,24 @@
+title    = "A token from an issuer listed in AUTH_RETIRED_ISSUERS is refused with how to sign in again"
+pr       = "self"
+classes  = ["additive", "behavioral"]
+surfaces = ["http", "mcp"]
+status   = "signal-only"
+body = '''
+What changed: a new optional environment variable, `AUTH_RETIRED_ISSUERS` (comma-separated issuer
+URLs), read by the API and the MCP edge through the shared auth-identity parse. When a bearer's
+`kid` names no published key and its unverified `iss` (in the claims, or replicated in the JWT
+header) is one of those issuers, the 401 body says how to sign in again instead of the generic
+refusal. On the API it is the usual `UNAUTHORIZED` envelope on every path that refuses the
+request before identity, bearer routes, signature and cron doors and unmatched paths alike, and
+the "unavailable" answer still wins while the key store cannot be read. On the MCP edge the
+`WWW-Authenticate` challenge is unchanged and the span's `auth_failure` reads `retired_issuer`.
+The match chooses the message only: the token is refused exactly as before. Boot refuses an entry
+that is not an http(s) URL with a host, or that equals `AUTH_ISSUER`.
+
+Who observes: callers presenting a token from a listed issuer, on an instance that sets the
+variable. Without it every response is byte-identical to before. Witnesses:
+`retired_issuer_refusal_test` in temper-api and temper-mcp-server. Rust hosts:
+temperkb-auth's `AuthConfig` gains `retired_issuers`, so a struct literal adds the field.
+
+Release relevance: signal-only.
+'''
