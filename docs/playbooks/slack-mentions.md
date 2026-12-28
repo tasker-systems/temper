@@ -98,7 +98,7 @@ identity provider you have replaced. It can be set only here, never through the 
 
 | Variable | What it is |
 |---|---|
-| `SLACK_VAULT_RETIRE_REVOKE_URLS` | Comma-separated revocation endpoints, each a full URL, e.g. `https://old-idp.example.com/oauth/revoke`: `https` (or `http` on a loopback host), with no credentials, query or fragment. `--revoke-url` must equal one of them exactly. Unset, every run is refused, a dry run included, and nothing is sent or recorded. One malformed entry refuses every run too, with an error in the boot log. Not secret. Remove it when you are done. |
+| `SLACK_VAULT_RETIRE_REVOKE_URLS` | Comma-separated revocation endpoints, each a full URL, e.g. `https://old-idp.example.com/oauth/revoke`: `https` (or `http` on a loopback host), with no credentials, query or fragment. `--revoke-url` must equal one of them exactly. Unset, every run is refused, a dry run included, and nothing is sent or recorded. One malformed entry refuses every run too, with an error in the boot log. List only the provider that issued the stored grants: another provider may answer success for a token it never issued, and the grant is then deleted while its token stays live. Not secret. Remove it when you are done. |
 
 A fifth secret gates the **mint** (vending an access token acting as the
 mentioning human) and is deliberately *not* part of the all-or-nothing four, so

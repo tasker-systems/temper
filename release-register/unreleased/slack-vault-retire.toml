@@ -24,7 +24,9 @@ admin ledger; if that record cannot be written, nothing is sent. A revocation th
 not answer with success, or answers with an HTML page, keeps its grant, as does a grant that
 will not open under the configured vault key, was resealed while the run worked, or whose
 delete waited more than two seconds for a lock. A run stops starting revocations before the
-request time limit and reports how many it did not reach; running again finishes the job. The
+request time limit and reports how many it did not reach; running again finishes the job. A
+retired grant is one whose endpoint answered success. An endpoint that did not issue a token may
+answer success for it too, so list only the provider that issued the grants. The
 response carries no token and no Slack principal.
 
 The records are one admin event type, `slack_vault_retire` (migration `20261222000030`,

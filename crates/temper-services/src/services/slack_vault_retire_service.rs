@@ -250,9 +250,10 @@ pub async fn retire_vault_grants(
             refresh_token,
         )
         .await;
-        if revoked.is_err() {
+        if let Err(error) = revoked {
             tracing::warn!(
                 vault_row = %grant.id,
+                %error,
                 "slack vault retire: the revocation endpoint did not answer success; the grant \
                  is kept, and a rerun retries it"
             );

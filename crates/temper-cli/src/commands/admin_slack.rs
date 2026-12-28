@@ -97,7 +97,9 @@ pub async fn retire_vault_remote(
     }
     if out.changed > 0 {
         crate::output::warning(format!(
-            "{} grant(s) were resealed or removed while the run worked; this run left them alone.",
+            "{} grant(s) were sent for revocation but not deleted: each was resealed or removed \
+             while the run worked, or its delete waited too long for a lock. Run again to finish \
+             any that remain.",
             out.changed
         ));
     }

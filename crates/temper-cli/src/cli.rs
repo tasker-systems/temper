@@ -2426,8 +2426,10 @@ pub enum AdminSlackAction {
     /// --execute is given: it prints the counts and changes nothing. An executed run records the
     /// endpoint, client id and cutoff on the admin ledger before it sends any token. A revocation
     /// the endpoint does not answer with success keeps its grant, and a run stops starting
-    /// revocations before the request time limit, so running again finishes the job. Never prints
-    /// a token.
+    /// revocations before the request time limit, so running again finishes the job. A success
+    /// answer is all the run can see: an endpoint that did not issue a token may answer success for
+    /// it too, and the grant is then deleted while its token stays live. Name only the provider
+    /// that issued the grants. Never prints a token.
     RetireVault {
         /// The identity provider's revocation endpoint, exactly as the server's
         /// SLACK_VAULT_RETIRE_REVOKE_URLS spells it. Redirects are not followed, and an HTML page
