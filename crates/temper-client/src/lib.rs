@@ -181,6 +181,15 @@ impl TemperClient {
         self
     }
 
+    /// Renew the stored grant once when the API refuses its access token. Does nothing without
+    /// OAuth config, which says where a refresh goes.
+    pub(crate) fn renewing_refused_tokens(mut self) -> Self {
+        if let Some(oauth) = self.oauth_config.clone() {
+            self.http = self.http.renewing_refused_tokens(self.store.clone(), oauth);
+        }
+        self
+    }
+
     /// Attach constructor-level default headers to the underlying transport —
     /// appended to every request this client sends, riding retries in one place.
     /// The relay's service credential and attribution carrier ride here
