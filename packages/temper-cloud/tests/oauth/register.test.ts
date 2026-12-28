@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NeonClient } from "../../src/db.js";
 
 // The handler under test lands with this commit; importing it before it exists is the
@@ -44,11 +44,15 @@ describe("handleClientRegistration (AS-mode /oauth/clients)", () => {
   const originalAsIssuer = process.env.AS_ISSUER;
   const originalMcpClientId = process.env.MCP_CLIENT_ID;
   const originalAsClients = process.env.AS_CLIENTS;
+  const originalConnectEnabled = process.env.AS_DCR_CONNECT_ENABLED;
 
   beforeEach(() => {
     process.env.AS_ISSUER = "https://as.example.com";
     delete process.env.MCP_CLIENT_ID;
     delete process.env.AS_CLIENTS;
+    // Connect-class registration is opt-in; the cases below that register one turn it on, and
+    // "Connect class, closed by default" covers the instance that has not.
+    process.env.AS_DCR_CONNECT_ENABLED = "true";
   });
 
   afterEach(() => {
@@ -56,6 +60,7 @@ describe("handleClientRegistration (AS-mode /oauth/clients)", () => {
       ["AS_ISSUER", originalAsIssuer],
       ["MCP_CLIENT_ID", originalMcpClientId],
       ["AS_CLIENTS", originalAsClients],
+      ["AS_DCR_CONNECT_ENABLED", originalConnectEnabled],
     ] as const) {
       if (value === undefined) {
         delete process.env[name];
@@ -123,6 +128,101 @@ describe("handleClientRegistration (AS-mode /oauth/clients)", () => {
 
     expect(res.status).toBe(400);
     expect(res.body.error).toBe("invalid_client_metadata");
+  });
+
+  describe("Connect class, closed by default", () => {
+    /** A db that records every query it is handed, so a refusal can be shown to write nothing. */
+    function recordingDb(): { db: NeonClient; calls: number } {
+      const state = { calls: 0 };
+      const db = (async () => {
+        state.calls += 1;
+        return [];
+      }) as unknown as NeonClient;
+      return {
+        db,
+        get calls() {
+          return state.calls;
+        },
+      };
+    }
+
+    it.each([
+      ["unset", undefined],
+      ["empty", ""],
+      ["false", "false"],
+      ["0", "0"],
+      ["an unrecognized value", "yes please"],
+    ])(
+      "refuses with 400 and touches no table when AS_DCR_CONNECT_ENABLED is %s",
+      async (_label, value) => {
+        if (value === undefined) {
+          delete process.env.AS_DCR_CONNECT_ENABLED;
+        } else {
+          process.env.AS_DCR_CONNECT_ENABLED = value;
+        }
+        const rec = recordingDb();
+        const res = await register(CONNECT_BODY, rec.db);
+
+        expect(res.status).toBe(400);
+        expect(res.body.error).toBe("invalid_client_metadata");
+        expect(res.body.client_id).toBeUndefined();
+        expect(res.body.client_secret).toBeUndefined();
+        expect(rec.calls).toBe(0);
+      },
+    );
+
+    it("logs an unrecognized value as an error naming the variable, never its value", async () => {
+      const { logger } = await import("../../src/logger.js");
+      const spy = vi.spyOn(logger, "error").mockImplementation(() => undefined);
+      try {
+        process.env.AS_DCR_CONNECT_ENABLED = "yes please";
+        await register(CONNECT_BODY);
+        expect(spy).toHaveBeenCalledTimes(1);
+        expect(JSON.stringify(spy.mock.calls[0])).toContain("AS_DCR_CONNECT_ENABLED");
+        expect(JSON.stringify(spy.mock.calls[0])).not.toContain("yes please");
+
+        spy.mockClear();
+        process.env.AS_DCR_CONNECT_ENABLED = "false";
+        await register(CONNECT_BODY);
+        expect(spy).not.toHaveBeenCalled();
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it.each(["true", "TRUE", " 1 "])(
+      "registers when AS_DCR_CONNECT_ENABLED is %j",
+      async (value) => {
+        process.env.AS_DCR_CONNECT_ENABLED = value;
+        const rec = recordingDb();
+        const res = await register(CONNECT_BODY, rec.db);
+
+        expect(res.status).toBe(201);
+        expect(String(res.body.client_id)).toMatch(/^conn_/);
+        expect(rec.calls).toBe(1);
+      },
+    );
+
+    it("leaves MCP-compat registration unchanged whether or not the flag is set", async () => {
+      process.env.MCP_CLIENT_ID = "temper-mcp";
+      process.env.AS_CLIENTS = JSON.stringify({ "temper-mcp": ["http://127.0.0.1/callback"] });
+      const mcpBody = {
+        client_name: "Claude Code",
+        redirect_uris: ["http://localhost:53682/callback"],
+        grant_types: ["authorization_code", "refresh_token"],
+        token_endpoint_auth_method: "none",
+      };
+
+      delete process.env.AS_DCR_CONNECT_ENABLED;
+      const closed = await register(mcpBody);
+      process.env.AS_DCR_CONNECT_ENABLED = "true";
+      const open = await register(mcpBody);
+
+      expect(closed.status).toBe(201);
+      expect(closed.body.client_id).toBe("temper-mcp");
+      expect(closed.body.redirect_uris).toEqual(["http://localhost:53682/callback"]);
+      expect(closed.body).toEqual(open.body);
+    });
   });
 
   describe("MCP-compat class (the SAML-instance door keeps its old semantics)", () => {
