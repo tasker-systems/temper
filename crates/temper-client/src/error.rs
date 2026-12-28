@@ -54,7 +54,7 @@ pub enum ClientError {
     /// way. The fix lives in whatever attaches the credential in transit. `message` is the API's
     /// envelope message when it sent one.
     ///
-    /// A credential from a retired issuer ([`names_retired_issuer`]) is told to be replaced, and
+    /// A credential from a retired issuer is told to be replaced, and
     /// the API's sentence is left out: it is written for every kind of client.
     #[error("{}", ambient_refused_text(.message.as_deref()))]
     AmbientRefused { message: Option<String> },
@@ -92,7 +92,7 @@ pub enum ClientError {
     /// [`Self::NotAuthenticated`] because logging in writes a disk grant this mode never reads.
     /// `message` is the API's envelope message when it sent one.
     ///
-    /// A credential from a retired issuer ([`names_retired_issuer`]) is told to be replaced, and
+    /// A credential from a retired issuer is told to be replaced, and
     /// the API's sentence is left out: it is written for every kind of client.
     #[error("{}", machine_token_refused_text(.message.as_deref()))]
     MachineTokenRefused { message: Option<String> },
