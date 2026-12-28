@@ -73,6 +73,7 @@ fn payload_schemas_match_snapshots() {
     check::<p::TeamParentLinkChanged>("team_parent_link_changed");
     check::<p::TeamLifecycleChanged>("team_lifecycle_changed");
     check::<p::SamlGroupMappingChanged>("saml_group_mapping_changed");
+    check::<p::OidcConnectorChanged>("oidc_connector_changed");
     check::<p::TeamPublicWithinChanged>("team_public_within_changed");
     check::<p::PublicWithinEffectChanged>("public_within_effect_changed");
     check::<p::PublicWithinPolicyChanged>("public_within_policy_changed");
@@ -243,6 +244,10 @@ fn the_migration_literal_matches_the_committed_fixture() {
         (
             "20261202000020_edge_erasure_authority.sql",
             &["edge_erased.v1.schema.json"],
+        ),
+        (
+            "20261222000010_oidc_connector.sql",
+            &["oidc_connector_changed.v1.schema.json"],
         ),
     ] {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../migrations/");

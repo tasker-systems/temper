@@ -20,6 +20,14 @@ export interface AsMetadata {
    * `private_key_jwt` client auth or public machine clients, neither of which this AS ships.
    */
   client_id_metadata_document_supported: boolean;
+  /** OpenID Connect RP-Initiated Logout: `/oauth/logout` (`end-session.ts`). */
+  end_session_endpoint: string;
+  /**
+   * A temper extension: `true` says a client may POST `client_id` and `refresh_token` to
+   * `end_session_endpoint` server to server to end that token's refresh chain. A client reads it to
+   * decide whether to make that call; an issuer that does not advertise it is never sent a token.
+   */
+  temper_end_session_ends_refresh_chain: boolean;
 }
 
 /** RFC 8414 authorization-server metadata for the legacy Auth0-fronted instance (temperkb.io). */
@@ -36,7 +44,14 @@ export interface Auth0AsMetadata {
 }
 
 /**
- * Builds RFC 8414 metadata for the Temper AS itself. Trims a trailing slash from `issuer`.
+ * Builds RFC 8414 metadata for the Temper AS itself.
+ *
+ * `issuer` is `AS_ISSUER` verbatim, trailing slash or not. Three strings must be that one value:
+ * this document's `issuer`, the `iss` every token this AS mints carries (`mintAccessToken`), and
+ * the protected-resource metadata's `authorization_servers` entry (`discovery::authorization_server`
+ * in temper-mcp-server). RFC 8414 §3.3 has a client compare them as exact strings, so normalizing
+ * any one of them breaks discovery for strict clients. The endpoints are derived from the issuer
+ * with its trailing slashes trimmed, so each is single-slashed either way.
  *
  * `registration_endpoint` advertises the REAL dynamic-client-registration handler
  * (`api/oauth/clients.ts` → `src/oauth/register.ts`), not the Auth0-echo proxy at
@@ -52,14 +67,14 @@ export interface Auth0AsMetadata {
  * requesting `offline_access` gets a refresh token rather than re-authing on each access-token expiry.
  */
 export function buildAsMetadata(issuer: string): AsMetadata {
-  const iss = issuer.replace(/\/+$/, "");
+  const base = issuer.replace(/\/+$/, "");
 
   return {
-    issuer: iss,
-    authorization_endpoint: `${iss}/oauth/authorize`,
-    token_endpoint: `${iss}/oauth/token`,
-    registration_endpoint: `${iss}/oauth/clients`,
-    jwks_uri: `${iss}/oauth/jwks`,
+    issuer,
+    authorization_endpoint: `${base}/oauth/authorize`,
+    token_endpoint: `${base}/oauth/token`,
+    registration_endpoint: `${base}/oauth/clients`,
+    jwks_uri: `${base}/oauth/jwks`,
     scopes_supported: ["openid", "profile", "email", "offline_access"],
     response_types_supported: ["code"],
     // client_credentials (Phase B1): this AS mints machine tokens itself. Advertising it is not
@@ -70,6 +85,8 @@ export function buildAsMetadata(issuer: string): AsMetadata {
     // which `readClientCredentials` accepts in either form (Basic preferred, RFC 6749 §2.3.1).
     token_endpoint_auth_methods_supported: ["none", "client_secret_basic", "client_secret_post"],
     client_id_metadata_document_supported: false,
+    end_session_endpoint: `${base}/oauth/logout`,
+    temper_end_session_ends_refresh_chain: true,
   };
 }
 

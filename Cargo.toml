@@ -11,7 +11,7 @@ members = ["crates/*", "tests/e2e"]
 # and `repository`; everything else carries `publish = false` so server-side
 # internals cannot reach the registry by accident.
 [workspace.package]
-version = "0.6.6"
+version = "0.6.7"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/tasker-systems/temper"
@@ -26,13 +26,13 @@ repository = "https://github.com/tasker-systems/temper"
 # client's trace-context propagation names `features = ["telemetry"]` itself. temperkb-mcp, the
 # tool layer, publishes in the same lane as the closure, last in publish-crates.sh's order.
 [workspace.dependencies]
-temperkb-auth = { path = "crates/temper-auth", version = "0.6.6" }
-temperkb-client = { path = "crates/temper-client", version = "0.6.6", default-features = false }
-temperkb-core = { path = "crates/temper-core", version = "0.6.6" }
-temperkb-mcp = { path = "crates/temper-mcp", version = "0.6.6" }
-temperkb-principal = { path = "crates/temper-principal", version = "0.6.6" }
-temperkb-telemetry = { path = "crates/temper-telemetry", version = "0.6.6" }
-temperkb-workflow = { path = "crates/temper-workflow", version = "0.6.6" }
+temperkb-auth = { path = "crates/temper-auth", version = "0.6.7" }
+temperkb-client = { path = "crates/temper-client", version = "0.6.7", default-features = false }
+temperkb-core = { path = "crates/temper-core", version = "0.6.7" }
+temperkb-mcp = { path = "crates/temper-mcp", version = "0.6.7" }
+temperkb-principal = { path = "crates/temper-principal", version = "0.6.7" }
+temperkb-telemetry = { path = "crates/temper-telemetry", version = "0.6.7" }
+temperkb-workflow = { path = "crates/temper-workflow", version = "0.6.7" }
 
 [package]
 name = "temper-cloud"

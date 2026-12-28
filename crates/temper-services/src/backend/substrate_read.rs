@@ -1982,7 +1982,7 @@ pub async fn invocation_show_select(
     // an error rather than silently degrading to `None`.
     let disposition = match row.status.as_str() {
         "open" => None,
-        terminal => Some(Disposition::try_from(terminal).map_err(api_err)?),
+        terminal => Some(terminal.parse::<Disposition>().map_err(api_err)?),
     };
     Ok(Some(InvocationView {
         id: row.id,

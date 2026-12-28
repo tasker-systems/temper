@@ -12,12 +12,17 @@
  *   and MUST stay disjoint from `kb_machine_clients` — a DCR'd client is not a machine
  *   principal, holds no grants, and is refused at every Rust API gate (lookup-or-401) until the
  *   Phase 1 build binds invocation-envelope authority to it deliberately.
- * - **MCP-compat class** — authorization_code public clients with loopback redirects, the shape
- *   Claude Code/Desktop send on SAML instances. Since AS mode's metadata points
+ * - **MCP-compat class** — authorization_code clients: local ones with loopback redirects and
+ *   remote connectors with their own callback. Since AS mode's metadata points
  *   `registration_endpoint` here, this class must keep the thin proxy's semantics
  *   (`crates/temper-mcp/src/discovery.rs`): return the pre-registered `MCP_CLIENT_ID`, filter
  *   redirect_uris through the `AS_CLIENTS` allowlist with the RFC 8252 §7.3 loopback
  *   flexibility (`clients.ts`), mint nothing, return no secret.
+ *
+ * The Connect class is closed unless the instance sets `AS_DCR_CONNECT_ENABLED`
+ * (`connectClassEnabled`): closed, a Connect-class request is refused `invalid_client_metadata`
+ * before anything is written, and an existing `conn_` client cannot mint at `/oauth/token`. The
+ * MCP-compat class does not read the flag.
  *
  * Everything else is refused `invalid_client_metadata` — fail-closed, including the remote
  * redirect_uri case that `isRedirectUriAllowed` exists to prevent at `/oauth/authorize`.
@@ -33,7 +38,7 @@ import { hashToken, newOpaqueToken } from "./mint.js";
 /** The one redirect URI Vercel Connect uses; the provider docs require an exact match. */
 const CONNECT_CALLBACK = "https://connect.vercel.com/callback";
 
-/** Grants the server knows how to serve on a registered client. */
+/** Grants the server knows how to serve on a client it mints. */
 const KNOWN_GRANTS = new Set(["authorization_code", "refresh_token", "client_credentials"]);
 
 /** Confidential auth methods a Connect-class client may register with. */
@@ -68,32 +73,60 @@ function stringArray(value: unknown): string[] | null {
 type ClientClass = "connect" | "mcp-compat" | "refused";
 
 /**
+ * Whether this instance registers Connect-class clients and lets existing ones mint.
+ *
+ * `AS_DCR_CONNECT_ENABLED`, read on every call so both doors (`handleClientRegistration` and the
+ * `client_credentials` arm of `handleToken`) answer from the same value. `true` or `1` opens it,
+ * case-insensitive and whitespace-trimmed. Unset, empty, `false` or `0` keep it closed. Any other
+ * value also keeps it closed, and is logged as an error naming the variable, because an operator
+ * who wrote it meant something and the class stays shut until they say `true`.
+ */
+export async function connectClassEnabled(): Promise<boolean> {
+  const raw = process.env.AS_DCR_CONNECT_ENABLED?.trim().toLowerCase() ?? "";
+  if (raw === "true" || raw === "1") {
+    return true;
+  }
+  if (raw !== "" && raw !== "false" && raw !== "0") {
+    const { logger } = await import("../logger.js");
+    logger.error(
+      { variable: "AS_DCR_CONNECT_ENABLED" },
+      "AS_DCR_CONNECT_ENABLED is not one of true/false/1/0; Connect-class registration and minting stay closed",
+    );
+  }
+  return false;
+}
+
+/**
  * The load-bearing dispatch. A request's class decides whether a client is minted, echoed, or
- * refused — deciding it on `grant_types` plus auth method keeps the two populations apart
- * without trusting `client_name` (attacker-controlled in an unauthenticated registration).
- * Redirect URIs are NOT a class input: the proxy's incumbent semantic is accept-and-filter
- * (the open-redirect guard lives at `/oauth/authorize`, `clients.ts`), so the MCP-compat echo
- * filters rather than refuses, whatever URIs arrive.
+ * refused — deciding it on `grant_types` keeps the two populations apart without trusting
+ * `client_name` (attacker-controlled in an unauthenticated registration).
+ *
+ * - `client_credentials` among the grants is the Connect class, whatever else is asked for.
+ * - Otherwise any grant this server serves, or no `grant_types` at all (whose RFC 7591 §2 default
+ *   is `authorization_code`), is the MCP-compat class.
+ *
+ * What an MCP-compat request asks for beyond that is NOT a class input, because the echo states
+ * what the client gets instead (RFC 7591 §3.2.1 lets a server replace requested metadata):
+ *
+ * - **The auth method.** Clients pick one from `token_endpoint_auth_methods_supported`, which
+ *   lists the machine grant's secret-bearing methods beside `none`, so a remote connector may ask
+ *   for `client_secret_post`. It is answered `none` and no secret.
+ * - **Redirect URIs.** Accept-and-filter (the open-redirect guard lives at `/oauth/authorize`,
+ *   `clients.ts`), so the echo filters rather than refuses, whatever URIs arrive.
  */
 export function classifyRegistration(req: RegistrationRequest): ClientClass {
-  const grants = stringArray(req.grant_types);
-  if (!grants || grants.length === 0 || grants.some((g) => !KNOWN_GRANTS.has(g))) {
+  const grants = stringArray(req.grant_types ?? []);
+  if (!grants) {
     return "refused";
   }
 
   if (grants.includes("client_credentials")) {
     // Confidential machine client: the probe's posture — a public machine credential is the
     // downgrade the plan declined, so `none`/absent method is refused by the caller.
-    return "connect";
+    return grants.every((g) => KNOWN_GRANTS.has(g)) ? "connect" : "refused";
   }
 
-  const method =
-    typeof req.token_endpoint_auth_method === "string" ? req.token_endpoint_auth_method : "none";
-  if (method === "none") {
-    return "mcp-compat";
-  }
-
-  return "refused";
+  return grants.length === 0 || grants.some((g) => KNOWN_GRANTS.has(g)) ? "mcp-compat" : "refused";
 }
 
 /** Builds the RFC 7591 §3.2.1 response for a Connect-class client from the persisted row shape. */
@@ -224,6 +257,16 @@ export async function handleClientRegistration(req: Request, db: NeonClient): Pr
   }
 
   // ── Connect class ──────────────────────────────────────────────────────────
+  if (!(await connectClassEnabled())) {
+    return respond(
+      error(
+        400,
+        "invalid_client_metadata",
+        "this server does not register client_credentials clients",
+      ),
+    );
+  }
+
   const method =
     typeof parsed.token_endpoint_auth_method === "string" ? parsed.token_endpoint_auth_method : "";
   if (!CONFIDENTIAL_METHODS.has(method)) {
