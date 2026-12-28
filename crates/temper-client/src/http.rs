@@ -524,6 +524,12 @@ impl HttpClient {
         self
     }
 
+    /// Undo [`Self::renewing_refused_tokens`]: a refused token stands.
+    pub(crate) fn without_renewal(mut self) -> Self {
+        self.renewal = None;
+        self
+    }
+
     /// Whether this client's credential is held outside the process.
     pub fn is_ambient(&self) -> bool {
         self.ambient
@@ -835,9 +841,9 @@ impl HttpClient {
                         return Ok(err);
                     };
                     let err = machine_refusal(err);
-                    // A refusal of the principal is not the token's fault: it is kept.
+                    // A refusal of the credential itself is not the token's fault: it is kept.
                     if let ClientError::MachineTokenRefused { message } = &err {
-                        if !names_the_principal(message.as_deref()) {
+                        if !outlasts_a_fresh_token(message.as_deref()) {
                             store.clear()?;
                         }
                     }
@@ -860,10 +866,10 @@ impl HttpClient {
                     Err(Err(store_err)) => return Err(store_err),
                     // A minted token the API refuses is minted once more and the request sent
                     // again, write or read: the refusal applied nothing. A second refusal stands,
-                    // and so does one that names the machine principal itself, which a fresh token
-                    // from the same credential would meet again.
+                    // and so does one that names the machine credential itself, which a fresh token
+                    // from it would meet again.
                     Err(Ok(ClientError::MachineTokenRefused { message }))
-                        if !reminted && !names_the_principal(message.as_deref()) =>
+                        if !reminted && !outlasts_a_fresh_token(message.as_deref()) =>
                     {
                         reminted = true;
                         tracing::debug!(attempt, "minted token refused, minting again");
@@ -961,13 +967,17 @@ async fn send_attempt(
     }
 }
 
-/// Whether an API refusal names the machine principal rather than its token, so a freshly minted
-/// token would meet it again: the registration gate's `machine client '…' …` (not registered,
+/// Whether a freshly minted token would meet an API refusal again, because it names the machine
+/// credential rather than the token: a retired issuer's, which mints only tokens this instance
+/// refuses, the registration gate's `machine client '…' …` (not registered,
 /// revoked, an issuer this instance does not trust) and the identity gate's
 /// `machine credential refused: …`. The API's envelope carries each as `ApiError::Unauthorized`
 /// displays it, after `Unauthorized: `.
-fn names_the_principal(message: Option<&str>) -> bool {
+fn outlasts_a_fresh_token(message: Option<&str>) -> bool {
     message.is_some_and(|m| {
+        if crate::error::names_retired_issuer(m) {
+            return true;
+        }
         let cause = m.strip_prefix("Unauthorized: ").unwrap_or(m);
         cause.starts_with("machine client '") || cause.starts_with("machine credential refused:")
     })

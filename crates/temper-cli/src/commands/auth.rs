@@ -67,16 +67,16 @@ async fn resolve_login_profile(
 ///
 /// `login_client` was built before the login and carries the grant it replaced, which the server
 /// may no longer accept. A client built now reads the new one; if it cannot be built, the old one
-/// still asks. With `TEMPER_TOKEN` set, both carry that token.
+/// still asks. Neither renews: the read runs under a deadline, and a renewal cut off by it would
+/// leave the sign-in just saved holding a spent refresh token.
 async fn profile_after_login(
     login_client: &TemperClient,
     carried: Option<uuid::Uuid>,
 ) -> Option<String> {
-    let signed_in = runtime::build_config_store_and_client_for_login();
-    let client = signed_in
-        .as_ref()
-        .map_or(login_client, |(_, _, client)| client);
-    resolve_login_profile(client, carried, LOGIN_PROFILE_DEADLINE).await
+    let client = runtime::build_config_store_and_client_for_login()
+        .map_or_else(|_| login_client.clone(), |(_, _, client)| client)
+        .without_renewal();
+    resolve_login_profile(&client, carried, LOGIN_PROFILE_DEADLINE).await
 }
 
 /// Refuse a command that manages an in-process grant when the credential is ambient.
@@ -104,9 +104,25 @@ fn refuse_when_ambient(command: &str, act: &str) -> Result<()> {
     Ok(())
 }
 
+/// Refuse `login` while `TEMPER_TOKEN` is set: every command reads that token instead of a stored
+/// sign-in, so the one this login obtained would not be kept.
+fn refuse_login_beside_env_token() -> Result<()> {
+    if std::env::var_os("TEMPER_TOKEN").is_none_or(|v| v.is_empty()) {
+        return Ok(());
+    }
+    Err(crate::error::TemperError::Config(
+        "TEMPER_TOKEN is set, and temper uses it instead of a stored sign-in, so `temper auth \
+         login` would not change what this shell sends. Unset TEMPER_TOKEN and run it again. To \
+         keep passing a token, sign in where TEMPER_TOKEN is not set, run `temper auth \
+         export-token` there, and set TEMPER_TOKEN to the result."
+            .into(),
+    ))
+}
+
 /// Run the OAuth2 PKCE login flow, persist the token, and print auth status.
 pub fn login(fmt: OutputFormat) -> Result<()> {
     refuse_when_ambient("login", "log in to")?;
+    refuse_login_beside_env_token()?;
     runtime::with_login_client(move |client| {
         Box::pin(async move {
             let stored = client.auth_login().await.map_err(|e| match e {
@@ -1110,6 +1126,128 @@ mod tests {
             },
         );
         assert_eq!(got.as_deref(), Some(SERVER_PROFILE));
+    }
+
+    // FAILS IF: the profile read after a login renews the sign-in just saved. The read is under a
+    // deadline, and a renewal it cut off would leave a spent refresh token on disk.
+    #[test]
+    fn the_profile_read_after_login_never_renews() {
+        use wiremock::matchers::method;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = rt.block_on(async {
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .respond_with(ResponseTemplate::new(401))
+                .mount(&server)
+                .await;
+            Mock::given(method("POST"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "access_token": "e30.e30.sig", "refresh_token": "rtok_2", "expires_in": 3600
+                })))
+                .mount(&server)
+                .await;
+            server
+        });
+        let api = server.uri();
+        // The token names the origin its refresh token may go to, so only the client's own choice
+        // keeps it from being sent.
+        let access = {
+            use base64::Engine;
+            let claims = serde_json::json!({ "iss": api, "exp": 4_102_444_800_i64 });
+            let engine = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+            format!("e30.{}.sig", engine.encode(claims.to_string()))
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let config_path = dir.path().join("config.toml");
+        std::fs::write(
+            &config_path,
+            format!(
+                r#"
+[vault]
+path = "{vault}"
+
+[cloud]
+api_url = "{api}"
+
+[auth]
+provider = "test"
+
+[[auth.providers]]
+name          = "test"
+authorize_url = "{api}/authorize"
+token_url     = "{api}/token"
+client_id     = "test-client"
+audience      = "https://api.example.com"
+"#,
+                vault = dir.path().join("vault").display(),
+            ),
+        )
+        .unwrap();
+        let auth_path = dir.path().join("auth.json");
+        DiskTokenStore::at(auth_path.clone())
+            .save(&temper_client::auth::StoredAuth {
+                provider: temper_client::auth::Provider::auth0("test.auth0.com"),
+                access_token: access.into(),
+                refresh_token: Some("rtok_1".to_string().into()),
+                expires_at: chrono::Utc::now() + chrono::Duration::hours(1),
+                profile_id: None,
+                device_id: None,
+            })
+            .unwrap();
+        let posts = || {
+            rt.block_on(server.received_requests())
+                .unwrap()
+                .iter()
+                .filter(|r| r.method.as_str() == "POST")
+                .count()
+        };
+        temp_env::with_vars(
+            [
+                ("TEMPER_AUTH", None::<&str>),
+                ("TEMPER_TOKEN", None),
+                ("TEMPER_DEVICE_ID", None),
+                ("TEMPER_API_URL", None),
+                ("TEMPER_M2M_CLIENT_ID", None),
+                ("TEMPER_M2M_CLIENT_SECRET", None),
+                ("TEMPER_M2M_TOKEN_URL", None),
+                ("TEMPER_M2M_AUDIENCE", None),
+                ("TEMPER_AUTH_PATH", Some(auth_path.to_str().unwrap())),
+                ("TEMPER_GLOBAL_CONFIG", Some(config_path.to_str().unwrap())),
+            ],
+            || {
+                let (_config, _store, client) =
+                    runtime::build_config_store_and_client_for_login().expect("builds");
+                assert_eq!(rt.block_on(profile_after_login(&client, None)), None);
+                assert_eq!(posts(), 0, "no refresh token was sent");
+                // The same client left as built does renew, so the count above can fail.
+                let _ = rt.block_on(client.profile().get());
+                assert_eq!(posts(), 1, "an ordinary read renews");
+            },
+        );
+    }
+
+    // FAILS IF: a login runs, and reports success, while TEMPER_TOKEN stands in for what it stores.
+    #[test]
+    fn login_refuses_beside_temper_token() {
+        temp_env::with_vars(
+            [
+                ("TEMPER_AUTH", None::<&str>),
+                ("TEMPER_TOKEN", Some("a.b.c")),
+                ("TEMPER_M2M_CLIENT_ID", None),
+                ("TEMPER_M2M_CLIENT_SECRET", None),
+                ("TEMPER_M2M_TOKEN_URL", None),
+                ("TEMPER_M2M_AUDIENCE", None),
+            ],
+            || {
+                let msg = login(OutputFormat::Json).expect_err("refused").to_string();
+                assert!(msg.contains("Unset TEMPER_TOKEN"), "{msg}");
+            },
+        );
+        temp_env::with_var("TEMPER_TOKEN", Some(""), || {
+            refuse_login_beside_env_token().expect("an empty value is unset");
+        });
     }
 
     // FAILS IF: a server error after a successful login loses the id the credential carries.

@@ -58,6 +58,11 @@ marker at another `api_url`, other configurations), the CLI bootstrap tests in
 `actions::runtime`, and the `temper-cloud` metadata test that pins the externally-fronted document
 as having no `jwks_uri`.
 
+The hosted preset keeps its client id, `mWp8znLw2MUJNCiZNl8wwBv6SPJI2mfF`, whichever server the
+document names. An instance moving to its own authorization server lists that id in `AS_CLIENTS`
+with the redirect `<instance>/api/auth/cli-callback`, beside any id of its own; without it every
+hosted `temper auth login` is refused as an unregistered client.
+
 Who observes: people using the hosted instance's CLI configuration. Release relevance:
 signal-only.
 '''

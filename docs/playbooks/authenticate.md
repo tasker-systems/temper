@@ -123,8 +123,15 @@ is not refreshed and its refresh token is sent nowhere. The next command that wo
 warning: token not refreshed: the sign-in server for this instance has changed — run `temper auth login` to sign in again
 ```
 
-If the token has already expired, the command then fails with `token expired`. Run
-`temper auth login`. Nothing in `config.toml` needs editing.
+A command whose token the instance refuses fails with the same sentence. Run `temper auth login`.
+Nothing in `config.toml` needs editing.
+
+Two kinds of credential are not a stored sign-in, and `temper auth login` refuses to run beside
+them:
+
+- `TEMPER_TOKEN`: unset it and run `temper auth login`, or replace it with a newly exported token.
+- `TEMPER_M2M_*`: get a new machine credential from the instance's operator, and set the client id,
+  secret and token URL that come with it.
 
 A CLI release from before this reads only the endpoints written in `config.toml`, so it keeps
 signing in at the previous sign-in server, whose credentials the instance refuses: every command

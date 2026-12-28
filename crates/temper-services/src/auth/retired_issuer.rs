@@ -16,11 +16,12 @@ use serde::Deserialize;
 
 /// The message a token from a retired issuer is refused with, on every surface. It names the way
 /// back for each kind of client, because the caller could be any of them. The `Unauthorized: `
-/// prefix matches the API's other 401 bodies, which the MCP relay strips to read the cause.
+/// prefix matches the API's other 401 bodies, which the MCP relay strips to read the cause. The
+/// cause itself is [`temper_core::error::RETIRED_ISSUER_CAUSE`], which `temper-client` matches.
 pub const RETIRED_ISSUER_MESSAGE: &str = "Unauthorized: this credential was issued by a sign-in \
     service this instance no longer uses. Sign in again: the web app and MCP clients ask you to \
     sign in on your next request; for the temper CLI, install its current release and run \
-    `temper auth login`.";
+    `temper auth login`; a machine credential must be replaced with one this instance accepts.";
 
 /// The most bytes of one encoded JWT segment this will decode. The segments are caller-chosen; a
 /// real header or claims set is a few hundred bytes, so anything past this is not worth reading
@@ -64,6 +65,16 @@ fn unverified_iss(segment: &str) -> Option<String> {
 mod tests {
     use super::*;
     use crate::auth_config::AuthMode;
+
+    // FAILS IF: the refusal stops opening with the cause `temper-client` matches, so a machine
+    // credential would be minted again and told to log in.
+    #[test]
+    fn the_message_opens_with_the_cause_the_client_reads() {
+        let cause = RETIRED_ISSUER_MESSAGE
+            .strip_prefix("Unauthorized: ")
+            .expect("the API's 401 prefix");
+        assert!(cause.starts_with(temper_core::error::RETIRED_ISSUER_CAUSE));
+    }
 
     fn auth(retired: &[&str]) -> AuthConfig {
         AuthConfig {
