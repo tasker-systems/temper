@@ -334,6 +334,14 @@ PREFIX='__temper_ungated_'
 #   owning resource id only after testing it against `p_eligible_ids`. A later edit that returned a
 #   distance, a count of what it discarded, or a row before that test, or that gave the draw a second
 #   caller passing an unnarrowed set, is the shape to refuse.
+#
+# REVIEWED 2026-12-28 (migration 20261228000010: a wide page past the end is empty before anything is
+# scored). The SQL-file set grows by one; the function-NAME set and the Rust half do not move.
+#   VERDICT: `__temper_ungated_find_wide` keeps its signature and every narrowing. The new return
+#     compares the offset with the size of the set already narrowed to the verdict, so it depends on
+#     nothing outside it. The anchor-readability guard still runs first.
+#   EMITTER: unchanged.
+#   RESIDUE: unchanged and accepted.
 read -r -d '' SQL_BASELINE <<'EOF' || true
 __temper_ungated_artifact_ask_counts
 __temper_ungated_artifact_ask_population
@@ -728,6 +736,8 @@ sql_relations_current() {
 # Reviewed 2026-12-27, migration 20261227000010: it DEFINES the wide draw and REDEFINES
 #   `__temper_ungated_find_wide` at a byte-identical signature. The review is the SQL_BASELINE entry
 #   of the same date.
+# Reviewed 2026-12-28, migration 20261228000010: it REDEFINES `__temper_ungated_find_wide` at a
+#   byte-identical signature. The review is the SQL_BASELINE entry of the same date.
 read -r -d '' SQL_FILES_BASELINE <<'EOF' || true
 20260808000030_composable_find_family.sql
 20260810000010_anchor_readability_both_kinds.sql
@@ -753,6 +763,7 @@ read -r -d '' SQL_FILES_BASELINE <<'EOF' || true
 20261203000040_selection_time_ranges.sql
 20261206000020_find_resources_with_anchor_checked_once.sql
 20261227000010_wide_search_draws_from_what_the_caller_sees.sql
+20261228000010_wide_search_answers_a_page_past_the_end_at_once.sql
 EOF
 
 # ── THE RELATION WATCH — derived from what the cores READ, not what names them ──

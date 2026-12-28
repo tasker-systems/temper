@@ -1406,6 +1406,45 @@ async fn one_long_resource_owning_the_whole_draw_does_not_shorten_the_page(pool:
     }
 }
 
+/// A page past the caller's last resource is empty at any offset an `int` can carry, and the last
+/// page before it is still filled.
+///
+/// The ceiling is lowered to 0 so the read ranks from a draw, whose size is reckoned from the offset:
+/// `i32::MAX` plus a limit does not fit in an `int`, and raised where the page is simply empty.
+#[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
+async fn a_drawn_page_past_the_last_resource_is_empty_at_any_offset(pool: sqlx::PgPool) {
+    bootseed::seed_system(&pool).await.unwrap();
+    let (owner, emitter) = system_actor(&pool).await;
+    let home = AnchorRef::context(ctx(&pool, owner, "past-the-end").await);
+    let near = mk_embedded(&pool, home, owner, emitter, "near", unit(0)).await;
+    let mid = mk_embedded(&pool, home, owner, emitter, "mid", at_cos(0.6)).await;
+    let far = mk_embedded(&pool, home, owner, emitter, "far", at_cos(0.3)).await;
+    set_exhaustive_ceiling(&pool, 0).await;
+
+    for (offset, expected) in [
+        (0, vec![near, mid]),
+        (2, vec![far]),
+        (3, vec![]),
+        (i32::MAX, vec![]),
+    ] {
+        let page = ArmQuery {
+            principal: owner,
+            bound_ids: None,
+            anchor: None,
+            doc_type: None,
+            limit: Some(2),
+            offset,
+        };
+        let ids: Vec<Uuid> = readback::search_wide(&pool, Some(&unit(0)), 1, page)
+            .await
+            .unwrap_or_else(|e| panic!("offset {offset} must answer, not raise: {e}"))
+            .iter()
+            .map(|h| h.resource_id.uuid())
+            .collect();
+        assert_eq!(ids, expected, "the page at offset {offset}");
+    }
+}
+
 /// An ANCHOR-SCOPED wide search is exhaustive at any size, where an unscoped one above
 /// `wide_exhaustive_ceiling()` ranks from a draw.
 ///
