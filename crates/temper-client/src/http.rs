@@ -505,6 +505,17 @@ impl HttpClient {
         self
     }
 
+    /// The store this client reads per request when it mints its own token
+    /// ([`TokenStore::mints_on_load`]); `None` under a token override or ambient custody.
+    fn minting_store(&self) -> Option<&Arc<dyn TokenStore>> {
+        if self.token_override.is_some() || self.ambient {
+            return None;
+        }
+        self.token_store
+            .as_ref()
+            .filter(|store| store.mints_on_load())
+    }
+
     /// Return the bearer to put on an authenticated request.
     ///
     /// Returns the token override if one was set at construction time; `None` for an
@@ -593,7 +604,9 @@ impl HttpClient {
         self.apply_identity_headers(self.inner.put(self.url(path)))
     }
 
-    /// Send a request, injecting `Bearer` auth if `token` is provided.
+    /// Send a request, injecting `Bearer` auth if `token` is provided. Over a store that mints,
+    /// a retry carries the token the store holds then, and a `401` is sent once more with a
+    /// fresh one when the body can be sent again.
     ///
     /// Transient failures retry only for **safe** methods (GET/HEAD); a write is
     /// never replayed on this path, because it could double-apply. Callers with a
@@ -698,17 +711,12 @@ impl HttpClient {
         );
 
         async move {
-            // Inject bearer auth once; the resulting builder is cloned per
-            // attempt so retries replay an identical request.
-            let req = if let Some(tok) = token {
-                let mut value = HeaderValue::from_str(&format!("Bearer {tok}"))
-                    .map_err(|e| ClientError::Other(format!("invalid token header: {e}")))?;
-                // Withheld from any `Debug` of the request or its header map.
-                value.set_sensitive(true);
-                req.header(AUTHORIZATION, value)
-            } else {
-                req
-            };
+            // The bearer is attached per attempt. Over a store that mints, each retry reads the
+            // store again, so a token that came due during a slow attempt is never replayed; any
+            // other bearer is the same on every attempt.
+            let minting = self.minting_store().filter(|_| token.is_some());
+            let mut token = token.map(str::to_owned);
+            let mut reminted = false;
 
             // W3C trace context, so the receiving surface can link its own root span back to this
             // one. Must be *inside* the instrumented body: `inject_trace_context` reads
@@ -739,15 +747,54 @@ impl HttpClient {
             let mut attempt = 0u32;
             loop {
                 attempt += 1;
+                if attempt > 1 && minting.is_some() {
+                    token = self.resolve_token()?;
+                }
                 // Clone so a transient failure can be retried. A non-cloneable
                 // (streaming) body can't be replayed — send it directly; such
                 // bodies only occur on non-safe methods, which never retry.
-                let Some(this_attempt) = req.try_clone() else {
-                    return send_attempt(self, req, admitted).await;
+                // A 401 to a minted token names the machine credential, and drops the token so
+                // the next read mints. Only a request that carried one is rewritten.
+                let refused = |err: ClientError| -> Result<ClientError> {
+                    let Some(store) = minting else {
+                        return Ok(err);
+                    };
+                    let err = machine_refusal(err);
+                    // A refusal of the principal is not the token's fault: it is kept.
+                    if let ClientError::MachineTokenRefused { message } = &err {
+                        if !names_the_principal(message.as_deref()) {
+                            store.clear()?;
+                        }
+                    }
+                    Ok(err)
                 };
-                match send_attempt(self, this_attempt, admitted).await {
+                let Some(this_attempt) = req.try_clone() else {
+                    return match send_attempt(self, with_bearer(req, token.as_deref())?, admitted)
+                        .await
+                    {
+                        Err(err) => Err(refused(err)?),
+                        ok => ok,
+                    };
+                };
+                let this_attempt = with_bearer(this_attempt, token.as_deref())?;
+                match send_attempt(self, this_attempt, admitted)
+                    .await
+                    .map_err(refused)
+                {
                     Ok(resp) => return Ok(resp),
-                    Err(err) => {
+                    Err(Err(store_err)) => return Err(store_err),
+                    // A minted token the API refuses is minted once more and the request sent
+                    // again, write or read: the refusal applied nothing. A second refusal stands,
+                    // and so does one that names the machine principal itself, which a fresh token
+                    // from the same credential would meet again.
+                    Err(Ok(ClientError::MachineTokenRefused { message }))
+                        if !reminted && !names_the_principal(message.as_deref()) =>
+                    {
+                        reminted = true;
+                        tracing::debug!(attempt, "minted token refused, minting again");
+                        continue;
+                    }
+                    Err(Ok(err)) => {
                         if self.may_retry(method, &err, idempotent, attempt) {
                             let delay = retry_wait(&err, attempt);
                             tracing::warn!(
@@ -824,6 +871,41 @@ async fn send_attempt(
         result.map_err(ambient_refusal)
     } else {
         result
+    }
+}
+
+/// Whether an API refusal names the machine principal rather than its token, so a freshly minted
+/// token would meet it again: the registration gate's `machine client '…' …` (not registered,
+/// revoked, an issuer this instance does not trust) and the identity gate's
+/// `machine credential refused: …`. The API's envelope carries each as `ApiError::Unauthorized`
+/// displays it, after `Unauthorized: `.
+fn names_the_principal(message: Option<&str>) -> bool {
+    message.is_some_and(|m| {
+        let cause = m.strip_prefix("Unauthorized: ").unwrap_or(m);
+        cause.starts_with("machine client '") || cause.starts_with("machine credential refused:")
+    })
+}
+
+/// Attach `token` as the request's bearer, withheld from any `Debug` of the request.
+fn with_bearer(req: RequestBuilder, token: Option<&str>) -> Result<RequestBuilder> {
+    let Some(tok) = token else {
+        return Ok(req);
+    };
+    let mut value = HeaderValue::from_str(&format!("Bearer {tok}"))
+        .map_err(|e| ClientError::Other(format!("invalid token header: {e}")))?;
+    value.set_sensitive(true);
+    Ok(req.header(AUTHORIZATION, value))
+}
+
+/// Rewrite a `401` for a client over a store that mints (`TEMPER_M2M_*`): the token came from the
+/// machine credential, so "run `temper auth login`" names a remedy that cannot help.
+fn machine_refusal(err: ClientError) -> ClientError {
+    match err {
+        ClientError::NotAuthenticated => ClientError::MachineTokenRefused { message: None },
+        ClientError::UnauthorizedDetails { message } => ClientError::MachineTokenRefused {
+            message: Some(message),
+        },
+        other => other,
     }
 }
 

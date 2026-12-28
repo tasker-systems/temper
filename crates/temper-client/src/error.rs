@@ -77,6 +77,34 @@ pub enum ClientError {
     )]
     SignInServerUnreadable { url: String, reason: String },
 
+    /// The token endpoint in `TEMPER_M2M_TOKEN_URL` refused the machine credential with a `4xx`.
+    /// `code` is the RFC 6749 `error` it named, when it named one; nothing else of its answer is
+    /// kept.
+    #[error(
+        "the machine credential in TEMPER_M2M_* was refused by its token endpoint ({status}{}) — \
+         check TEMPER_M2M_CLIENT_ID, TEMPER_M2M_CLIENT_SECRET and TEMPER_M2M_AUDIENCE",
+        .code.as_deref().map(|c| format!(": {c}")).unwrap_or_default()
+    )]
+    MachineCredentialRefused { status: u16, code: Option<String> },
+
+    /// A `401` from the API to a token minted from the machine credential in `TEMPER_M2M_*`. The
+    /// client mints once more and sends the request again first, unless the refusal names the
+    /// machine principal itself or the body cannot be sent again. Distinct from
+    /// [`Self::NotAuthenticated`] because logging in writes a disk grant this mode never reads.
+    /// `message` is the API's envelope message when it sent one.
+    #[error(
+        "the API refused the token minted from the machine credential in TEMPER_M2M_*{} — check \
+         that the machine principal is registered with this instance and that \
+         TEMPER_M2M_AUDIENCE is the audience the instance expects",
+        .message.as_deref().map(|m| format!(": {m}")).unwrap_or_default()
+    )]
+    MachineTokenRefused { message: Option<String> },
+
+    /// The token endpoint in `TEMPER_M2M_TOKEN_URL` answered with something that is not a usable
+    /// token: a redirect, a `5xx`, or a `2xx` without a Bearer token and a usable `expires_in`.
+    #[error("the token endpoint in TEMPER_M2M_TOKEN_URL answered {status} without a usable token: {detail}")]
+    MachineCredentialUnusable { status: u16, detail: String },
+
     #[error("forbidden")]
     Forbidden,
 

@@ -50,6 +50,7 @@ const INFRA_FILES: &[&str] = &[
     "lib.rs",        // the client struct's constructors and sub-client accessors
     "login.rs",      // the OAuth login flow (drives `temper auth login`)
     "login_page.rs", // the login flow's local success/failure pages
+    "m2m.rs",        // the machine credential from TEMPER_M2M_* and the store that mints it
     "ops.rs",        // the endpoint registry: request constants, not API methods
 ];
 

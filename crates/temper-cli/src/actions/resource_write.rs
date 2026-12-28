@@ -156,6 +156,10 @@ mod tests {
             [
                 ("TEMPER_TOKEN", None::<&str>),
                 ("TEMPER_AUTH", None),
+                ("TEMPER_M2M_CLIENT_ID", None),
+                ("TEMPER_M2M_CLIENT_SECRET", None),
+                ("TEMPER_M2M_TOKEN_URL", None),
+                ("TEMPER_M2M_AUDIENCE", None),
                 ("TEMPER_AUTH_PATH", Some(auth_path.to_str().unwrap())),
                 (
                     "TEMPER_GLOBAL_CONFIG",

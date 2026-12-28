@@ -325,8 +325,8 @@ issuer, validated by the same two gates. What differs is how the token is obtain
 machine credential exchange, not a browser login.
 
 A headless session (a cloud agent, a CI pipeline, a service) authenticates without browser OAuth
-from environment variables. Their names are a contract: the `temper` CLI reads some of them, and
-from 0.6.7 each SDK's opt-in helper reads the credential ones. Temper reads the machine-credential
+from environment variables. Their names are a contract: the `temper` CLI and the Rust client read
+them, and from 0.6.7 each SDK's opt-in helper reads the credential ones. Temper reads the machine-credential
 set under no other spelling than `TEMPER_M2M_*` and the role prefix below.
 
 | Variable | Purpose | Read by |
@@ -334,12 +334,12 @@ set under no other spelling than `TEMPER_M2M_*` and the role prefix below.
 | `TEMPER_API_URL` | API base URL (e.g. `https://temperkb.io/api`) | The CLI, which has no endpoint without it and fails at send time |
 | `TEMPER_AUTH` | Credential mode. `ambient`, the only value, says the credential is held outside the process | The CLI, and the SDK helpers from 0.6.7 |
 | `TEMPER_TOKEN` | A bearer token (JWT) for the API | The CLI, and the SDK helpers from 0.6.7 |
-| `TEMPER_M2M_TOKEN_URL` | The issuer's token endpoint, for a machine principal's `client_credentials` grant | The SDK helpers from 0.6.7. Required together with the next two |
-| `TEMPER_M2M_CLIENT_ID` | The machine principal's client id | The SDK helpers from 0.6.7. Required together with the token URL and secret |
-| `TEMPER_M2M_CLIENT_SECRET` | The machine principal's client secret | The SDK helpers from 0.6.7. Required together with the token URL and client id |
-| `TEMPER_M2M_AUDIENCE` | The audience to request a token for. An Auth0-fronted deployment needs it, equal to its API audience; Temper's own authorization server ignores it | The SDK helpers from 0.6.7. Optional: unset, no audience is sent |
+| `TEMPER_M2M_TOKEN_URL` | The issuer's token endpoint, for a machine principal's `client_credentials` grant | The CLI, the Rust client, and the SDK helpers from 0.6.7. Required together with the next two |
+| `TEMPER_M2M_CLIENT_ID` | The machine principal's client id | The CLI, the Rust client, and the SDK helpers from 0.6.7. Required together with the token URL and secret |
+| `TEMPER_M2M_CLIENT_SECRET` | The machine principal's client secret | The CLI, the Rust client, and the SDK helpers from 0.6.7. Required together with the token URL and client id |
+| `TEMPER_M2M_AUDIENCE` | The audience to request a token for. An Auth0-fronted deployment needs it, equal to its API audience; Temper's own authorization server ignores it | The CLI, the Rust client, and the SDK helpers from 0.6.7. Optional: unset, no audience is sent |
 | `TEMPER_PROVIDER` | Auth provider name that issued the token | The CLI. Defaults to `auth0` |
-| `TEMPER_DEVICE_ID` | Stable device id for this session | The CLI, which generates a fresh UUIDv7 for a `TEMPER_TOKEN` session when it is unset. The SDK helpers from 0.6.7 return it beside the credential, and none when it is unset: they never mint one |
+| `TEMPER_DEVICE_ID` | Stable device id for this session | The CLI, which generates a fresh UUIDv7 for a `TEMPER_TOKEN` session when it is unset and sends none for a machine set. The SDK helpers from 0.6.7 return it beside the credential, and none when it is unset: they never mint one |
 
 An empty value in any credential variable is unset. The SDK helpers refuse a value that is not
 valid text rather than treat it as unset, as the CLI does for `TEMPER_AUTH`.
@@ -361,13 +361,21 @@ order. Each refusal is an error, and no refusal message carries a secret or a to
 4. **Nothing is set.** Refused: there is no Temper credential in the environment. A helper never
    returns an empty credential.
 
-The `temper` CLI applies rule 1 without its `TEMPER_M2M_*` clause, then rule 3. It does not read
-`TEMPER_M2M_*` and does not mint a `client_credentials` token: its headless credential is ambient
-or `TEMPER_TOKEN`, and with neither set it falls back to its on-disk token store. A machine
-principal that drives the CLI mints its token first and passes it as `TEMPER_TOKEN`.
+The `temper` CLI applies rules 1 to 3, with the same refusals, and with nothing set it falls back
+to its on-disk token store. Under a machine set each `temper` process mints its own token with
+the `client_credentials` grant and holds it in memory only. It reads the token again for every
+request and retry, minting again when the token is within a minute of expiry. On a `401` it
+mints once more and sends the request again, unless the refusal names the machine principal
+itself or the request's body cannot be sent twice. `temper auth login`, `logout`, `token` and
+`export-token` refuse, as there is no local grant to manage.
 
-These precedence and refusal rules are the SDK helpers' contract. The steward agent selects its
-credential by its own documented precedence, in
+The Rust client has no single selector over the four rules; it has their parts.
+`AmbientAuth::from_env` applies rule 1 with its refusals, `MachineCredentials::from_env` applies
+rule 2 with its refusals, and `MachineTokenStore` mints as the CLI does. The order between them
+is the caller's, as it is in the CLI.
+
+These precedence and refusal rules are the contract the CLI and the SDK helpers share. The
+steward agent selects its credential by its own documented precedence, in
 [Deploy a steward agent](../playbooks/deploy-a-steward-agent.md#environment-contract).
 
 A process that runs more than one machine principal keeps the bare `TEMPER_M2M_*` names for one

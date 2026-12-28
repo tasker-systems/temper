@@ -352,6 +352,11 @@ async fn a_minted_key_gives_way_to_the_saved_key_and_the_hint_names_it(pool: sql
             [
                 ("TEMPER_API_URL", Some(api_url.as_str())),
                 ("TEMPER_TOKEN", Some(token.as_str())),
+                ("TEMPER_AUTH", None),
+                ("TEMPER_M2M_CLIENT_ID", None),
+                ("TEMPER_M2M_CLIENT_SECRET", None),
+                ("TEMPER_M2M_TOKEN_URL", None),
+                ("TEMPER_M2M_AUDIENCE", None),
                 ("TEMPER_GLOBAL_CONFIG", Some(global_config.as_str())),
                 ("TEMPER_AUTH_PATH", None),
             ],
