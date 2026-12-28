@@ -72,6 +72,7 @@ pub fn oauth_config(config: &TemperConfig) -> crate::error::Result<crate::login:
             };
             crate::error::ClientError::Other(msg)
         })?;
+    let instance = api_url(config);
     Ok(crate::login::OAuthConfig {
         authorize_url: provider.authorize_url.clone(),
         token_url: provider.token_url.clone(),
@@ -79,6 +80,12 @@ pub fn oauth_config(config: &TemperConfig) -> crate::error::Result<crate::login:
         audience: Some(provider.audience.clone()),
         callback_url: provider.callback_url.clone(),
         scopes: provider.scopes.clone(),
+        instance_url: crate::discovery::reads_sign_in_server(
+            provider.discover,
+            &instance,
+            &provider.client_id,
+        )
+        .then_some(instance),
     })
 }
 
@@ -325,6 +332,69 @@ scopes        = ["openid"]
         assert_eq!(
             oauth.audience,
             Some("https://id.example.com/api".to_string())
+        );
+    }
+
+    /// The instance URL `oauth_config` reads the sign-in server from, for a config whose one
+    /// provider has `client_id` and `discover`, and whose `cloud.api_url` is `api_url`.
+    fn reads_from(api_url: &str, client_id: &str, discover: bool) -> Option<String> {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("config.toml");
+        let marker = if discover { "discover = true\n" } else { "" };
+        let toml = format!(
+            r#"
+[vault]
+path = "~/vault"
+
+[auth]
+provider = "auth0"
+
+[[auth.providers]]
+name          = "auth0"
+authorize_url = "https://idp.example.com/authorize"
+token_url     = "https://idp.example.com/oauth/token"
+client_id     = "{client_id}"
+audience      = "https://temperkb.io/api"
+{marker}
+[cloud]
+api_url = "{api_url}"
+"#
+        );
+        fs::write(&path, toml).unwrap();
+        let config = load_cloud_config_from(&path).unwrap();
+        temp_env::with_var("TEMPER_API_URL", None::<&str>, || {
+            oauth_config(&config).unwrap().instance_url
+        })
+    }
+
+    #[test]
+    fn a_hosted_config_written_before_the_marker_reads_the_instance() {
+        use crate::discovery::{HOSTED_API_URL, HOSTED_CLIENT_ID};
+        assert_eq!(
+            reads_from(HOSTED_API_URL, HOSTED_CLIENT_ID, false).as_deref(),
+            Some(HOSTED_API_URL)
+        );
+    }
+
+    #[test]
+    fn the_marker_reads_the_instance_at_any_api_url() {
+        assert_eq!(
+            reads_from("https://rehearsal.example.com", "any-client", true).as_deref(),
+            Some("https://rehearsal.example.com")
+        );
+    }
+
+    #[test]
+    fn any_other_config_reads_nothing_from_the_instance() {
+        use crate::discovery::{HOSTED_API_URL, HOSTED_CLIENT_ID};
+        assert_eq!(
+            reads_from("https://temper.acme.com", "acme-cli", false),
+            None
+        );
+        assert_eq!(reads_from(HOSTED_API_URL, "acme-cli", false), None);
+        assert_eq!(
+            reads_from("https://temper.acme.com", HOSTED_CLIENT_ID, false),
+            None
         );
     }
 

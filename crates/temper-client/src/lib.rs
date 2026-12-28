@@ -14,6 +14,7 @@ pub mod config;
 pub mod connection;
 pub mod contexts;
 pub mod data_artifacts;
+pub mod discovery;
 pub mod endpoint;
 pub mod error;
 pub mod events;
@@ -208,7 +209,7 @@ impl TemperClient {
             .oauth_config
             .as_ref()
             .ok_or(ClientError::NotAuthenticated)?;
-        auth::get_valid_token(&*self.store, &config.token_url, &config.client_id).await
+        auth::get_valid_token_for(&*self.store, config).await
     }
 
     // ----- Sub-client accessors -----
