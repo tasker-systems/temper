@@ -774,7 +774,10 @@ curl -sS -o /dev/null -w '%{http_code}\n' -G https://<instance>/oauth/authorize 
 Expect:
 
 1. `"resource": "https://<instance>/mcp"` — not `https://<instance>/api`. The API audience here
-   means `MCP_AUDIENCE` is unset or has not reached the MCP function.
+   means `MCP_AUDIENCE` is unset or has not reached the MCP function. `authorization_servers` is
+   `["<AS_ISSUER>"]`, exactly as you set it, trailing slash or not, and the `issuer` of
+   `https://<instance>/.well-known/oauth-authorization-server` is the same string. A strict MCP
+   client compares the two byte for byte.
 2. `401` with a `WWW-Authenticate: Bearer … resource_metadata="https://<instance>/.well-known/oauth-protected-resource"`
    header.
 3. `"client_id": "<mcp-client-id>"` and `"redirect_uris": ["<remote-client-callback>"]` — the
