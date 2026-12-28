@@ -6,7 +6,7 @@ use temper_core::error::{Result, TemperError};
 
 /// Lenient YAML frontmatter parse.
 ///
-/// Unlike [`super::Frontmatter::try_from`], this function imposes no
+/// Unlike [`super::Frontmatter`]'s `FromStr`, this function imposes no
 /// semantic requirements on the parsed value — no `temper-type` check, no
 /// doctype validation, no alias normalization. It returns the raw YAML
 /// mapping as [`serde_yaml::Value`] on success or `None` for any of:

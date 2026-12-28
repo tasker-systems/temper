@@ -17,6 +17,7 @@ use jsonwebtoken::decode;
 use std::sync::Arc;
 
 use crate::seam::BearerToken;
+use temper_services::auth::retired_issuer::{names_retired_issuer, RETIRED_ISSUER_MESSAGE};
 use temper_services::auth::RawJwtClaims;
 use temper_services::state::KeyLookupError;
 
@@ -44,9 +45,15 @@ pub async fn require_mcp_auth(
         // re-run its OAuth flow after the signing key rotates. Reporting it as 503 would tell the
         // client to come back later and never re-authenticate, and would let anyone make this
         // surface claim it is down by naming a `kid` at random.
+        //
+        // A token from an issuer the instance lists as retired takes the same 401 and challenge,
+        // with a body that says how to sign in again. The unverified `iss` chooses the words only.
         Err(KeyLookupError::UnknownKid(kid)) => {
             // Unverified-header value: attacker-chosen length. Bounded.
             tracing::debug!(kid = %temper_services::error::bounded(&kid), "token names an unpublished kid");
+            if names_retired_issuer(&state.auth, &token) {
+                return refuse_with(&state, "retired_issuer", RETIRED_ISSUER_MESSAGE);
+            }
             return refuse(&state, "unknown_kid");
         }
         Err(e) => {
@@ -111,8 +118,23 @@ pub async fn require_mcp_auth(
 /// any caller can pull with a garbage bearer. The vocabulary is closed — nothing from the token
 /// is recorded.
 fn refuse(state: &McpEdgeState, reason: &'static str) -> Response {
+    refuse_with(state, reason, "Authentication required")
+}
+
+/// [`refuse`] with a body other than the generic one. The challenge header is the same, so the
+/// client re-runs its OAuth flow either way.
+fn refuse_with(state: &McpEdgeState, reason: &'static str, body: &'static str) -> Response {
     tracing::Span::current().record("auth_failure", reason);
-    unauthorized(state)
+    let base = &state.discovery.mcp_base_url;
+    let www_auth = format!(
+        r#"Bearer realm="temper", resource_metadata="{base}/.well-known/oauth-protected-resource""#
+    );
+    (
+        StatusCode::UNAUTHORIZED,
+        [(header::WWW_AUTHENTICATE, www_auth)],
+        body,
+    )
+        .into_response()
 }
 
 /// The closed `auth_failure` value for a token that did not verify.
@@ -128,19 +150,6 @@ fn jwt_failure(kind: &jsonwebtoken::errors::ErrorKind) -> &'static str {
         ErrorKind::MissingRequiredClaim(_) => "missing_claim",
         _ => "malformed",
     }
-}
-
-fn unauthorized(state: &McpEdgeState) -> Response {
-    let base = &state.discovery.mcp_base_url;
-    let www_auth = format!(
-        r#"Bearer realm="temper", resource_metadata="{base}/.well-known/oauth-protected-resource""#
-    );
-    (
-        StatusCode::UNAUTHORIZED,
-        [(header::WWW_AUTHENTICATE, www_auth)],
-        "Authentication required",
-    )
-        .into_response()
 }
 
 fn extract_bearer(request: &Request<Body>) -> Option<String> {

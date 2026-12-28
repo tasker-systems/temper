@@ -36,7 +36,14 @@ export interface TokenErrorBody {
  */
 export async function attemptLogin(
   db: NeonClient,
-  opts: { relay: string; code: string; profileId: string | null; audience?: string },
+  opts: {
+    relay: string;
+    code: string;
+    profileId: string | null;
+    audience?: string;
+    /** The registered client the login is for; `cli` unless a suite is testing per-client behaviour. */
+    clientId?: string;
+  },
 ): Promise<Response> {
   const asAudience = process.env.AS_AUDIENCE;
   expect(
@@ -45,7 +52,7 @@ export async function attemptLogin(
   ).toBeTruthy();
   await createPendingFlow(db, {
     relayState: opts.relay,
-    clientId: "cli",
+    clientId: opts.clientId ?? "cli",
     redirectUri: "http://localhost/cb",
     codeChallenge: CHALLENGE,
     codeChallengeMethod: "S256",
@@ -73,7 +80,7 @@ export async function attemptLogin(
         grant_type: "authorization_code",
         code: opts.code,
         code_verifier: VERIFIER,
-        client_id: "cli",
+        client_id: opts.clientId ?? "cli",
       }),
     }),
     db,
@@ -83,7 +90,14 @@ export async function attemptLogin(
 /** Runs one full login, returning the first refresh token of a brand-new chain. */
 export async function login(
   db: NeonClient,
-  opts: { relay: string; code: string; profileId: string | null; audience?: string },
+  opts: {
+    relay: string;
+    code: string;
+    profileId: string | null;
+    audience?: string;
+    /** The registered client the login is for; `cli` unless a suite is testing per-client behaviour. */
+    clientId?: string;
+  },
 ): Promise<TokenSuccessBody> {
   const res = await attemptLogin(db, opts);
   expect(res.status).toBe(200);

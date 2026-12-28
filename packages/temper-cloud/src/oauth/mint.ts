@@ -36,16 +36,20 @@ export function accessTtlSeconds(): number {
  * of that chain re-states. When null/omitted — a chain with no recorded audience, or a machine
  * mint that never had one — the token carries the instance audience, AS_AUDIENCE. The MCP
  * middleware accepts both audiences, so a legacy chain's refreshed session still survives.
+ *
+ * `ttlSeconds` is the lifetime resolved for the client the token is for (`AS_CLIENT_LIFETIMES`,
+ * falling back to AS_ACCESS_TTL_SECONDS); the caller advertises the same number as `expires_in`.
  */
 export async function mintAccessToken(
   claims: MintedClaims,
   audience?: string | null,
+  ttlSeconds: number = accessTtlSeconds(),
 ): Promise<string> {
   const { key, kid } = await getSigningKey();
   const issuer = requireEnv("AS_ISSUER");
   const resolvedAudience = audience?.trim() || requireEnv("AS_AUDIENCE");
   const nowSeconds = Math.floor(Date.now() / 1000);
-  const expSeconds = nowSeconds + accessTtlSeconds();
+  const expSeconds = nowSeconds + ttlSeconds;
 
   return await new SignJWT({
     email: claims.email,

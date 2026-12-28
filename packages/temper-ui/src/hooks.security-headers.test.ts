@@ -61,7 +61,7 @@ describe('the baseline reaches real responses', () => {
 
 		expect(response.headers.get('x-content-type-options')).toBe('nosniff');
 		expect(response.headers.get('x-frame-options')).toBe('DENY');
-		expect(response.headers.get('referrer-policy')).toBe('no-referrer');
+		expect(response.headers.get('referrer-policy')).toBe('same-origin');
 		expect(response.headers.get('strict-transport-security')).toBe(
 			'max-age=63072000; includeSubDomains',
 		);

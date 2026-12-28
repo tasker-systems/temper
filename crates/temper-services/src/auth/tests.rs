@@ -17,6 +17,7 @@ fn state(pool: PgPool) -> AppState {
             audience: "test-audience".to_string(),
             mcp_audience: "test-audience".to_string(),
             mode: crate::auth_config::AuthMode::ExternalIdp,
+            retired_issuers: Vec::new(),
         },
         auth_provider_name: "test-provider".to_string(),
         cors_origins: vec![],

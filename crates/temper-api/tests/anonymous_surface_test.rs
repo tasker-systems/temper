@@ -12,7 +12,9 @@
 //!   `Content-Encoding` gets before any gate;
 //! - **the uniform refusal**: every pre-identity refusal, whatever the gate, the door, the
 //!   credential shape or the configuration, is exactly [`u401`]; while the bearer key store is
-//!   failing, every one of them is exactly [`unavailable`] instead;
+//!   failing, every one of them is exactly [`unavailable`] instead. The one other body is the way
+//!   back, for a bearer from an issuer listed in `AUTH_RETIRED_ISSUERS` that names an unpublished
+//!   `kid`, and it too is the same on every path (`retired_issuer_refusal_test`);
 //! - **the request id** is minted per request, 32 lowercase hex digits, and never adopted from the
 //!   request; an allowlisted origin can read it (the root span's copy is witnessed in
 //!   `telemetry_request_id_test`);
