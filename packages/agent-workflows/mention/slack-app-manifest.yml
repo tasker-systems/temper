@@ -71,9 +71,10 @@ oauth_config:
       # channels. Add `groups:history` for private channels and `mpim:history`
       # for group DMs if the agent is invited to those.
       - channels:history
-      # Read the mentioning user's name, shown on the page where they confirm the
-      # connection. Optional: without it that page shows only the account's ID. An
-      # app installed before this scope was listed needs a reinstall to gain it.
+      # Read the mentioning user's name and workspace, for the page where they
+      # confirm the connection. Optional: without it that page shows only the
+      # account's ID, and may say the user's workspace is not known. An app
+      # installed before this scope was listed needs a reinstall to gain it.
       - users:read
 
 settings:

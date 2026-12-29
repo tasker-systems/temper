@@ -306,6 +306,9 @@ which is why parsing is never necessary.
   still the message's team. For a single-workspace install the two are the same id. Where they can
   differ (Enterprise Grid, Slack Connect channels) a principal minted before the upgrade and one
   minted after would not match.
+- **Neither `<team>` nor `attributes.team_id` is the asking user's own workspace.** That is the raw
+  event's `user_team`, or `team_id` from `users.info`. `agent/lib/names.ts` compares it with the
+  installation's and sends temper the answer, or nothing when it cannot tell.
 - **`subject` is NEVER set** by this channel. Do not read it.
 - **DO NOT KEY ON EMAIL.** Attributes the Slack channel sets are exactly: `author_type`,
   `channel_id`, `thread_ts`, `user_id`, plus optional `user_name`, `full_name`, `team_id`, and —
