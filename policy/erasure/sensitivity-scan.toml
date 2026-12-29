@@ -24,7 +24,7 @@
 # every `table.column` declared in personal-data.toml.
 #
 # COUNT at `count_at`: 202 text/varchar columns; 19 declared in the sibling; `declared_count` declared here.
-count_at = "20261229000010"
+count_at = "20261229000020"
 declared_count = 183
 #
 # THERE IS NO `unadjudicated` CLASS. A class that means "we will decide later" is how a manifest

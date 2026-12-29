@@ -25,8 +25,8 @@ names the page shows the account ID, and without the last field it says the user
 known. The agent reads the user's name and workspace with the Slack scope `users:read`, now in the
 app manifest and optional.
 
-Migration `20261229000010` (additive) adds four nullable columns to `kb_slack_link_intents`, which
-hold those values until the attempt is answered or expires. A person erasure deletes the row only when
+Migrations `20261229000010` and `20261229000020` (additive) add four nullable columns to
+`kb_slack_link_intents`, which hold those values until the attempt is answered or expires. A person erasure deletes the row only when
 that person holds the Slack account's link or grant; otherwise its answer, its expiry or a disconnect
 removes it. The intent sweep now deletes a row at its expiry only.
 
@@ -39,6 +39,6 @@ rollback when the provider returns no refresh token, disconnect, and minting.
 Who observes: people connecting a Slack account, who press one more button. Operators: check that
 `PUBLIC_BASE_URL` is the origin browsers use and that any proxy of your own passes `Origin` through,
 or no confirmation is accepted. To show Slack names, add `users:read` to the Slack app and reinstall
-it. Release relevance: signal-only. The migration must be applied before a binary with this change
-serves.
+it. Release relevance: signal-only. Both migrations must be applied before a binary with this
+change serves.
 '''
