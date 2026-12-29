@@ -188,14 +188,14 @@ pub fn search_family() -> Vec<ActDeclaration> {
             orders_by: Some(ActQuantity {
                 field: "fts_norm".to_string(),
                 means:
-                    "postgres ts_rank of each word asked for, weighted by how few of the caller's \
-                        eligible resources carry it, and summed — it moves with who is asking and \
-                        with the scope, so compare it only within one answer"
+                    "postgres ts_rank of each of the first 64 distinct words asked for, weighted by \
+                        how few of the resources matched carry it, and summed — it moves with who is \
+                        asking, the scope and the other words, so compare it only within one answer"
                         .to_string(),
                 // `s / (s + 1)`, so the `_norm` in the column name is earned.
                 scale: QuantityScale::UnitInterval,
             }),
-            // How rare a word is comes from the visible set, so the frame is the caller's.
+            // How rare a word is comes from what the caller's search matched, so the frame is theirs.
             visibility_profile: Some(VisibilityProfile::AgnosticInValueRelativeInDomain),
             scoring_revision: 3, // any word, weighted by rarity, migration 20261229000040
         },
@@ -1488,7 +1488,7 @@ mod tests {
             })
             .map(|a| a.name)
             .collect();
-        // `find-exact` joined with 20261229000040, whose word weights count the visible set.
+        // `find-exact` joined with 20261229000040, whose word weights count within the visible set.
         assert_eq!(
             relative,
             vec![ActName::FindExact, ActName::FollowFrom, ActName::Survey]
@@ -1717,7 +1717,7 @@ mod tests {
         // arm's order statistic is framed `GROUP BY resource_id` over that resource's own chunks
         // (0 differing over 93 shared resources). The `PrincipalRelative` declarations describe
         // the acts' result SETS, which is true and is not what this field asks. `find-exact` was
-        // here too, until its word weights began to count the visible set (20261229000040).
+        // here too, whose word weights count within the visible set (20261229000040).
         //
         // So this test does NOT assert those declarations are wrong. It pins the fact that makes
         // them a judgment rather than an oversight, so a later reader re-deriving the

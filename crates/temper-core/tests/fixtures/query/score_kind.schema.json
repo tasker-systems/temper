@@ -3,7 +3,7 @@
   "anyOf": [
     {
       "const": "fts_norm",
-      "description": "Each word's `ts_rank`, weighted by how few of the caller's resources in scope carry it, in\n`[0,1)`. Comparable only within one answer. `find-exact`.",
+      "description": "Each word's `ts_rank`, weighted by how few of the resources the stage matched carry it, in\n`[0,1)`. Comparable only within one answer. `find-exact`.",
       "type": "string"
     },
     {

@@ -2126,8 +2126,8 @@ pub(crate) async fn neighbors(
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct ExactHit {
     pub resource_id: ResourceId,
-    /// Each word's length-normalized `ts_rank`, weighted by how few eligible resources carry the
-    /// word and rescaled as `s/(s+1)`, so it lies in `[0,1)`. Comparable only within one answer.
+    /// Each word's length-normalized `ts_rank`, weighted by how few of the matched resources carry
+    /// the word and rescaled as `s/(s+1)`, so it lies in `[0,1)`. Comparable only within one answer.
     pub fts_norm: f32,
 }
 

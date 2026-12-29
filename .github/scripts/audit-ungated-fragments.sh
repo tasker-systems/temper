@@ -360,7 +360,8 @@ PREFIX='__temper_ungated_'
 #   RESIDUE: unchanged and accepted.
 #
 #   THE SCORE NOW COUNTS RESOURCES, and that is the thing to check: both counts, how many are eligible
-#   and how many of those carry the word, are taken over the set already narrowed to the verdict. A
+#   and how many of the matched ones carry the word, are taken over the set already narrowed to the
+#   verdict. A
 #   later edit that counted over the instance would let a score tell a caller how common a word is in
 #   content they cannot see. `word_rarity_never_counts_what_the_caller_cannot_see` fails on it.
 read -r -d '' SQL_BASELINE <<'EOF' || true

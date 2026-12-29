@@ -7405,8 +7405,8 @@ export interface components {
             /**
              * Format: float
              * @description How well the resource matches the words, in `[0,1)`: each word's `ts_rank`, weighted by how
-             *     few of the caller's resources in scope carry that word. Comparable only within one answer,
-             *     because the weights change with the caller and the scope.
+             *     few of the resources this search matched carry that word. Comparable only within one answer,
+             *     because the weights change with the caller, the scope and the other words asked for.
              */
             fts_norm: number;
             /**
@@ -8210,6 +8210,9 @@ export interface components {
              *
              *     At most [`MAX_INTENTION_QUERY_BYTES`] bytes of it, refused as
              *     [`super::disposition::RefusalReason::IntentionTooLong`].
+             *
+             *     `find-exact` finds and ranks by its first 64 distinct words, in the order given. Quoted
+             *     phrases, a leading minus and `OR` hold at any length.
              */
             query: string;
         };
@@ -11617,7 +11620,11 @@ export interface components {
              * @description Offset for pagination.
              */
             offset?: number | null;
-            /** @description Plain-text query for full-text search. At most 4096 bytes. */
+            /**
+             * @description Plain-text query for full-text search. At most 4096 bytes. The exact arm finds and ranks by
+             *     the first 64 distinct words, in the order given; quoted phrases, a leading minus and `OR`
+             *     hold at any length.
+             */
             query?: string | null;
             /**
              * @description Postgres text-search configuration (default "english").

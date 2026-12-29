@@ -40,7 +40,7 @@ module Temper::Generated
     # Offset for pagination.
     attr_accessor :offset
 
-    # Plain-text query for full-text search. At most 4096 bytes.
+    # Plain-text query for full-text search. At most 4096 bytes. The exact arm finds and ranks by the first 64 distinct words, in the order given; quoted phrases, a leading minus and `OR` hold at any length.
     attr_accessor :query
 
     # Postgres text-search configuration (default \"english\").  NOTE: reserved/inert — FTS is hardcoded `'english'` in the `search_exact` SQL function (Beat 1 kept multilingual storage-only); this param does not affect results yet.

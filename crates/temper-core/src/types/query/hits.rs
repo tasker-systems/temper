@@ -59,7 +59,7 @@ use crate::types::resource_view::ResourceView;
 #[cfg_attr(feature = "typescript", ts(export, export_to = "query.ts"))]
 #[cfg_attr(feature = "mcp", derive(schemars::JsonSchema))]
 pub enum ScoreKind {
-    /// Each word's `ts_rank`, weighted by how few of the caller's resources in scope carry it, in
+    /// Each word's `ts_rank`, weighted by how few of the resources the stage matched carry it, in
     /// `[0,1)`. Comparable only within one answer. `find-exact`.
     #[serde(rename = "fts_norm")]
     FtsNorm,

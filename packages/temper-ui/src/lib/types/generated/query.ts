@@ -659,6 +659,9 @@ export type Intention = {
  *
  * At most [`MAX_INTENTION_QUERY_BYTES`] bytes of it, refused as
  * [`super::disposition::RefusalReason::IntentionTooLong`].
+ *
+ * `find-exact` finds and ranks by its first 64 distinct words, in the order given. Quoted
+ * phrases, a leading minus and `OR` hold at any length.
  */
 query: string, 
 /**

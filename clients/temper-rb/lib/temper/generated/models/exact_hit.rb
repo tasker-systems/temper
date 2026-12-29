@@ -16,7 +16,7 @@ require 'time'
 module Temper::Generated
   # One hit from the **exact** arm: it carries at least one of the words, and every quoted phrase.  Ordered by `fts_norm` and carrying no other quantity. A second number here would be something to rank it against, which is the category error this whole shape exists to make unrepresentable.
   class ExactHit < ApiModelBase
-    # How well the resource matches the words, in `[0,1)`: each word's `ts_rank`, weighted by how few of the caller's resources in scope carry that word. Comparable only within one answer, because the weights change with the caller and the scope.
+    # How well the resource matches the words, in `[0,1)`: each word's `ts_rank`, weighted by how few of the resources this search matched carry that word. Comparable only within one answer, because the weights change with the caller, the scope and the other words asked for.
     attr_accessor :fts_norm
 
     # The resource this hit names — the same shape `list`, `show`, `create`, `update` and `annotate` all answer in.

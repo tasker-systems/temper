@@ -81,6 +81,11 @@ fits the platform's cap under any encoder that escapes per character.
 `/api/search` holds the matching fields to the same numbers, and answers `400 BAD_REQUEST` naming
 each field that is over.
 
+One bound narrows instead of refusing. Exact search ranks each word against each resource it matched,
+so it finds and ranks by the first 64 distinct words of a query, in the order given. Every quoted
+phrase and every word under a leading minus still filters, and each side of an `OR` still finds what
+carries its first word.
+
 ## A bound on waiting is not a bound on work
 
 This is the distinction worth carrying past this page, because it generalizes to every guard you

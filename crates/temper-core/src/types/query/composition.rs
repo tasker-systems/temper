@@ -51,6 +51,9 @@ pub struct Intention {
     ///
     /// At most [`MAX_INTENTION_QUERY_BYTES`] bytes of it, refused as
     /// [`super::disposition::RefusalReason::IntentionTooLong`].
+    ///
+    /// `find-exact` finds and ranks by its first 64 distinct words, in the order given. Quoted
+    /// phrases, a leading minus and `OR` hold at any length.
     // `max_length` is load-bearing for the same reason `max_items` is on `stages` below: it is
     // what makes the refusal legal in the SHAPE pass, where a client may raise it against a
     // server it does not share a binary with. See the comment on that field.

@@ -34,8 +34,8 @@ export type ExactHit = {
 resource: ResourceView, 
 /**
  * How well the resource matches the words, in `[0,1)`: each word's `ts_rank`, weighted by how
- * few of the caller's resources in scope carry that word. Comparable only within one answer,
- * because the weights change with the caller and the scope.
+ * few of the resources this search matched carry that word. Comparable only within one answer,
+ * because the weights change with the caller, the scope and the other words asked for.
  */
 fts_norm: number, };
 

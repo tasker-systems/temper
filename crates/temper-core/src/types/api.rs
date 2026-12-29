@@ -108,7 +108,9 @@ pub struct SearchParams {
     #[cfg_attr(feature = "web-api", schema(max_items = 768))]
     #[cfg_attr(feature = "mcp", schemars(length(max = 768)))]
     pub embedding: Option<Vec<f32>>,
-    /// Plain-text query for full-text search. At most 4096 bytes.
+    /// Plain-text query for full-text search. At most 4096 bytes. The exact arm finds and ranks by
+    /// the first 64 distinct words, in the order given; quoted phrases, a leading minus and `OR`
+    /// hold at any length.
     #[serde(default)]
     #[cfg_attr(feature = "web-api", schema(max_length = 4096))]
     #[cfg_attr(feature = "mcp", schemars(length(max = 4096)))]
@@ -274,8 +276,8 @@ pub struct ExactHit {
     /// `annotate` all answer in.
     pub resource: ResourceView,
     /// How well the resource matches the words, in `[0,1)`: each word's `ts_rank`, weighted by how
-    /// few of the caller's resources in scope carry that word. Comparable only within one answer,
-    /// because the weights change with the caller and the scope.
+    /// few of the resources this search matched carry that word. Comparable only within one answer,
+    /// because the weights change with the caller, the scope and the other words asked for.
     pub fts_norm: f32,
 }
 

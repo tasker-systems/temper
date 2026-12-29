@@ -22776,7 +22776,7 @@
           "fts_norm": {
             "type": "number",
             "format": "float",
-            "description": "How well the resource matches the words, in `[0,1)`: each word's `ts_rank`, weighted by how\nfew of the caller's resources in scope carry that word. Comparable only within one answer,\nbecause the weights change with the caller and the scope."
+            "description": "How well the resource matches the words, in `[0,1)`: each word's `ts_rank`, weighted by how\nfew of the resources this search matched carry that word. Comparable only within one answer,\nbecause the weights change with the caller, the scope and the other words asked for."
           },
           "resource": {
             "$ref": "#/components/schemas/ResourceView",
@@ -24071,7 +24071,7 @@
           },
           "query": {
             "type": "string",
-            "description": "The question, in the caller's own words.\n\nAt most [`MAX_INTENTION_QUERY_BYTES`] bytes of it, refused as\n[`super::disposition::RefusalReason::IntentionTooLong`].",
+            "description": "The question, in the caller's own words.\n\nAt most [`MAX_INTENTION_QUERY_BYTES`] bytes of it, refused as\n[`super::disposition::RefusalReason::IntentionTooLong`].\n\n`find-exact` finds and ranks by its first 64 distinct words, in the order given. Quoted\nphrases, a leading minus and `OR` hold at any length.",
             "maxLength": 4096
           }
         }
@@ -29772,7 +29772,7 @@
         "anyOf": [
           {
             "type": "string",
-            "description": "Each word's `ts_rank`, weighted by how few of the caller's resources in scope carry it, in\n`[0,1)`. Comparable only within one answer. `find-exact`.",
+            "description": "Each word's `ts_rank`, weighted by how few of the resources the stage matched carry it, in\n`[0,1)`. Comparable only within one answer. `find-exact`.",
             "enum": [
               "fts_norm"
             ]
@@ -29954,7 +29954,7 @@
               "string",
               "null"
             ],
-            "description": "Plain-text query for full-text search. At most 4096 bytes.",
+            "description": "Plain-text query for full-text search. At most 4096 bytes. The exact arm finds and ranks by\nthe first 64 distinct words, in the order given; quoted phrases, a leading minus and `OR`\nhold at any length.",
             "maxLength": 4096
           },
           "search_config": {
