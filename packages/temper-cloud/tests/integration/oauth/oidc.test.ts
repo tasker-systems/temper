@@ -830,6 +830,16 @@ describe("OIDC upstream sign-in", () => {
         );
       });
 
+      it("accepts only the newest visit's cookie when the same sign-in is opened twice", async () => {
+        const { rs } = await startSignIn();
+        const firstVisit = cookieHeader();
+        const { code } = await login(rs);
+        const stale = await handleOidcCallback(callback(rs, code, firstVisit), db);
+        expect(stale.status).toBe(400);
+        expect(await stale.text()).toMatch(NOT_THIS_BROWSER);
+        expect((await handleOidcCallback(callback(rs, code), db)).status).toBe(302);
+      });
+
       it("finishes two sign-ins started in two tabs, in either order", async () => {
         const first = await startSignIn();
         const second = await startSignIn();
@@ -865,11 +875,12 @@ describe("OIDC upstream sign-in", () => {
       // Offsets are from the login; the accepted window is 60 s of skew before it and after now.
       it.each<[string, number | string | undefined, number, string | null]>([
         ["at the login", 0, 302, null],
-        ["just before the login, within the skew allowance", -30, 302, null],
-        ["just ahead of the clock, within the skew allowance", 30, 302, null],
-        ["before the login", -90, 400, "id_token auth_time is earlier than this sign-in"],
+        // Two seconds inside and outside each edge, so a clock tick mid-test cannot cross it.
+        ["just before the login, within the skew allowance", -58, 302, null],
+        ["just ahead of the clock, within the skew allowance", 58, 302, null],
+        ["before the login", -62, 400, "id_token auth_time is earlier than this sign-in"],
         ["a week ago", -604_800, 400, "id_token auth_time is earlier than this sign-in"],
-        ["in the future", 90, 400, "id_token auth_time is in the future"],
+        ["in the future", 62, 400, "id_token auth_time is in the future"],
         [
           "never stated",
           undefined,

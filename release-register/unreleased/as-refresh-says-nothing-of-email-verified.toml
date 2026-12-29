@@ -15,9 +15,12 @@ It applies to SAML and OpenID Connect sign-ins alike, and to sessions that began
 from their next refresh on. No migration.
 
 Who observes: nobody in ordinary use, since a stored address and its verified mark are left as the
-last sign-in set them. A subject whose sign-in never reached the API (the resolve failed and the
-sign-in's own access token was never used) gets its own profile at the first refreshed request, not
-the one holding its address. A client that reads `email_verified` out of this server's access tokens
+last sign-in set them. The exception is a new subject whose sign-in never reached the API: the
+principal resolve failed at that sign-in, and its own access token was never used. The first refresh
+gives that subject a profile of its own even when another profile holds the same verified address,
+and later sign-ins stay on it. After its next verified sign-in two profiles hold the address, and an
+invitation to an address two profiles hold reaches neither until an operator resolves it. The
+`principal_resolve` health channel reports the failed resolve. A client that reads `email_verified` out of this server's access tokens
 finds it only on a sign-in's. Instances fronted by an external identity provider are unchanged.
 Release relevance: signal-only.
 '''

@@ -91,6 +91,10 @@ pub async fn reconcile(
 /// Creates nothing the login was not already going to create: `reconcile` JITs the same profile
 /// moments later on any assertion carrying groups, and `authenticate_token` JITs it on the first
 /// API call otherwise.
+///
+/// The AS also calls it on a refresh whose chain has no recorded owner, with `email_verified` null. A
+/// subject with no link then gets a profile of its own, never the one holding its address: only a
+/// sign-in may match by address.
 pub async fn resolve_principal(
     State(state): State<AppState>,
     Json(req): Json<ResolvePrincipalRequest>,

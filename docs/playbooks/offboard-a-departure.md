@@ -52,11 +52,13 @@ waits for no login, which is why it is step 1.
 ## Deactivate for a departure, revoke for a dispute
 
 Temper has two acts that end a person's admission, and both share the property above. Each also
-demotes the person from system-admin if they held it. Where Temper is the authorization server (a
-SAML deployment), each also ends their live refresh chains in the same transaction, so no held
-credential is carried forward and no later sign-in mints a renewable session; step 1 says what that
-depends on. On an Auth0 or other OIDC deployment the IdP's refresh tokens are untouched, and the
-standing change decides what every token it mints can reach. The two acts differ in what that is:
+demotes the person from system-admin if they held it. Where Temper is the authorization server
+(`AS_ISSUER` is set, whether people sign in through SAML or an OpenID Connect connector), each also
+ends their live refresh chains in the same transaction, so no held credential is carried forward and
+no later sign-in mints a renewable session; step 1 says what that depends on. On a deployment whose
+tokens an external provider such as Auth0 issues itself, that provider's refresh tokens are
+untouched, and the standing change decides what every token it mints can reach. The two acts differ
+in what that is:
 
 | | `temper admin access deactivate` | `temper admin access revoke` |
 | --- | --- | --- |
@@ -89,12 +91,12 @@ temper admin access deactivate <departing-uuid>
 In one transaction this sets the principal's standing to deactivated and demotes them from
 system-admin if they held it. Where Temper is the authorization server, the same transaction ends
 their live refresh chains, so no held credential is carried forward and no later sign-in mints a
-replacement; both need `INTERNAL_RESOLVE_URL`, as the note below says. On an Auth0 or other OIDC
-deployment the IdP's refresh tokens are untouched, and every token it mints meets the refusal that
-follows. From then on the API refuses every authenticated request they make with `401`, even with
-a validly signed token, and every MCP tool call that reaches the API fails with a terminal
-"account has been deactivated" error. Of the MCP tools, only `describe_schema`, which reads only
-vocabulary built into the server, still answers.
+replacement; both need `INTERNAL_RESOLVE_URL`, as the note below says. On a deployment whose tokens
+an external provider issues itself, that provider's refresh tokens are untouched, and every token it
+mints meets the refusal that follows. From then on the API refuses every authenticated request they
+make with `401`, even with a validly signed token, and every MCP tool call that reaches the API
+fails with a terminal "account has been deactivated" error. Of the MCP tools, only
+`describe_schema`, which reads only vocabulary built into the server, still answers.
 
 **It takes no reason.** The ledger entry records who acted and the standing it moved from and to,
 and nothing else. Keep the why (the departure date, who asked) in your own offboarding record.
@@ -116,10 +118,10 @@ the same act the SAML playbook's
 [deactivating an account](./self-host-with-saml.md#deactivating-an-account-authn-control)
 describes as the authn control: a deactivated account stops *authenticating* at all.
 
-A deactivated person can still complete a sign-in at your IdP. On a SAML deployment, Temper's
-authorization server answers it with a short-lived access token and no refresh token. Whoever
-issued the token, every route refuses it. If you need the sign-in itself to stop, that is your
-IdP's control, not Temper's.
+A deactivated person can still complete a sign-in at your IdP. Where Temper is the authorization
+server, that sign-in gets a short-lived access token and no refresh token. Whoever issued the token,
+every route refuses it. If you need the sign-in itself to stop, that is your IdP's control, not
+Temper's.
 
 > [!IMPORTANT]
 > **`INTERNAL_RESOLVE_URL` must be set for this step to end refresh chains, and for a later

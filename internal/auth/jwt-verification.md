@@ -109,8 +109,8 @@ the drift.
 
 `email_verified` travels with whichever rung answered. A token temper's own AS mints on a refresh
 carries `email` and no `email_verified`, so it reads as unknown (`None`): it authenticates its
-subject, and neither `refresh_link_verification` nor `reconcile_by_email` acts on it. Only a
-sign-in's token, or the AS's resolve call at a sign-in, says `true`.
+subject, and neither `refresh_link_verification` nor `reconcile_by_email` acts on it. From that AS,
+only what a sign-in produces can say `true`: its access token, and its calls to the internal doors.
 
 The ladder is on the **human arm only**. A machine token has no human email and no
 `/userinfo` to ask, so running it on that path would be an authentication failure dressed as a

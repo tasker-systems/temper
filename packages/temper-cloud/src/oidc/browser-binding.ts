@@ -2,9 +2,10 @@
 // sets one per flow and `/oauth/oidc/callback` accepts the flow's answer only beside it.
 //
 // The value is `<started_at>.<mac>`: the second the browser was sent upstream, and an HMAC of it and
-// the relay state keyed by the flow's own PKCE verifier. The verifier stays on this server (the
-// provider is sent only its challenge), so holding a callback URL is not enough to make the cookie,
-// and the start time it carries can be trusted as this server's own. A second visit to the login
+// the relay state keyed by the flow's own PKCE verifier. No browser is ever given the verifier (only
+// its challenge passes through one, and only the provider's token endpoint is sent the verifier), so
+// holding a callback URL is not enough to make the cookie, and the start time it carries can be
+// trusted as this server's own. A second visit to the login
 // replaces the verifier, so only the newest visit's cookie matches.
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { isLoopback } from "../oauth/clients.js";
