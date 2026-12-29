@@ -117,7 +117,7 @@ async function userInfo(slack: SlackRequester, userId: string): Promise<User | u
  * Sources that disagree tell nothing, on either side. Nor does an ID that is not a workspace's: Slack
  * puts an organisation's (`E…`) in the same place for an app installed across one. And a member of an
  * Enterprise organisation can belong to several workspaces, so one whose list holds the app's is not
- * called an outsider.
+ * called an outsider. Only `users.info` has that list: without it, the event's one workspace decides.
  */
 function fromOtherWorkspace(
   mention: Mention,
