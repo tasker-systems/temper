@@ -359,11 +359,13 @@ PREFIX='__temper_ungated_'
 #   EMITTER: unchanged.
 #   RESIDUE: unchanged and accepted.
 #
-#   THE SCORE NOW COUNTS RESOURCES, and that is the thing to check: both counts, how many are eligible
-#   and how many of the matched ones carry the word, are taken over the set already narrowed to the
-#   verdict. A
-#   later edit that counted over the instance would let a score tell a caller how common a word is in
-#   content they cannot see. `word_rarity_never_counts_what_the_caller_cannot_see` fails on it.
+# REVIEWED 2026-12-29 (migration 20261229000060: both arms rank as they did before 20261229000040 and
+# 20261229000050). The SQL-file set grows by one; the function-NAME set and the Rust half do not move.
+#   VERDICT: `__temper_ungated_find_exact` has the body of 20260810000010 again, byte for byte:
+#     `p_visible_ids` is the only resource gate, joined through `unnest`, and the anchor guard keeps
+#     COALESCE(..., false). No score counts other resources.
+#   EMITTER: unchanged.
+#   RESIDUE: unchanged and accepted.
 read -r -d '' SQL_BASELINE <<'EOF' || true
 __temper_ungated_artifact_ask_counts
 __temper_ungated_artifact_ask_population
@@ -764,6 +766,8 @@ sql_relations_current() {
 #   byte-identical signature. The review is the SQL_BASELINE entry of the same date.
 # Reviewed 2026-12-29, migration 20261229000040: it REDEFINES `__temper_ungated_find_exact` at a
 #   byte-identical signature. The review is the SQL_BASELINE entry of the same date.
+# Reviewed 2026-12-29, migration 20261229000060: it REDEFINES `__temper_ungated_find_exact` at a
+#   byte-identical signature. The review is the SQL_BASELINE entry of the same date.
 read -r -d '' SQL_FILES_BASELINE <<'EOF' || true
 20260808000030_composable_find_family.sql
 20260810000010_anchor_readability_both_kinds.sql
@@ -792,6 +796,7 @@ read -r -d '' SQL_FILES_BASELINE <<'EOF' || true
 20261228000010_wide_search_answers_a_page_past_the_end_at_once.sql
 20261228000020_wide_search_skips_a_draw_that_cannot_fill_the_page.sql
 20261229000040_exact_search_matches_any_word.sql
+20261229000060_search_arms_rank_as_before.sql
 EOF
 
 # ── THE RELATION WATCH — derived from what the cores READ, not what names them ──

@@ -75,7 +75,7 @@
                 "anyOf": [
                   {
                     "const": "find-exact",
-                    "description": "*I know some of the words it uses.*",
+                    "description": "*I can quote the exact words.*",
                     "type": "string"
                   },
                   {
@@ -534,7 +534,7 @@
                     ]
                   },
                   "query": {
-                    "description": "The question, in the caller's own words.\n\nAt most [`MAX_INTENTION_QUERY_BYTES`] bytes of it, refused as\n[`super::disposition::RefusalReason::IntentionTooLong`].\n\n`find-exact` finds and ranks by its first 64 distinct words, in the order given and counting\nthose inside quoted phrases. The phrases themselves, a leading minus and `OR` hold at any\nlength.",
+                    "description": "The question, in the caller's own words.\n\nAt most [`MAX_INTENTION_QUERY_BYTES`] bytes of it, refused as\n[`super::disposition::RefusalReason::IntentionTooLong`].",
                     "maxLength": 4096,
                     "type": "string"
                   }

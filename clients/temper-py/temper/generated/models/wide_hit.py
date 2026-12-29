@@ -29,7 +29,7 @@ class WideHit(BaseModel):
     One hit from the **wide** arm: you had the idea, not the words.
     """ # noqa: E501
     resource: ResourceView = Field(description="The resource this hit names — identical in shape to [`ExactHit::resource`] and to a list row. Only the quantity beside it differs, because only the quantity is arm-specific.")
-    vec_norm: Union[StrictFloat, StrictInt] = Field(description="The pgvector cosine DISTANCE (span `[0,2]`) of the resource's nearest chunk, rescaled as `1 - d/2` less what the best of its many chunks gains by chance, landing in `[0,1]`. A resource of one chunk scores exactly `1 - d/2`.  **Not the same quantity as `wayfind_region_scores.query_cos`**, which rescales the identical operator as `1 - d` and therefore spans `[-1,1]`. Two rescales of one distance; neither column name discloses which it is.")
+    vec_norm: Union[StrictFloat, StrictInt] = Field(description="The pgvector cosine DISTANCE (span `[0,2]`) rescaled as `1 - d/2`, landing in `[0,1]`.  **Not the same quantity as `wayfind_region_scores.query_cos`**, which rescales the identical operator as `1 - d` and therefore spans `[-1,1]`. Two rescales of one distance; neither column name discloses which it is.")
     __properties: ClassVar[List[str]] = ["resource", "vec_norm"]
 
     model_config = ConfigDict(

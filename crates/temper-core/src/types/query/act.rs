@@ -21,7 +21,7 @@ use super::stage::ProducedVariant;
 #[cfg_attr(feature = "mcp", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "mcp", schemars(inline))]
 pub enum ActName {
-    /// *I know some of the words it uses.*
+    /// *I can quote the exact words.*
     #[serde(rename = "find-exact")]
     FindExact,
     /// *A concept, no exact words; search everything I can see.*
@@ -526,7 +526,7 @@ mod tests {
         // `every-act-is-situated` enforced at the type layer: asker_holds is not Option.
         let d = ActDeclaration {
             name: ActName::FindExact,
-            asker_holds: "I know some of the words it uses".to_string(),
+            asker_holds: "I can quote the exact words".to_string(),
             served_by: Some("search_fts_candidates".to_string()),
             build_state: BuildState::Fused {
                 host: "unified_search".to_string(),
@@ -567,7 +567,7 @@ mod tests {
             ]),
             orders_by: Some(ActQuantity {
                 field: "fts_norm".to_string(),
-                means: "postgres ts_rank of each word, weighted by rarity".to_string(),
+                means: "postgres ts_rank over the resource's own document".to_string(),
                 scale: QuantityScale::UnitInterval,
             }),
             visibility_profile: Some(VisibilityProfile::PrincipalRelative),
