@@ -221,7 +221,9 @@ The residues, stated so nobody has to rediscover them:
   the two can be told apart by timing, and by the "Something went wrong" page a configured instance
   gives when its database cannot answer. Each such request costs the configured instance one
   database round trip; the route has no rate limit of its own. A form posted to it reaches the
-  database only if it carries a page this instance sealed.
+  database only if it carries a page this instance sealed. One sent with the instance's own
+  `Origin` is read before it is answered only where linking is configured, so a body held back
+  tells the two apart as well.
 - **Which function serves a path.** On a split deployment the cron doors and `/internal/*` are
   served by one function and everything else by another (`vercel.json`, which is public); each can
   also be reached at its own path, `/api/internal` and `/api/axum`. The two start cold separately
