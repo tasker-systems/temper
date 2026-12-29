@@ -116,6 +116,22 @@ CREATE EXTENSION IF NOT EXISTS pg_uuidv7;
 `pg_uuidv7` provides in-database UUIDv7 generation. `plpgsql` is enabled by
 default and does not require an explicit `CREATE EXTENSION`.
 
+The search functions need pgvector **0.8 or later**: they use index settings that
+earlier versions do not have. Check the installed version:
+
+```sql
+SELECT extversion FROM pg_extension WHERE extname = 'vector';
+```
+
+If it is older than 0.8, update it before running migrations, then check again:
+
+```sql
+ALTER EXTENSION vector UPDATE;
+```
+
+This moves to the newest version your PostgreSQL server provides. If that is still
+older than 0.8, upgrade pgvector on the server first.
+
 ### Capture connection strings
 
 From the Neon console, copy both connection strings:

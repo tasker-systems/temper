@@ -1654,12 +1654,11 @@ pub async fn search_select(
     })
 }
 
-/// What the wide arm read its answer from — the predicate `__temper_ungated_find_wide` branches on: a
-/// scoped read is always exhaustive. An unscoped one says `Nearest` even when the caller sees little
-/// enough that everything was scored, because the SQL does not say which path it took, and `Nearest`
-/// is the claim that never overstates the answer. An
-/// arm with no vector drew nothing, so it says nothing: a degraded embed, or a request with neither
-/// a query to embed nor an embedding.
+/// What the wide arm read its answer from, by the one condition `__temper_ungated_find_wide` branches
+/// on that this side can know: a scoped read is always exhaustive. An unscoped one says `Nearest` even
+/// when everything was scored, because the SQL does not say which path it took, and `Nearest` never
+/// calls a partial answer whole. An arm with no vector drew nothing, so it says nothing: a degraded
+/// embed, or a request with neither a query to embed nor an embedding.
 fn wide_draw(has_vector: bool, arm: readback::ArmQuery<'_>) -> Option<WideDraw> {
     if !has_vector {
         return None;

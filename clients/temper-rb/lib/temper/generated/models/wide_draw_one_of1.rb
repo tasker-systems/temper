@@ -14,7 +14,7 @@ require 'date'
 require 'time'
 
 module Temper::Generated
-  # At least the `chunks` nearest chunks the caller can see were ranked.
+  # About the `chunks` nearest chunks the caller can see were ranked, or all of them when there are fewer. The read may have ranked more.
   class WideDrawOneOf1 < ApiModelBase
     attr_accessor :chunks
 

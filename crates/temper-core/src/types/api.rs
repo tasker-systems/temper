@@ -356,9 +356,13 @@ pub struct WideArm {
 ///
 /// A scoped read (a context, a cogmap, or a resource bound) scores every resource the scope admits,
 /// so an answer with nothing after it is the whole answer. An unscoped read ranks the resources that
-/// own the chunks nearest the query among those the caller can see, so its answer is bounded by that
-/// draw however short the page is — and unscoped similarity has no membership threshold that could
-/// make it whole.
+/// own the chunks nearest the query among those the caller can see, and more of them when that is
+/// cheap or the page needs it. The response does not say how far it went, so do not read an unscoped
+/// answer as the whole one.
+///
+/// Deep pages of an unscoped read may repeat or skip results. A later page that the first draw cannot
+/// fill is ranked from a wider one, and a resource the wider draw adds can rank above ones already
+/// returned. A scoped read pages without either.
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "typescript", ts(export, export_to = "search.ts"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -368,7 +372,8 @@ pub struct WideArm {
 pub enum WideDraw {
     /// Every resource in scope was scored.
     Exhaustive,
-    /// At least the `chunks` nearest chunks the caller can see were ranked.
+    /// About the `chunks` nearest chunks the caller can see were ranked, or all of them when there
+    /// are fewer. The read may have ranked more.
     Nearest { chunks: u32 },
 }
 

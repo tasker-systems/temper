@@ -1,7 +1,7 @@
 title    = "An unscoped similarity search ranks from what the caller can see, so other people's content can no longer empty its answer"
 pr       = "self"
 classes  = ["additive", "behavioral"]
-surfaces = ["http", "mcp", "clients"]
+surfaces = ["http", "mcp", "cli-stdout", "clients"]
 status   = "signal-only"
 body = '''
 The wide arm of `/api/search`, and the unscoped wide act of `/api/query`, used to draw the nearest
@@ -9,9 +9,15 @@ chunks of the whole instance and then apply visibility, liveness and doc type to
 narrow first and rank second. No field is added, removed or retyped.
 
 `draw` on an unscoped read now says `{ "kind": "nearest", "chunks": 400 }`, up from 100, and means
-the 400 nearest chunks among those the caller can see. A caller who can see 20,000 chunks or fewer
-has all of them scored; the read still says `nearest`, which never overstates it. Scoped reads are
+about the 400 nearest chunks among those the caller can see, or all of them when there are fewer. A
+caller who can see 20,000 chunks or fewer has all of them scored, and so does one whose page reaches
+every resource they can see. The read still says `nearest` with 400: it does not report which path it
+took, so the number can be more than the caller has, or fewer than were ranked. Scoped reads are
 exhaustive, as before.
+
+Deep pages of an unscoped read may repeat or skip results. A later page that the first draw cannot
+fill is ranked from a wider draw, and what that adds can rank above results already returned. Before,
+such a read ended when its one draw ran out. Scoped reads page without either.
 
 Who observes it:
 - Every caller of an unscoped similarity search, over HTTP, MCP, the CLI and the SDKs: an answer that

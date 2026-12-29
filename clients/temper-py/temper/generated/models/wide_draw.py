@@ -27,7 +27,7 @@ WIDEDRAW_ONE_OF_SCHEMAS = ["WideDrawOneOf", "WideDrawOneOf1"]
 
 class WideDraw(BaseModel):
     """
-    What the wide arm ranked its answer from.  A scoped read (a context, a cogmap, or a resource bound) scores every resource the scope admits, so an answer with nothing after it is the whole answer. An unscoped read ranks the resources that own the chunks nearest the query among those the caller can see, so its answer is bounded by that draw however short the page is — and unscoped similarity has no membership threshold that could make it whole.
+    What the wide arm ranked its answer from.  A scoped read (a context, a cogmap, or a resource bound) scores every resource the scope admits, so an answer with nothing after it is the whole answer. An unscoped read ranks the resources that own the chunks nearest the query among those the caller can see, and more of them when that is cheap or the page needs it. The response does not say how far it went, so do not read an unscoped answer as the whole one.  Deep pages of an unscoped read may repeat or skip results. A later page that the first draw cannot fill is ranked from a wider one, and a resource the wider draw adds can rank above ones already returned. A scoped read pages without either.
     """
     # data type: WideDrawOneOf
     oneof_schema_1_validator: Optional[WideDrawOneOf] = None
