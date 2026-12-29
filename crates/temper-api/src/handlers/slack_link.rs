@@ -141,6 +141,8 @@ pub async fn confirm(State(state): State<AppState>, request: Request) -> Respons
 struct ConfirmAsk {
     slack_principal_id: String,
     names: SlackDisplayNames,
+    /// The email of the login that signed in.
+    email: String,
     slug: String,
     display_name: String,
     /// The sealed [`PendingLink`].
@@ -193,6 +195,13 @@ enum ConfirmOutcome {
 /// minted nonce, or on an instance with no account linking configured. One sentence for all of them, so the page tells nobody which.
 const EXPIRED_LINK: &str =
     "That link has expired or was already used. Mention @temper again to get a fresh one.";
+
+/// The sign-in no longer names a profile that may link.
+const SIGN_IN_OVER: &str =
+    "Your sign-in is no longer valid. Mention @temper again to get a fresh link.";
+
+/// The longest email address shown, in characters: the most an address can have.
+const MAX_EMAIL_CHARS: usize = 254;
 
 /// The sign-in half: open the attempt, exchange the code, resolve the profile, and return what to
 /// ask. Writes no link and no grant.
@@ -273,6 +282,7 @@ async fn run_callback(state: &AppState, q: CallbackQuery) -> Result<ConfirmAsk, 
     Ok(ConfirmAsk {
         slack_principal_id: intent.slack_principal_id,
         names: intent.names,
+        email: profile.claims().email.clone(),
         slug: profile.profile().slug.clone(),
         display_name: profile.profile().display_name.clone(),
         sealed,
@@ -367,10 +377,7 @@ async fn run_confirm(state: &AppState, request: Request) -> Result<ConfirmOutcom
         return Err(
             match slack_link_service::settle_intent(&state.pool, &pending.state_nonce).await {
                 Ok(None) => over(),
-                _ => NotConfirmed::Failed(
-                    "Your sign-in is no longer valid. Mention @temper again to get a fresh link."
-                        .into(),
-                ),
+                _ => NotConfirmed::Failed(SIGN_IN_OVER.into()),
             },
         );
     };
@@ -405,6 +412,10 @@ async fn run_confirm(state: &AppState, request: Request) -> Result<ConfirmOutcom
     match outcome {
         slack_link_complete_service::CompleteLinkOutcome::Linked => {}
         slack_link_complete_service::CompleteLinkOutcome::AttemptOver => return Err(over()),
+        slack_link_complete_service::CompleteLinkOutcome::LinkerErased => {
+            tracing::warn!("slack link: refused (the profile was erased while the page was open)");
+            return Err(NotConfirmed::Failed(SIGN_IN_OVER.into()));
+        }
         slack_link_complete_service::CompleteLinkOutcome::AlreadyLinkedToAnotherProfile => {
             tracing::warn!(
                 profile_id = %profile.profile().id,
@@ -721,7 +732,9 @@ const CONFIRM_CONTENT_SECURITY_POLICY: &str = "default-src 'none'; style-src 'un
 /// anyone, and the page links to nothing and loads nothing.
 const CONFIRM_REFERRER_POLICY: &str = "strict-origin";
 
-/// The question. Everything shown is escaped, and every value is labelled with who chose it.
+/// The question. Everything shown is escaped. A name its owner can change says so next to it, and
+/// each account also shows something its owner cannot simply type: the ID Slack assigned, and the
+/// signed-in login's email.
 fn confirm_page(ask: &ConfirmAsk) -> Response {
     let workspace = match (&ask.names.workspace_name, &ask.names.workspace_host) {
         (Some(name), Some(host)) => format!("{} ({})", html_escape(name), html_escape(host)),
@@ -733,18 +746,38 @@ fn confirm_page(ask: &ConfirmAsk) -> Response {
         .user_name
         .as_deref()
         .map_or("Name not available".to_string(), html_escape);
+    // The workspace named is the app's own. In a channel shared between workspaces the user may
+    // belong to another one, and the ID below carries the app's workspace either way.
+    let (membership_class, membership) = match ask.names.user_from_other_workspace {
+        Some(true) => (
+            "warning",
+            "This Slack user is from a different workspace, not this one.",
+        ),
+        Some(false) => ("note", "This Slack user is from this workspace."),
+        None => (
+            "warning",
+            "It is not known whether this Slack user is from this workspace or a different one.",
+        ),
+    };
+    let email = slack_link_service::visible_line(&ask.email, MAX_EMAIL_CHARS)
+        .map_or("Email not available".to_string(), |e| html_escape(&e));
+    let display_name = slack_link_service::clean_display_name(&ask.display_name)
+        .map_or("Name not available".to_string(), |n| html_escape(&n));
     let slug = html_escape(&ask.slug);
     let body = format!(
         "<dl class=\"facts\">\
          <dt>Slack workspace</dt><dd><bdi>{workspace}</bdi>\
-         <div class=\"note\">The workspace this @temper belongs to.</div></dd>\
+         <div class=\"note\">The workspace this @temper belongs to.</div>\
+         <div class=\"{membership_class}\">{membership}</div></dd>\
          <dt>Slack user</dt><dd><bdi>{user}</bdi>\
          <div class=\"note\">Slack users choose this name themselves.</div></dd>\
          <dt>Slack account ID</dt><dd><code>{principal}</code>\
          <div class=\"note\">Slack assigns this and nobody can choose it. The last part is the \
          member ID: in Slack, open your own profile, then the ⋮ menu, then “Copy member ID”, and \
          check that it is the same.</div></dd>\
-         <dt>Temper profile</dt><dd><strong>@{slug}</strong> (<bdi>{display_name}</bdi>)</dd>\
+         <dt>Signed in to Temper as</dt><dd><bdi>{email}</bdi></dd>\
+         <dt>Temper profile</dt><dd><strong>@{slug}</strong> (<bdi>{display_name}</bdi>)\
+         <div class=\"note\">The name in brackets is chosen by the profile's owner.</div></dd>\
          </dl>\
          <p class=\"body\">If you connect them, @temper will answer that Slack account as \
          <strong>@{slug}</strong>, using everything <strong>@{slug}</strong> can read.</p>\
@@ -757,7 +790,6 @@ fn confirm_page(ask: &ConfirmAsk) -> Response {
          </form>\
          <p class=\"body note\">This page can be answered once, within {minutes} minutes.</p>",
         principal = html_escape(&ask.slack_principal_id),
-        display_name = html_escape(&ask.display_name),
         action = link_provider::CALLBACK_PATH,
         sealed = html_escape(&ask.sealed),
         minutes = slack_link_service::CONFIRM_TTL.as_secs() / 60,
@@ -860,7 +892,9 @@ mod tests {
                 user_name: Some("Dana".to_string()),
                 workspace_name: Some("Acme".to_string()),
                 workspace_host: Some("acme.slack.com".to_string()),
+                user_from_other_workspace: Some(false),
             },
+            email: "dana@example.invalid".to_string(),
             slug: "dana".to_string(),
             display_name: "Dana Reed".to_string(),
             sealed: "SEALED".to_string(),
@@ -906,7 +940,9 @@ mod tests {
                 user_name: Some(hostile.clone()),
                 workspace_name: Some(hostile.clone()),
                 workspace_host: Some(hostile.clone()),
+                user_from_other_workspace: None,
             },
+            email: hostile.clone(),
             slug: hostile.clone(),
             display_name: hostile.clone(),
             sealed: hostile,
@@ -914,8 +950,49 @@ mod tests {
         .await;
         assert!(!html.contains("<script"), "{html}");
         let escaped = "&quot;&#39;&gt;&lt;script&gt;x&lt;/script&gt;&amp;";
-        // Workspace name and host, user, principal, display name, sealed, and the slug three times.
-        assert_eq!(html.matches(escaped).count(), 9, "{html}");
+        // Workspace name and host, user, principal, email, display name, sealed, and the slug three
+        // times.
+        assert_eq!(html.matches(escaped).count(), 10, "{html}");
+    }
+
+    /// The workspace shown is the app's, so the page says whether the user is from it, and says so
+    /// when nobody could tell.
+    #[tokio::test]
+    async fn the_confirm_page_says_whether_the_user_is_from_that_workspace() {
+        let same = "This Slack user is from this workspace.";
+        let other =
+            "<div class=\"warning\">This Slack user is from a different workspace, not this one.";
+        let unknown =
+            "<div class=\"warning\">It is not known whether this Slack user is from this workspace";
+        for (told, shown) in [(Some(false), same), (Some(true), other), (None, unknown)] {
+            let mut ask = an_ask();
+            ask.names.user_from_other_workspace = told;
+            let html = body_html(confirm_page(&ask)).await;
+            for line in [same, other, unknown] {
+                assert_eq!(
+                    html.contains(line),
+                    line == shown,
+                    "{told:?}: {line}: {html}"
+                );
+            }
+        }
+    }
+
+    /// The display name is its owner's to choose, so it is capped like the Slack names, marked, and
+    /// shown beside the login's email.
+    #[tokio::test]
+    async fn the_confirm_page_caps_and_marks_the_profile_name() {
+        let html = body_html(confirm_page(&ConfirmAsk {
+            display_name: format!("\u{202E}{}\n", "n".repeat(200)),
+            ..an_ask()
+        }))
+        .await;
+        assert!(
+            html.contains(&format!("(<bdi>{}</bdi>)", "n".repeat(80))),
+            "{html}"
+        );
+        assert!(html.contains("chosen by the profile's owner"), "{html}");
+        assert!(html.contains("<bdi>dana@example.invalid</bdi>"), "{html}");
     }
 
     /// The page can be posted from and cannot be framed, cached, or read out of a `Referer`.

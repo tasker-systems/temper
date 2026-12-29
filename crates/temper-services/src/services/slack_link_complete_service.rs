@@ -7,21 +7,24 @@
 //!
 //! **Why one transaction.** The identity row (`kb_profile_auth_links`) and the vaulted grant are
 //! one fact. A link with no grant can never mint. Ending the attempt is part of the same write: the
-//! attempt's row is what a disconnect sweeps, so holding it from the first statement to the commit
-//! is what orders the two. A disconnect that got there first leaves nothing to settle, and one that
+//! attempt's row is what a disconnect sweeps, so holding it from before the link is written to the
+//! commit is what orders the two. A disconnect that got there first leaves nothing to settle, and one that
 //! comes second waits, then removes what this wrote. A failure rolls all of it back, and the page
 //! can still be answered.
 //!
 //! **Write order** is deliberate and is what a later edit must keep:
 //!
-//! 1. Settle the attempt (`slack_link_service::settle_intent`), which locks its row and names the
+//! 1. Lock the linker's profile row (`slack_link_service::linker_is_erased`). A person erasure takes
+//!    that row, then the attempts, the grants and the links, so taking it first keeps one order. An
+//!    erased profile gets no link and no grant, and the attempt still ends.
+//! 2. Settle the attempt (`slack_link_service::settle_intent`), which locks its row and names the
 //!    principal. Nothing to settle, nothing is written. A refusal below still ends the attempt.
-//! 2. Bind the principal (`link_slack_principal`). A principal already bound to a *different*
+//! 3. Bind the principal (`link_slack_principal`). A principal already bound to a *different*
 //!    profile is refused here, before anything else is written.
-//! 3. With no refresh token there is nothing to vault, so the link is rolled back rather than left
+//! 4. With no refresh token there is nothing to vault, so the link is rolled back rather than left
 //!    inert. That check comes after the bind so a principal bound elsewhere still answers
 //!    [`CompleteLinkOutcome::AlreadyLinkedToAnotherProfile`].
-//! 4. Revoke a superseded grant (AS mode only, see `revoke_superseded_grant`), then store the new
+//! 5. Revoke a superseded grant (AS mode only, see `revoke_superseded_grant`), then store the new
 //!    one, then commit.
 
 use sqlx::{Acquire, PgPool};
@@ -51,6 +54,8 @@ pub struct LinkGrant<'a> {
 pub enum CompleteLinkOutcome {
     /// The attempt is not waiting for an answer: already answered, expired, or disconnected.
     AttemptOver,
+    /// The profile was erased after the sign-in was verified.
+    LinkerErased,
     /// The identity row and the grant are committed together.
     Linked,
     /// The principal is already bound to a different profile. The existing binding stands.
@@ -87,12 +92,20 @@ pub async fn complete_link(
     let grant_phase = |e: sqlx::Error| CompleteLinkError::Grant(e.into());
 
     let mut tx = pool.begin().await.map_err(link_phase)?;
+    let erased = slack_link_service::linker_is_erased(&mut tx, linker)
+        .await
+        .map_err(CompleteLinkError::Link)?;
     let Some(slack_principal_id) = slack_link_service::settle_intent(&mut *tx, state_nonce)
         .await
         .map_err(CompleteLinkError::Link)?
     else {
         return Ok(CompleteLinkOutcome::AttemptOver);
     };
+
+    if erased {
+        tx.commit().await.map_err(link_phase)?;
+        return Ok(CompleteLinkOutcome::LinkerErased);
+    }
 
     // A savepoint, so a refusal undoes the link and still ends the attempt.
     let mut write = tx.begin().await.map_err(link_phase)?;

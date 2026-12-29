@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        UPDATE kb_slack_link_intents\n           SET consumed_at = now(),\n               expires_at = now() + make_interval(secs => $2)\n         WHERE state_nonce = $1\n           AND consumed_at IS NULL\n           AND expires_at > now()\n        RETURNING code_verifier, slack_principal_id,\n                  slack_user_name, slack_workspace_name, slack_workspace_host\n        ",
+  "query": "\n        UPDATE kb_slack_link_intents\n           SET consumed_at = now(),\n               expires_at = now() + make_interval(secs => $2)\n         WHERE state_nonce = $1\n           AND consumed_at IS NULL\n           AND expires_at > now()\n        RETURNING code_verifier, slack_principal_id,\n                  slack_user_name, slack_workspace_name, slack_workspace_host,\n                  slack_user_from_other_workspace\n        ",
   "describe": {
     "columns": [
       {
@@ -27,6 +27,11 @@
         "ordinal": 4,
         "name": "slack_workspace_host",
         "type_info": "Text"
+      },
+      {
+        "ordinal": 5,
+        "name": "slack_user_from_other_workspace",
+        "type_info": "Bool"
       }
     ],
     "parameters": {
@@ -40,8 +45,9 @@
       false,
       true,
       true,
+      true,
       true
     ]
   },
-  "hash": "871a9855172410e9d6220908e2874492e4f65293ffcf307ad77571ac124a8ab2"
+  "hash": "d3561d0768fe89a0c59dfa1af36682805580bdf8174766987b5e53691edc66c6"
 }

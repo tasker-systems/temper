@@ -89,10 +89,10 @@ mod validate_tests {
     }
 }
 
-/// What the mention agent says the Slack account is called, for the confirmation page.
+/// What the mention agent says about the Slack account, for the confirmation page.
 ///
-/// Every field is optional: the agent deploys separately from this API, and it can only send the
-/// names its Slack scopes let it read. They are display text. `user_name` is chosen by the Slack
+/// Every field is optional: the agent deploys separately from this API, and it can only send what
+/// Slack lets it read. The names are display text. `user_name` is chosen by the Slack
 /// user, so the page also shows the principal, which they cannot choose, and nothing may look a
 /// link up by any of these.
 ///
@@ -106,6 +106,10 @@ pub struct SlackDisplayNames {
     /// The workspace's own host, e.g. `acme.slack.com`.
     #[serde(default, rename = "slack_workspace_host")]
     pub workspace_host: Option<String>,
+    /// Whether the user belongs to a workspace other than the one named here, which is the one the
+    /// app is installed in. `None` when the agent could not tell.
+    #[serde(default, rename = "slack_user_from_other_workspace")]
+    pub user_from_other_workspace: Option<bool>,
 }
 
 /// The longest display name kept, in characters. Slack's own cap on a display name is 80.
@@ -119,16 +123,22 @@ impl SlackDisplayNames {
             user_name: clean(&self.user_name),
             workspace_name: clean(&self.workspace_name),
             workspace_host: clean(&self.workspace_host),
+            user_from_other_workspace: self.user_from_other_workspace,
         }
     }
 }
 
-/// One line of visible text, at most [`MAX_DISPLAY_NAME_CHARS`] long, or `None` if nothing is left.
+/// A display name as one [`visible_line`] of at most [`MAX_DISPLAY_NAME_CHARS`].
+pub fn clean_display_name(raw: &str) -> Option<String> {
+    visible_line(raw, MAX_DISPLAY_NAME_CHARS)
+}
+
+/// One line of visible text, at most `max_chars` long, or `None` if nothing is left.
 ///
 /// Drops control characters (Postgres refuses a NUL), letters that print as blanks, and the
 /// invisible formatting characters that reorder or hide the text around them, so a chosen name cannot rewrite the line it is shown on.
 /// It never refuses: a strange name must not stop someone linking.
-fn clean_display_name(raw: &str) -> Option<String> {
+pub fn visible_line(raw: &str, max_chars: usize) -> Option<String> {
     let invisible = |c: char| {
         matches!(c,
             '\u{00AD}' | '\u{061C}' | '\u{180E}' | '\u{FEFF}'
@@ -144,7 +154,7 @@ fn clean_display_name(raw: &str) -> Option<String> {
         .filter(|c| !c.is_control() && !invisible(*c))
         .collect();
     let line = visible.split_whitespace().collect::<Vec<_>>().join(" ");
-    let capped: String = line.chars().take(MAX_DISPLAY_NAME_CHARS).collect();
+    let capped: String = line.chars().take(max_chars).collect();
     (!capped.is_empty()).then_some(capped)
 }
 
@@ -175,8 +185,9 @@ pub async fn create_intent(
         r#"
         INSERT INTO kb_slack_link_intents
             (id, state_nonce, code_verifier, slack_principal_id, expires_at,
-             slack_user_name, slack_workspace_name, slack_workspace_host)
-        VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5), $6, $7, $8)
+             slack_user_name, slack_workspace_name, slack_workspace_host,
+             slack_user_from_other_workspace)
+        VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5), $6, $7, $8, $9)
         "#,
         Uuid::now_v7(),
         state_nonce,
@@ -186,6 +197,7 @@ pub async fn create_intent(
         names.user_name,
         names.workspace_name,
         names.workspace_host,
+        names.user_from_other_workspace,
     )
     .execute(pool)
     .await?;
@@ -271,7 +283,8 @@ pub async fn consume_intent(pool: &PgPool, state_nonce: &str) -> ApiResult<Optio
            AND consumed_at IS NULL
            AND expires_at > now()
         RETURNING code_verifier, slack_principal_id,
-                  slack_user_name, slack_workspace_name, slack_workspace_host
+                  slack_user_name, slack_workspace_name, slack_workspace_host,
+                  slack_user_from_other_workspace
         "#,
         state_nonce,
         CONFIRM_TTL.as_secs() as f64,
@@ -286,6 +299,7 @@ pub async fn consume_intent(pool: &PgPool, state_nonce: &str) -> ApiResult<Optio
             user_name: r.slack_user_name,
             workspace_name: r.slack_workspace_name,
             workspace_host: r.slack_workspace_host,
+            user_from_other_workspace: r.slack_user_from_other_workspace,
         },
     }))
 }
@@ -316,6 +330,24 @@ pub async fn settle_intent(
     .await?;
 
     Ok(row.map(|r| r.slack_principal_id))
+}
+
+/// Lock the linker's profile row against a person erasure, and say whether one has already run.
+///
+/// The link's foreign key does not order the two: it takes `KEY SHARE`, which an erasure's update of
+/// the row does not wait for. `FOR SHARE` waits for an erasure in flight and makes a later one wait,
+/// and a locking read returns the committed row, as `kb_oauth_refresh_tokens_refuse_erased` relies on.
+pub async fn linker_is_erased(
+    conn: &mut sqlx::PgConnection,
+    linker: &crate::auth::HumanPrincipal,
+) -> ApiResult<bool> {
+    let tombstoned_at = sqlx::query_scalar!(
+        "SELECT tombstoned_at FROM kb_profiles WHERE id = $1 FOR SHARE",
+        linker.profile().id,
+    )
+    .fetch_one(conn)
+    .await?;
+    Ok(tombstoned_at.is_some())
 }
 
 /// Look up the profile slug already bound to this Slack principal, if any.

@@ -810,6 +810,7 @@ async fn the_confirmation_page_names_both_accounts(pool: PgPool) {
             "slack_user_name": "Dana <b>Reed</b>",
             "slack_workspace_name": "Acme & Co",
             "slack_workspace_host": "acme.slack.com",
+            "slack_user_from_other_workspace": true,
         }),
     )
     .await;
@@ -834,6 +835,8 @@ async fn the_confirmation_page_names_both_accounts(pool: PgPool) {
         "Acme &amp; Co (acme.slack.com)",
         "Dana &lt;b&gt;Reed&lt;/b&gt;",
         SLACK_PRINCIPAL,
+        "This Slack user is from a different workspace, not this one.",
+        "<bdi>named-1d8e77@example.invalid</bdi>",
         &format!("@{slug}"),
         "If you did not just ask @temper for this link yourself, cancel.",
     ] {
@@ -963,6 +966,95 @@ async fn a_failed_write_leaves_the_page_answerable(pool: PgPool) {
         .expect("accept grants");
     let res = app.answer(&page, "connect").await;
     assert!(res.text().await.expect("body").contains("Linked as"));
+}
+
+/// Wait until some backend is blocked on a lock: the other side of the race is waiting.
+async fn until_a_backend_waits(pool: &PgPool) {
+    for _ in 0..200 {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity \
+              WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .fetch_one(pool)
+        .await
+        .expect("pg_stat_activity");
+        if waiting > 0 {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    panic!("the answer never waited on a lock");
+}
+
+/// A person erasure running when Connect is pressed: the answer has already verified the sign-in,
+/// waits for the act, and then links nothing and stores no grant.
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn an_erasure_during_the_answer_leaves_no_link(pool: PgPool) {
+    let app = setup_slack_app(&pool).await;
+    let page = app
+        .open(&a_link_ready_to_open(&app, "erased-61b3d9").await)
+        .await;
+    let subject = profile_id_for_sub(&pool, "idp-sub-erased-61b3d9").await;
+    provision_profile(&app, "idp-sub-operator", "operator-61b3d9@example.invalid").await;
+    let operator = profile_id_for_sub(&pool, "idp-sub-operator").await;
+    let emitter: uuid::Uuid =
+        sqlx::query_scalar("SELECT id FROM kb_entities WHERE profile_id = $1 LIMIT 1")
+            .bind(operator)
+            .fetch_one(&pool)
+            .await
+            .expect("the operator's entity");
+
+    let mut act = pool.begin().await.expect("begin");
+    sqlx::query("SELECT principal_erasure_execute($1, $2, $3, $4)")
+        .bind(subject)
+        .bind(operator)
+        .bind(emitter)
+        .bind(uuid::Uuid::now_v7())
+        .execute(&mut *act)
+        .await
+        .expect("the act runs");
+    let (res, ()) = tokio::join!(app.answer(&page, "connect"), async {
+        until_a_backend_waits(&pool).await;
+        act.commit().await.expect("commit");
+    });
+    let body = res.text().await.expect("body");
+    assert!(body.contains("Your sign-in is no longer valid"), "{body}");
+    assert_eq!(linked_state(&pool).await, (0, vec![]));
+    assert_eq!(count_intents(&pool).await, 0, "the attempt is over");
+}
+
+/// The answer takes the profile row before the attempt's, the order a person erasure takes them in,
+/// so neither can hold what the other waits for.
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn an_answer_waiting_for_an_erasure_holds_nothing_the_erasure_needs(pool: PgPool) {
+    let app = setup_slack_app(&pool).await;
+    let page = app
+        .open(&a_link_ready_to_open(&app, "ordered-8c20fa").await)
+        .await;
+    let subject = profile_id_for_sub(&pool, "idp-sub-ordered-8c20fa").await;
+
+    // An erasure's own first write to the profile, then its sweep of the attempts.
+    let mut act = pool.begin().await.expect("begin");
+    sqlx::query("SET LOCAL lock_timeout = '2s'")
+        .execute(&mut *act)
+        .await
+        .expect("bound the wait");
+    sqlx::query("UPDATE kb_profiles SET tombstoned_at = now() WHERE id = $1")
+        .bind(subject)
+        .execute(&mut *act)
+        .await
+        .expect("tombstone");
+    let (res, ()) = tokio::join!(app.answer(&page, "connect"), async {
+        until_a_backend_waits(&pool).await;
+        sqlx::query("DELETE FROM kb_slack_link_intents WHERE slack_principal_id = $1")
+            .bind(SLACK_PRINCIPAL)
+            .execute(&mut *act)
+            .await
+            .expect("the sweep must not wait for the answer");
+        act.commit().await.expect("commit");
+    });
+    assert_over(res).await;
+    assert_eq!(linked_state(&pool).await, (0, vec![]));
 }
 
 /// Answers sent at the same moment: exactly one counts, whatever they say.

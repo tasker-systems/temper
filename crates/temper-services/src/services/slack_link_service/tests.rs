@@ -59,6 +59,7 @@ async fn an_intent_carries_its_display_names(pool: PgPool) {
         user_name: Some("Dana".into()),
         workspace_name: None,
         workspace_host: Some("acme.slack.com".into()),
+        user_from_other_workspace: Some(true),
     };
     let nonce = create_intent(&pool, PRINCIPAL, &names, "v", Duration::from_secs(600))
         .await
@@ -70,6 +71,7 @@ async fn an_intent_carries_its_display_names(pool: PgPool) {
         opened.names.workspace_host.as_deref(),
         Some("acme.slack.com")
     );
+    assert_eq!(opened.names.user_from_other_workspace, Some(true));
 }
 
 /// An attempt is answered once, and only after it was opened.

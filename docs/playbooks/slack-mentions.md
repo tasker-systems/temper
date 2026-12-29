@@ -181,8 +181,9 @@ With no event subscriptions declared, Slack has nothing to verify and the app is
 created cleanly.
 
 `users:read` is optional. The agent uses it to send the mentioning user's Slack
-name, which the confirmation page shows. Without it the page shows only the
-account's ID. If your app was installed without it, add the scope and
+name, which the confirmation page shows, and to read which workspace the user
+belongs to. Without it the page shows only the account's ID, and may say that the
+user's workspace is not known. If your app was installed without it, add the scope and
 **reinstall** the app; nothing else changes.
 
 ## Install to the workspace and copy credentials
@@ -253,7 +254,11 @@ bot token if it changed.
    `SLACK_LINK_SECRET`.
 3. **Complete the link.** Click the link and sign in at your IdP. You should land
    on a Temper-branded page, "Connect this Slack account?", naming the Slack
-   workspace and user, the Slack account ID, and your Temper profile. Check that
+   workspace and user, the Slack account ID, the email you signed in with, and your
+   Temper profile. The workspace is the one the app is installed in. Under it the
+   page says whether the Slack user is from that workspace, from a different one
+   (someone in a channel shared through Slack Connect), or not known. Someone from a
+   different workspace can still connect their own account. Check that
    the ID ends in your own Slack member ID, then press **Connect**. You should see
    "Account connected — Linked as @your-handle". Nothing is linked or stored until
    you press it. **Cancel** links nothing and ends the attempt. The page can be
@@ -272,7 +277,8 @@ bot token if it changed.
 | Bot never responds, no error | The mention was dropped (bot-authored or authorless events are silent by design), or a `SLACK_LINK_SECRET` mismatch is `401`ing every mention. Check the agent function logs. |
 | Pressing **Connect** answers "That link has expired or was already used", and temper-api logs `slack link: answer refused` with `Origin is not PUBLIC_BASE_URL's` | `PUBLIC_BASE_URL` is not the origin the browser shows on the confirmation page, or a proxy in front of the API drops or rewrites the `Origin` header. Set the variable to the browser's origin, and pass `Origin` through unchanged. |
 | The confirmation page says "Name not available" | The Slack app lacks the `users:read` scope, or the agent is older than the API. The account ID on the page is always there. Add the scope and reinstall the app, or deploy the agent. An agent that was refused a name asks again after five minutes. |
-| Pressing **Connect** answers "Your sign-in is no longer valid" | The sign-in's access token expired while the page was open, or the profile was deactivated. The page waits 10 minutes, so give the link client an access-token lifetime of at least that (under the Temper AS, `AS_ACCESS_TTL_SECONDS` or the client's own value; the default is 15 minutes). |
+| The confirmation page says it is not known whether the Slack user is from this workspace | Slack did not say which workspace the user belongs to: the event did not carry it and the app lacks the `users:read` scope. It also says so when the app is installed across a whole organization, when Slack's answers disagree, or when the agent is older than the API. Connecting still works. |
+| Pressing **Connect** answers "Your sign-in is no longer valid" | The sign-in's access token expired while the page was open, or the profile was deactivated or erased. The page waits 10 minutes, so give the link client an access-token lifetime of at least that (under the Temper AS, `AS_ACCESS_TTL_SECONDS` or the client's own value; the default is 15 minutes). |
 | Pressing **Connect** answers "This page is no longer open" | The page was answered before, for example by a double press, or it expired, or the account was disconnected meanwhile. Mention `@temper` to see whether the link was made. |
 | "Sign-in could not be completed" on the callback | The IdP client is confidential; make it a public/PKCE client. |
 | "No temper account is linked to this login" | The user has no Temper account yet — the link is lookup-only; sign in at the Temper UI first. |
