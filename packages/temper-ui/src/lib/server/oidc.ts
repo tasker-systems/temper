@@ -201,6 +201,9 @@ function oauthErrorCode(body: string): string | null {
 	}
 }
 
+/** How long an access token is used when the provider does not say how long it is good for. */
+const UNSTATED_LIFETIME_SECONDS = 5 * 60;
+
 async function tokenRequest(
 	endpoint: string,
 	body: Record<string, string>,
@@ -222,9 +225,14 @@ async function tokenRequest(
 		);
 	}
 	const tokens = (await res.json().catch(() => null)) as Partial<OidcTokenResponse> | null;
-	if (typeof tokens?.access_token !== 'string' || !Number.isFinite(tokens.expires_in)) {
+	if (typeof tokens?.access_token !== 'string') {
 		// Never the body: it may hold credentials.
 		throw new Error('OIDC token request answered without a usable access token');
 	}
-	return tokens as OidcTokenResponse;
+	// Some providers send the number as a string, and RFC 6749 §5.1 lets one leave it out.
+	const seconds = Number.parseInt(String(tokens.expires_in), 10);
+	return {
+		...(tokens as OidcTokenResponse),
+		expires_in: Number.isNaN(seconds) ? UNSTATED_LIFETIME_SECONDS : seconds,
+	};
 }

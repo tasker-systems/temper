@@ -51,9 +51,8 @@ export const actions: Actions = {
 		const message = (form.get('message') ?? '').toString().trim();
 
 		if (!locals.accessToken) {
-			if (locals.signInProblem) {
-				return fail(503, { error: signInProblemMessage(locals.signInProblem), message });
-			}
+			const problem = signInProblemMessage(locals);
+			if (problem) return fail(503, { error: problem, message });
 			throw redirect(303, '/auth/login?returnTo=/request-access');
 		}
 
@@ -87,9 +86,8 @@ export const actions: Actions = {
 
 	withdraw: async ({ locals }) => {
 		if (!locals.accessToken) {
-			if (locals.signInProblem) {
-				return fail(503, { error: signInProblemMessage(locals.signInProblem) });
-			}
+			const problem = signInProblemMessage(locals);
+			if (problem) return fail(503, { error: problem });
 			throw redirect(303, '/auth/login?returnTo=/request-access');
 		}
 

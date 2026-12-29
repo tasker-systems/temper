@@ -9,6 +9,7 @@ import {
 import { mayChangeResource } from '$lib/authority';
 import { editableKind, revisedValue } from '$lib/descriptions';
 import { parseRef } from '$lib/ref';
+import { requireToken } from '$lib/server/account';
 import { ApiError, apiGet, apiGetWithHeaders, apiPatch } from '$lib/server/api';
 import { resolveBodyLinks } from '$lib/server/body-links';
 import { bounded } from '$lib/server/bounded';
@@ -114,7 +115,7 @@ async function currentDescriptions(
 }
 
 export const load: PageServerLoad = async ({ locals, params, parent, url }) => {
-	const accessToken = locals.accessToken!;
+	const accessToken = requireToken(locals, url);
 	const id = parseRef(params.ident);
 
 	// The three fill reads are started HERE, above the one remaining `await`, so none of them

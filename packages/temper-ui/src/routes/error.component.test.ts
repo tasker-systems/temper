@@ -2,12 +2,16 @@ import { render, screen } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetAppContext, setPageError } from '../test/app-context';
 import ErrorPage from './+error.svelte';
+import AppErrorPage from './(app)/+error.svelte';
 
 vi.mock('$app/stores', () => import('../test/app-context'));
 
 const href = (name: string) => screen.getByRole('link', { name }).getAttribute('href');
 
-describe('the page a failed load lands on', () => {
+describe.each([
+	['the root', ErrorPage],
+	['the app', AppErrorPage],
+])('the page a failed sign-in check lands on, in %s', (_where, ErrorPage) => {
 	beforeEach(() => resetAppContext());
 
 	it('offers a sign-in that could not be confirmed another try, and a way out', () => {
@@ -29,6 +33,10 @@ describe('the page a failed load lands on', () => {
 		render(ErrorPage);
 		expect(href('Sign in again')).toBe('/auth/login?returnTo=%2Fvault%3Ftasks%3D24');
 	});
+});
+
+describe('the page any other failed load lands on', () => {
+	beforeEach(() => resetAppContext());
 
 	it('says nothing about signing in for any other error', () => {
 		setPageError('/nowhere', 404, { message: 'Not Found' });

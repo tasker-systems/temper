@@ -64,6 +64,16 @@ describe('isGrantRefused', () => {
 	});
 });
 
+it.each([
+	['a number', 3600, 3600],
+	['a string', '3600', 3600],
+	['nothing', undefined, 300],
+])('reads a lifetime stated as %s', async (_how, expires_in, seconds) => {
+	answer = () => Response.json({ access_token: 'at', expires_in });
+	const { refreshAccessToken } = await import('./oidc');
+	expect((await refreshAccessToken('rt')).expires_in).toBe(seconds);
+});
+
 it('bounds how long the provider may take to answer', async () => {
 	answer = () => Response.json({ access_token: 'at', expires_in: 60 });
 	const { refreshAccessToken } = await import('./oidc');

@@ -12,10 +12,12 @@ What changed, all in the web UI:
 - Requests on one server instance share one refresh per refresh token, and reuse its answer for 30
   seconds. No response deletes the session cookie except a sign-out. A session that is over is named
   in `temper_session_ended`, and one signed out of in `temper_signed_out` (both `Secure`, `HttpOnly`,
-  31 days, holding a hash and no token), so the order in which responses arrive does not matter.
-- When the profile cannot be read, the page is an error (503) with a retry and a sign-out button.
-  When the API does not accept the token of a sign-in less than five minutes old, the page says so
-  (403). Neither goes back to the provider by itself. An older token the API answers 401 to still
+  31 days, holding a hash and no token), so a late response neither ends a renewed session nor undoes a
+  sign-out.
+- When the profile cannot be read, or the sign-in cannot be renewed, the page is an error with a retry and a sign-out button. When the
+  API does not accept the token of a sign-in less than five minutes old, the page says so. The pages
+  show 503 and 403. That is also the HTTP status, except on a page that streams its lists, such as
+  `/vault`, which SvelteKit answers 200. Neither goes back to the provider by itself. An older token the API answers 401 to still
   leads to signing in.
 - A sign-in that does not finish lands on the new `/auth/failed`, which says what happened in fixed
   words and offers the sign-in again. The provider's own error text goes to the log only.

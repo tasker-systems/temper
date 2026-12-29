@@ -8,11 +8,12 @@ import type { OidcConnector } from "./connector.js";
 
 /**
  * Ceiling on each upstream call, so a slow provider fails the sign-in instead of hanging it. A
- * callback makes up to three (discovery, code exchange, JWKS), which together have to end before
- * the website's proxy gives up on this server (`UPSTREAM_CONNECT_TIMEOUT_MS` in
+ * callback makes up to three (discovery, code exchange, JWKS) and then resolves the principal
+ * (`INTERNAL_CALL_TIMEOUT_MS` in `../oauth/resolve.ts`), which together have to end before the
+ * website's proxy gives up on this server (`UPSTREAM_CONNECT_TIMEOUT_MS` in
  * `packages/temper-ui/src/lib/server/proxy.ts`), or the person is shown the proxy's error instead.
  */
-const UPSTREAM_TIMEOUT_MS = 5_000;
+const UPSTREAM_TIMEOUT_MS = 4_000;
 /** How long a discovery document is reused before it is fetched again. */
 const DISCOVERY_TTL_MS = 10 * 60 * 1000;
 /** Clock skew tolerated on an id_token's `exp`, `iat`, `nbf` and `auth_time`, in both directions. */
@@ -72,12 +73,23 @@ async function orUnavailable<T>(call: () => Promise<T>): Promise<T> {
   }
 }
 
+/** The token endpoint errors (RFC 6749 §5.2) that refuse this server, not the code it presented. */
+const SERVER_REFUSALS = new Set<unknown>([
+  "invalid_client",
+  "unauthorized_client",
+  "unsupported_grant_type",
+]);
+
 /**
- * Whether a token endpoint's error status is about the provider or this server's registration with
- * it (401 is `invalid_client`, RFC 6749 §5.2), and not about the code presented.
+ * Whether a token endpoint's error answer is about the provider or this server's registration with
+ * it, and not about the code presented.
  */
-function isProviderFailure(status: number): boolean {
-  return status >= 500 || status === 401 || status === 408 || status === 429;
+async function isProviderFailure(res: Response): Promise<boolean> {
+  if (res.status >= 500 || [401, 408, 429].includes(res.status)) {
+    return true;
+  }
+  const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
+  return SERVER_REFUSALS.has(body?.error);
 }
 
 /** Whether `jwtVerify` failed to get the provider's keys, rather than refusing the token. */
@@ -288,7 +300,7 @@ export async function exchangeCode(
   );
   if (!res.ok) {
     const answered = `OIDC token endpoint answered ${res.status}`;
-    throw isProviderFailure(res.status) ? new UpstreamUnavailable(answered) : new Error(answered);
+    throw (await isProviderFailure(res)) ? new UpstreamUnavailable(answered) : new Error(answered);
   }
   const json = await readJsonObject(res, "OIDC token endpoint");
   if (typeof json.id_token !== "string" || json.id_token === "") {

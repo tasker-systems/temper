@@ -1,7 +1,7 @@
 // The gate every page that needs an account passes: who is sent to sign in, and who is shown an
 // error instead because signing in again would only bring them back.
 import { describe, expect, it } from 'vitest';
-import { requireAccount } from './account';
+import { requireAccount, requireToken } from './account';
 
 const url = new URL('https://app.test/vault?tasks=24');
 const signedIn = {
@@ -42,9 +42,33 @@ describe('requireAccount', () => {
 		expect(shown.location).toBeUndefined();
 	});
 
+	it('says the reader is still signed in only while they are', () => {
+		const message = (locals: object) =>
+			(gate({ ...locals, signInProblem: 'unavailable' }).body as { message: string }).message;
+		expect(message({ ...signedIn, profile: null })).toContain('still signed in');
+		expect(message(nobody)).not.toContain('still signed in');
+	});
+
 	it('stops at an error when a sign-in that just finished was not accepted', () => {
 		const shown = gate({ ...nobody, signInProblem: 'rejected' });
 		expect(shown).toMatchObject({ status: 403, body: { signIn: 'sign-in' } });
 		expect(shown.location).toBeUndefined();
+	});
+});
+
+describe('requireToken', () => {
+	const token = (locals: object) => requireToken(locals as App.Locals, url);
+
+	it('needs only the token, so a page still reads when the profile could not be', () => {
+		expect(token({ ...signedIn, profile: null, signInProblem: 'unavailable' })).toBe('at');
+	});
+
+	it('answers as requireAccount does without one', () => {
+		expect(() => token({ ...nobody, signInProblem: null })).toThrow(
+			expect.objectContaining({ status: 303 }),
+		);
+		expect(() => token({ ...nobody, signInProblem: 'unavailable' })).toThrow(
+			expect.objectContaining({ status: 503 }),
+		);
 	});
 });

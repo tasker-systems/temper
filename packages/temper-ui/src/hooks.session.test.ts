@@ -360,6 +360,19 @@ describe('the profile read', () => {
 					{ status: 401 },
 				),
 		],
+		[
+			'a 401 that says the email lookup failed',
+			() =>
+				Response.json(
+					{
+						error: {
+							code: 'UNAUTHORIZED',
+							message: 'Unauthorized: Token missing email claim and userinfo lookup failed',
+						},
+					},
+					{ status: 401 },
+				),
+		],
 	])('failing with %s keeps the session and says so', async (_why, answer) => {
 		const server = await instance();
 		await server.signIn(browser);

@@ -164,8 +164,11 @@ const EXPIRY_MARGIN_SECONDS = 5;
  */
 const FRESH_SIGN_IN_SECONDS = 5 * 60;
 
-/** What `/api/profile` answers, with status 401, while it cannot check any token at all. */
-const API_AUTH_UNAVAILABLE = 'Unauthorized: Authentication service unavailable';
+/** What `/api/profile` answers, with status 401, when it could not do its part of the check. */
+const API_CHECK_FAILED = new Set<unknown>([
+	'Unauthorized: Authentication service unavailable',
+	'Unauthorized: Token missing email claim and userinfo lookup failed',
+]);
 
 const nowSeconds = () => Math.floor(Date.now() / 1000);
 
@@ -173,7 +176,7 @@ const nowSeconds = () => Math.floor(Date.now() / 1000);
 function isTokenRefused(err: unknown): boolean {
 	if (!(err instanceof ApiError) || err.status !== 401) return false;
 	const body = err.body as { error?: { message?: unknown } } | null | undefined;
-	return body?.error?.message !== API_AUTH_UNAVAILABLE;
+	return !API_CHECK_FAILED.has(body?.error?.message);
 }
 
 /**

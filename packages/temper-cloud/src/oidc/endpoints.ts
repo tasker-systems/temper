@@ -69,7 +69,13 @@ async function activeServableConnector(
   db: NeonClient,
   where: string,
 ): Promise<ServableConnector | null> {
-  const connector = await loadActiveConnector(db);
+  let connector: Awaited<ReturnType<typeof loadActiveConnector>>;
+  try {
+    connector = await loadActiveConnector(db);
+  } catch (err) {
+    logger.error({ err: messageOf(err) }, `${where}: the OIDC connector could not be read`);
+    return null;
+  }
   if (!connector) {
     logger.error({}, `${where}: no OIDC connector is active`);
     return null;

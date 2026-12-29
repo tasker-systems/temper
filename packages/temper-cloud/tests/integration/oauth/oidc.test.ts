@@ -705,6 +705,12 @@ describe("OIDC upstream sign-in", () => {
         "temporarily_unavailable",
       ],
       [
+        "a refusal of this server's own credentials with status 400",
+        () => Response.json({ error: "invalid_client" }, { status: 400 }),
+        "OIDC token endpoint answered 400",
+        "temporarily_unavailable",
+      ],
+      [
         "a rate limit",
         () => new Response("slow down", { status: 429 }),
         "OIDC token endpoint answered 429",
@@ -905,10 +911,13 @@ describe("OIDC upstream sign-in", () => {
         expect(outcome(await handleOidcLogin(login, broken))).toBe("page 503");
       });
 
-      it("tells the client when only the bind fails", async () => {
+      it.each([
+        ["the bind", "code_issued"],
+        ["the connector read", "kb_oidc_idp"],
+      ])("tells the client when only %s fails", async (_why, statement) => {
         const { rs, code } = await startSignIn();
         const failing = ((strings: TemplateStringsArray, ...values: unknown[]) =>
-          strings.join("").includes("code_issued")
+          strings.join("").includes(statement)
             ? Promise.reject(new Error("store down"))
             : (db as unknown as (s: TemplateStringsArray, ...v: unknown[]) => unknown)(
                 strings,

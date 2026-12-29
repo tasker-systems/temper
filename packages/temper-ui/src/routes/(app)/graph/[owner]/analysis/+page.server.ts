@@ -1,6 +1,7 @@
 import { analyseShape } from '$lib/graph/analysis';
 import { describeAnchor, readableAnchors, resolveAnchors } from '$lib/graph/entry';
 import type { AnalysisRefusal, AnalysisViewData } from '$lib/graph/view';
+import { requireToken } from '$lib/server/account';
 import { bounded, derive } from '$lib/server/bounded';
 import { readAnchorAnalysis, readAnchorSources } from '$lib/server/graph-query';
 import { parseGraphAddress } from '$lib/vault-url';
@@ -37,7 +38,7 @@ import type { PageServerLoad } from './$types';
  * @see temper-artifacts:specs/2026-08-21-the-rendering-approach-design.md §3, §5
  */
 export const load: PageServerLoad = async ({ locals, params, url }): Promise<AnalysisViewData> => {
-	const token = locals.accessToken!;
+	const token = requireToken(locals, url);
 	const address = parseGraphAddress(url);
 
 	const [contexts, cogmaps] = await readAnchorSources(token);

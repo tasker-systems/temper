@@ -15,7 +15,7 @@ What changed:
 - Otherwise the person gets a short page: 400, or 503 with wording of its own when the provider or
   this server failed. It links to the website's sign-in when `AS_CLIENTS` names exactly one website.
 - A failure leaves the sign-in as it was. No failure shows the provider's own error text.
-- Each call to the upstream provider is given five seconds.
+- Each call to the upstream provider is given four seconds.
 - `/api/auth/cli-callback` passes an error on to the port in `state`, at a bounded length, as it does
   a code. Without a usable port it answers 400 as text, as before. This applies to instances fronted
   by an external identity provider too.
