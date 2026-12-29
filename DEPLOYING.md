@@ -264,7 +264,8 @@ Three traps. The first two bit one session, on a preview; the third bit producti
 
 **A lock timeout is a retry, not a broken migration.** From `20261201000010_erasure_records_schema`
 on, a migration that takes locks a serving deployment's writes also need sets
-`SET LOCAL lock_timeout = '500ms'`, so it gives up rather than stall those writes behind its wait.
+`SET LOCAL lock_timeout`, `500ms` unless its header says why it waits longer, so it gives up rather
+than stall those writes behind its wait.
 Earlier migrations wait for their locks with no bound. When the bound fires, the runner exits
 non-zero with Postgres's `canceling statement due to lock timeout`. That migration rolls back
 whole, every migration the run applied before it stays applied, and the previous deployment keeps
@@ -297,10 +298,13 @@ Of the migrations since v0.6.5, these are the ones an operator plans for:
   `kb_event_types` from its first statement, so every event append, and every read that resolves an
   event type, waits through its DDL; it also holds a lock on `kb_profiles` that conflicts with every
   profile write, so those wait too. `20261202000020_edge_erasure_authority` builds an index on
-  `kb_events`, and `20261202000030_person_erasure_folds_estate_homed_edges` one on `kb_properties`;
-  each build runs inside its migration, not concurrently, and holds `SHARE` on its table for a full
-  scan, so appends or property writes queue behind it. The larger the ledger, the longer. Apply such
-  an upgrade at low traffic.
+  `kb_events`, and `20261202000030_person_erasure_folds_estate_homed_edges` and
+  `20261229000030_kb_properties_list_keys_index` one each on `kb_properties`; each build runs inside
+  its migration, not concurrently, and holds `SHARE` on its table for a full scan, so appends or
+  property writes queue behind it. The larger the table, the longer: on a development machine the
+  last of them took a quarter of a second over 850 MB of `kb_properties` already in memory, and a
+  server that must read the table from storage takes as long as that read does. Apply such an
+  upgrade at low traffic.
 - **Some migrations write data.** `20261201000030_erasure_record_projectors` records every
   resource erasure the ledger already holds, and for each erased resource that still owes a
   completion pass it appends an `erasure_declared` event under the system actor. It aborts the
