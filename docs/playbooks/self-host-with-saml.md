@@ -413,7 +413,7 @@ force the other provider to prompt.
 
 A sign-in finishes only in the browser that started it. `/oauth/oidc/login` sets a cookie for that
 one sign-in (`__Host-temper_oidc_…`, `Secure`, `HttpOnly`, `SameSite=Lax`, ten minutes) and
-`/oauth/oidc/callback` answers `400`, with a message saying so, to a browser that does not send it
+`/oauth/oidc/callback` answers `400`, with a page saying so, to a browser that does not send it
 back. The sign-in stays open in the browser that did start it. Sign-ins in several tabs do not
 disturb each other. The web UI's proxy carries this cookie both ways. If you put a proxy of your own
 in front of the instance, let it pass `Set-Cookie` from the first route and `Cookie` to the second.
@@ -456,11 +456,24 @@ token of a sign-in with a verified address speaks for that address until it expi
 access-token lifetime (`AS_ACCESS_TTL_SECONDS`, `AS_CLIENT_LIFETIMES`) is also how long an earlier
 address can still be written back after a sign-in elsewhere with a newer one.
 
-Both OIDC routes answer `503` while `AS_OIDC_CLIENT_SECRET` is unset, or while
-`AUTH_PROVIDER_NAME` is unset or differs from the connector's provider tag. A rejected `id_token`
-answers `400` and issues no code. A deployment whose database holds an active connector but whose
-environment holds no upstream secret, such as a preview on a copy of production's database,
-answers `503` at sign-in rather than falling back to SAML.
+A sign-in that fails issues no code. The app that started it is told at its registered redirect
+address, with an OAuth error, so a CLI or an MCP client does not wait for its own timeout:
+
+| What happened | `error` |
+|---|---|
+| The provider refused the person, the person cancelled there, or its `id_token` was not accepted | `access_denied` |
+| The provider timed out or failed, or refused this server's own registration | `temporarily_unavailable` |
+| `AS_OIDC_CLIENT_SECRET` is unset, or `AUTH_PROVIDER_NAME` is unset or differs from the connector's provider tag | `temporarily_unavailable` |
+
+When the app cannot be told (the sign-in is unknown or has expired, the browser is not the one that
+started it, or `AS_CLIENTS` does not register the address for that client), the person gets a short
+page instead: `400`, or `503` for the causes in the last two rows. If `AS_CLIENTS` registers exactly
+one address ending in `/auth/callback`, other than the shared MCP client's, the page links to that
+website's sign-in. The provider's own error text is never shown. The reason is in the server's log.
+
+A deployment whose database holds an active connector but whose environment holds no upstream
+secret, such as a preview on a copy of production's database, reports sign-in as unavailable rather
+than falling back to SAML.
 
 ## Environment variables
 
@@ -672,8 +685,8 @@ What sign-out ends, and what it does not:
 - **Access tokens already issued stay valid until they expire** (`AS_ACCESS_TTL_SECONDS`, 15
   minutes by default). Sign-out ends the chain that would renew them; it does not recall them.
   A refresh already in flight when the chain ends (another open tab, say) can still return one
-  access token, and the browser that made it can stay signed in until that token expires; nothing
-  can renew it.
+  access token, which nothing can renew. The UI does not use it: the browser remembers which
+  sign-in it signed out of.
 
 ## Connect MCP clients (Claude Desktop / Claude Code)
 
