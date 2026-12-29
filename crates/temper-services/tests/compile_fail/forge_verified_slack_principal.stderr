@@ -1,7 +1,9 @@
-error[E0451]: field `id` of struct `VerifiedSlackPrincipal` is private
-  --> tests/compile_fail/forge_verified_slack_principal.rs:12:9
+error: cannot construct `VerifiedSlackPrincipal` with struct literal syntax due to private fields
+  --> tests/compile_fail/forge_verified_slack_principal.rs:11:19
    |
 11 |     let _forged = VerifiedSlackPrincipal {
-   |                   ---------------------- in this type
+   |                   ^^^^^^^^^^^^^^^^^^^^^^
 12 |         id: "slack:T1:U1".to_string(),
-   |         ^^ private field
+   |         ----------------------------- private field
+   |
+   = note: ...and other private field `names` that was not provided
