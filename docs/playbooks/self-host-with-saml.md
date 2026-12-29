@@ -542,9 +542,12 @@ the same way, except `AUTH_PROVIDER_NAME`: it takes that one exactly as written,
 are stored under it. Set it with no surrounding whitespace: the authorization server serves no
 [OpenID Connect sign-in](#sign-in-through-an-openid-connect-upstream) while it has any, and its log
 names the setting. On an instance that has been running with a padded name, existing account links
-are stored under the padded form, and stop matching once the padding is removed. At the next sign-in a
-person with a verified email rejoins the profile that holds that verified address, and anyone else
-gets a new profile.
+are stored under the padded form, and stop matching once the padding is removed. The next
+request each person makes is then treated as a new subject's. With the token of a sign-in whose email
+is verified, it joins a profile that already holds that address as verified, if there is one.
+Otherwise (a refreshed token, an unverified email, or no such profile) it gets a new profile, and
+later sign-ins stay on that one. Plan for this before you remove the padding from an instance people
+already use.
 
 Generate an Ed25519 signing key:
 
