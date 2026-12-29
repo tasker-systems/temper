@@ -73,7 +73,7 @@ echo
 # ── 1. Identical: the founding state (main == the 0.5 pin, version stripped) ────────────────────
 reset_fixtures
 out="$(run_gate)"; rc=$?
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'identical to the current pin (0.5)'; then
+if [ "$rc" -eq 0 ] && grep -q 'identical to the current pin (0.5)' <<<"$out"; then
   ok "identical contract: passes, naming the pin"
 else bad "identical contract: passes, naming the pin" "exit=$rc" "$out"; fi
 
@@ -81,7 +81,7 @@ else bad "identical contract: passes, naming the pin" "exit=$rc" "$out"; fi
 reset_fixtures
 jq -S '.paths["/api/blobs/{id}"].delete = {"responses":{"200":{"description":"struck"}}} | .components.schemas.BornAck = {"type":"object","properties":{"blob_id":{"type":"string"}}}' "$EMIT" > "${EMIT}.tmp" && mv "${EMIT}.tmp" "$EMIT"
 out="$(run_gate)"; rc=$?
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'GREW' && printf '%s' "$out" | grep -q 'P floor'; then
+if [ "$rc" -eq 0 ] && grep -q 'GREW' <<<"$out" && grep -q 'P floor' <<<"$out"; then
   ok "additive growth: passes as grew, the P floor on the record"
 else bad "additive growth: passes as grew, the P floor on the record" "exit=$rc" "$out"; fi
 
@@ -89,7 +89,7 @@ else bad "additive growth: passes as grew, the P floor on the record" "exit=$rc"
 reset_fixtures
 jq -S 'del(.components.schemas.Example)' "$EMIT" > "${EMIT}.tmp" && mv "${EMIT}.tmp" "$EMIT"
 out="$(run_gate)"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'schema removed: Example'; then
+if [ "$rc" -ne 0 ] && grep -q 'schema removed: Example' <<<"$out"; then
   ok "schema removed: fails naming the movement"
 else bad "schema removed: fails naming the movement" "exit=$rc" "$out"; fi
 
@@ -99,7 +99,7 @@ else bad "schema removed: fails naming the movement" "exit=$rc" "$out"; fi
 reset_fixtures
 jq -S '.components.schemas.Example.allOf[0].required = []' "$EMIT" > "${EMIT}.tmp" && mv "${EMIT}.tmp" "$EMIT"
 out="$(run_gate)"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'schema changed: Example'; then
+if [ "$rc" -ne 0 ] && grep -q 'schema changed: Example' <<<"$out"; then
   ok "required shrunk (the #906 omit-class): fails naming the schema"
 else bad "required shrunk (the #906 omit-class): fails naming the schema" "exit=$rc" "$out"; fi
 
@@ -107,7 +107,7 @@ else bad "required shrunk (the #906 omit-class): fails naming the schema" "exit=
 reset_fixtures
 jq -S '.components.schemas.Example.allOf[0].required += ["newly_required"] | .components.schemas.Example.allOf[0].properties.newly_required = {"type":"string"}' "$EMIT" > "${EMIT}.tmp" && mv "${EMIT}.tmp" "$EMIT"
 out="$(run_gate)"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'schema changed: Example'; then
+if [ "$rc" -ne 0 ] && grep -q 'schema changed: Example' <<<"$out"; then
   ok "required grown: fails naming the schema"
 else bad "required grown: fails naming the schema" "exit=$rc" "$out"; fi
 
@@ -118,7 +118,7 @@ else bad "required grown: fails naming the schema" "exit=$rc" "$out"; fi
 reset_fixtures
 jq -S 'del(.components.schemas.Example.allOf[0].required)' "${PINDIR}/0.5/openapi.json" > "${PINDIR}/0.5/openapi.json.tmp" && mv "${PINDIR}/0.5/openapi.json.tmp" "${PINDIR}/0.5/openapi.json"
 out="$(run_gate)"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'schema changed: Example'; then
+if [ "$rc" -ne 0 ] && grep -q 'schema changed: Example' <<<"$out"; then
   ok "required gained from absent (the review find): fails naming the schema"
 else bad "required gained from absent (the review find): fails naming the schema" "exit=$rc" "$out"; fi
 
@@ -127,9 +127,9 @@ reset_fixtures
 jq -S 'del(.components.schemas.Example) | .components.schemas.BornAck = {"type":"object"}' "$EMIT" > "${EMIT}.tmp" && mv "${EMIT}.tmp" "$EMIT"
 out="$(run_gate)"; rc=$?
 if [ "$rc" -ne 0 ] \
-    && printf '%s' "$out" | grep -q 'schema removed: Example' \
-    && printf '%s' "$out" | grep -q 'schema born: BornAck' \
-    && printf '%s' "$out" | grep -q 'tolerated growth'; then
+    && grep -q 'schema removed: Example' <<<"$out" \
+    && grep -q 'schema born: BornAck' <<<"$out" \
+    && grep -q 'tolerated growth' <<<"$out"; then
   ok "movement alongside growth: the fail names both, only the movement is red"
 else bad "movement alongside growth: the fail names both, only the movement is red" "exit=$rc" "$out"; fi
 
@@ -142,10 +142,10 @@ reset_fixtures
 jq -S '.paths["/api/blobs/{id}"].get.responses["200"].content["application/json"].schema.required = []' "$EMIT" > "${EMIT}.tmp" && mv "${EMIT}.tmp" "$EMIT"
 out="$(run_gate)"; rc=$?
 if [ "$rc" -ne 0 ] \
-    && printf '%s' "$out" | grep -q 'path changed: /api/blobs/{id}' \
-    && printf '%s' "$out" | grep -q 'shape break' \
-    && printf '%s' "$out" | grep -q 'deprecation path' \
-    && printf '%s' "$out" | grep -q 'retirement release train'; then
+    && grep -q 'path changed: /api/blobs/{id}' <<<"$out" \
+    && grep -q 'shape break' <<<"$out" \
+    && grep -q 'deprecation path' <<<"$out" \
+    && grep -q 'retirement release train' <<<"$out"; then
   ok "an absence-introducing movement fails, naming the path, with the convert-or-wait instruction"
 else bad "an absence-introducing movement fails, naming the path, with the convert-or-wait instruction" "exit=$rc" "$out"; fi
 
@@ -155,7 +155,7 @@ write_pin 0.6 "$(jq -S '.components.schemas = {"SixOnly":{"type":"object"}}' "$E
 jq -S '.components.schemas = {"SixOnly":{"type":"object"}}' "$EMIT" > "${EMIT}.tmp" && mv "${EMIT}.tmp" "$EMIT"
 write_version 0.6.0
 out="$(run_gate)"; rc=$?
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'current pin (0.6)'; then
+if [ "$rc" -eq 0 ] && grep -q 'current pin (0.6)' <<<"$out"; then
   ok "VERSION 0.6.0 selects the 0.6 pin, not 0.5"
 else bad "VERSION 0.6.0 selects the 0.6 pin, not 0.5" "exit=$rc" "$out"; fi
 
@@ -163,7 +163,7 @@ else bad "VERSION 0.6.0 selects the 0.6 pin, not 0.5" "exit=$rc" "$out"; fi
 reset_fixtures
 write_version 0.7.0
 out="$(run_gate)"; rc=$?
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'current pin (0.5)'; then
+if [ "$rc" -eq 0 ] && grep -q 'current pin (0.5)' <<<"$out"; then
   ok "VERSION 0.7.0 with only a 0.5 pin: judges against 0.5 (the pre-pin-cut interim)"
 else bad "VERSION 0.7.0 with only a 0.5 pin: judges against 0.5 (the pre-pin-cut interim)" "exit=$rc" "$out"; fi
 
@@ -171,7 +171,7 @@ else bad "VERSION 0.7.0 with only a 0.5 pin: judges against 0.5 (the pre-pin-cut
 reset_fixtures
 write_version 1.0.0
 out="$(run_gate)"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q "no pin for major 1"; then
+if [ "$rc" -ne 0 ] && grep -q "no pin for major 1" <<<"$out"; then
   ok "VERSION 1.0.0 with only 0.x pins: fails closed, naming the pin to cut"
 else bad "VERSION 1.0.0 with only 0.x pins: fails closed, naming the pin to cut" "exit=$rc" "$out"; fi
 
@@ -179,7 +179,7 @@ else bad "VERSION 1.0.0 with only 0.x pins: fails closed, naming the pin to cut"
 reset_fixtures
 rm "${PINDIR}/0.5/README.md"
 out="$(run_gate)"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'provenance README.md'; then
+if [ "$rc" -ne 0 ] && grep -q 'provenance README.md' <<<"$out"; then
   ok "pin without provenance README: fails closed"
 else bad "pin without provenance README: fails closed" "exit=$rc" "$out"; fi
 
@@ -187,7 +187,7 @@ else bad "pin without provenance README: fails closed" "exit=$rc" "$out"; fi
 reset_fixtures
 printf '{"paths": broken' > "$EMIT"
 out="$(run_gate)"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'not readable JSON'; then
+if [ "$rc" -ne 0 ] && grep -q 'not readable JSON' <<<"$out"; then
   ok "unparseable committed contract: fails closed, never renders as a pass"
 else bad "unparseable committed contract: fails closed, never renders as a pass" "exit=$rc" "$out"; fi
 
@@ -222,41 +222,41 @@ corrected_setup() { # $1 = classes for the row
 
 corrected_setup "behavioral, spec-correction"
 out="$(run_gate)"; rc=$?
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q '1 recorded correction(s) applied: GET /api/blobs/{id}'; then
+if [ "$rc" -eq 0 ] && grep -q '1 recorded correction(s) applied: GET /api/blobs/{id}' <<<"$out"; then
   ok "corrections: a recorded correction declared spec-correction passes, and the pass names it"
 else bad "corrections: a recorded correction declared spec-correction passes, and the pass names it" "exit=$rc" "$out"; fi
 
 corrected_setup "behavioral, spec-correction"
 rm "${PINDIR}/0.5/corrections.json"
 out="$(run_gate)"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'MOVED'; then
+if [ "$rc" -ne 0 ] && grep -q 'MOVED' <<<"$out"; then
   ok "corrections: the same movement with no record still fails (the record is what passes it)"
 else bad "corrections: the same movement with no record still fails (the record is what passes it)" "exit=$rc" "$out"; fi
 
 corrected_setup "behavioral, spec-correction"
 jq -S '.paths["/api/blobs/{id}"].get.responses["200"].content["application/json"].schema.properties.score.type = "string"' "$EMIT" > "${EMIT}.tmp" && mv "${EMIT}.tmp" "$EMIT"
 out="$(run_gate)"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'MOVED'; then
+if [ "$rc" -ne 0 ] && grep -q 'MOVED' <<<"$out"; then
   ok "corrections: a corrected operation that moves again fails (not a waiver for its path)"
 else bad "corrections: a corrected operation that moves again fails (not a waiver for its path)" "exit=$rc" "$out"; fi
 
 corrected_setup "behavioral, spec-correction"
 jq -S 'del(.components.schemas.Example)' "$EMIT" > "${EMIT}.tmp" && mv "${EMIT}.tmp" "$EMIT"
 out="$(run_gate)"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'removed'; then
+if [ "$rc" -ne 0 ] && grep -q 'removed' <<<"$out"; then
   ok "corrections: movement elsewhere still fails beside an applied correction"
 else bad "corrections: movement elsewhere still fails beside an applied correction" "exit=$rc" "$out"; fi
 
 corrected_setup "behavioral"
 out="$(run_gate)"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'not spec-correction'; then
+if [ "$rc" -ne 0 ] && grep -q 'not spec-correction' <<<"$out"; then
   ok "corrections: an entry not declared spec-correction fails"
 else bad "corrections: an entry not declared spec-correction fails" "exit=$rc" "$out"; fi
 
 corrected_setup "behavioral, spec-correction"
 write_corrections "an-entry-nobody-wrote" "$SURVIVOR" "$EMIT"
 out="$(run_gate)"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'does not carry'; then
+if [ "$rc" -ne 0 ] && grep -q 'does not carry' <<<"$out"; then
   ok "corrections: a register entry that does not exist fails"
 else bad "corrections: a register entry that does not exist fails" "exit=$rc" "$out"; fi
 
@@ -265,21 +265,21 @@ corrected_setup "behavioral, spec-correction"
 mkdir -p "${REGISTER}/v0.5.0"
 mv "${REGISTER}/unreleased/${ROW}.toml" "${REGISTER}/v0.5.0/${ROW}.toml"
 out="$(run_gate)"; rc=$?
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q '1 recorded correction(s) applied'; then
+if [ "$rc" -eq 0 ] && grep -q '1 recorded correction(s) applied' <<<"$out"; then
   ok "W8: a correction whose entry was rolled into v0.5.0/ still resolves"
 else bad "W8: a correction whose entry was rolled still resolves" "exit=$rc" "$out"; fi
 
 corrected_setup "behavioral, spec-correction"
 write_corrections "$ROW" "/api/nowhere" "$EMIT"
 out="$(run_gate)"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'does not have'; then
+if [ "$rc" -ne 0 ] && grep -q 'does not have' <<<"$out"; then
   ok "corrections: correcting an operation the pin lacks fails"
 else bad "corrections: correcting an operation the pin lacks fails" "exit=$rc" "$out"; fi
 
 corrected_setup "behavioral, spec-correction"
 jq '.corrections += .corrections' "${PINDIR}/0.5/corrections.json" > "${WORK}/c.tmp" && mv "${WORK}/c.tmp" "${PINDIR}/0.5/corrections.json"
 out="$(run_gate)"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'more than once'; then
+if [ "$rc" -ne 0 ] && grep -q 'more than once' <<<"$out"; then
   ok "corrections: correcting one operation twice fails"
 else bad "corrections: correcting one operation twice fails" "exit=$rc" "$out"; fi
 
@@ -323,7 +323,7 @@ component_setup() { # $1 = classes for the component entry
 # (a) the anyOf change passes with the component correction recorded, and the pass names it.
 component_setup "spec-correction"
 out="$(run_gate)"; rc=$?
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q '1 recorded correction(s) applied: component OpenReason'; then
+if [ "$rc" -eq 0 ] && grep -q '1 recorded correction(s) applied: component OpenReason' <<<"$out"; then
   ok "component corrections: oneOf→anyOf on a \$ref'd component passes with the record, and the pass names it"
 else bad "component corrections: oneOf→anyOf on a \$ref'd component passes with the record, and the pass names it" "exit=$rc" "$out"; fi
 
@@ -331,21 +331,21 @@ else bad "component corrections: oneOf→anyOf on a \$ref'd component passes wit
 component_setup "spec-correction"
 rm "${PINDIR}/0.5/corrections.json"
 out="$(run_gate)"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'schema changed: OpenReason'; then
+if [ "$rc" -ne 0 ] && grep -q 'schema changed: OpenReason' <<<"$out"; then
   ok "component corrections: the same change with no record fails, naming the component"
 else bad "component corrections: the same change with no record fails, naming the component" "exit=$rc" "$out"; fi
 
 # (c) a component correction whose register entry is not spec-correction, or is missing, fails.
 component_setup "behavioral"
 out="$(run_gate)"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'not spec-correction'; then
+if [ "$rc" -ne 0 ] && grep -q 'not spec-correction' <<<"$out"; then
   ok "component corrections: an entry not declared spec-correction fails"
 else bad "component corrections: an entry not declared spec-correction fails" "exit=$rc" "$out"; fi
 
 component_setup "spec-correction"
 write_component_corrections "an-entry-nobody-wrote" "OpenReason"
 out="$(run_gate)"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'does not carry'; then
+if [ "$rc" -ne 0 ] && grep -q 'does not carry' <<<"$out"; then
   ok "component corrections: a register entry that does not exist fails"
 else bad "component corrections: a register entry that does not exist fails" "exit=$rc" "$out"; fi
 
@@ -360,7 +360,7 @@ record() { jq "$1" "${PINDIR}/0.5/corrections.json" > "${WORK}/c.tmp" && mv "${W
 component_setup "spec-correction"
 published '.components.schemas.OpenReason.anyOf |= (.[0:1] + [{"type":"string","enum":["newer"]}] + .[1:])'
 out="$(run_gate)"; rc=$?
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'GREW'; then
+if [ "$rc" -eq 0 ] && grep -q 'GREW' <<<"$out"; then
   ok "component corrections: a new named arm in the published schema passes with no corrections.json edit"
 else bad "component corrections: a new named arm in the published schema passes with no corrections.json edit" "exit=$rc" "$out"; fi
 
@@ -375,7 +375,7 @@ for m in '.components.schemas.OpenReason.anyOf[0].enum = ["renamed"]::renamed na
   component_setup "spec-correction"
   published "${m%::*}"
   out="$(run_gate)"; rc=$?
-  if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'schema changed: OpenReason'; then
+  if [ "$rc" -ne 0 ] && grep -q 'schema changed: OpenReason' <<<"$out"; then
     ok "component corrections: a published ${m##*::} is judged against the record and fails"
   else bad "component corrections: a published ${m##*::} is judged against the record and fails" "exit=$rc" "$out"; fi
 done
@@ -398,7 +398,7 @@ for r in '.component_corrections[0].schema = {}::a {} record beside the real sha
   [ -n "$pub" ] && published "$pub"
   record "$rec"
   out="$(run_gate)"; rc=$?
-  if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q "$MISMATCH"; then
+  if [ "$rc" -ne 0 ] && grep -q "$MISMATCH" <<<"$out"; then
     ok "component corrections: ${label} is not the derived record and fails"
   else bad "component corrections: ${label} is not the derived record and fails" "exit=$rc" "$out"; fi
 done
@@ -420,7 +420,7 @@ for u in '{"oneOf":[{"type":"object","properties":{"kind":{"type":"string","enum
          '{"type":"object","properties":{"id":{"type":"string"}}}::a component with no oneOf (a do-nothing correction)'; do
   union_setup "${u%%::*}"
   out="$(run_gate)"; rc=$?
-  if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q "${NOTOPEN}Union"; then
+  if [ "$rc" -ne 0 ] && grep -q "${NOTOPEN}Union" <<<"$out"; then
     ok "component corrections: correcting ${u##*::} is refused, naming it"
   else bad "component corrections: correcting ${u##*::} is refused, naming it" "exit=$rc" "$out"; fi
 done
@@ -429,7 +429,7 @@ done
 component_setup "spec-correction"
 jq --arg row "${CROW}"$'\n'"${ROW}" '.component_corrections[0].register_entry = $row' "${PINDIR}/0.5/corrections.json" > "${WORK}/c.tmp" && mv "${WORK}/c.tmp" "${PINDIR}/0.5/corrections.json"
 out="$(run_gate)"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'not one lowercase kebab-case token'; then
+if [ "$rc" -ne 0 ] && grep -q 'not one lowercase kebab-case token' <<<"$out"; then
   ok "corrections: a register_entry carrying a newline fails"
 else bad "corrections: a register_entry carrying a newline fails" "exit=$rc" "$out"; fi
 
@@ -437,21 +437,21 @@ else bad "corrections: a register_entry carrying a newline fails" "exit=$rc" "$o
 component_setup "spec-correction"
 jq -S 'del(.components.schemas.Example)' "$EMIT" > "${EMIT}.tmp" && mv "${EMIT}.tmp" "$EMIT"
 out="$(run_gate)"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'schema removed: Example'; then
+if [ "$rc" -ne 0 ] && grep -q 'schema removed: Example' <<<"$out"; then
   ok "component corrections: movement elsewhere still fails beside an applied component correction"
 else bad "component corrections: movement elsewhere still fails beside an applied component correction" "exit=$rc" "$out"; fi
 
 component_setup "spec-correction"
 write_component_corrections "$CROW" "NoSuchComponent"
 out="$(run_gate)"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'corrects a component the 0.5 pin does not have: NoSuchComponent'; then
+if [ "$rc" -ne 0 ] && grep -q 'corrects a component the 0.5 pin does not have: NoSuchComponent' <<<"$out"; then
   ok "component corrections: correcting a component the pin lacks fails"
 else bad "component corrections: correcting a component the pin lacks fails" "exit=$rc" "$out"; fi
 
 component_setup "spec-correction"
 jq '.component_corrections += .component_corrections' "${PINDIR}/0.5/corrections.json" > "${WORK}/c.tmp" && mv "${WORK}/c.tmp" "${PINDIR}/0.5/corrections.json"
 out="$(run_gate)"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'same component more than once'; then
+if [ "$rc" -ne 0 ] && grep -q 'same component more than once' <<<"$out"; then
   ok "component corrections: correcting one component twice fails"
 else bad "component corrections: correcting one component twice fails" "exit=$rc" "$out"; fi
 
@@ -459,7 +459,7 @@ else bad "component corrections: correcting one component twice fails" "exit=$rc
 component_setup "spec-correction"
 jq '.component_corrections[0].schema = null' "${PINDIR}/0.5/corrections.json" > "${WORK}/c.tmp" && mv "${WORK}/c.tmp" "${PINDIR}/0.5/corrections.json"
 out="$(run_gate)"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'an object schema'; then
+if [ "$rc" -ne 0 ] && grep -q 'an object schema' <<<"$out"; then
   ok "component corrections: a null schema (a removal) is refused"
 else bad "component corrections: a null schema (a removal) is refused" "exit=$rc" "$out"; fi
 
@@ -467,7 +467,7 @@ else bad "component corrections: a null schema (a removal) is refused" "exit=$rc
 component_setup "spec-correction"
 jq '{component_correction: .component_corrections}' "${PINDIR}/0.5/corrections.json" > "${WORK}/c.tmp" && mv "${WORK}/c.tmp" "${PINDIR}/0.5/corrections.json"
 out="$(run_gate)"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'does not read: component_correction'; then
+if [ "$rc" -ne 0 ] && grep -q 'does not read: component_correction' <<<"$out"; then
   ok "component corrections: an unknown top-level key fails, naming it"
 else bad "component corrections: an unknown top-level key fails, naming it" "exit=$rc" "$out"; fi
 
@@ -478,7 +478,7 @@ jq --arg row "$ROW" --slurpfile h "$EMIT" \
   '.corrections = [{path: "/api/blobs/{id}", method: "get", register_entry: $row, reason: "fixture", operation: $h[0].paths["/api/blobs/{id}"].get}]' \
   "${PINDIR}/0.5/corrections.json" > "${WORK}/c.tmp" && mv "${WORK}/c.tmp" "${PINDIR}/0.5/corrections.json"
 out="$(run_gate)"; rc=$?
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q '2 recorded correction(s) applied: GET /api/blobs/{id}, component OpenReason'; then
+if [ "$rc" -eq 0 ] && grep -q '2 recorded correction(s) applied: GET /api/blobs/{id}, component OpenReason' <<<"$out"; then
   ok "corrections: operation and component corrections apply together, and the pass names both"
 else bad "corrections: operation and component corrections apply together, and the pass names both" "exit=$rc" "$out"; fi
 
@@ -509,7 +509,7 @@ else
     bad "real tree: the ${REAL_MM} pin publishes the open enums as oneOf, so its corrections.json must record all four" "missing: ${MISSING:-the whole corrections.json}"
   else
     out="$(real_gate)"; rc=$?
-    if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'component ActName, component IdKind, component RefusalReason, component ScoreKind'; then
+    if [ "$rc" -eq 0 ] && grep -q 'component ActName, component IdKind, component RefusalReason, component ScoreKind' <<<"$out"; then
       ok "real tree: the open enums' anyOf publication passes with its component corrections recorded"
     else bad "real tree: the open enums' anyOf publication passes with its component corrections recorded" "exit=$rc" "$out"; fi
 
@@ -518,7 +518,7 @@ else
     jq --slurpfile pin "$REAL_PIN_JSON" '.component_corrections += [{component: "AcceptInvitationResponse", register_entry: "open-enums-publish-any-of", reason: "probe", schema: $pin[0].components.schemas.AcceptInvitationResponse}]' \
       "$REAL_PIN" > "${REAL_PIN}.tmp" && mv "${REAL_PIN}.tmp" "$REAL_PIN"
     out="$(real_gate)"; rc=$?
-    if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'does not publish as an open vocabulary .*: AcceptInvitationResponse'; then
+    if [ "$rc" -ne 0 ] && grep -q 'does not publish as an open vocabulary .*: AcceptInvitationResponse' <<<"$out"; then
       ok "real tree: a do-nothing correction for AcceptInvitationResponse is refused, naming it"
     else bad "real tree: a do-nothing correction for AcceptInvitationResponse is refused, naming it" "exit=$rc" "$out"; fi
     mv "${REAL_PIN}.keep" "$REAL_PIN"
@@ -527,7 +527,7 @@ else
     out="$(real_gate)"; rc=$?
     named=0
     for c in ActName IdKind RefusalReason ScoreKind; do
-      printf '%s' "$out" | grep -q "schema changed: ${c}$" && named=$((named + 1))
+      grep -q "schema changed: ${c}$" <<<"$out" && named=$((named + 1))
     done
     if [ "$rc" -ne 0 ] && [ "$named" -eq 4 ]; then
       ok "real tree: the same publication with the component corrections removed fails, naming all four"

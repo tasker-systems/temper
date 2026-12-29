@@ -889,12 +889,12 @@ for f in $GROUP_FILES; do
   ' "$f" | tr '\n' ' ')"
   # A comment or string still open at the end of the file means the lexer lost its place, and
   # everything after that point was read as one comment or string: fail closed.
-  if printf '%s' "$body" | grep -qF '@@UNTERMINATED@@'; then
+  if grep -qF '@@UNTERMINATED@@' <<<"$body"; then
     UNNAMED_MOUNTS="${UNNAMED_MOUNTS}${f}: a comment or string the scan could not close (it read nothing after it)"$'\n'
   fi
   # The scan must still hold every group the file defines; a body that lost one read nothing of it.
   for g in $(grep -Eo "fn (${AUTH_COVERED})\(" "$f" | sed -E 's/^fn //; s/\($//' | sort -u); do
-    if ! printf '%s' "$body" | grep -Eq "fn ${g}\("; then
+    if ! grep -Eq "fn ${g}\(" <<<"$body"; then
       UNNAMED_MOUNTS="${UNNAMED_MOUNTS}${f}: ${g} is not in the scanned source (a test-module skip swallowed it)"$'\n'
     fi
   done

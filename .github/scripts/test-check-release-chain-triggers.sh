@@ -50,7 +50,7 @@ run_case() {
         echo "  FAIL: ${name} (expected exit ${expected}, got ${actual})"; echo "$out" | sed 's/^/        /'
         FAIL=$((FAIL + 1)); return
     fi
-    if [ -n "$needle" ] && ! printf '%s' "$out" | grep -qF -- "$needle"; then
+    if [ -n "$needle" ] && ! grep -qF -- "$needle" <<<"$out"; then
         echo "  FAIL: ${name} (output lacks '${needle}')"; echo "$out" | sed 's/^/        /'
         FAIL=$((FAIL + 1)); return
     fi

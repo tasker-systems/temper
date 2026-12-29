@@ -76,7 +76,7 @@ RS
 set +e
 OUT="$(bash "$AUDIT_SCRIPT" 2>&1)"; RC=$?
 set -e
-if [ "$RC" -eq 1 ] && printf '%s' "$OUT" | grep -qF "zz-shape-schema-compile-probe/src/lib.rs"; then
+if [ "$RC" -eq 1 ] && grep -qF "zz-shape-schema-compile-probe/src/lib.rs" <<<"$OUT"; then
     ok "BITE: jsonschema::validator_for under crates/*/src fails the guard, naming the file"
 else
     bad "BITE: jsonschema::validator_for under crates/*/src fails the guard, naming the file" "exit=${RC}" "output: ${OUT}"
@@ -167,7 +167,7 @@ manifest_case() {  # NAME CONTENT EXPECTED_EXIT [EXPECTED_SUBSTRING]
     set +e
     out="$(MANIFEST_ROOT="$root" bash "$AUDIT_SCRIPT" 2>&1)"; rc=$?
     set -e
-    if [ "$rc" -eq "$want" ] && { [ -z "$substr" ] || printf '%s' "$out" | grep -qF -- "$substr"; }; then
+    if [ "$rc" -eq "$want" ] && { [ -z "$substr" ] || grep -qF -- "$substr" <<<"$out"; }; then
         ok "manifest: $name"
     else
         bad "manifest: $name" "expected exit=${want} ${substr:+containing: ${substr}}" "exit=${rc}" "output: ${out}"
@@ -233,7 +233,7 @@ printf '%s\n' '[dependencies]' 'serde = "1"' > "${NOMANIFEST}/crates/demo/Cargo.
 set +e
 OUT="$(MANIFEST_ROOT="$NOMANIFEST" bash "$AUDIT_SCRIPT" 2>&1)"; RC=$?
 set -e
-if [ "$RC" -eq 1 ] && printf '%s' "$OUT" | grep -qF "found NO jsonschema dependency"; then
+if [ "$RC" -eq 1 ] && grep -qF "found NO jsonschema dependency" <<<"$OUT"; then
     ok "manifest: no jsonschema dependency found fails rather than passing"
 else
     bad "manifest: no jsonschema dependency found fails rather than passing" "exit=${RC}" "output: ${OUT}"
@@ -245,7 +245,7 @@ mkdir -p "$EMPTY"
 set +e
 OUT="$(SCAN_ROOT="$EMPTY" bash "$AUDIT_SCRIPT" 2>&1)"; RC=$?
 set -e
-if [ "$RC" -eq 1 ] && printf '%s' "$OUT" | grep -qF "found NO jsonschema entry points"; then
+if [ "$RC" -eq 1 ] && grep -qF "found NO jsonschema entry points" <<<"$OUT"; then
     ok "empty scan: fails rather than passing vacuously"
 else
     bad "empty scan: fails rather than passing vacuously" "exit=${RC}" "output: ${OUT}"

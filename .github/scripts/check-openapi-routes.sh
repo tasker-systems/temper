@@ -84,7 +84,7 @@ if [ -n "${1:-}" ] && [ ! -f "$1" ]; then
 fi
 
 is_allowed() {
-    printf '%s\n' "$ALLOWLIST" | grep -qxF "$1"
+    grep -qxF "$1" <<<"$ALLOWLIST"
 }
 
 # Extract the path string mounted by each plain `.route(` call. The call may

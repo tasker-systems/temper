@@ -154,7 +154,7 @@ if [ "$VERBOSE" = "true" ]; then
 fi
 
 changes_match() {
-    echo "$CHANGED_FILES" | grep -qE "$1"
+    grep -qE "$1" <<<"$CHANGED_FILES"
 }
 
 # ---------------------------------------------------------------------------
