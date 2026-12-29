@@ -631,7 +631,7 @@ const TEMPLATE: &str = r##"<!DOCTYPE html>
     margin: 0;
   }
   .body strong { color: var(--parchment); font-weight: 400; }
-  .body + .body, .facts + .body, form { margin-top: 1.05rem; }
+  .body + .body, .facts + .body, form, form + .body { margin-top: 1.05rem; }
   .facts { margin: 0; font-family: var(--serif); line-height: 1.6; }
   .facts dt { font-family: var(--mono); font-size: 0.7rem; color: var(--chalk); margin-top: 0.8rem; }
   .facts dd { margin: 0; color: var(--parchment); overflow-wrap: anywhere; }

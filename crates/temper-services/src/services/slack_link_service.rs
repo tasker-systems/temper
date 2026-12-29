@@ -197,7 +197,7 @@ pub async fn create_intent(
 const INTENT_TTL: Duration = Duration::from_secs(15 * 60);
 
 /// How long the confirmation page can be answered, from the moment it is shown. It replaces what
-/// was left of [`INTENT_TTL`], so someone who signs in slowly still has time to read the page.
+/// was left of the URL's own 15 minutes, so someone who signs in slowly still has time to read the page.
 pub const CONFIRM_TTL: Duration = Duration::from_secs(10 * 60);
 
 /// The scopes the link grant requests. `offline_access` is what makes the exchange return a
