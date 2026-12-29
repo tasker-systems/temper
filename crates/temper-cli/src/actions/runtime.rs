@@ -212,7 +212,7 @@ fn resolve_token_store(config: &TemperConfig) -> Result<Arc<dyn TokenStore>> {
 ///
 /// Only a grant that carries a refresh token is touched — an env-supplied `TEMPER_TOKEN` has none
 /// by design. A refresh that fails does not stop the command: it goes on with the token it has,
-/// and an expired one is then refused as expired. Two failures that need the person to act are
+/// and the API refuses an expired one. Two failures that need the person to act are
 /// printed on stderr first, each naming what to do ([`refresh_warning`]).
 fn refresh_if_due(config: &TemperConfig, store: &dyn TokenStore) {
     if let Some(warning) = refresh_warning(config, store) {
@@ -954,6 +954,10 @@ discover      = true
                 ("TEMPER_TOKEN", None::<&str>),
                 ("TEMPER_AUTH", None),
                 ("TEMPER_API_URL", None),
+                ("TEMPER_M2M_CLIENT_ID", None),
+                ("TEMPER_M2M_CLIENT_SECRET", None),
+                ("TEMPER_M2M_TOKEN_URL", None),
+                ("TEMPER_M2M_AUDIENCE", None),
                 ("TEMPER_AUTH_PATH", Some(auth_path.to_str().unwrap())),
                 ("TEMPER_GLOBAL_CONFIG", Some(config_path.to_str().unwrap())),
             ],

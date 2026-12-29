@@ -796,6 +796,9 @@ fn a_refusal_naming_the_machine_principal_is_not_sent_again() {
         // The identity gate.
         "Unauthorized: machine credential refused: token subject is machine-shaped (@clients) but \
          does not declare the client_credentials grant",
+        // A credential from an issuer the instance has retired.
+        "Unauthorized: this credential was issued by a sign-in service this instance no longer \
+         uses. Sign in again: run `temper auth login`",
     ] {
         let (rt, server, minted) = token_endpoint(3600);
         rt.block_on(async {
@@ -820,5 +823,34 @@ fn a_refusal_naming_the_machine_principal_is_not_sent_again() {
             "{refusal}"
         );
         assert_eq!(minted.load(Ordering::SeqCst), 1, "{refusal}");
+    }
+}
+
+/// FAILS IF: a machine credential from a retired issuer is told to log in, which a machine cannot
+/// do, rather than to be replaced.
+#[test]
+fn a_retired_machine_credential_is_told_to_be_replaced() {
+    let said = format!(
+        "Unauthorized: {}. Sign in again: run `temper auth login`",
+        temper_core::error::RETIRED_ISSUER_CAUSE
+    );
+    for (err, names) in [
+        (
+            ClientError::MachineTokenRefused {
+                message: Some(said.clone()),
+            },
+            "TEMPER_M2M_TOKEN_URL",
+        ),
+        (
+            ClientError::AmbientRefused {
+                message: Some(said),
+            },
+            "TEMPER_AUTH=ambient",
+        ),
+    ] {
+        let text = err.to_string();
+        assert!(text.contains("no longer uses"), "{text}");
+        assert!(text.contains(names), "{text}");
+        assert!(!text.contains("temper auth login"), "{text}");
     }
 }

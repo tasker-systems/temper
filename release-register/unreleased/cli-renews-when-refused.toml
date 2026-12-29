@@ -24,8 +24,7 @@ expired or `temper auth login` was run.
 
 `temper auth status` reports a sign-in from a server the instance no longer uses as
 `unauthenticated` when that document shows the change. `temper auth login` reads the profile it prints
-with the sign-in it just stored, not the one it replaced; with `TEMPER_TOKEN` set, it still reads it
-with that token.
+with the sign-in it just stored, not the one it replaced, and does not renew it.
 
 Unchanged: `TEMPER_TOKEN` (no refresh token), `TEMPER_AUTH=ambient` and `TEMPER_M2M_*`.
 
