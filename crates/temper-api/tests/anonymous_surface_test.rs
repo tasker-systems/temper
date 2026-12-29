@@ -2286,4 +2286,36 @@ async fn the_slack_callback_does_not_say_how_it_is_configured(pool: PgPool) {
             );
         }
     }
+
+    // The form post on the same path. One refusal for every cause, from any origin and none.
+    let base_url = slack_link_config().public_base_url;
+    let mut refused = None;
+    for app in [&configured, &unconfigured] {
+        for origin in [
+            None,
+            Some(base_url.as_str()),
+            Some("https://elsewhere.example"),
+        ] {
+            for body in [
+                "",
+                "pending=AAAA&decision=connect",
+                "decision=cancel",
+                "%00=%ff",
+            ] {
+                let mut request = app
+                    .client
+                    .post(app.url("/api/auth/slack/callback"))
+                    .header("content-type", "application/x-www-form-urlencoded")
+                    .body(body);
+                if let Some(origin) = origin {
+                    request = request.header("origin", origin);
+                }
+                let answer = request.send().await.expect("sent");
+                let seen = (answer.status().as_u16(), answer.text().await.expect("page"));
+                assert_eq!(seen.0, 403, "{origin:?} {body:?}");
+                assert!(seen.1.contains("That link has expired"), "{}", seen.1);
+                assert_eq!(refused.get_or_insert_with(|| seen.clone()), &seen);
+            }
+        }
+    }
 }

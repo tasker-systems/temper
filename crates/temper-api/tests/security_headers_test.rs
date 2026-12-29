@@ -79,6 +79,7 @@ async fn the_slack_callback_page_relaxes_only_its_style_directive(pool: PgPool) 
         ("x-content-type-options", "nosniff"),
         ("x-frame-options", "DENY"),
         ("referrer-policy", "no-referrer"),
+        ("cache-control", "no-store"),
     ] {
         assert_eq!(
             res.headers()

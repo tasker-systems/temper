@@ -436,6 +436,25 @@ pub async fn revoke_superseded_grant(
     Ok(())
 }
 
+/// Drop the grant obtained by a sign-in whose link the person then cancelled. Nothing was vaulted,
+/// so the caller holds the only copy.
+///
+/// The same asymmetry as [`revoke_superseded_grant`], for the same reason. In AS mode the token's
+/// own row is revoked. In ExternalIdp mode it is not, because a revoke there can take every grant
+/// the same person has with it, and cancelling one link must not break a Slack account they already
+/// connected; the unheld token lapses at the IdP.
+pub async fn revoke_cancelled_grant(
+    pool: &PgPool,
+    mode: AuthMode,
+    refresh_token: &str,
+) -> ApiResult<()> {
+    if mode == AuthMode::TemperAs {
+        let mut conn = pool.acquire().await?;
+        revoke_as_refresh_token(&mut conn, refresh_token).await?;
+    }
+    Ok(())
+}
+
 /// Revoke a temper-AS refresh token locally, in the caller's transaction.
 ///
 /// The AS stores only `sha256(token)` as lowercase hex (`packages/temper-cloud/
@@ -469,19 +488,15 @@ async fn revoke_as_refresh_token(
 
 /// Sweep link intents that can no longer serve a purpose.
 ///
-/// An intent is dead once it has expired or been consumed — a consumed row's
-/// nonce is single-use and already burnt. Until this existed nothing ever
-/// deleted from `kb_slack_link_intents`, so every principal that ever linked
-/// left its PKCE verifier on disk indefinitely.
-///
-/// Live rows (unconsumed and unexpired) are spared: they are challenges a user
-/// may still be about to click.
+/// Expiry is the whole test. An unexpired row is a link someone may still be about
+/// to open, or, once `consumed_at` is set, a confirmation page someone is reading.
+/// An answered attempt needs no sweep: answering deletes its row
+/// (`slack_link_service::settle_intent`).
 pub async fn reap_expired_intents(pool: &PgPool) -> ApiResult<i64> {
     let swept = sqlx::query!(
         r#"
         DELETE FROM kb_slack_link_intents
-         WHERE consumed_at IS NOT NULL
-            OR expires_at <= now()
+         WHERE expires_at <= now()
         "#
     )
     .execute(pool)

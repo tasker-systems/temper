@@ -1,12 +1,13 @@
 //! Completing a Slack account link: the identity row and the sealed grant, as one write.
 //!
-//! The browser callback (`temper-api`'s `slack_link::run_callback`) verifies the IdP exchange and
-//! resolves the profile. It then hands this command everything the write needs. The command owns
-//! the transaction, and the handler renders the outcome. The handler opens no transaction.
+//! The person's answer on the confirmation page (`temper-api`'s `slack_link::run_confirm`) is the one
+//! caller. It re-verifies the sign-in, resolves the profile, and hands this command everything the
+//! write needs. The command owns the transaction, and the handler renders the outcome. The handler
+//! opens no transaction.
 //!
 //! **Why one transaction.** The identity row (`kb_profile_auth_links`) and the vaulted grant are
 //! one fact. A link with no grant can never mint. The state nonce that would let the user retry is
-//! already burned (`slack_link_service::consume_intent`) by the time either write runs. As two
+//! already burned (`slack_link_service::settle_intent`) by the time either write runs. As two
 //! autocommits, a process death between them left the user linked with a refresh token held only
 //! in a stack frame, unrecoverable, and with no page rendered. A rollback of both is recoverable:
 //! the user mentions @temper and gets a fresh intent.
@@ -68,7 +69,8 @@ pub enum CompleteLinkError {
 /// Bind `slack_principal_id` to `linker` and vault `grant`, in one transaction.
 ///
 /// Auth before write: `linker` is a [`HumanPrincipal`] the caller has already verified, and the
-/// state nonce has already been consumed. This command authorizes nothing further.
+/// attempt has already been settled by that person's own answer. This command authorizes nothing
+/// further.
 pub async fn complete_link(
     pool: &PgPool,
     vault_key: &VaultKey,

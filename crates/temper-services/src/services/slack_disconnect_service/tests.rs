@@ -283,6 +283,7 @@ async fn disconnect_deletes_link_grant_and_intents_together(pool: PgPool) {
     crate::services::slack_link_service::create_intent(
         &pool,
         principal,
+        &Default::default(),
         "verifier",
         std::time::Duration::from_secs(900),
     )
@@ -774,6 +775,7 @@ async fn a_grant_sealed_under_a_rotated_key_is_still_destroyed(pool: PgPool) {
     crate::services::slack_link_service::create_intent(
         &pool,
         principal,
+        &Default::default(),
         "verifier",
         std::time::Duration::from_secs(900),
     )
@@ -1134,13 +1136,14 @@ async fn a_demoted_admin_disconnects_nothing(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = "../../migrations")]
-async fn the_reaper_sweeps_expired_and_consumed_intents_but_spares_live_ones(pool: PgPool) {
+async fn the_reaper_sweeps_expired_intents_and_spares_a_page_awaiting_its_answer(pool: PgPool) {
     use crate::services::slack_link_service::create_intent;
 
     // Live — must survive.
     create_intent(
         &pool,
         "slack:T1:ULIVE",
+        &Default::default(),
         "v-live",
         std::time::Duration::from_secs(900),
     )
@@ -1151,6 +1154,7 @@ async fn the_reaper_sweeps_expired_and_consumed_intents_but_spares_live_ones(poo
     create_intent(
         &pool,
         "slack:T1:UEXP",
+        &Default::default(),
         "v-exp",
         std::time::Duration::from_secs(900),
     )
@@ -1162,10 +1166,11 @@ async fn the_reaper_sweeps_expired_and_consumed_intents_but_spares_live_ones(poo
         .await
         .unwrap();
 
-    // Consumed but not yet expired — must be swept (its purpose is spent).
+    // Opened and not yet expired: someone is reading its confirmation page. Must survive.
     create_intent(
         &pool,
         "slack:T1:UUSED",
+        &Default::default(),
         "v-used",
         std::time::Duration::from_secs(900),
     )
@@ -1180,14 +1185,40 @@ async fn the_reaper_sweeps_expired_and_consumed_intents_but_spares_live_ones(poo
     .unwrap();
 
     let swept = reap_expired_intents(&pool).await.expect("reap");
-    assert_eq!(swept, 2, "expired and consumed rows are swept");
+    assert_eq!(swept, 1, "only the expired row is swept");
 
     let remaining: Vec<String> =
-        sqlx::query_scalar("SELECT slack_principal_id FROM kb_slack_link_intents")
+        sqlx::query_scalar("SELECT slack_principal_id FROM kb_slack_link_intents ORDER BY 1")
             .fetch_all(&pool)
             .await
             .unwrap();
-    assert_eq!(remaining, vec!["slack:T1:ULIVE".to_string()]);
+    assert_eq!(remaining, ["slack:T1:ULIVE", "slack:T1:UUSED"]);
+}
+
+/// Cancelling revokes the unused grant in AS mode, and touches nothing in ExternalIdp mode, where a
+/// revoke could take the person's other grants with it.
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_cancelled_grant_is_revoked_in_as_mode_only(pool: PgPool) {
+    sqlx::query(
+        "INSERT INTO kb_oauth_refresh_tokens (token_hash, client_id, claims, expires_at)
+         VALUES ('9d16e5d809978fbc29ae240d1b95273fc1ff0de968d8e4f98cadfa0b5802e199',
+                 'slack-link-client', '{}'::jsonb, now() + interval '30 days')",
+    )
+    .execute(&pool)
+    .await
+    .expect("seed AS refresh token");
+
+    for (mode, expected) in [(AuthMode::ExternalIdp, false), (AuthMode::TemperAs, true)] {
+        revoke_cancelled_grant(&pool, mode, "as-refresh-token-sample")
+            .await
+            .expect("revoke");
+        let revoked: bool =
+            sqlx::query_scalar("SELECT revoked_at IS NOT NULL FROM kb_oauth_refresh_tokens")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(revoked, expected);
+    }
 }
 
 /// **A re-link revokes the grant it overwrites, in AS mode only.** Three poles, each against the

@@ -28,7 +28,7 @@ const AT_REFRESH_SKEW: Duration = Duration::minutes(5);
 
 /// Fallback access-token lifetime when the IdP omits `expires_in`. Mirrors temper-client's
 /// refresh default; Auth0 always sends one, so this only guards a spec-legal omission.
-const DEFAULT_AT_TTL_SECS: u64 = 3600;
+pub(crate) const DEFAULT_AT_TTL_SECS: u64 = 3600;
 
 /// Ceiling on a provider-supplied `expires_in`, in seconds (24h). A CLAMP, not a validation.
 ///

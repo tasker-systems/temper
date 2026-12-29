@@ -1,9 +1,13 @@
-//! The Slack account-link flow. Two endpoints, two audiences.
+//! The Slack account-link flow. Two audiences.
 //!
-//! `slack_link_state` is server-to-server (the mention agent, HMAC-gated). `callback` is
-//! browser-facing and renders HTML, never JSON — a human is looking at it.
+//! `slack_link_state` is server-to-server (the mention agent, HMAC-gated). `callback` and `confirm`
+//! are browser-facing and render HTML, never JSON — a human is looking at it. `callback` finishes
+//! the sign-in and asks; `confirm` takes the answer, and is the only thing that links an account.
 
+use axum::body::Bytes;
+use axum::extract::rejection::BytesRejection;
 use axum::extract::{Query, State};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use axum::Json;
 use jsonwebtoken::{decode, TokenData};
@@ -11,8 +15,10 @@ use jsonwebtoken::{decode, TokenData};
 use temper_core::types::ids::ProfileId;
 use temper_services::auth::{AuthzError, Caller, HumanPrincipal, RawJwtClaims};
 use temper_services::error::ApiError;
+use temper_services::services::slack_link_confirm_service::PendingLink;
+use temper_services::services::slack_link_service::SlackDisplayNames;
 use temper_services::services::{
-    slack_link_complete_service, slack_link_service, standing_service,
+    slack_disconnect_service, slack_link_complete_service, slack_link_service, standing_service,
 };
 use temper_services::state::{AppState, KeyLookupError};
 use temper_services::{link_provider, oauth_client};
@@ -21,6 +27,9 @@ use temper_services::{link_provider, oauth_client};
 pub struct SlackLinkStateRequest {
     /// The WHOLE opaque principal from `attributes` — 2-4 segments, never split.
     pub slack_principal_id: String,
+    /// What the account is called, for the confirmation page. Optional, field by field.
+    #[serde(flatten)]
+    pub names: SlackDisplayNames,
 }
 
 /// What the mention agent should say to this Slack user.
@@ -78,6 +87,7 @@ pub async fn slack_link_state(
         &state.config.auth,
         cfg,
         &req.slack_principal_id,
+        &req.names,
     )
     .await?;
 
@@ -93,27 +103,77 @@ pub struct CallbackQuery {
 
 /// `GET /api/auth/slack/callback` — the registered redirect_uri.
 ///
-/// Renders HTML on every path. Never JSON, and never a redirect back to Slack: the human is
-/// already looking at this page, so it IS the confirmation. temper-api holds no Slack
-/// credential and knows no channel.
+/// Finishes the sign-in and shows the confirmation page. It links nothing and stores no grant: only
+/// [`confirm`] does. Renders HTML on every path. Never JSON, and never a redirect back to Slack:
+/// temper-api holds no Slack credential and knows no channel.
 pub async fn callback(State(state): State<AppState>, Query(q): Query<CallbackQuery>) -> Response {
     match run_callback(&state, q).await {
-        Ok(CallbackOutcome::Connected { slug }) => connected_page(&slug),
-        Ok(CallbackOutcome::ConnectedPending { slug, reason }) => {
-            connected_pending_page(&slug, &reason)
-        }
+        Ok(ask) => confirm_page(&ask),
         Err(message) => not_connected_page(&message),
     }
 }
 
-/// The two success shapes of a completed link. Both mean the identity row and grant are saved; they
-/// differ only in whether the human may act *yet*.
+/// `POST /api/auth/slack/callback` — the person's answer on the confirmation page.
 ///
-/// The third callback outcome — "not connected" — is the `Err(String)` channel of [`run_callback`],
-/// carrying a user-actionable sentence. It is not a variant here because every early return in that
-/// function already produces one, and folding them in would churn a dozen `return Err(..)` sites for
-/// no gain.
-enum CallbackOutcome {
+/// The same path as the page, so an operator's rule on the callback covers the whole browser half of
+/// the flow. Public, like the GET, and authenticated by what the form carries; see [`run_confirm`].
+pub async fn confirm(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Result<Bytes, BytesRejection>,
+) -> Response {
+    match run_confirm(&state, &headers, body.ok().as_deref()).await {
+        Ok(ConfirmOutcome::Connected { slug }) => connected_page(&slug),
+        Ok(ConfirmOutcome::ConnectedPending { slug, reason }) => {
+            connected_pending_page(&slug, &reason)
+        }
+        Ok(ConfirmOutcome::Cancelled) => cancelled_page(),
+        Err(NotConfirmed::Refused) => {
+            let mut page = not_connected_page(EXPIRED_LINK);
+            *page.status_mut() = StatusCode::FORBIDDEN;
+            page
+        }
+        Err(NotConfirmed::Failed(message)) => not_connected_page(&message),
+    }
+}
+
+/// Everything the confirmation page says and carries.
+struct ConfirmAsk {
+    slack_principal_id: String,
+    names: SlackDisplayNames,
+    slug: String,
+    display_name: String,
+    /// The sealed [`PendingLink`].
+    sealed: String,
+}
+
+/// The form the confirmation page posts.
+#[derive(serde::Deserialize)]
+struct ConfirmForm {
+    pending: String,
+    decision: Decision,
+}
+
+#[derive(serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum Decision {
+    Connect,
+    Cancel,
+}
+
+/// Why an answer did not complete.
+enum NotConfirmed {
+    /// Not an answer this instance is waiting for: another origin or none, a form it did not seal,
+    /// an attempt already answered or expired, or no account linking here. One answer for all of
+    /// them, so it tells nobody which. The log says.
+    Refused,
+    /// The answer counted, and the link still could not be made. A user-actionable sentence.
+    Failed(String),
+}
+
+/// What an answer did. Both connected shapes mean the identity row and grant are saved; they differ
+/// only in whether the human may act *yet*.
+enum ConfirmOutcome {
     /// Linked, vaulted, and admitted — the mention agent can act immediately.
     Connected { slug: String },
     /// Linked and vaulted, but the human's principal standing does not admit them yet (the modal
@@ -122,6 +182,8 @@ enum CallbackOutcome {
     /// ends the born-`Denied` trap — the old flow rendered a bare "Account connected." here and then
     /// failed every mention forever with a re-link prompt that could not help.
     ConnectedPending { slug: String, reason: String },
+    /// The person said no. Nothing is linked and the attempt is over.
+    Cancelled,
 }
 
 /// The page for a link that cannot be honoured: unknown, expired, replayed, a state that is not a
@@ -129,14 +191,15 @@ enum CallbackOutcome {
 const EXPIRED_LINK: &str =
     "That link has expired or was already used. Mention @temper again to get a fresh one.";
 
-/// The flow proper. Returns the linked profile's slug, or a user-actionable message.
+/// The sign-in half: open the attempt, exchange the code, resolve the profile, and return what to
+/// ask. Writes no link and no grant.
 ///
 /// `Profile` has NO `handle` field — it is `slug` (`temper_core::types::profile::Profile::slug`).
 /// The `handle` on the team types is a different thing; do not reach for it.
 ///
 /// Every `Err` string here is shown to a human, so none of them may reveal whether a given
 /// profile exists.
-async fn run_callback(state: &AppState, q: CallbackQuery) -> Result<CallbackOutcome, String> {
+async fn run_callback(state: &AppState, q: CallbackQuery) -> Result<ConfirmAsk, String> {
     if let Some(err) = q.error {
         // Bounded: this parameter rides the redirect URL, so its length is whatever
         // the caller crafted, not what the IdP sent.
@@ -166,7 +229,7 @@ async fn run_callback(state: &AppState, q: CallbackQuery) -> Result<CallbackOutc
     })?;
     let provider = link_provider::derive(&state.config.auth, cfg);
 
-    // Single-use + TTL + unguessability, in one atomic burn. Unknown, expired and replayed
+    // Single-use + TTL + unguessability, in one atomic open. Unknown, expired and replayed
     // are indistinguishable here BY DESIGN — do not try to tell the user which it was.
     let intent = slack_link_service::consume_intent(&state.pool, &state_nonce)
         .await
@@ -195,6 +258,111 @@ async fn run_callback(state: &AppState, q: CallbackQuery) -> Result<CallbackOutc
                 .to_string()
         })?;
 
+    let sealed = PendingLink {
+        state_nonce,
+        access_token: tokens.access_token,
+        refresh_token: tokens.refresh_token,
+        access_ttl_secs: tokens.expires_in,
+        obtained_at: chrono::Utc::now().timestamp(),
+    }
+    .seal(&cfg.vault_key);
+
+    Ok(ConfirmAsk {
+        slack_principal_id: intent.slack_principal_id,
+        names: intent.names,
+        slug: profile.profile().slug.clone(),
+        display_name: profile.profile().display_name.clone(),
+        sealed,
+    })
+}
+
+/// Whether the request came from a page on this instance's own public origin.
+///
+/// Compared with `PUBLIC_BASE_URL`, never with `Host`: the website's reverse proxy forwards the
+/// browser's `Origin` unchanged and sends the API's own name as `Host`. The page was reached at
+/// `PUBLIC_BASE_URL`, because that is where the identity provider redirects to. A missing `Origin`,
+/// an opaque one (`null`) and more than one are all refused.
+fn is_from_own_origin(headers: &HeaderMap, public_base_url: &str) -> bool {
+    let mut sent = headers.get_all(header::ORIGIN).iter();
+    let (Some(origin), None) = (sent.next(), sent.next()) else {
+        return false;
+    };
+    reqwest::Url::parse(public_base_url).is_ok_and(|own| {
+        own.origin().is_tuple()
+            && origin.as_bytes() == own.origin().ascii_serialization().as_bytes()
+    })
+}
+
+/// The answer half: the only path that links an account.
+///
+/// Four things have to hold before anything is written, in this order:
+///
+/// 1. the form was posted by this instance's own page ([`is_from_own_origin`]);
+/// 2. it carries a [`PendingLink`] this instance sealed, which only the browser that was shown the
+///    page has;
+/// 3. the attempt is still waiting ([`slack_link_service::settle_intent`]), which this answer ends;
+/// 4. the sign-in still resolves to a profile that may link.
+///
+/// No cookie takes part: the website's reverse proxy forwards none.
+async fn run_confirm(
+    state: &AppState,
+    headers: &HeaderMap,
+    body: Option<&[u8]>,
+) -> Result<ConfirmOutcome, NotConfirmed> {
+    let refuse = |why: &'static str| {
+        tracing::warn!(why, "slack link: answer refused");
+        NotConfirmed::Refused
+    };
+    let went_wrong =
+        || NotConfirmed::Failed("Something went wrong. Mention @temper again to retry.".into());
+
+    let cfg = state
+        .config
+        .slack_link
+        .as_ref()
+        .ok_or_else(|| refuse("account linking is not configured on this instance"))?;
+    if !is_from_own_origin(headers, &cfg.public_base_url) {
+        return Err(refuse("Origin is not PUBLIC_BASE_URL's"));
+    }
+    let form: ConfirmForm = body
+        .and_then(|b| serde_urlencoded::from_bytes(b).ok())
+        .ok_or_else(|| refuse("malformed form"))?;
+    let pending = PendingLink::open(&cfg.vault_key, &form.pending)
+        .ok_or_else(|| refuse("not a form this instance sealed"))?;
+
+    let slack_principal_id = slack_link_service::settle_intent(&state.pool, &pending.state_nonce)
+        .await
+        .map_err(|_| went_wrong())?
+        .ok_or_else(|| refuse("already answered, expired or disconnected"))?;
+
+    if form.decision == Decision::Cancel {
+        if let Some(refresh_token) = &pending.refresh_token {
+            // The attempt is already over, so a failure here is the operator's and not the page's.
+            if let Err(e) = slack_disconnect_service::revoke_cancelled_grant(
+                &state.pool,
+                state.config.auth.mode,
+                refresh_token,
+            )
+            .await
+            {
+                tracing::error!(error = %e, "slack link: revoking a cancelled grant failed");
+            }
+        }
+        tracing::info!("slack link: cancelled by the person asked");
+        return Ok(ConfirmOutcome::Cancelled);
+    }
+
+    // Verified again rather than trusted from the page: the profile may have been deactivated, or
+    // the access token may have expired, while it was open.
+    let profile = resolve_existing(state, &pending.access_token)
+        .await
+        .map_err(|_| {
+            NotConfirmed::Failed(
+                "Your sign-in is no longer valid. Mention @temper again to get a fresh link."
+                    .into(),
+            )
+        })?;
+
     // The identity row and the sealed grant are one write, owned by the service command: it opens
     // the transaction, and this handler renders what it did. Why they are one transaction, and
     // the order the writes run in, are documented on `slack_link_complete_service`.
@@ -203,21 +371,23 @@ async fn run_callback(state: &AppState, q: CallbackQuery) -> Result<CallbackOutc
         &cfg.vault_key,
         state.config.auth.mode,
         &profile,
-        &intent.slack_principal_id,
+        &slack_principal_id,
         slack_link_complete_service::LinkGrant {
-            refresh_token: tokens.refresh_token.as_deref(),
-            access_token: &tokens.access_token,
-            access_ttl_secs: tokens.expires_in,
+            refresh_token: pending.refresh_token.as_deref(),
+            access_token: &pending.access_token,
+            access_ttl_secs: Some(pending.remaining_access_ttl(chrono::Utc::now().timestamp())),
         },
     )
     .await
-    .map_err(|e| match e {
-        slack_link_complete_service::CompleteLinkError::Link(_) => {
-            "Something went wrong saving the link. Mention @temper again.".to_string()
-        }
-        slack_link_complete_service::CompleteLinkError::Grant(_) => {
-            "Something went wrong saving your connection. Mention @temper again.".to_string()
-        }
+    .map_err(|e| {
+        NotConfirmed::Failed(match e {
+            slack_link_complete_service::CompleteLinkError::Link(_) => {
+                "Something went wrong saving the link. Mention @temper again.".into()
+            }
+            slack_link_complete_service::CompleteLinkError::Grant(_) => {
+                "Something went wrong saving your connection. Mention @temper again.".into()
+            }
+        })
     })?;
 
     match outcome {
@@ -234,11 +404,11 @@ async fn run_callback(state: &AppState, q: CallbackQuery) -> Result<CallbackOutc
             // — they'd be told to sign in at temperkb.io, which would not help. An attacker who
             // stole a link URL learns only that their attack failed. The other profile's handle
             // is NOT named: which account holds it is not theirs to learn.
-            return Err(
+            return Err(NotConfirmed::Failed(
                 "This Slack account is already connected to a different temper account. \
                         Disconnect it there first, then mention @temper again to reconnect."
                     .into(),
-            );
+            ));
         }
         slack_link_complete_service::CompleteLinkOutcome::NoRefreshToken => {
             // `offline_access` was requested but the IdP returned no refresh token, so acting as
@@ -254,34 +424,34 @@ async fn run_callback(state: &AppState, q: CallbackQuery) -> Result<CallbackOutc
                 "slack link: NO refresh token returned -- link rolled back rather than left inert; \
                  check the link client's offline_access / refresh-token-rotation settings",
             );
-            return Err(
+            return Err(NotConfirmed::Failed(
                 "Your account was verified, but the connection could not be completed — this \
                  instance's sign-in client did not return the credential needed to act on your \
                  behalf. Nothing was saved. Mention @temper again to retry, and tell your temper \
                  administrator if it keeps happening."
                     .into(),
-            );
+            ));
         }
     }
 
     tracing::info!(profile_id = %profile.profile().id, "slack link: established and grant vaulted");
 
     // The link and grant are saved. Whether the human may ACT yet is a separate question, and the
-    // callback must answer it honestly rather than render a bare success: an OAuth-provisioned human
-    // is born `Denied` (D11), and the ungated callback lets a `Denied` principal complete the whole
+    // page must answer it honestly rather than render a bare success: an OAuth-provisioned human
+    // is born `Denied` (D11), and this ungated route lets a `Denied` principal complete the whole
     // flow — so "connected" without qualification is the born-`Denied` trap. Decide it with the same
     // `admit` the mint path uses (a shared predicate, never restated); a read failure collapses to a
     // `NoStanding` refusal, which fails safe to the pending page (the link is saved regardless, and
     // the next mention resolves standing for real).
     let slug = profile.profile().slug.clone();
     match standing_service::admit(&state.pool, ProfileId::from(profile.profile().id)).await {
-        Ok(_) => Ok(CallbackOutcome::Connected { slug }),
+        Ok(_) => Ok(ConfirmOutcome::Connected { slug }),
         Err(refusal) => {
             tracing::info!(
                 profile_id = %profile.profile().id,
                 "slack link: established but the principal is not yet admitted — pending page shown",
             );
-            Ok(CallbackOutcome::ConnectedPending {
+            Ok(ConfirmOutcome::ConnectedPending {
                 slug,
                 reason: refusal.reason(),
             })
@@ -349,8 +519,8 @@ async fn resolve_existing(
             .map_err(|e| {
                 // Every arm collapses to ONE refusal, here and in the caller, so that no page
                 // ever reveals whether a profile exists (D3). Mapping the arms to distinct
-                // `ApiError`s would only look like it did something: `run_callback` discards
-                // this value and renders a single fixed sentence. The seam has already logged
+                // `ApiError`s would only look like it did something: both callers discard
+                // this value and render a single fixed sentence. The seam has already logged
                 // each reason with the `sub`.
                 //
                 // The one arm worth distinguishing is `Deactivated`, and what makes it worth it
@@ -363,8 +533,8 @@ async fn resolve_existing(
             })?;
 
     // Linking a Slack account vaults a credential grant — a person's act. A login that resolves to
-    // a machine profile is refused here, before the link transaction opens, and `run_callback`
-    // renders the same single sentence as every other refusal.
+    // a machine profile is refused here, before the page is shown and again before the link
+    // transaction opens, with the same single sentence as every other refusal.
     match caller {
         Caller::Human(human) => Ok(human),
         Caller::Machine(machine) => {
@@ -379,8 +549,8 @@ async fn resolve_existing(
 
 // ── Branded callback pages ──────────────────────────────────────────────────────
 //
-// The human is looking straight at this page, so it IS the confirmation — it must feel like
-// temper, not a bare `<h1>`. The look is ported from the CLI-auth callback pages
+// The human is looking straight at this page, and one of them asks for a decision — it must feel
+// like temper, not a bare `<h1>`. The look is ported from the CLI-auth callback pages
 // (`temper-client/src/login_page.rs`): obsidian ground, parchment serif, one steel-blue accent,
 // the inline threaded-t wordmark. It is NOT imported: temper-api must not depend on
 // temper-client (that inverts the server→client direction), and this is a few dozen lines of
@@ -461,6 +631,24 @@ const TEMPLATE: &str = r##"<!DOCTYPE html>
     margin: 0;
   }
   .body strong { color: var(--parchment); font-weight: 400; }
+  .body + .body, .facts + .body, form { margin-top: 1.05rem; }
+  .facts { margin: 0; font-family: var(--serif); line-height: 1.6; }
+  .facts dt { font-family: var(--mono); font-size: 0.7rem; color: var(--chalk); margin-top: 0.8rem; }
+  .facts dd { margin: 0; color: var(--parchment); overflow-wrap: anywhere; }
+  .facts code { font-family: var(--mono); font-size: 0.9rem; }
+  .note { font-size: 0.85rem; color: var(--chalk); }
+  .warning { border: 1px solid var(--temper-blue); padding: 0.8rem 1rem; color: var(--parchment); }
+  button {
+    font-family: var(--mono);
+    font-size: 0.85rem;
+    padding: 0.65rem 1.2rem;
+    margin-right: 0.8rem;
+    border: 1px solid var(--temper-blue);
+    background: transparent;
+    color: var(--temper-blue);
+    cursor: pointer;
+  }
+  button.primary { background: var(--temper-blue); color: var(--obsidian); }
 </style>
 </head>
 <body>
@@ -499,11 +687,92 @@ fn render(eyebrow: &str, heading_html: &str, body_html: &str) -> Response {
     let mut response = Html(html).into_response();
     // Set here rather than layered: the baseline is applied `if_not_present`, so a header already
     // on the response wins, and this is the response that needs the exception.
-    response.headers_mut().insert(
-        axum::http::header::CONTENT_SECURITY_POLICY,
-        axum::http::HeaderValue::from_static(CALLBACK_CONTENT_SECURITY_POLICY),
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(CALLBACK_CONTENT_SECURITY_POLICY),
+    );
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+/// The confirmation page's policy: the callback pages' own, plus the one form it carries.
+const CONFIRM_CONTENT_SECURITY_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; \
+     form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+
+/// The confirmation page's referrer policy.
+///
+/// Not the baseline `no-referrer`: under that a browser sends `Origin: null` on the form's POST, and
+/// [`is_from_own_origin`] refuses it. Not `same-origin` either: that would put this page's URL, with
+/// its `code` and `state`, in the POST's `Referer`. `strict-origin` never sends a path or a query to
+/// anyone, and the page links to nothing and loads nothing.
+const CONFIRM_REFERRER_POLICY: &str = "strict-origin";
+
+/// The question. Everything shown is escaped, and every value is labelled with who chose it.
+fn confirm_page(ask: &ConfirmAsk) -> Response {
+    let workspace = match (&ask.names.workspace_name, &ask.names.workspace_host) {
+        (Some(name), Some(host)) => format!("{} ({})", html_escape(name), html_escape(host)),
+        (Some(only), None) | (None, Some(only)) => html_escape(only),
+        (None, None) => "Name not available".to_string(),
+    };
+    let user = ask
+        .names
+        .user_name
+        .as_deref()
+        .map_or("Name not available".to_string(), html_escape);
+    let slug = html_escape(&ask.slug);
+    let body = format!(
+        "<dl class=\"facts\">\
+         <dt>Slack workspace</dt><dd><bdi>{workspace}</bdi></dd>\
+         <dt>Slack user</dt><dd><bdi>{user}</bdi>\
+         <div class=\"note\">Slack users choose this name themselves.</div></dd>\
+         <dt>Slack account ID</dt><dd><code>{principal}</code>\
+         <div class=\"note\">Slack assigns this and nobody can choose it. The last part is the \
+         member ID: in Slack, open your own profile, then the ⋮ menu, then “Copy member ID”, and \
+         check that it is the same.</div></dd>\
+         <dt>Temper profile</dt><dd><strong>@{slug}</strong> (<bdi>{display_name}</bdi>)</dd>\
+         </dl>\
+         <p class=\"body\">If you connect them, @temper will answer that Slack account as \
+         <strong>@{slug}</strong>, using everything <strong>@{slug}</strong> can read.</p>\
+         <p class=\"body warning\">If you did not just ask @temper for this link yourself, \
+         cancel.</p>\
+         <form method=\"post\" action=\"{action}\">\
+         <input type=\"hidden\" name=\"pending\" value=\"{sealed}\">\
+         <button class=\"primary\" name=\"decision\" value=\"connect\">Connect</button>\
+         <button name=\"decision\" value=\"cancel\">Cancel</button>\
+         </form>\
+         <p class=\"body note\">This page can be answered once, within {minutes} minutes.</p>",
+        principal = html_escape(&ask.slack_principal_id),
+        display_name = html_escape(&ask.display_name),
+        action = link_provider::CALLBACK_PATH,
+        sealed = html_escape(&ask.sealed),
+        minutes = slack_link_service::CONFIRM_TTL.as_secs() / 60,
+    );
+    let mut response = render(
+        "temper · Slack",
+        "Connect this <em>Slack account</em>?",
+        &body,
+    );
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(CONFIRM_CONTENT_SECURITY_POLICY),
+    );
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static(CONFIRM_REFERRER_POLICY),
     );
     response
+}
+
+/// Shown when the person cancels.
+fn cancelled_page() -> Response {
+    render(
+        "temper · Slack",
+        "Nothing was <em>connected</em>.",
+        "<p class=\"body\">You cancelled, so this Slack account was not connected and this link no \
+         longer works. You can close this tab. To connect later, mention @temper again.</p>",
+    )
 }
 
 /// Shown when the account is now linked. `slug` is the resolved profile handle, escaped.
@@ -532,7 +801,7 @@ fn connected_pending_page(slug: &str, reason: &str) -> Response {
     render("temper · Slack", "Almost <em>there</em>.", &body)
 }
 
-/// Shown for every non-success outcome. `message` is one of `run_callback`'s user-actionable
+/// Shown for every non-success outcome. `message` is one of this flow's user-actionable
 /// sentences (already free of any secret) and is escaped before display.
 fn not_connected_page(message: &str) -> Response {
     let body = format!("<p class=\"body\">{}</p>", html_escape(message));
@@ -544,6 +813,7 @@ fn html_escape(s: &str) -> String {
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
+        .replace('\'', "&#39;")
 }
 
 #[cfg(test)]
@@ -556,6 +826,121 @@ mod tests {
             .await
             .unwrap();
         String::from_utf8(bytes.to_vec()).unwrap()
+    }
+
+    fn an_ask() -> ConfirmAsk {
+        ConfirmAsk {
+            slack_principal_id: "slack:T0ACME:U0DANA".to_string(),
+            names: SlackDisplayNames {
+                user_name: Some("Dana".to_string()),
+                workspace_name: Some("Acme".to_string()),
+                workspace_host: Some("acme.slack.com".to_string()),
+            },
+            slug: "dana".to_string(),
+            display_name: "Dana Reed".to_string(),
+            sealed: "SEALED".to_string(),
+        }
+    }
+
+    #[tokio::test]
+    async fn the_confirm_page_names_both_accounts_and_offers_both_answers() {
+        let html = body_html(confirm_page(&an_ask())).await;
+        for shown in [
+            "Acme (acme.slack.com)",
+            "<bdi>Dana</bdi>",
+            "<code>slack:T0ACME:U0DANA</code>",
+            "<strong>@dana</strong> (<bdi>Dana Reed</bdi>)",
+            "If you did not just ask @temper for this link yourself, cancel.",
+            "<form method=\"post\" action=\"/api/auth/slack/callback\">",
+            "name=\"pending\" value=\"SEALED\"",
+            "name=\"decision\" value=\"connect\"",
+            "name=\"decision\" value=\"cancel\"",
+        ] {
+            assert!(html.contains(shown), "missing {shown}: {html}");
+        }
+    }
+
+    /// An agent that sends no names still gets a page a person can check: the ID Slack assigned.
+    #[tokio::test]
+    async fn the_confirm_page_renders_without_any_name() {
+        let html = body_html(confirm_page(&ConfirmAsk {
+            names: SlackDisplayNames::default(),
+            ..an_ask()
+        }))
+        .await;
+        assert_eq!(html.matches("Name not available").count(), 2, "{html}");
+        assert!(html.contains("<code>slack:T0ACME:U0DANA</code>"));
+    }
+
+    #[tokio::test]
+    async fn the_confirm_page_escapes_every_value() {
+        let hostile = "\"'><script>x</script>&".to_string();
+        let html = body_html(confirm_page(&ConfirmAsk {
+            slack_principal_id: hostile.clone(),
+            names: SlackDisplayNames {
+                user_name: Some(hostile.clone()),
+                workspace_name: Some(hostile.clone()),
+                workspace_host: Some(hostile.clone()),
+            },
+            slug: hostile.clone(),
+            display_name: hostile.clone(),
+            sealed: hostile,
+        }))
+        .await;
+        assert!(!html.contains("<script"), "{html}");
+        let escaped = "&quot;&#39;&gt;&lt;script&gt;x&lt;/script&gt;&amp;";
+        // Workspace name and host, user, principal, display name, sealed, and the slug three times.
+        assert_eq!(html.matches(escaped).count(), 9, "{html}");
+    }
+
+    /// The page can be posted from and cannot be framed, cached, or read out of a `Referer`.
+    #[tokio::test]
+    async fn the_confirm_page_carries_its_own_headers() {
+        let page = confirm_page(&an_ask());
+        let header = |name| page.headers().get(name).and_then(|v| v.to_str().ok());
+        assert_eq!(
+            header("content-security-policy"),
+            Some(
+                "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; \
+                 frame-ancestors 'none'; base-uri 'none'"
+            )
+        );
+        assert_eq!(header("referrer-policy"), Some("strict-origin"));
+        assert_eq!(header("cache-control"), Some("no-store"));
+    }
+
+    #[test]
+    fn only_this_instances_own_origin_may_answer() {
+        let from = |origins: &[&'static str], base: &str| {
+            let mut headers = HeaderMap::new();
+            for origin in origins {
+                headers.append(header::ORIGIN, HeaderValue::from_static(origin));
+            }
+            is_from_own_origin(&headers, base)
+        };
+        let base = "https://temper.test";
+        assert!(from(&["https://temper.test"], base));
+        assert!(from(&["https://temper.test"], "https://temper.test/"));
+        assert!(from(&["https://temper.test"], "https://Temper.test:443/x"));
+        assert!(from(&["http://localhost:3000"], "http://localhost:3000"));
+        for refused in [
+            "null",
+            "",
+            "http://temper.test",
+            "https://temper.test:8443",
+            "https://temper.test.evil.example",
+            "https://evil.example",
+            "https://temper.test/",
+        ] {
+            assert!(!from(&[refused], base), "{refused:?}");
+        }
+        assert!(!from(&[], base), "a missing Origin");
+        assert!(
+            !from(&["https://temper.test", "https://temper.test"], base),
+            "two of them"
+        );
+        assert!(!from(&["null"], "data:text/plain,x"), "an opaque base");
+        assert!(!from(&["https://temper.test"], "temper.test"), "no scheme");
     }
 
     /// The rendered page carries the temper look: obsidian ground, the steel-blue accent, and the
@@ -585,6 +970,8 @@ mod tests {
             ))
             .await,
             body_html(not_connected_page("That link has expired.")).await,
+            body_html(cancelled_page()).await,
+            body_html(confirm_page(&an_ask())).await,
         ] {
             assert!(
                 !html.contains("<link"),
