@@ -872,15 +872,15 @@ describe("OIDC upstream sign-in", () => {
         vi.stubEnv("MCP_CLIENT_ID", "mcp-shared");
       });
 
-      // Offsets are from the login; the accepted window is 60 s of skew before it and after now.
+      // The clock is held still, so each offset is from the login and from now alike. The accepted
+      // window is 60 s of skew before the login and after now.
       it.each<[string, number | string | undefined, number, string | null]>([
         ["at the login", 0, 302, null],
-        // Two seconds inside and outside each edge, so a clock tick mid-test cannot cross it.
-        ["just before the login, within the skew allowance", -58, 302, null],
-        ["just ahead of the clock, within the skew allowance", 58, 302, null],
-        ["before the login", -62, 400, "id_token auth_time is earlier than this sign-in"],
+        ["just before the login, within the skew allowance", -60, 302, null],
+        ["just ahead of the clock, within the skew allowance", 60, 302, null],
+        ["before the login", -61, 400, "id_token auth_time is earlier than this sign-in"],
         ["a week ago", -604_800, 400, "id_token auth_time is earlier than this sign-in"],
-        ["in the future", 62, 400, "id_token auth_time is in the future"],
+        ["in the future", 61, 400, "id_token auth_time is in the future"],
         [
           "never stated",
           undefined,
@@ -894,6 +894,7 @@ describe("OIDC upstream sign-in", () => {
           "id_token carries no auth_time, and this client requires a fresh sign-in",
         ],
       ])("with auth_time %s answers %s with %i", async (_why, offset, status, reason) => {
+        vi.useFakeTimers({ toFake: ["Date"], now: seconds() * 1000 });
         stub.idToken = (n) =>
           signIdToken({
             ...goodClaims(n),

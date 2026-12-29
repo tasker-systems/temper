@@ -34,12 +34,12 @@ in** — that is the only trigger, and there is no background poll and no SCIM. 
 group removal takes effect on the departing person's *next successful login*, which is a login
 they have no reason to perform.
 
-Blocking or deleting the person at the provider does not end their Temper sessions either. Where
-Temper is the authorization server, whether people sign in through a SAML IdP or an OpenID Connect
-provider, the provider is asked about them only when they sign in. A session they already hold keeps
-refreshing without asking it, up to
-[the bound below](#the-bound-when-nobody-acts). What the provider's block does stop is their next
-sign-in. To end the sessions, deactivate or revoke them in Temper.
+Where Temper is the authorization server, whether people sign in through a SAML IdP or an OpenID
+Connect provider, blocking or deleting the person at the provider does not end their Temper sessions
+either. The provider is asked about them only when they sign in, so a session they already hold
+keeps refreshing without asking it, up to [the bound below](#the-bound-when-nobody-acts). What the
+provider's block does stop is their next sign-in. To end the sessions, deactivate or revoke them in
+Temper.
 
 This is also why the staleness readout below is a **diagnostic and not a control**. A fresh
 `last_reconciled_at` says a user's reach agreed with what the IdP asserted at their last
@@ -126,9 +126,11 @@ Temper's.
 > [!IMPORTANT]
 > **`INTERNAL_RESOLVE_URL` must be set for this step to end refresh chains, and for a later
 > sign-in to be refused a new one.**
-> `temper admin saml provision` emits it only into a freshly generated bundle, so a SAML
-> deployment upgraded from before it existed will not have it, and nothing reports its absence —
-> logins and refreshes keep returning `200`. After deactivating, read the API's
+> `temper admin saml provision` emits it only into a freshly generated bundle, so a SAML deployment
+> upgraded from before it existed will not have it. Logins and refreshes keep returning `200`
+> without it, and `/api/internal-calls/health` reports the `principal_resolve` channel as
+> `sustained` (`config_missing`).
+> After deactivating, read the API's
 > `standing terminal ended no refresh chains` warning: a **non-zero** `ownerless_live_chains`
 > means the variable is missing. Point it at your API origin's `/internal/principal/resolve`,
 > and redeploy or restart the authorization server so it reads the change. It then resolves each ownerless chain's owner at its next refresh, and the

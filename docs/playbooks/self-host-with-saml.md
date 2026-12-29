@@ -451,10 +451,10 @@ sign-in. A link already marked verified stays marked: removing a prefix does not
 Only a sign-in speaks for an address. The token a refresh returns carries the `email` the person
 signed in with and no `email_verified`, so it never changes a stored address, never marks one
 verified or unverified, and never joins a subject to a profile by address. This holds for SAML
-sign-ins too, and for sessions that began before an upgrade to a release that does this. A sign-in's
-own access token speaks for its address until it expires, so a long access-token lifetime
-(`AS_ACCESS_TTL_SECONDS`, `AS_CLIENT_LIFETIMES`) is also how long an earlier address can still be
-written back after a sign-in elsewhere with a newer one.
+sign-ins too, and for sessions that began before an upgrade to a release that does this. The access
+token of a sign-in with a verified address speaks for that address until it expires, so a long
+access-token lifetime (`AS_ACCESS_TTL_SECONDS`, `AS_CLIENT_LIFETIMES`) is also how long an earlier
+address can still be written back after a sign-in elsewhere with a newer one.
 
 Both OIDC routes answer `503` while `AS_OIDC_CLIENT_SECRET` is unset, or while
 `AUTH_PROVIDER_NAME` is unset or differs from the connector's provider tag. A rejected `id_token`
