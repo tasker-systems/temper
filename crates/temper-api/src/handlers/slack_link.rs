@@ -367,14 +367,19 @@ async fn run_confirm(
 
     // Verified again rather than trusted from the page: the profile may have been deactivated, or
     // the access token may have expired, while it was open.
-    let profile = resolve_existing(state, &pending.access_token)
-        .await
-        .map_err(|_| {
-            NotConfirmed::Failed(
-                "Your sign-in is no longer valid. Mention @temper again to get a fresh link."
-                    .into(),
-            )
-        })?;
+    let Ok(profile) = resolve_existing(state, &pending.access_token).await else {
+        // The remedy is a fresh link, so this attempt ends here. If it had already ended, say that
+        // instead: an earlier answer may have connected the account.
+        return Err(
+            match slack_link_service::settle_intent(&state.pool, &pending.state_nonce).await {
+                Ok(None) => over(),
+                _ => NotConfirmed::Failed(
+                    "Your sign-in is no longer valid. Mention @temper again to get a fresh link."
+                        .into(),
+                ),
+            },
+        );
+    };
 
     // Ending the attempt, the identity row and the sealed grant are one write, owned by the service
     // command: it opens the transaction, and this handler renders what it did. Why they are one transaction, and
@@ -821,7 +826,7 @@ fn connected_pending_page(slug: &str, reason: &str) -> Response {
 fn attempt_over_page() -> Response {
     render(
         "temper · Slack",
-        "Already <em>answered</em>.",
+        "This page is no longer <em>open</em>.",
         "<p class=\"body\">This page was already answered, or it has expired. If you pressed \
          Connect, mention @temper in Slack to see whether you are connected.</p>",
     )

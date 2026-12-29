@@ -117,7 +117,9 @@ The public routes are:
   provider. It answers a link it cannot honour (unknown, expired, replayed, a `state` that is not a nonce, or on an
   instance with no Slack linking configured) with one page, so its page does not say how the
   instance is configured (its timing can; see the residues). The page it shows after a sign-in posts
-  back to the same path, and a post it does not accept gets one `403` page whatever the reason;
+  back to the same path. A post that did not come from that page gets one `403` page whatever the
+  reason. Only a post carrying a page this instance sealed is told more, such as that its attempt is
+  over (`409`);
 - the discovery and OAuth doors the Node and MCP functions serve: `/.well-known/*`, `/oauth/*`,
   `/mcp` and `/mcp/*`. Their answers are their own, not this page's refusal. The rest of that
   public, auth-establishing surface, stated so nobody has to rediscover it:

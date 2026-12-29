@@ -749,7 +749,10 @@ async fn linked_state(pool: &PgPool) -> (i64, Vec<Vec<u8>>) {
 async fn assert_over(res: reqwest::Response) {
     assert_eq!(res.status(), 409);
     let body = res.text().await.expect("page");
-    assert!(body.contains("Already <em>answered</em>."), "{body}");
+    assert!(
+        body.contains("This page is no longer <em>open</em>."),
+        "{body}"
+    );
     assert!(!body.contains("Not <em>connected</em>."), "{body}");
 }
 
@@ -1006,6 +1009,11 @@ async fn a_profile_deactivated_while_the_page_is_open_links_nothing(pool: PgPool
         .expect("body");
     assert!(body.contains("Your sign-in is no longer valid"), "{body}");
     assert_eq!(linked_state(&pool).await, (0, vec![]));
+    assert_eq!(count_intents(&pool).await, 0, "it told them to start again");
+
+    // Once the attempt is over, a sign-in that no longer resolves does not change the answer: the
+    // page must not suggest an account is unconnected when an earlier answer connected it.
+    assert_over(app.answer(&page, "connect").await).await;
 }
 
 /// Cancel links nothing, says so, and ends the attempt: neither the page nor the URL works after.

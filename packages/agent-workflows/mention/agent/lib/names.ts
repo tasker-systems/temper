@@ -77,20 +77,27 @@ async function userName(slack: SlackRequester, userId: string): Promise<string |
   );
 }
 
-/** The kept answer for `key`, or `lookup`'s: `undefined` if it fails or outlasts the timeout. */
+/**
+ * The kept answer for `key`, or `lookup`'s: `undefined` if it fails or outlasts the timeout. An
+ * answer that comes too late for this mention is still kept for the next one.
+ */
 async function keep<T>(key: string, lookup: () => Promise<T | undefined>): Promise<T | undefined> {
   const hit = kept.get(key);
   if (hit && Date.now() < hit.until) return hit.value as T | undefined;
 
+  const answer = lookup()
+    .catch(() => undefined)
+    .then((value) => {
+      if (kept.size >= MAX_KEPT) kept.clear();
+      kept.set(key, { value, until: Date.now() + (value === undefined ? KEEP_MISS_MS : KEEP_MS) });
+      return value;
+    });
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<undefined>((resolve) => {
     timer = setTimeout(() => resolve(undefined), NAMES_TIMEOUT_MS);
   });
-  const value = await Promise.race([lookup().catch(() => undefined), late]);
+  const value = await Promise.race([answer, late]);
   clearTimeout(timer);
-
-  if (kept.size >= MAX_KEPT) kept.clear();
-  kept.set(key, { value, until: Date.now() + (value === undefined ? KEEP_MISS_MS : KEEP_MS) });
   return value;
 }
 

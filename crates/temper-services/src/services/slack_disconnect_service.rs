@@ -156,13 +156,7 @@ async fn disconnect_as(
     // First, because it is also the lock that orders this against a confirmation in progress. That
     // one takes its intent row before it writes the link (`slack_link_complete_service`). If it got
     // there first, this waits for its commit and the statements below then see what it wrote.
-    let intents_deleted = sqlx::query!(
-        "DELETE FROM kb_slack_link_intents WHERE slack_principal_id = $1",
-        req.slack_principal_id
-    )
-    .execute(&mut *tx)
-    .await?
-    .rows_affected() as i64;
+    let swept_first = sweep_intents(&mut tx, req.slack_principal_id).await?;
 
     // 2. Read + decrypt the RT while it still exists (locks the vault row).
     let refresh_token = slack_grant_vault_service::take_refresh_token_locked(
@@ -241,6 +235,10 @@ async fn disconnect_as(
     .fetch_one(&mut *tx)
     .await?;
 
+    // 6. Sweep again. A mint already past its own checks can issue a re-link URL while the steps
+    // above wait on the vault row or on the IdP, and that URL must not outlive this either.
+    let intents_deleted = swept_first + sweep_intents(&mut tx, req.slack_principal_id).await?;
+
     tx.commit().await?;
 
     tracing::info!(
@@ -258,6 +256,18 @@ async fn disconnect_as(
         intents_deleted,
         idp_revocation,
     })
+}
+
+/// Delete every link attempt for one principal, opened or not, and return how many there were.
+async fn sweep_intents(conn: &mut sqlx::PgConnection, slack_principal_id: &str) -> ApiResult<i64> {
+    let swept = sqlx::query!(
+        "DELETE FROM kb_slack_link_intents WHERE slack_principal_id = $1",
+        slack_principal_id
+    )
+    .execute(conn)
+    .await?
+    .rows_affected();
+    Ok(swept as i64)
 }
 
 /// Where a Slack refresh token is revoked, and as which client.

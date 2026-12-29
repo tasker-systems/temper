@@ -1247,6 +1247,60 @@ async fn a_disconnect_waits_for_a_confirmation_and_removes_its_link(pool: PgPool
     assert_eq!(link_count(&pool, principal).await, 0);
 }
 
+/// A re-link URL issued while a disconnect is running does not outlive it.
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_disconnect_sweeps_an_intent_minted_while_it_ran(pool: PgPool) {
+    let principal = "slack:T6:ULATE";
+    let profile_id = insert_profile(&pool).await;
+    seed_link(&pool, profile_id, principal).await;
+    seed_grant(&pool, &key(), profile_id, principal, "rt").await;
+
+    // A mint holds the vault row while it asks the IdP to refresh.
+    let mut minting = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM kb_slack_grant_vault WHERE slack_principal_id = $1 FOR UPDATE")
+        .bind(principal)
+        .execute(&mut *minting)
+        .await
+        .unwrap();
+    let disconnect = tokio::spawn({
+        let pool = pool.clone();
+        async move {
+            disconnect_slack_principal(
+                &pool,
+                ProfileId::from(profile_id),
+                DisconnectRequest {
+                    slack_principal_id: principal,
+                    key: &key(),
+                    mode: AuthMode::TemperAs,
+                    revoke_url: "http://127.0.0.1:1/unused".to_string(),
+                    client_id: "slack-link-client",
+                },
+            )
+            .await
+        }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert!(!disconnect.is_finished(), "it must wait for the vault row");
+    crate::services::slack_link_service::create_intent(
+        &pool,
+        principal,
+        &Default::default(),
+        "v",
+        std::time::Duration::from_secs(600),
+    )
+    .await
+    .unwrap();
+    minting.commit().await.unwrap();
+
+    let out = disconnect.await.unwrap().expect("disconnect");
+    assert_eq!(out.intents_deleted, 1);
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM kb_slack_link_intents")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
+}
+
 /// Cancelling revokes the unused grant in AS mode, and touches nothing in ExternalIdp mode, where a
 /// revoke could take the person's other grants with it.
 #[sqlx::test(migrations = "../../migrations")]

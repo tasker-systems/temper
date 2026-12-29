@@ -434,10 +434,8 @@ pub enum SlackLinkOutcome {
 ///
 /// **Takes `&mut PgConnection`, not a pool.** The identity row and the sealed grant
 /// (`slack_grant_vault_service::store_grant`) are ONE fact — a link with no vaulted grant can
-/// never mint, and the state nonce that would let the user retry is already burned by the time
-/// either write runs. As two independent autocommits, a process death between them produced
-/// exactly that unrecoverable state with no page ever rendering. The executor type forces the
-/// callback to span both in one transaction.
+/// never mint. The executor type makes its caller span both in one transaction, together with the
+/// settled attempt (`slack_link_complete_service`).
 ///
 /// **Takes `&HumanPrincipal`.** Linking binds a credential grant to a profile, a person's act: a
 /// machine never links a Slack account.

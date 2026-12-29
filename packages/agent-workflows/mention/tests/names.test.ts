@@ -71,6 +71,27 @@ describe("lookupNames", () => {
     expect(await names).toEqual({});
   });
 
+  // FAILS IF: one slow answer costs this user, or everyone on the instance, their next page's names.
+  it("keeps an answer that came too late, and never keeps the wait as a refusal", async () => {
+    vi.useFakeTimers();
+    let answer: (user: { ok: boolean }) => void = () => {};
+    const slow = {
+      request: vi.fn((op: string, _body: unknown) =>
+        op === "users.info"
+          ? new Promise<{ ok: boolean }>((resolve) => (answer = resolve))
+          : Promise.resolve(AUTH_TEST),
+      ),
+    };
+    const first = lookupNames(slow, "U1");
+    await vi.advanceTimersByTimeAsync(NAMES_TIMEOUT_MS);
+    expect((await first).slack_user_name).toBeUndefined();
+
+    answer(USER);
+    await vi.advanceTimersByTimeAsync(0);
+    expect((await lookupNames(slow, "U1")).slack_user_name).toBe("Dana");
+    expect(slow.request.mock.calls.filter(([op]) => op === "users.info")).toHaveLength(1);
+  });
+
   // FAILS IF: every mention pays for a lookup, or a refusal is asked for again each time.
   it("keeps answers and refusals, and asks again once they are stale", async () => {
     vi.useFakeTimers();

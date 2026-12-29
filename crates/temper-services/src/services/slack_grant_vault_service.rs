@@ -628,7 +628,7 @@ pub async fn mint_access_token(
             // could never revoke it. Kept, a config fix heals every user at once, and disconnect
             // still revokes before it deletes. The cost is that a truly dead RT is re-presented to
             // the IdP on each mention, which is harmless.
-            // A re-link overwrites the row (`store_grant` upserts); in AS mode the callback first
+            // A re-link overwrites the row (`store_grant` upserts); in AS mode the confirmation first
             // revokes the RT it overwrites (`slack_disconnect_service::revoke_superseded_grant`).
             tx.commit().await?;
             return Ok(MintOutcome::Refused(LinkRefusal::NotVaulted));
