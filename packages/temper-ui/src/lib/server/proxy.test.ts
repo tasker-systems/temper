@@ -109,6 +109,7 @@ describe('forwardRequest (passthrough)', () => {
 		traceparent: string | undefined;
 		edgeProxy: string | undefined;
 		cookie: string | undefined;
+		origin: string | undefined;
 	};
 
 	beforeAll(async () => {
@@ -124,6 +125,7 @@ describe('forwardRequest (passthrough)', () => {
 					traceparent: req.headers.traceparent as string | undefined,
 					edgeProxy: req.headers[EDGE_PROXY_HEADER] as string | undefined,
 					cookie: req.headers.cookie,
+					origin: req.headers.origin,
 				};
 
 				if (req.url?.startsWith('/redirect')) {
@@ -160,6 +162,31 @@ describe('forwardRequest (passthrough)', () => {
 
 	afterAll(() => {
 		server.close();
+	});
+
+	/**
+	 * The Slack confirmation page is served and posted through here. temper-api accepts the post only
+	 * with the browser's own `Origin`, and it cannot use a cookie, which this proxy never forwards.
+	 */
+	it('forwards a form post with the Origin the browser sent', async () => {
+		await forwardRequest(
+			base,
+			'/api/auth/slack/callback',
+			'',
+			new Request('http://ui.local/api/auth/slack/callback', {
+				method: 'POST',
+				headers: {
+					origin: 'https://ui.example',
+					cookie: 'session=x',
+					'content-type': 'application/x-www-form-urlencoded',
+				},
+				body: 'pending=abc&decision=connect',
+			}),
+		);
+		expect(lastRequest.method).toBe('POST');
+		expect(lastRequest.origin).toBe('https://ui.example');
+		expect(lastRequest.cookie).toBeUndefined();
+		expect(lastRequest.body).toBe('pending=abc&decision=connect');
 	});
 
 	it('forwards method, body, and authorization to the upstream, relaying the response', async () => {

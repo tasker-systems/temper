@@ -1,0 +1,44 @@
+title    = "Connecting a Slack account asks the signed-in person to confirm it, on a page naming the Slack account and the Temper profile"
+pr       = "self"
+classes  = ["additive", "behavioral"]
+surfaces = ["http", "internal", "schema", "erasure-policy"]
+status   = "signal-only"
+body = '''
+What changed: when a browser returns from the identity provider to `GET /api/auth/slack/callback`,
+the instance shows a confirmation page and links nothing. The page names the Slack workspace and
+user, the Slack account ID, the signed-in login's email, and the Temper profile `@temper` would act
+as. It also says whether the Slack user is from that workspace, from a different one, or not known;
+someone from a different workspace can still connect their own account. The identity link and the
+encrypted grant are written only by `POST` to the same path, from that page's **Connect** button.
+**Cancel** links nothing and ends the attempt.
+
+The post is accepted only with an `Origin` equal to that of `PUBLIC_BASE_URL`, only with the sealed
+form the page carried, once, and within 10 minutes. A post that did not come from the page gets one
+`403` page, and an answer to a page already answered or expired gets a `409` page. The sign-in's
+tokens wait inside the sealed form and are not stored before the confirmation. The callback's pages
+are sent with `Cache-Control: no-store`.
+
+The link-state and mint calls the mention agent makes accept four optional fields:
+`slack_user_name`, `slack_workspace_name`, `slack_workspace_host` and
+`slack_user_from_other_workspace`. The API and the agent can be upgraded in either order; without the
+names the page shows the account ID, and without the last field it says the user's workspace is not
+known. The agent reads the user's name and workspace with the Slack scope `users:read`, now in the
+app manifest and optional.
+
+Migrations `20261229000010` and `20261229000020` (additive) add four nullable columns to
+`kb_slack_link_intents`, which hold those values until the attempt is answered or expires. A person erasure deletes the row only when
+that person holds the Slack account's link or grant; otherwise its answer, its expiry or a disconnect
+removes it. The intent sweep now deletes a row at its expiry only.
+
+A profile erased while its page is open is not linked: the write takes the profile's row first, waits
+for an erasure in progress, and refuses an erased profile.
+
+Unchanged: accounts already linked, the refusal to move a Slack account to another profile, the
+rollback when the provider returns no refresh token, disconnect, and minting.
+
+Who observes: people connecting a Slack account, who press one more button. Operators: check that
+`PUBLIC_BASE_URL` is the origin browsers use and that any proxy of your own passes `Origin` through,
+or no confirmation is accepted. To show Slack names, add `users:read` to the Slack app and reinstall
+it. Release relevance: signal-only. Both migrations must be applied before a binary with this
+change serves.
+'''

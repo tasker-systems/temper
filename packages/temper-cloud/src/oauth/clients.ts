@@ -48,6 +48,23 @@ export function loadClientRegistry(): ClientRegistry {
 }
 
 /**
+ * The client id remote MCP connectors sign in with: `MCP_CLIENT_ID`, when `AS_CLIENTS` registers it.
+ * `undefined` when it is unset, when `AS_CLIENTS` does not register it, and when `AS_CLIENTS` cannot
+ * be read: no sign-in can then be told to be a remote connector's, or not to be.
+ */
+export function sharedMcpClientId(): string | undefined {
+  const clientId = optionalEnv("MCP_CLIENT_ID");
+  if (!clientId) {
+    return undefined;
+  }
+  try {
+    return Object.hasOwn(loadClientRegistry(), clientId) ? clientId : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * RFC 8252 §7.3 loopback hosts. `localhost` is included pragmatically — some native clients
  * (Claude Code historically) use it even though the RFC recommends the IP literal.
  */

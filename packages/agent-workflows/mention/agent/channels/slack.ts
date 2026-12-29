@@ -11,6 +11,7 @@ import {
 } from "../lib/identity.js";
 import { requestLinkState } from "../lib/link.js";
 import { requestMintedToken } from "../lib/mint.js";
+import { lookupNames } from "../lib/names.js";
 import { ephemeralRenderer } from "../lib/events.js";
 
 /**
@@ -119,8 +120,8 @@ export default slackChannel({
     // an error reply to a bot is how mention loops start.
     if (decision.kind === "rejected") return null;
 
-    // The link challenge is a CREDENTIAL: whoever opens it binds their temper identity to
-    // this Slack principal. So it goes to the mentioning user ONLY — never `thread.post`,
+    // The link challenge is a CREDENTIAL: whoever opens it is asked to connect their temper
+    // profile to this Slack principal. So it goes to the mentioning user ONLY — never `thread.post`,
     // which is public. The user id comes from `attributes.user_id`; NEVER from parsing
     // principalId, which has 2-4 segments.
     const userId = decision.auth.attributes.user_id;
@@ -136,9 +137,12 @@ export default slackChannel({
     }
 
     try {
+      // For the page a connect link leads to. Best effort and bounded; see `names.ts`.
+      const names = await lookupNames(ctx.slack, userId, message);
+
       // Ask what to SAY, not for a URL. A linked user gets no challenge and mints no intent;
       // asking for a URL unconditionally is what re-prompted linked users forever.
-      const link = await requestLinkState(decision.principalId);
+      const link = await requestLinkState(decision.principalId, names);
 
       switch (link.status) {
         case "unlinked":
@@ -191,7 +195,7 @@ export default slackChannel({
       // (`slack_grant_vault_service.rs`, `mint_access_token`: "Cached access token still
       // comfortably valid? Hand it back — no refresh, no RT rotation."). So the second mint
       // is a row read, never a second spend of the grant.
-      const mint = await requestMintedToken(decision.principalId);
+      const mint = await requestMintedToken(decision.principalId, names);
 
       switch (mint.status) {
         case "token":

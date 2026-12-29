@@ -15,7 +15,11 @@ import { logger } from "../../../src/logger.js";
 import { handleAuthorize, handleToken } from "../../../src/oauth/endpoints.js";
 import { bindCodeToFlow } from "../../../src/oauth/flow.js";
 import { getPublicJwks } from "../../../src/oauth/keys.js";
-import { handleOidcCallback, handleOidcLogin } from "../../../src/oidc/endpoints.js";
+import {
+  handleOidcCallback,
+  handleOidcLogin,
+  resetMissingMcpClientIdLog,
+} from "../../../src/oidc/endpoints.js";
 import { clearUpstreamCaches } from "../../../src/oidc/upstream.js";
 import { makeTestDb, truncateOauthTables } from "../helpers/oauth-db.js";
 
@@ -50,9 +54,11 @@ interface UpstreamStub {
   /** Each upstream code issued, with the nonce and PKCE challenge its authorization request sent. */
   codes: Map<string, { nonce: string; challenge: string }>;
   /** A token endpoint answer that replaces the normal one, when a test sets it. */
-  tokenResponse?: () => Response;
+  tokenResponse?: () => Response | Promise<Response>;
   /** A discovery answer that replaces the normal one, when a test sets it. */
-  discoveryResponse?: () => Response;
+  discoveryResponse?: () => Response | Promise<Response>;
+  /** A JWKS answer that replaces the normal one, when a test sets it. */
+  jwksResponse?: () => Response | Promise<Response>;
   /** Whether the token endpoint checks the PKCE verifier; some providers do not. */
   enforcePkce: boolean;
 }
@@ -75,6 +81,31 @@ function relayStateOf(res: Response): string {
     throw new Error("no rs in the authorize redirect");
   }
   return rs;
+}
+
+/**
+ * How a callback or a refused login ended: `signed in`, the OAuth error the client was given at its
+ * own redirect_uri with its own state, or `page <status>`.
+ */
+function outcome(res: Response, redirectUri = REDIRECT_URI): string {
+  const location = res.headers.get("location");
+  if (location === null) {
+    expect(res.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    return `page ${res.status}`;
+  }
+  expect(res.status).toBe(302);
+  const url = new URL(location);
+  expect(url.origin + url.pathname).toBe(redirectUri);
+  expect(url.searchParams.get("state")).toBe("client-state");
+  const error = url.searchParams.get("error");
+  if (error === null) {
+    expect(url.searchParams.get("code")).toBeTruthy();
+    return "signed in";
+  }
+  expect(url.searchParams.has("code")).toBe(false);
+  expect(url.searchParams.get("error_description")).toBeTruthy();
+  expect(res.headers.getSetCookie()).toEqual([]);
+  return error;
 }
 
 describe("OIDC upstream sign-in", () => {
@@ -112,6 +143,11 @@ describe("OIDC upstream sign-in", () => {
     return errorLog.mock.calls
       .map((call) => (call[0] as { err?: unknown }).err)
       .filter((err): err is string => typeof err === "string");
+  }
+
+  /** How many errors named `MCP_CLIENT_ID`. */
+  function loggedMcpClientId(): number {
+    return errorLog.mock.calls.filter((call) => String(call[1]).includes("MCP_CLIENT_ID")).length;
   }
 
   async function signIdToken(claims: JWTPayload, opts?: { key?: KeyLike; alg?: string }) {
@@ -212,9 +248,11 @@ describe("OIDC upstream sign-in", () => {
   beforeEach(async () => {
     await truncateOauthTables(sql);
     clearUpstreamCaches();
+    resetMissingMcpClientIdLog();
     jar = new Map();
     vi.stubEnv("AUTH_PROVIDER_NAME", PROVIDER);
     vi.stubEnv("AS_OIDC_CLIENT_SECRET", CLIENT_SECRET);
+    vi.stubEnv("MCP_CLIENT_ID", "mcp-shared");
     // Unset, so the principal resolve fails open without leaving the process.
     vi.stubEnv("INTERNAL_RESOLVE_URL", undefined as unknown as string);
 
@@ -242,7 +280,7 @@ describe("OIDC upstream sign-in", () => {
           return stub.discoveryResponse ? stub.discoveryResponse() : Response.json(stub.discovery);
         }
         if (url === JWKS_URL) {
-          return Response.json({ keys: [upstreamJwk] });
+          return stub.jwksResponse ? stub.jwksResponse() : Response.json({ keys: [upstreamJwk] });
         }
         if (url === TOKEN_URL) {
           if (stub.tokenResponse) {
@@ -345,6 +383,7 @@ describe("OIDC upstream sign-in", () => {
     it.each([
       ["AUTH_PROVIDER_NAME is unset", { AUTH_PROVIDER_NAME: undefined }],
       ["AUTH_PROVIDER_NAME differs from the provider tag", { AUTH_PROVIDER_NAME: "auth0" }],
+      ["AUTH_PROVIDER_NAME is padded", { AUTH_PROVIDER_NAME: `${PROVIDER}\n` }],
       ["the client secret is unset", { AS_OIDC_CLIENT_SECRET: undefined }],
     ])("refuses to serve the login when %s", async (_why, env) => {
       for (const [k, v] of Object.entries(env)) {
@@ -353,7 +392,7 @@ describe("OIDC upstream sign-in", () => {
       const auth = await handleAuthorize(authorizeRequest(), db);
       const rs = relayStateOf(auth);
       const res = await handleOidcLogin(new Request(`https://as/oauth/oidc/login?rs=${rs}`), db);
-      expect(res.status).toBe(503);
+      expect(outcome(res)).toBe("temporarily_unavailable");
       expect(stub.calls).toEqual([]);
       expect((await flowRow(rs)).upstream_nonce).toBeNull();
     });
@@ -363,13 +402,14 @@ describe("OIDC upstream sign-in", () => {
       const rs = relayStateOf(await handleAuthorize(authorizeRequest(), db));
       await sql`UPDATE kb_oidc_idp SET is_active = true`;
       const res = await handleOidcLogin(new Request(`https://as/oauth/oidc/login?rs=${rs}`), db);
-      expect(res.status).toBe(400);
+      expect(outcome(res)).toBe("page 400");
       expect((await flowRow(rs)).upstream_nonce).toBeNull();
     });
 
     // The upstream is asked to prompt for a fresh sign-in only for the shared MCP client id on a
     // redirect that leaves the machine: a remote connector. Every other client keeps the upstream's
-    // session.
+    // session. While MCP_CLIENT_ID names no client in AS_CLIENTS, every redirect that leaves the
+    // machine is prompted.
     const MCP_ID = "mcp-shared";
     const REMOTE_MCP = "https://connector.example.net/api/mcp/auth_callback";
     const LOOPBACK_MCP = "http://127.0.0.1:33418/callback";
@@ -391,9 +431,25 @@ describe("OIDC upstream sign-in", () => {
       ["the CLI", "temper-cli", CLI_CALLBACK, MCP_ID, false],
       ["the UI", "temper-ui", UI_CALLBACK, MCP_ID, false],
       ["a Slack link", "temper-slack", SLACK_CALLBACK, MCP_ID, false],
-      ["a remote redirect while MCP_CLIENT_ID is unset", MCP_ID, REMOTE_MCP, undefined, false],
+      [
+        "a remote redirect while MCP_CLIENT_ID is unset prompts",
+        MCP_ID,
+        REMOTE_MCP,
+        undefined,
+        true,
+      ],
+      ["the UI while MCP_CLIENT_ID is unset prompts", "temper-ui", UI_CALLBACK, undefined, true],
+      ["the UI while MCP_CLIENT_ID is blank prompts", "temper-ui", UI_CALLBACK, " \n", true],
+      [
+        "the UI while MCP_CLIENT_ID is unregistered prompts",
+        "temper-ui",
+        UI_CALLBACK,
+        "typo",
+        true,
+      ],
+      ["a loopback redirect while MCP_CLIENT_ID is unset", MCP_ID, LOOPBACK_MCP, undefined, false],
     ])(
-      "asks the upstream to prompt only for a remote MCP login: %s",
+      "asks the upstream to prompt only for a login that must be fresh: %s",
       async (_why, clientId, redirectUri, mcpEnv, prompts) => {
         vi.stubEnv(
           "AS_CLIENTS",
@@ -410,8 +466,30 @@ describe("OIDC upstream sign-in", () => {
         const { upstream } = await login(relayStateOf(auth));
         expect(upstream.searchParams.getAll("prompt")).toEqual(prompts ? ["login"] : []);
         expect(upstream.searchParams.getAll("max_age")).toEqual(prompts ? ["0"] : []);
+        expect(loggedMcpClientId()).toBe(mcpEnv === MCP_ID ? 0 : 1);
       },
     );
+
+    it("names a missing MCP_CLIENT_ID in the log once, however many logins there are", async () => {
+      vi.stubEnv("MCP_CLIENT_ID", undefined as unknown as string);
+      await startSignIn();
+      await startSignIn();
+      expect(loggedMcpClientId()).toBe(1);
+    });
+
+    it("prompts the website when AS_CLIENTS cannot be read", async () => {
+      vi.stubEnv(
+        "AS_CLIENTS",
+        JSON.stringify({ [MCP_ID]: [REMOTE_MCP], "temper-ui": [UI_CALLBACK] }),
+      );
+      const rs = relayStateOf(
+        await handleAuthorize(authorizeRequest("temper-ui", UI_CALLBACK), db),
+      );
+      vi.stubEnv("AS_CLIENTS", "{not json");
+      const { upstream } = await login(rs);
+      expect(upstream.searchParams.get("prompt")).toBe("login");
+      expect(loggedMcpClientId()).toBe(1);
+    });
   });
 
   describe("/oauth/oidc/callback", () => {
@@ -495,7 +573,7 @@ describe("OIDC upstream sign-in", () => {
       vi.stubEnv("INTERNAL_RECONCILE_SECRET", "resolve-secret-for-tests");
       stub.idToken = (n) => signIdToken({ ...goodClaims(n), sub, email_verified: asserted });
       const { rs, code } = await startSignIn();
-      expect((await handleOidcCallback(callback(rs, code), db)).status).toBe(302);
+      expect(outcome(await handleOidcCallback(callback(rs, code), db))).toBe("signed in");
 
       const resolves = stub.calls.filter((c) => c.url === RESOLVE_URL);
       expect(resolves).toHaveLength(1);
@@ -512,31 +590,31 @@ describe("OIDC upstream sign-in", () => {
     it("redeems only the newest login's code: a second login supersedes the first", async () => {
       const { rs, code: first } = await startSignIn();
       const { code: second } = await login(rs);
-      expect((await handleOidcCallback(callback(rs, first), db)).status).toBe(400);
+      expect(outcome(await handleOidcCallback(callback(rs, first), db))).toBe("access_denied");
       expect((await flowRow(rs)).status).toBe("pending_oidc");
-      expect((await handleOidcCallback(callback(rs, second), db)).status).toBe(302);
+      expect(outcome(await handleOidcCallback(callback(rs, second), db))).toBe("signed in");
     });
 
     it("refuses the first login's code by its nonce when the provider does not check PKCE", async () => {
       stub.enforcePkce = false;
       const { rs, code: first } = await startSignIn();
       const { code: second } = await login(rs);
-      expect((await handleOidcCallback(callback(rs, first), db)).status).toBe(400);
+      expect(outcome(await handleOidcCallback(callback(rs, first), db))).toBe("access_denied");
       expect(loggedErrors()).toEqual(["id_token nonce differs from the flow's nonce"]);
-      expect((await handleOidcCallback(callback(rs, second), db)).status).toBe(302);
+      expect(outcome(await handleOidcCallback(callback(rs, second), db))).toBe("signed in");
     });
 
     it("accepts a token for several audiences whose azp is this client", async () => {
       stub.idToken = (n) =>
         signIdToken({ ...goodClaims(n), aud: [CLIENT_ID, "someone-else"], azp: CLIENT_ID });
       const { rs, code } = await startSignIn();
-      expect((await handleOidcCallback(callback(rs, code), db)).status).toBe(302);
+      expect(outcome(await handleOidcCallback(callback(rs, code), db))).toBe("signed in");
     });
 
     it("authenticates with client_secret_basic when the provider does not list client_secret_post", async () => {
       stub.discovery.token_endpoint_auth_methods_supported = ["client_secret_basic"];
       const { rs, code } = await startSignIn();
-      expect((await handleOidcCallback(callback(rs, code), db)).status).toBe(302);
+      expect(outcome(await handleOidcCallback(callback(rs, code), db))).toBe("signed in");
       const tokenCall = stub.calls.find((c) => c.url === TOKEN_URL);
       const headers = tokenCall?.init?.headers as Record<string, string>;
       expect(headers.authorization).toBe(
@@ -628,7 +706,7 @@ describe("OIDC upstream sign-in", () => {
       stub.idToken = idToken;
       const { rs, code } = await startSignIn();
       const res = await handleOidcCallback(callback(rs, code), db);
-      expect(res.status).toBe(400);
+      expect(outcome(res)).toBe("access_denied");
       expect(loggedErrors()).toEqual([reason]);
       expect((await flowRow(rs)).status).toBe("pending_oidc");
     });
@@ -636,25 +714,25 @@ describe("OIDC upstream sign-in", () => {
     // The accepted iat window is a pending flow's lifetime (600 s) back and nothing forward, each
     // widened by the 60 s clock tolerance; each case sits 30 s from an edge.
     // A refused case names the reason it must log; an accepted one logs no rejection.
-    it.each<[string, number, number, string | null]>([
-      ["inside the skew allowance past the flow's lifetime", -630, 302, null],
+    it.each<[string, number, string, string | null]>([
+      ["inside the skew allowance past the flow's lifetime", -630, "signed in", null],
       [
         "past the flow's lifetime and the skew allowance",
         -690,
-        400,
+        "access_denied",
         '"iat" claim timestamp check failed (too far in the past)',
       ],
-      ["ahead of the clock within the skew allowance", 30, 302, null],
+      ["ahead of the clock within the skew allowance", 30, "signed in", null],
       [
         "ahead of the clock past the skew allowance",
         90,
-        400,
+        "access_denied",
         '"iat" claim timestamp check failed (it should be in the past)',
       ],
-    ])("an iat %s answers the expected status", async (_why, offset, status, reason) => {
+    ])("an iat %s is answered as expected", async (_why, offset, expected, reason) => {
       stub.idToken = (n) => signIdToken({ ...goodClaims(n), iat: now() + offset });
       const { rs, code } = await startSignIn();
-      expect((await handleOidcCallback(callback(rs, code), db)).status).toBe(status);
+      expect(outcome(await handleOidcCallback(callback(rs, code), db))).toBe(expected);
       if (reason === null) {
         expect(errorLog.mock.calls.map((call) => call[1])).not.toContain(
           "OIDC callback: sign-in rejected",
@@ -664,28 +742,61 @@ describe("OIDC upstream sign-in", () => {
       }
     });
 
-    it.each<[string, () => Response, string]>([
+    it.each<[string, () => Response | Promise<Response>, string, string]>([
       [
         "an error status",
         () => new Response("upstream failure", { status: 500 }),
         "OIDC token endpoint answered 500",
+        "temporarily_unavailable",
+      ],
+      [
+        "a refusal of this server's own credentials",
+        () => Response.json({ error: "invalid_client" }, { status: 401 }),
+        "OIDC token endpoint answered 401",
+        "temporarily_unavailable",
+      ],
+      [
+        "a refusal of this server's own credentials with status 400",
+        () => Response.json({ error: "invalid_client" }, { status: 400 }),
+        "OIDC token endpoint answered 400",
+        "temporarily_unavailable",
+      ],
+      [
+        "a rate limit",
+        () => new Response("slow down", { status: 429 }),
+        "OIDC token endpoint answered 429",
+        "temporarily_unavailable",
+      ],
+      [
+        "nothing before the timeout",
+        () => Promise.reject(new DOMException("timed out", "TimeoutError")),
+        "timed out",
+        "temporarily_unavailable",
+      ],
+      [
+        "a refusal of the code",
+        () => Response.json({ error: "invalid_grant" }, { status: 400 }),
+        "OIDC token endpoint answered 400",
+        "access_denied",
       ],
       [
         "no id_token",
         () => Response.json({ access_token: "a", token_type: "Bearer" }),
         "OIDC token response carries no id_token",
+        "access_denied",
       ],
       [
         "a body that is not JSON",
         () => new Response("secret-bearing-body {"),
         "OIDC token endpoint answered a body that is not JSON",
+        "temporarily_unavailable",
       ],
     ])(
-      "rejects a token endpoint answer with %s and binds no code",
-      async (_why, answer, reason) => {
+      "answers a token endpoint that gives %s, and binds no code",
+      async (_why, answer, reason, expected) => {
         stub.tokenResponse = answer;
         const { rs, code } = await startSignIn();
-        expect((await handleOidcCallback(callback(rs, code), db)).status).toBe(400);
+        expect(outcome(await handleOidcCallback(callback(rs, code), db))).toBe(expected);
         // The fixed message only: never the body the endpoint answered.
         expect(loggedErrors()).toEqual([reason]);
         expect((await flowRow(rs)).status).toBe("pending_oidc");
@@ -696,23 +807,25 @@ describe("OIDC upstream sign-in", () => {
       const rs = relayStateOf(await handleAuthorize(authorizeRequest(), db));
       stub.discoveryResponse = () => new Response("secret-bearing-body {");
       const res = await handleOidcLogin(new Request(`https://as/oauth/oidc/login?rs=${rs}`), db);
-      expect(res.status).toBe(503);
+      expect(outcome(res)).toBe("temporarily_unavailable");
       expect(loggedErrors()).toEqual(["OIDC discovery answered a body that is not JSON"]);
     });
 
     it("never follows a redirect from discovery or the token endpoint", async () => {
       const { rs, code } = await startSignIn();
-      expect((await handleOidcCallback(callback(rs, code), db)).status).toBe(302);
+      expect(outcome(await handleOidcCallback(callback(rs, code), db))).toBe("signed in");
       for (const url of [DISCOVERY_URL, TOKEN_URL]) {
         const call = stub.calls.find((c) => c.url === url);
         expect(call?.init?.redirect).toBe("error");
       }
     });
 
-    it("answers 503 when the connector is deactivated between login and callback", async () => {
+    it("says sign-in is unavailable when the connector is deactivated between login and callback", async () => {
       const { rs, code } = await startSignIn();
       await sql`UPDATE kb_oidc_idp SET is_active = false`;
-      expect((await handleOidcCallback(callback(rs, code), db)).status).toBe(503);
+      expect(outcome(await handleOidcCallback(callback(rs, code), db))).toBe(
+        "temporarily_unavailable",
+      );
       expect(stub.calls.some((c) => c.url === TOKEN_URL)).toBe(false);
       expect((await flowRow(rs)).status).toBe("pending_oidc");
     });
@@ -721,16 +834,16 @@ describe("OIDC upstream sign-in", () => {
       const { rs, code } = await startSignIn();
       await sql`UPDATE kb_oauth_flow SET expires_at = now() - interval '1 second'
                 WHERE relay_state = ${rs}`;
-      expect((await handleOidcCallback(callback(rs, code), db)).status).toBe(400);
+      expect(outcome(await handleOidcCallback(callback(rs, code), db))).toBe("page 400");
       expect(stub.calls.some((c) => c.url === TOKEN_URL)).toBe(false);
     });
 
-    it("rejects when the discovery document names another issuer", async () => {
+    it("says sign-in is unavailable when the discovery document names another issuer", async () => {
       const { rs, code } = await startSignIn();
       clearUpstreamCaches();
       stub.discovery.issuer = "https://upstream.example.com";
       const res = await handleOidcCallback(callback(rs, code), db);
-      expect(res.status).toBe(400);
+      expect(outcome(res)).toBe("temporarily_unavailable");
       expect(stub.calls.some((c) => c.url === TOKEN_URL)).toBe(false);
       expect((await flowRow(rs)).status).toBe("pending_oidc");
     });
@@ -739,34 +852,138 @@ describe("OIDC upstream sign-in", () => {
       stub.discovery.issuer = "https://upstream.example.com";
       const rs = relayStateOf(await handleAuthorize(authorizeRequest(), db));
       const res = await handleOidcLogin(new Request(`https://as/oauth/oidc/login?rs=${rs}`), db);
-      expect(res.status).toBe(503);
-      expect(res.headers.get("location")).toBeNull();
+      expect(outcome(res)).toBe("temporarily_unavailable");
     });
 
     it("refuses the login when the discovery document names a non-https endpoint", async () => {
       stub.discovery.authorization_endpoint = "http://upstream.example.com/authorize";
       const rs = relayStateOf(await handleAuthorize(authorizeRequest(), db));
       const res = await handleOidcLogin(new Request(`https://as/oauth/oidc/login?rs=${rs}`), db);
-      expect(res.status).toBe(503);
-      expect(res.headers.get("location")).toBeNull();
+      expect(outcome(res)).toBe("temporarily_unavailable");
     });
 
-    it("rejects an upstream error and an unknown state without calling the token endpoint", async () => {
-      const { rs } = await startSignIn();
-      const refused = await handleOidcCallback(
-        new Request(`${CALLBACK}?error=access_denied&state=${rs}`),
-        db,
-      );
-      expect(refused.status).toBe(400);
+    it("answers an unknown state with the page, without calling the token endpoint", async () => {
+      await startSignIn();
       const unknown = await handleOidcCallback(callback("not-a-relay-state", "any-code"), db);
-      expect(unknown.status).toBe(400);
+      expect(outcome(unknown)).toBe("page 400");
       expect(stub.calls.some((c) => c.url === TOKEN_URL)).toBe(false);
+    });
+
+    describe("a sign-in that fails", () => {
+      /** The provider's redirect back with an error, in the test's browser unless told otherwise. */
+      function errorCallback(rs: string, error: string, cookie = cookieHeader()): Request {
+        const params = new URLSearchParams({
+          error,
+          error_description: "<b>UPSTREAM-TEXT</b>",
+          state: rs,
+        });
+        return new Request(`${CALLBACK}?${params}`, { headers: cookie ? { cookie } : {} });
+      }
+
+      it.each([
+        ["access_denied", "access_denied"],
+        ["login_required", "access_denied"],
+        ["temporarily_unavailable", "temporarily_unavailable"],
+        ["server_error", "temporarily_unavailable"],
+        ["unauthorized_client", "temporarily_unavailable"],
+      ])("tells the client when the provider answers %s", async (error, expected) => {
+        const { rs, code } = await startSignIn();
+        const res = await handleOidcCallback(errorCallback(rs, error), db);
+        expect(outcome(res)).toBe(expected);
+        expect(res.headers.get("location")).not.toContain("UPSTREAM-TEXT");
+        expect(stub.calls.some((c) => c.url === TOKEN_URL)).toBe(false);
+        // The flow is as it was: the provider's real answer still finishes it.
+        expect(outcome(await handleOidcCallback(callback(rs, code), db))).toBe("signed in");
+      });
+
+      it.each([
+        ["access_denied", 400, /cancelled or refused/],
+        ["server_error", 503, /not available right now/],
+      ])(
+        "shows a browser that cannot finish the sign-in only the page (%s)",
+        async (error, status, says) => {
+          const { rs } = await startSignIn();
+          for (const request of [
+            errorCallback(rs, error, ""),
+            errorCallback("not-a-relay-state", error),
+          ]) {
+            const res = await handleOidcCallback(request, db);
+            expect(outcome(res)).toBe(`page ${status}`);
+            const page = await res.text();
+            expect(page).toMatch(says);
+            expect(page).not.toContain("UPSTREAM-TEXT");
+          }
+        },
+      );
+
+      it.each<[string, () => Response | Promise<Response>]>([
+        ["an error status", () => new Response("", { status: 500 })],
+        ["something other than a key set", () => Response.json({ nothing: true })],
+        ["nothing", () => Promise.reject(new TypeError("fetch failed"))],
+      ])("is unavailable, not rejected, when the provider's keys answer %s", async (_why, keys) => {
+        stub.jwksResponse = keys;
+        const { rs, code } = await startSignIn();
+        expect(outcome(await handleOidcCallback(callback(rs, code), db))).toBe(
+          "temporarily_unavailable",
+        );
+      });
+
+      it("is unavailable when discovery does not answer, at the login and at the callback", async () => {
+        const { rs, code } = await startSignIn();
+        clearUpstreamCaches();
+        stub.discoveryResponse = () => Promise.reject(new TypeError("fetch failed"));
+        expect(outcome(await handleOidcCallback(callback(rs, code), db))).toBe(
+          "temporarily_unavailable",
+        );
+        const next = relayStateOf(await handleAuthorize(authorizeRequest(), db));
+        const res = await handleOidcLogin(
+          new Request(`https://as/oauth/oidc/login?rs=${next}`),
+          db,
+        );
+        expect(outcome(res)).toBe("temporarily_unavailable");
+      });
+
+      it("sends nobody to an address no longer registered for the client", async () => {
+        const { rs, code } = await startSignIn();
+        stub.tokenResponse = () => new Response("", { status: 500 });
+        for (const clients of [
+          JSON.stringify({ cli: ["https://elsewhere.example.test/cb"], other: [REDIRECT_URI] }),
+          "not json",
+        ]) {
+          vi.stubEnv("AS_CLIENTS", clients);
+          expect(outcome(await handleOidcCallback(callback(rs, code), db))).toBe("page 503");
+        }
+      });
+
+      it("shows the page when this server's own store does not answer", async () => {
+        const broken = (() => Promise.reject(new Error("store down"))) as unknown as NeonClient;
+        expect(outcome(await handleOidcCallback(callback("rs", "c"), broken))).toBe("page 503");
+        const login = new Request("https://as/oauth/oidc/login?rs=rs");
+        expect(outcome(await handleOidcLogin(login, broken))).toBe("page 503");
+      });
+
+      it.each([
+        ["the bind", "code_issued"],
+        ["the connector read", "kb_oidc_idp"],
+      ])("tells the client when only %s fails", async (_why, statement) => {
+        const { rs, code } = await startSignIn();
+        const failing = ((strings: TemplateStringsArray, ...values: unknown[]) =>
+          strings.join("").includes(statement)
+            ? Promise.reject(new Error("store down"))
+            : (db as unknown as (s: TemplateStringsArray, ...v: unknown[]) => unknown)(
+                strings,
+                ...values,
+              )) as unknown as NeonClient;
+        expect(outcome(await handleOidcCallback(callback(rs, code), failing))).toBe(
+          "temporarily_unavailable",
+        );
+      });
     });
 
     it("binds a flow once: a second callback for the same state is refused", async () => {
       const { rs, code } = await startSignIn();
-      expect((await handleOidcCallback(callback(rs, code), db)).status).toBe(302);
-      expect((await handleOidcCallback(callback(rs, code), db)).status).toBe(400);
+      expect(outcome(await handleOidcCallback(callback(rs, code), db))).toBe("signed in");
+      expect(outcome(await handleOidcCallback(callback(rs, code), db))).toBe("page 400");
     });
 
     describe("a sign-in finishes only in the browser that started it", () => {
@@ -800,7 +1017,7 @@ describe("OIDC upstream sign-in", () => {
         expect(stub.calls.some((c) => c.url === TOKEN_URL)).toBe(false);
         expect((await flowRow(rs)).status).toBe("pending_oidc");
 
-        expect((await handleOidcCallback(callback(rs, code), db)).status).toBe(302);
+        expect(outcome(await handleOidcCallback(callback(rs, code), db))).toBe("signed in");
       });
 
       it("refuses a cookie that is not this flow's own", async () => {
@@ -825,8 +1042,8 @@ describe("OIDC upstream sign-in", () => {
           expect(await res.text(), wrong).toMatch(NOT_THIS_BROWSER);
         }
         expect(stub.calls.some((c) => c.url === TOKEN_URL)).toBe(false);
-        expect((await handleOidcCallback(callback(rs, code, `${name}=${value}`), db)).status).toBe(
-          302,
+        expect(outcome(await handleOidcCallback(callback(rs, code, `${name}=${value}`), db))).toBe(
+          "signed in",
         );
       });
 
@@ -837,7 +1054,7 @@ describe("OIDC upstream sign-in", () => {
         const stale = await handleOidcCallback(callback(rs, code, firstVisit), db);
         expect(stale.status).toBe(400);
         expect(await stale.text()).toMatch(NOT_THIS_BROWSER);
-        expect((await handleOidcCallback(callback(rs, code), db)).status).toBe(302);
+        expect(outcome(await handleOidcCallback(callback(rs, code), db))).toBe("signed in");
       });
 
       it("finishes two sign-ins started in two tabs, in either order", async () => {
@@ -874,26 +1091,36 @@ describe("OIDC upstream sign-in", () => {
 
       // The clock is held still, so each offset is from the login and from now alike. The accepted
       // window is 60 s of skew before the login and after now.
-      it.each<[string, number | string | undefined, number, string | null]>([
-        ["at the login", 0, 302, null],
-        ["just before the login, within the skew allowance", -60, 302, null],
-        ["just ahead of the clock, within the skew allowance", 60, 302, null],
-        ["before the login", -61, 400, "id_token auth_time is earlier than this sign-in"],
-        ["a week ago", -604_800, 400, "id_token auth_time is earlier than this sign-in"],
-        ["in the future", 61, 400, "id_token auth_time is in the future"],
+      it.each<[string, number | string | undefined, string, string | null]>([
+        ["at the login", 0, "signed in", null],
+        ["just before the login, within the skew allowance", -60, "signed in", null],
+        ["just ahead of the clock, within the skew allowance", 60, "signed in", null],
+        [
+          "before the login",
+          -61,
+          "access_denied",
+          "id_token auth_time is earlier than this sign-in",
+        ],
+        [
+          "a week ago",
+          -604_800,
+          "access_denied",
+          "id_token auth_time is earlier than this sign-in",
+        ],
+        ["in the future", 61, "access_denied", "id_token auth_time is in the future"],
         [
           "never stated",
           undefined,
-          400,
+          "access_denied",
           "id_token carries no auth_time, and this client requires a fresh sign-in",
         ],
         [
           "not a number",
           "now",
-          400,
+          "access_denied",
           "id_token carries no auth_time, and this client requires a fresh sign-in",
         ],
-      ])("with auth_time %s answers %s with %i", async (_why, offset, status, reason) => {
+      ])("with auth_time %s (%s) ends in %s", async (_why, offset, expected, reason) => {
         vi.useFakeTimers({ toFake: ["Date"], now: seconds() * 1000 });
         stub.idToken = (n) =>
           signIdToken({
@@ -901,7 +1128,7 @@ describe("OIDC upstream sign-in", () => {
             auth_time: typeof offset === "number" ? seconds() + offset : offset,
           });
         const { rs, code } = await startSignIn(authorizeRequest("mcp-shared", REMOTE));
-        expect((await handleOidcCallback(callback(rs, code), db)).status).toBe(status);
+        expect(outcome(await handleOidcCallback(callback(rs, code), db), REMOTE)).toBe(expected);
         if (reason !== null) {
           expect(loggedErrors()).toEqual([reason]);
           expect((await flowRow(rs)).status).toBe("pending_oidc");
@@ -913,13 +1140,29 @@ describe("OIDC upstream sign-in", () => {
         const start = seconds();
         vi.useFakeTimers({ toFake: ["Date"], now: (start + 300) * 1000 });
         stub.idToken = (n) => signIdToken({ ...goodClaims(n), auth_time: start + 5 });
-        expect((await handleOidcCallback(callback(rs, code), db)).status).toBe(302);
+        expect(outcome(await handleOidcCallback(callback(rs, code), db), REMOTE)).toBe("signed in");
+      });
+
+      it("holds the website to it only while MCP_CLIENT_ID names no registered client", async () => {
+        const UI = "https://ui.example.test/auth/callback";
+        vi.stubEnv("AS_CLIENTS", JSON.stringify({ ui: [UI], "mcp-shared": [REMOTE] }));
+        const signIn = async (offset: number) => {
+          stub.idToken = (n) => signIdToken({ ...goodClaims(n), auth_time: seconds() + offset });
+          const { rs, code } = await startSignIn(authorizeRequest("ui", UI));
+          return outcome(await handleOidcCallback(callback(rs, code), db), UI);
+        };
+        expect(await signIn(-604_800)).toBe("signed in");
+        vi.stubEnv("MCP_CLIENT_ID", "not-registered");
+        expect(await signIn(-604_800)).toBe("access_denied");
+        vi.stubEnv("MCP_CLIENT_ID", undefined as unknown as string);
+        expect(await signIn(-604_800)).toBe("access_denied");
+        expect(await signIn(0)).toBe("signed in");
       });
 
       it("asks nothing of auth_time for any other client", async () => {
         stub.idToken = (n) => signIdToken({ ...goodClaims(n), auth_time: seconds() - 604_800 });
         const { rs, code } = await startSignIn();
-        expect((await handleOidcCallback(callback(rs, code), db)).status).toBe(302);
+        expect(outcome(await handleOidcCallback(callback(rs, code), db))).toBe("signed in");
       });
     });
 
@@ -927,7 +1170,7 @@ describe("OIDC upstream sign-in", () => {
       await sql`UPDATE kb_oidc_idp SET is_active = false`;
       const samlRs = relayStateOf(await handleAuthorize(authorizeRequest(), db));
       await sql`UPDATE kb_oidc_idp SET is_active = true`;
-      expect((await handleOidcCallback(callback(samlRs, "any-code"), db)).status).toBe(400);
+      expect(outcome(await handleOidcCallback(callback(samlRs, "any-code"), db))).toBe("page 400");
       expect((await flowRow(samlRs)).status).toBe("pending_saml");
 
       const { rs } = await startSignIn();

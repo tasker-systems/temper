@@ -6,7 +6,7 @@
  * (app) gate redirects unapproved users HERE. Putting it inside (app) would
  * cause an infinite redirect loop.
  *
- * The load function requires a session (else → /auth/login) but does NOT
+ * The load function requires an account (`requireAccount`) but does NOT
  * require system_access. If the user already has system access (e.g. they
  * navigate here directly after approval), bounce them to the first view.
  *
@@ -17,17 +17,15 @@
 
 import { fail, redirect } from '@sveltejs/kit';
 import { ARRIVAL } from '$lib/first-view';
+import { requireAccount, signInProblem } from '$lib/server/account';
 import { ApiError, apiDelete, apiGet, apiPost } from '$lib/server/api';
 import type { JoinRequest, PublicSystemSettings } from '$lib/types';
 import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ locals, url }) => {
-	if (!locals.user || !locals.accessToken) {
-		const returnTo = encodeURIComponent(url.pathname);
-		throw redirect(303, `/auth/login?returnTo=${returnTo}`);
-	}
+	const { user, accessToken, profile, entitlements } = requireAccount(locals, url);
 
-	if (locals.entitlements?.system_access) {
+	if (entitlements.system_access) {
 		throw redirect(303, ARRIVAL);
 	}
 
@@ -35,13 +33,13 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		// "No request on file" is a `null` the wire itself carries on a 200; a failed read must
 		// never arrive wearing that null. The settings endpoint declares 200 and 401 and no
 		// other answer, so any failure of either read is a failure of the load.
-		apiGet<JoinRequest | null>('/api/access/requests/me', locals.accessToken),
-		apiGet<PublicSystemSettings>('/api/access/settings', locals.accessToken),
+		apiGet<JoinRequest | null>('/api/access/requests/me', accessToken),
+		apiGet<PublicSystemSettings>('/api/access/settings', accessToken),
 	]);
 
 	return {
-		user: locals.user,
-		profile: locals.profile,
+		user,
+		profile,
 		ownRequest,
 		settings,
 	};
@@ -49,12 +47,15 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 
 export const actions: Actions = {
 	submit: async ({ request, locals }) => {
+		const form = await request.formData();
+		const message = (form.get('message') ?? '').toString().trim();
+
 		if (!locals.accessToken) {
+			const problem = signInProblem(locals);
+			if (problem) return fail(problem.status, { error: problem.message, message });
 			throw redirect(303, '/auth/login?returnTo=/request-access');
 		}
 
-		const form = await request.formData();
-		const message = (form.get('message') ?? '').toString().trim();
 		const acceptedTerms = form.get('accepted_terms') === 'on';
 		const termsVersion = (form.get('terms_version') ?? '').toString();
 
@@ -85,6 +86,8 @@ export const actions: Actions = {
 
 	withdraw: async ({ locals }) => {
 		if (!locals.accessToken) {
+			const problem = signInProblem(locals);
+			if (problem) return fail(problem.status, { error: problem.message });
 			throw redirect(303, '/auth/login?returnTo=/request-access');
 		}
 

@@ -6,15 +6,22 @@
  * Read an environment variable without its surrounding whitespace, or `undefined` when it is unset,
  * empty or only whitespace.
  *
- * Every variable these modules read goes through here or `requireEnv`. The Rust surfaces read the
+ * Every value these modules use is read through here or `requireEnv`. The Rust surfaces read the
  * variables they share with this server the same way (`parse_auth_config` and `shared_secret` in
  * `crates/temper-auth/src/config.rs`, `DiscoveryConfig` in `crates/temper-mcp-server`), so a value
  * pasted with a trailing newline means one thing on both sides. The one exception is
- * `AUTH_PROVIDER_NAME`, which `ApiConfig` reads as written because stored links carry its value: a
- * padded one there matches no connector's provider tag.
+ * `AUTH_PROVIDER_NAME`, which `ApiConfig` reads as written because stored links carry its value.
+ * Trimmed here, a padded one would pass for the connector's provider tag while the API resolved
+ * subjects under another name, so `servableConnector` refuses it (`hasSurroundingWhitespace`).
  */
 export function optionalEnv(name: string): string | undefined {
   return process.env[name]?.trim() || undefined;
+}
+
+/** Whether a variable's value as written differs from the one `optionalEnv` trims it to. */
+export function hasSurroundingWhitespace(name: string): boolean {
+  const written = process.env[name];
+  return written !== undefined && written !== written.trim();
 }
 
 /** `optionalEnv` for a required variable: throws, naming it, when there is no value. */

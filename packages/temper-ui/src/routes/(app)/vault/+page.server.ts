@@ -11,6 +11,7 @@ import {
 	wayInPath,
 	wayInShown,
 } from '$lib/first-view';
+import { requireToken } from '$lib/server/account';
 import { apiGet } from '$lib/server/api';
 import { bounded, derive } from '$lib/server/bounded';
 import type { ContentResponse, ContextActivity, ResourceListResponse } from '$lib/types';
@@ -26,7 +27,7 @@ function listOf(response: ResourceListResponse): FirstViewList {
  * whose failure its own region names. `bounded` is also each one's server-side catch.
  */
 export const load: PageServerLoad = async ({ locals, url }) => {
-	const accessToken = locals.accessToken!;
+	const accessToken = requireToken(locals, url);
 
 	// What the reader last changed. Its time and its order are the same changes the places' times
 	// count (`resources_changed_by` and `contexts_changed_by` share one definition), so "your last

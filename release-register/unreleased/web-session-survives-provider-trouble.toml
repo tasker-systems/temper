@@ -1,0 +1,35 @@
+title    = "The web UI keeps a session through provider trouble, ends one only when it is refused, and says why a sign-in did not finish"
+pr       = "self"
+classes  = ["additive", "behavioral"]
+surfaces = ["http"]
+status   = "signal-only"
+body = '''
+What changed, all in the web UI:
+
+- A token refresh that times out, fails, or is answered with a server error leaves the session as it
+  is. A refresh the provider refuses leaves the access token in use until it expires; then the
+  session is over and the person is asked to sign in.
+- Requests on one server instance share one refresh per refresh token, and reuse its answer for 10
+  seconds, or until a sign-out from that session reaches the instance. No response deletes the
+  session cookie except a sign-out. A session that is over is named in `temper_session_ended`, and
+  one signed out of in `temper_signed_out` (both `Secure`, `HttpOnly`, 31 days, holding a hash and
+  no token), so a late response neither ends a renewed session nor undoes a sign-out. One that lands
+  after the person has signed out and in again does displace the new session, and they sign in once
+  more.
+- When the profile cannot be read, or the sign-in cannot be renewed, the page is an error with a
+  retry and a sign-out button. When the API does not accept the token of a sign-in less than five
+  minutes old, the page says so. The pages show 503 and 403. That is also the HTTP status, except on
+  a page that streams its lists, such as `/vault`, which SvelteKit answers 200. Neither goes back to
+  the provider by itself. An older token the API answers 401 to still leads to signing in.
+- A sign-in that does not finish lands on the new `/auth/failed`, which says what happened in fixed
+  words and offers the sign-in again. The provider's own error text goes to the log only.
+- Each sign-in in progress has a cookie of its own (`temper_pkce_<sign-in>`), so several tabs can
+  each finish. A browser keeps the newest five. A sign-in returns the person to a path of up to 1024
+  bytes; from a longer one they land on the first view.
+- Discovery, code exchange and refresh each give the provider ten seconds.
+
+Who observes it: everyone who signs in to the web UI, whether temper's own authorization server or an
+external identity provider fronts the instance. There is nothing to configure. A web sign-in in
+progress while the UI is upgraded has to be started again.
+Release relevance: signal-only.
+'''

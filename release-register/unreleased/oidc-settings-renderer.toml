@@ -17,7 +17,7 @@ nothing.
 Before printing, the bundle is held to the API's boot rules and to the authorization server's
 parsers of `AS_CLIENT_LIFETIMES` and `AS_POST_LOGOUT_REDIRECTS`; both those parsers and the
 renderer's read one set of accept and refuse cases, `tests/contracts/as-client-settings.json`.
-It refuses, naming the setting: `AS_ISSUER` and `AUTH_ISSUER` that differ by a byte or carry
+It refuses, naming the setting: any value that contains a control character; `AS_ISSUER` and `AUTH_ISSUER` that differ by a byte or carry
 surrounding whitespace; an `MCP_CLIENT_ID`, lifetimes key or post-logout key that `AS_CLIENTS`
 does not register; a `SLACK_LINK_CLIENT_ID` equal to the UI's client id, or a Slack link entry
 holding anything but its callback; a connector provider tag that differs from

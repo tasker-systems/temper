@@ -5,6 +5,7 @@ import {
   requireEnv,
   signedHeaders,
 } from "./link.js";
+import type { SlackNames } from "./names.js";
 
 /**
  * The act-as-the-human mint call: agent -> temper-api.
@@ -123,9 +124,14 @@ function isMintOutcome(value: unknown): value is MintOutcome {
 /**
  * Ask temper for an access token to act as the human who mentioned us.
  *
- * `principalId` is passed WHOLE. It has 2-4 segments and must never be split.
+ * `principalId` is passed WHOLE. It has 2-4 segments and must never be split. `names` are for the
+ * confirmation page behind a `not_vaulted` refusal's `authorize_url`; a caller that discards that
+ * URL has no reason to pass them.
  */
-export async function requestMintedToken(principalId: string): Promise<MintOutcome> {
+export async function requestMintedToken(
+  principalId: string,
+  names: SlackNames = {},
+): Promise<MintOutcome> {
   // The route this guards is the expensive one, so it re-asserts rather than trusting that
   // `requestLinkState` ran first: `getToken` (`lib/mcp-auth.ts`) mints without going through
   // link-state at all, so the mint path is genuinely reachable without the earlier check.
@@ -134,7 +140,7 @@ export async function requestMintedToken(principalId: string): Promise<MintOutco
   const baseUrl = requireEndpointEnv("TEMPER_API_URL");
   const secret = requireEnv("SLACK_MINT_SECRET");
 
-  const body = JSON.stringify({ slack_principal_id: principalId });
+  const body = JSON.stringify({ slack_principal_id: principalId, ...names });
   const res = await fetch(`${baseUrl.replace(/\/$/, "")}${MINT_DOOR}`, {
     method: "POST",
     // Never follow a redirect. fetch strips `Authorization` on a cross-origin hop but resends

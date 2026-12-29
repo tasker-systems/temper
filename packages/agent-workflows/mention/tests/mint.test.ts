@@ -206,6 +206,17 @@ describe("requestMintedToken", () => {
     expect(headers).not.toHaveProperty("X-Temper-Signature");
   });
 
+  it("sends whichever names it was given beside the principal", async () => {
+    const fetchMock = stubFetch(200, { status: "refused", reason: "not_linked" });
+
+    await requestMintedToken(PRINCIPAL, { slack_user_name: "Dana" });
+
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(init.body).toBe(
+      JSON.stringify({ slack_principal_id: PRINCIPAL, slack_user_name: "Dana" }),
+    );
+  });
+
   // FAILS IF: a non-2xx is swallowed and returned as an outcome. A 401 here means the mint
   // secret drifted from temper-api's; silence would leave the user with nothing.
   it("throws on a non-2xx", async () => {

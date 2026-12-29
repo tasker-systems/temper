@@ -4,9 +4,9 @@
 import { createHash } from "node:crypto";
 import type { NeonClient } from "../db.js";
 import { logger } from "../logger.js";
-import { isLoopback } from "../oauth/clients.js";
-import { issuerUrl, optionalEnv } from "../oauth/env.js";
-import { bindCodeToFlow, CODE_TTL_SECONDS } from "../oauth/flow.js";
+import { isLoopback, sharedMcpClientId } from "../oauth/clients.js";
+import { issuerUrl } from "../oauth/env.js";
+import { bindCodeToFlow, CODE_TTL_SECONDS, NoPendingFlow } from "../oauth/flow.js";
 import { type MintedClaims, newOpaqueToken } from "../oauth/mint.js";
 import {
   RESOLVE_CHANNEL,
@@ -16,26 +16,20 @@ import {
 import { resolvePrincipal } from "../oauth/resolve.js";
 import { bindBrowser, browserStartedAt, unbindBrowser } from "./browser-binding.js";
 import { loadActiveConnector, type ServableConnector, servableConnector } from "./connector.js";
-import { readUpstreamFlow, type StampedFlow, stampUpstreamSecrets } from "./flow.js";
+import { failSignIn, failureOfUpstreamError } from "./failure.js";
+import { type FlowClient, readFlowClient, readUpstreamFlow, stampUpstreamSecrets } from "./flow.js";
 import {
   buildAuthorizationUrl,
   discover,
   exchangeCode,
   mapIdTokenToClaims,
   requireFreshSignIn,
+  UpstreamUnavailable,
   verifyIdToken,
 } from "./upstream.js";
 
 /** The path the upstream provider redirects back to; registered with it as the redirect URI. */
 export const CALLBACK_PATH = "/oauth/oidc/callback";
-
-function badRequest(reason: string): Response {
-  return new Response(reason, { status: 400 });
-}
-
-function serviceUnavailable(reason: string): Response {
-  return new Response(reason, { status: 503 });
-}
 
 function redirect(location: string, setCookie: string): Response {
   return new Response(null, { status: 302, headers: { location, "set-cookie": setCookie } });
@@ -47,16 +41,19 @@ export function callbackUrl(): string {
 }
 
 /**
- * Whether the flow requires a fresh upstream sign-in: only for a flow
- * started by the shared MCP client id (`MCP_CLIENT_ID`) whose redirect is not an `http` loopback
- * address, which is a remote connector. The provider is asked for one (`prompt=login` and
- * `max_age=0`) rather than a session already open in that browser, and the callback refuses an
- * id_token that does not show it. Every other client, the MCP client on a loopback redirect
- * included, may use the provider's open session.
+ * Whether the flow requires a fresh upstream sign-in. While there is a shared MCP client id
+ * (`sharedMcpClientId`), only for a flow it started whose redirect is not an `http` loopback address,
+ * which is a remote connector. The provider is asked for one (`prompt=login` and `max_age=0`) rather
+ * than a session already open in that browser, and the callback refuses an id_token that does not
+ * show it. Every other client, the MCP client on a loopback redirect included, may use the
+ * provider's open session.
+ *
+ * While there is none, a remote connector cannot be told from any other client, so every redirect
+ * that is not an `http` loopback address requires one.
  */
-export function upstreamPrompt(flow: StampedFlow): "login" | undefined {
-  const mcpClientId = optionalEnv("MCP_CLIENT_ID");
-  if (!mcpClientId || flow.clientId !== mcpClientId) {
+export function upstreamPrompt(flow: FlowClient): "login" | undefined {
+  const mcpClientId = sharedMcpClientId();
+  if (mcpClientId && flow.clientId !== mcpClientId) {
     return undefined;
   }
   let redirect: URL;
@@ -68,17 +65,42 @@ export function upstreamPrompt(flow: StampedFlow): "login" | undefined {
   return isLoopback(redirect) ? undefined : "login";
 }
 
-/**
- * The active connector with its secret, or the 503 that refuses to serve a sign-in without one.
- * Callers tell the two apart with `instanceof Response`.
- */
+let missingMcpClientIdLogged = false;
+
+/** Logs, once per server instance, that there is no shared MCP client id. */
+function logMissingMcpClientId(): void {
+  if (missingMcpClientIdLogged || sharedMcpClientId()) {
+    return;
+  }
+  missingMcpClientIdLogged = true;
+  logger.error(
+    {},
+    "OIDC login: MCP_CLIENT_ID is not set to a client id that AS_CLIENTS registers, or AS_CLIENTS cannot be read, so every sign-in whose redirect is not an http loopback address must be a fresh one",
+  );
+}
+
+/** Lets this instance log the missing MCP client id again. Tests use it; nothing else needs to. */
+export function resetMissingMcpClientIdLog(): void {
+  missingMcpClientIdLogged = false;
+}
+
+const messageOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+/** The active connector with its secret, or `null` when there is none that can serve a sign-in. */
 async function activeServableConnector(
   db: NeonClient,
   where: string,
-): Promise<ServableConnector | Response> {
-  const connector = await loadActiveConnector(db);
+): Promise<ServableConnector | null> {
+  let connector: Awaited<ReturnType<typeof loadActiveConnector>>;
+  try {
+    connector = await loadActiveConnector(db);
+  } catch (err) {
+    logger.error({ err: messageOf(err) }, `${where}: the OIDC connector could not be read`);
+    return null;
+  }
   if (!connector) {
-    return serviceUnavailable("no active OIDC connector configured");
+    logger.error({}, `${where}: no OIDC connector is active`);
+    return null;
   }
   const servable = servableConnector(connector);
   if ("refused" in servable) {
@@ -86,26 +108,41 @@ async function activeServableConnector(
       { connector_key: connector.connector_key, reason: servable.refused },
       `${where}: the OIDC connector cannot serve a sign-in`,
     );
-    return serviceUnavailable("OIDC sign-in is not configured");
+    return null;
   }
   return servable.servable;
+}
+
+/** Answers a request this server itself failed on as an unavailable sign-in. */
+async function orUnavailable(where: string, answer: () => Promise<Response>): Promise<Response> {
+  try {
+    return await answer();
+  } catch (err) {
+    logger.error({ err: messageOf(err) }, `${where}: the sign-in could not be served`);
+    return failSignIn("unavailable", null);
+  }
 }
 
 /**
  * `GET /oauth/oidc/login?rs=<relay_state>` — stamps a fresh nonce and PKCE verifier on the pending
  * flow and redirects the browser to the upstream provider's authorization endpoint. The flow is
  * stamped before anything is fetched upstream, so an unknown relay state costs no outbound call. The
- * redirect sets the cookie the callback requires (`./browser-binding.ts`).
+ * redirect sets the cookie the callback requires (`./browser-binding.ts`). A failure is answered as
+ * `./failure.ts` says.
  */
-export async function handleOidcLogin(req: Request, db: NeonClient): Promise<Response> {
+export function handleOidcLogin(req: Request, db: NeonClient): Promise<Response> {
+  return orUnavailable("OIDC login", () => login(req, db));
+}
+
+async function login(req: Request, db: NeonClient): Promise<Response> {
   const rs = new URL(req.url).searchParams.get("rs");
   if (!rs) {
-    return badRequest("rs is required");
+    return failSignIn("expired", null);
   }
 
   const active = await activeServableConnector(db, "OIDC login");
-  if (active instanceof Response) {
-    return active;
+  if (!active) {
+    return failSignIn("unavailable", await readFlowClient(db, rs));
   }
   const { connector } = active;
 
@@ -113,18 +150,16 @@ export async function handleOidcLogin(req: Request, db: NeonClient): Promise<Res
   const codeVerifier = newOpaqueToken();
   const flow = await stampUpstreamSecrets(db, rs, { nonce, codeVerifier });
   if (!flow) {
-    return badRequest("unknown or expired sign-in");
+    return failSignIn("expired", null);
   }
+  logMissingMcpClientId();
 
   let discovery: Awaited<ReturnType<typeof discover>>;
   try {
     discovery = await discover(connector.issuer);
   } catch (err) {
-    logger.error(
-      { err: err instanceof Error ? err.message : String(err) },
-      "OIDC login: upstream discovery failed",
-    );
-    return serviceUnavailable("the upstream sign-in provider is unavailable");
+    logger.error({ err: messageOf(err) }, "OIDC login: upstream discovery failed");
+    return failSignIn("unavailable", flow);
   }
 
   return redirect(
@@ -144,41 +179,48 @@ export async function handleOidcLogin(req: Request, db: NeonClient): Promise<Res
  * id_token, and binds a fresh authorization code to the pending flow before redirecting back to
  * the client's redirect_uri. Only the browser the login sent upstream is served: any other is
  * refused before the upstream code is spent, so the flow stays open to the one that started it.
+ *
+ * A failure is answered as `./failure.ts` says. It leaves the flow and its cookie as they are, so a
+ * repeated or superseded callback cannot end a sign-in that is still going well.
  */
-export async function handleOidcCallback(req: Request, db: NeonClient): Promise<Response> {
+export function handleOidcCallback(req: Request, db: NeonClient): Promise<Response> {
+  return orUnavailable("OIDC callback", () => callback(req, db));
+}
+
+async function callback(req: Request, db: NeonClient): Promise<Response> {
   const params = new URL(req.url).searchParams;
+  const relayState = params.get("state");
+  const flow = relayState ? await readUpstreamFlow(db, relayState) : null;
+  const startedAt =
+    relayState && flow ? browserStartedAt(req, relayState, flow.codeVerifier) : null;
+
   const upstreamError = params.get("error");
   if (upstreamError !== null) {
     logger.warn(
       { error: upstreamError.slice(0, 64) },
-      "OIDC callback: the upstream provider refused the sign-in",
+      "OIDC callback: the upstream provider answered with an error",
     );
-    return badRequest("OIDC sign-in refused upstream");
+    return failSignIn(failureOfUpstreamError(upstreamError), startedAt === null ? null : flow);
+  }
+
+  if (!relayState || !flow) {
+    return failSignIn("expired", null);
+  }
+  if (startedAt === null) {
+    logger.warn({}, "OIDC callback: the browser does not carry this sign-in's cookie");
+    return failSignIn("other-browser", null);
   }
   const code = params.get("code");
-  const relayState = params.get("state");
-  if (!code || !relayState) {
-    return badRequest("code and state are required");
+  if (!code) {
+    logger.warn({}, "OIDC callback: the provider sent neither a code nor an error");
+    return failSignIn("rejected", flow);
   }
 
   const active = await activeServableConnector(db, "OIDC callback");
-  if (active instanceof Response) {
-    return active;
+  if (!active) {
+    return failSignIn("unavailable", flow);
   }
   const { connector, clientSecret } = active;
-
-  const flow = await readUpstreamFlow(db, relayState);
-  if (!flow) {
-    return badRequest("unknown or expired sign-in");
-  }
-  const startedAt = browserStartedAt(req, relayState, flow.codeVerifier);
-  if (startedAt === null) {
-    logger.warn({}, "OIDC callback: the browser does not carry this sign-in's cookie");
-    return badRequest(
-      "This sign-in was not started in this browser. Finish it in the browser you started it in, " +
-        "or start again from the app you are signing in to, with cookies allowed.",
-    );
-  }
 
   let claims: MintedClaims;
   try {
@@ -196,11 +238,14 @@ export async function handleOidcCallback(req: Request, db: NeonClient): Promise<
     claims = mapIdTokenToClaims(payload, connector);
   } catch (err) {
     // Only the message: never the id_token, the code or the token response.
+    const unavailable = err instanceof UpstreamUnavailable;
     logger.error(
-      { err: err instanceof Error ? err.message : String(err) },
-      "OIDC callback: sign-in rejected",
+      { err: messageOf(err) },
+      unavailable
+        ? "OIDC callback: the upstream provider could not finish the sign-in"
+        : "OIDC callback: sign-in rejected",
     );
-    return badRequest("OIDC sign-in rejected");
+    return failSignIn(unavailable ? "unavailable" : "rejected", flow);
   }
 
   // Who this login is, for the refresh chain the token endpoint is about to mint. Fail-open, as at
@@ -218,7 +263,7 @@ export async function handleOidcCallback(req: Request, db: NeonClient): Promise<
     await recordChannelSuccess(db, RESOLVE_CHANNEL);
   } catch (resolveErr) {
     logger.error(
-      { err: resolveErr instanceof Error ? resolveErr.message : String(resolveErr) },
+      { err: messageOf(resolveErr) },
       "OIDC callback: principal resolve failed (fail-open, login proceeds without a chain owner)",
     );
     await recordChannelFailure(db, RESOLVE_CHANNEL, resolveErr);
@@ -235,11 +280,10 @@ export async function handleOidcCallback(req: Request, db: NeonClient): Promise<
       pendingStatus: "pending_oidc",
     });
   } catch (err) {
-    logger.error(
-      { err: err instanceof Error ? err.message : String(err) },
-      "OIDC callback: the flow could not be bound",
-    );
-    return badRequest("unknown or expired sign-in");
+    logger.error({ err: messageOf(err) }, "OIDC callback: the flow could not be bound");
+    return err instanceof NoPendingFlow
+      ? failSignIn("expired", null)
+      : failSignIn("unavailable", flow);
   }
 
   const u = new URL(bound.redirectUri);

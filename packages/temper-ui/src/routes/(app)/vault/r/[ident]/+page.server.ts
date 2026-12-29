@@ -9,6 +9,7 @@ import {
 import { mayChangeResource } from '$lib/authority';
 import { editableKind, revisedValue } from '$lib/descriptions';
 import { parseRef } from '$lib/ref';
+import { requireToken } from '$lib/server/account';
 import { ApiError, apiGet, apiGetWithHeaders, apiPatch } from '$lib/server/api';
 import { resolveBodyLinks } from '$lib/server/body-links';
 import { bounded } from '$lib/server/bounded';
@@ -114,7 +115,7 @@ async function currentDescriptions(
 }
 
 export const load: PageServerLoad = async ({ locals, params, parent, url }) => {
-	const accessToken = locals.accessToken!;
+	const accessToken = requireToken(locals, url);
 	const id = parseRef(params.ident);
 
 	// The three fill reads are started HERE, above the one remaining `await`, so none of them
@@ -223,7 +224,7 @@ export const actions: Actions = {
 	 * On success nothing is returned: SvelteKit re-runs `load`, so what the reader is shown
 	 * afterwards is read back from storage rather than echoed from what they asked for.
 	 */
-	changeState: async ({ request, locals, params }) => {
+	changeState: async ({ request, locals, params, url }) => {
 		const id = parseRef(params.ident);
 		const form = await request.formData();
 		const field = form.get('field');
@@ -234,8 +235,10 @@ export const actions: Actions = {
 			return fail(400, { field: null, message: 'Nothing to change.' });
 		}
 
+		const accessToken = requireToken(locals, url);
+
 		try {
-			await apiPatch<ResourceView>(`/api/resources/${id}`, locals.accessToken!, {
+			await apiPatch<ResourceView>(`/api/resources/${id}`, accessToken, {
 				managed_meta: { [field]: value },
 			});
 		} catch (err) {
@@ -273,7 +276,7 @@ export const actions: Actions = {
 	 * above. `editableKind` re-derives it here, so the type a revision keeps is the type the
 	 * resource actually holds.
 	 */
-	changeDescription: async ({ request, locals, params }) => {
+	changeDescription: async ({ request, locals, params, url }) => {
 		const id = parseRef(params.ident);
 		const form = await request.formData();
 		const name = form.get('name');
@@ -283,7 +286,9 @@ export const actions: Actions = {
 			return fail(400, { field: null, message: 'Nothing to change.' });
 		}
 
-		const stored = await currentDescriptions(id, locals.accessToken!);
+		const accessToken = requireToken(locals, url);
+
+		const stored = await currentDescriptions(id, accessToken);
 		if (!stored) {
 			return fail(502, { field: name, message: 'Could not read this resource to change it.' });
 		}
@@ -299,7 +304,7 @@ export const actions: Actions = {
 		}
 
 		try {
-			await apiPatch<ResourceView>(`/api/resources/${id}`, locals.accessToken!, {
+			await apiPatch<ResourceView>(`/api/resources/${id}`, accessToken, {
 				open_meta: { [name]: revisedValue(value, kind) },
 			});
 		} catch (err) {
@@ -333,7 +338,7 @@ export const actions: Actions = {
 	 * Both refusals name the offending key, because "that name is taken" is only actionable if
 	 * the reader can see which one.
 	 */
-	attachDescription: async ({ request, locals, params }) => {
+	attachDescription: async ({ request, locals, params, url }) => {
 		const id = parseRef(params.ident);
 		const form = await request.formData();
 		const name = form.get('name');
@@ -348,7 +353,9 @@ export const actions: Actions = {
 		const reserved = reservedName(trimmed);
 		if (reserved) return fail(400, { field: '', message: reserved });
 
-		const stored = await currentDescriptions(id, locals.accessToken!);
+		const accessToken = requireToken(locals, url);
+
+		const stored = await currentDescriptions(id, accessToken);
 		if (!stored) {
 			return fail(502, { field: '', message: 'Could not read this resource to add to it.' });
 		}
@@ -360,7 +367,7 @@ export const actions: Actions = {
 		}
 
 		try {
-			await apiPatch<ResourceView>(`/api/resources/${id}`, locals.accessToken!, {
+			await apiPatch<ResourceView>(`/api/resources/${id}`, accessToken, {
 				open_meta: { [trimmed]: value },
 			});
 		} catch (err) {

@@ -1,13 +1,19 @@
 // The upstream half of an OpenID Connect sign-in: discovery, the authorization redirect, the code
 // exchange, and id_token verification. Endpoints and keys are discovered from the connector's
 // pinned issuer and from nowhere else.
-import { createRemoteJWKSet, type JWTPayload, jwtVerify } from "jose";
+import { createRemoteJWKSet, errors, type JWTPayload, jwtVerify } from "jose";
 import { PENDING_FLOW_TTL_SECONDS } from "../oauth/flow.js";
 import type { MintedClaims } from "../oauth/mint.js";
 import type { OidcConnector } from "./connector.js";
 
-/** Ceiling on each upstream call, so a slow provider fails the sign-in instead of hanging it. */
-const UPSTREAM_TIMEOUT_MS = 10_000;
+/**
+ * Ceiling on each upstream call, so a slow provider fails the sign-in instead of hanging it. A
+ * callback makes up to three (discovery, code exchange, JWKS) and then resolves the principal
+ * (`INTERNAL_CALL_TIMEOUT_MS` in `../oauth/resolve.ts`), which together have to end before the
+ * website's proxy gives up on this server (`UPSTREAM_CONNECT_TIMEOUT_MS` in
+ * `packages/temper-ui/src/lib/server/proxy.ts`), or the person is shown the proxy's error instead.
+ */
+const UPSTREAM_TIMEOUT_MS = 4_000;
 /** How long a discovery document is reused before it is fetched again. */
 const DISCOVERY_TTL_MS = 10 * 60 * 1000;
 /** Clock skew tolerated on an id_token's `exp`, `iat`, `nbf` and `auth_time`, in both directions. */
@@ -53,6 +59,51 @@ export interface OidcDiscovery {
 }
 
 /**
+ * The provider could not do its part: it did not answer, answered with a failure of its own, or
+ * refused this server rather than the person. Any other error says its answer was not accepted.
+ */
+export class UpstreamUnavailable extends Error {}
+
+/** Runs `call`, reporting whatever it throws as `UpstreamUnavailable` with the same message. */
+async function orUnavailable<T>(call: () => Promise<T>): Promise<T> {
+  try {
+    return await call();
+  } catch (err) {
+    throw new UpstreamUnavailable(err instanceof Error ? err.message : String(err));
+  }
+}
+
+/** The token endpoint errors (RFC 6749 §5.2) that refuse this server, not the code it presented. */
+const SERVER_REFUSALS = new Set<unknown>([
+  "invalid_client",
+  "unauthorized_client",
+  "unsupported_grant_type",
+]);
+
+/**
+ * Whether a token endpoint's error answer is about the provider or this server's registration with
+ * it, and not about the code presented.
+ */
+async function isProviderFailure(res: Response): Promise<boolean> {
+  if (res.status >= 500 || [401, 408, 429].includes(res.status)) {
+    return true;
+  }
+  const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
+  return SERVER_REFUSALS.has(body?.error);
+}
+
+/** Whether `jwtVerify` failed to get the provider's keys, rather than refusing the token. */
+function isKeyFetchFailure(err: unknown): boolean {
+  return (
+    !(err instanceof errors.JOSEError) ||
+    err instanceof errors.JWKSTimeout ||
+    err instanceof errors.JWKSInvalid ||
+    // The generic error `createRemoteJWKSet` throws for a JWKS answer that is not a 200 with JSON.
+    err.code === errors.JOSEError.code
+  );
+}
+
+/**
  * A response body parsed as a JSON object. A body that is not one is refused with a fixed message:
  * a parser's own message quotes the body, and a token response's body holds credentials.
  */
@@ -61,10 +112,10 @@ async function readJsonObject(res: Response, what: string): Promise<Record<strin
   try {
     parsed = await res.json();
   } catch {
-    throw new Error(`${what} answered a body that is not JSON`);
+    throw new UpstreamUnavailable(`${what} answered a body that is not JSON`);
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    throw new Error(`${what} answered a body that is not a JSON object`);
+    throw new UpstreamUnavailable(`${what} answered a body that is not a JSON object`);
   }
   return parsed as Record<string, unknown>;
 }
@@ -110,13 +161,19 @@ function requireHttpsUrl(doc: Record<string, unknown>, field: string): string {
 /**
  * The provider's discovery document, fetched from `<issuer>/.well-known/openid-configuration`. The
  * document's `issuer` must equal the connector's issuer byte for byte (OpenID Connect Discovery
- * §4.3), and every endpoint it names must be https.
+ * §4.3), and every endpoint it names must be https. Throws only `UpstreamUnavailable`.
  */
 export async function discover(issuer: string): Promise<OidcDiscovery> {
   const cached = discoveryCache.get(issuer);
   if (cached && Date.now() - cached.fetchedAt < DISCOVERY_TTL_MS) {
     return cached.doc;
   }
+  const doc = await orUnavailable(() => fetchDiscovery(issuer));
+  discoveryCache.set(issuer, { doc, fetchedAt: Date.now() });
+  return doc;
+}
+
+async function fetchDiscovery(issuer: string): Promise<OidcDiscovery> {
   const url = `${issuer.replace(/\/+$/, "")}/.well-known/openid-configuration`;
   const res = await fetch(url, {
     headers: { accept: "application/json" },
@@ -131,7 +188,7 @@ export async function discover(issuer: string): Promise<OidcDiscovery> {
     throw new Error("OIDC discovery: the document's issuer differs from the connector's issuer");
   }
   const methods = raw.token_endpoint_auth_methods_supported;
-  const doc: OidcDiscovery = {
+  return {
     issuer,
     authorization_endpoint: requireHttpsUrl(raw, "authorization_endpoint"),
     token_endpoint: requireHttpsUrl(raw, "token_endpoint"),
@@ -141,8 +198,6 @@ export async function discover(issuer: string): Promise<OidcDiscovery> {
       : undefined,
     end_session_endpoint: optionalHttpsUrl(raw, "end_session_endpoint"),
   };
-  discoveryCache.set(issuer, { doc, fetchedAt: Date.now() });
-  return doc;
 }
 
 function jwksFor(jwksUri: string): ReturnType<typeof createRemoteJWKSet> {
@@ -202,7 +257,8 @@ export interface CodeExchange {
  * Redeems the upstream authorization code at the discovered token endpoint and answers the
  * id_token. The client authenticates with `client_secret_post` when the provider lists it, and
  * otherwise with `client_secret_basic`, the method a provider that lists none supports by default
- * (OpenID Connect Discovery §3).
+ * (OpenID Connect Discovery §3). Throws `UpstreamUnavailable` when the provider could not answer, and
+ * another error when it refused the code.
  */
 export async function exchangeCode(
   discovery: OidcDiscovery,
@@ -228,20 +284,23 @@ export async function exchangeCode(
     const pass = encodeURIComponent(exchange.clientSecret);
     headers.authorization = `Basic ${Buffer.from(`${user}:${pass}`).toString("base64")}`;
   } else {
-    throw new Error(
+    throw new UpstreamUnavailable(
       "OIDC token endpoint supports neither client_secret_post nor client_secret_basic",
     );
   }
   // Never followed: a redirected POST would carry the code, the verifier and the secret elsewhere.
-  const res = await fetch(discovery.token_endpoint, {
-    method: "POST",
-    headers,
-    body: body.toString(),
-    redirect: "error",
-    signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
-  });
+  const res = await orUnavailable(() =>
+    fetch(discovery.token_endpoint, {
+      method: "POST",
+      headers,
+      body: body.toString(),
+      redirect: "error",
+      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+    }),
+  );
   if (!res.ok) {
-    throw new Error(`OIDC token endpoint answered ${res.status}`);
+    const answered = `OIDC token endpoint answered ${res.status}`;
+    throw (await isProviderFailure(res)) ? new UpstreamUnavailable(answered) : new Error(answered);
   }
   const json = await readJsonObject(res, "OIDC token endpoint");
   if (typeof json.id_token !== "string" || json.id_token === "") {
@@ -256,6 +315,7 @@ export async function exchangeCode(
  * unexpired `exp`, an `iat` neither in the future nor older than a pending flow, any `nbf` passed,
  * and a `nonce` equal to the one this flow sent. A token addressed to
  * several audiences must name this client as its `azp`, and any `azp` present must be this client.
+ * Throws `UpstreamUnavailable` when the provider's keys could not be had.
  */
 export async function verifyIdToken(
   idToken: string,
@@ -270,6 +330,11 @@ export async function verifyIdToken(
     requiredClaims: ["sub", "exp", "iat", "nonce"],
     clockTolerance: CLOCK_TOLERANCE_SECONDS,
     maxTokenAge: MAX_ID_TOKEN_AGE_SECONDS,
+  }).catch((err: unknown) => {
+    if (isKeyFetchFailure(err)) {
+      throw new UpstreamUnavailable(err instanceof Error ? err.message : String(err));
+    }
+    throw err;
   });
   if (payload.nonce !== expectedNonce) {
     throw new Error("id_token nonce differs from the flow's nonce");

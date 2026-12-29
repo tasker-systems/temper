@@ -23,6 +23,15 @@ describe('safeReturnTo honours only a path on this site', () => {
 		expect(safeReturnTo(undefined, ORIGIN)).toBe(ARRIVAL);
 	});
 
+	it('keeps a path of up to 1024 bytes, and falls back for a longer one', () => {
+		const longest = `/vault?q=${'a'.repeat(1015)}`;
+		expect(longest).toHaveLength(1024);
+		expect(safeReturnTo(longest, ORIGIN)).toBe(longest);
+		expect(safeReturnTo(`${longest}a`, ORIGIN)).toBe(ARRIVAL);
+		// Measured percent-encoded: six characters for each of these.
+		expect(safeReturnTo(`/vault?q=${'é'.repeat(200)}`, ORIGIN)).toBe(ARRIVAL);
+	});
+
 	it.each(HOSTILE_RETURN_TO)('refuses %s', (_label, value) => {
 		expect(safeReturnTo(value, ORIGIN)).toBe(ARRIVAL);
 	});

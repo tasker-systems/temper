@@ -22,6 +22,9 @@ export interface TestPage {
 	params: Record<string, string>;
 	/** The merged load data, for a component that reads a layout's field. */
 	data: Record<string, unknown>;
+	/** What an error page is rendered for. */
+	status?: number;
+	error?: App.Error | null;
 }
 
 export const ORIGIN = 'http://localhost';
@@ -85,6 +88,12 @@ export function setPage(
 	data: Record<string, unknown> = {},
 ): void {
 	current = { url: new URL(href, ORIGIN), params, data };
+	for (const notify of subscribers) notify(current);
+}
+
+/** Point the page store at a failed load of `href`, as an error page sees it. */
+export function setPageError(href: string, status: number, error: App.Error): void {
+	current = { url: new URL(href, ORIGIN), params: {}, data: {}, status, error };
 	for (const notify of subscribers) notify(current);
 }
 
