@@ -23,7 +23,7 @@ export type RefreshOutcome =
  * How long an answer is reused after it arrives. A request sent before the browser received the
  * renewed cookie still carries the spent token, and presenting that again would be refused.
  *
- * Ten seconds, no longer than the default window in which temper's authorization server takes a
+ * Ten seconds, the length of the default window in which temper's authorization server takes a
  * spent token for a client's retry (`AS_REFRESH_REPLAY_GRACE_SECONDS`). A token that comes back
  * later than that is for the provider to judge, not for this instance to answer.
  */
@@ -73,15 +73,20 @@ export function refreshOnce(refreshToken: string): Promise<RefreshOutcome> {
 }
 
 /**
- * Stop reusing any answer that was given for this refresh token or that brought it, one still
- * awaited included. Called at sign-out: a later request holding a copy of the session is then
- * answered by the provider. Requests already waiting still get their answer.
+ * Stop reusing every answer in the line of renewals this refresh token belongs to, one still awaited
+ * included. For sign-out: a later request that still carries the session's cookie is then answered
+ * by the provider. Requests already waiting still get their answer.
  */
 export function forgetRefreshes(refreshToken: string): void {
-	const ended = keyOf(refreshToken);
-	for (const [key, { renewedKey }] of refreshes) {
-		if (key === ended || renewedKey === ended) refreshes.delete(key);
-	}
+	const line = new Set([keyOf(refreshToken)]);
+	let known: number;
+	do {
+		known = line.size;
+		for (const [key, { renewedKey }] of refreshes) {
+			if (renewedKey && (line.has(key) || line.has(renewedKey))) line.add(key).add(renewedKey);
+		}
+	} while (line.size > known);
+	for (const key of line) refreshes.delete(key);
 }
 
 /** Never rejects: a refusal and a failure are answers. */

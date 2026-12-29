@@ -19,7 +19,7 @@
 
 import { ARRIVAL } from '$lib/first-view';
 
-/** The longest path honoured, measured as it is stored: percent-encoded, so one byte a character. */
+/** The longest path honoured, in characters of its percent-encoded form, which is all ASCII. */
 const MAX_LENGTH = 1024;
 
 /** A same-origin path: one leading `/`, never followed by `/` or `\`. */

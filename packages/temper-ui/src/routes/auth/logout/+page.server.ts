@@ -54,12 +54,15 @@ export const actions: Actions = {
 	default: async ({ cookies }) => {
 		const session = await readSession(cookies);
 		signOut(cookies, session);
-		if (session?.refreshToken) forgetRefreshes(session.refreshToken);
+		const refreshToken = session?.refreshToken ?? null;
+		if (refreshToken) forgetRefreshes(refreshToken);
 		const budget = providerBudget();
 		try {
-			return { continueTo: await askProvider(session?.refreshToken ?? null, budget) };
+			return { continueTo: await askProvider(refreshToken, budget) };
 		} finally {
 			budget.close();
+			// Again, for a refresh that began before the provider had ended the chain.
+			if (refreshToken) forgetRefreshes(refreshToken);
 		}
 	},
 };

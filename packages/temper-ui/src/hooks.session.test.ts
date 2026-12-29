@@ -36,6 +36,8 @@ const oauthError =
 
 /** The refresh tokens the provider still accepts. */
 let live: Set<string>;
+/** Seconds a renewed access token lives. */
+let ttl: number;
 let presented: string[];
 /** Answers that replace the provider's or the API's own, when a test sets them. */
 let tokenAnswer: Answer | null;
@@ -44,6 +46,8 @@ let profileAnswer: Answer | null;
 let profileTokens: string[];
 /** Resolves when the token endpoint may answer. */
 let gate: Promise<void>;
+/** What the provider does when it is asked to end the refresh chain. */
+let endSessionAsked: () => Promise<void>;
 
 const PROFILE = { id: 'p1', display_name: 'Reader', entitlements: { system_access: true } };
 
@@ -54,6 +58,8 @@ async function network(input: string | URL | Request, init?: RequestInit): Promi
 		return Response.json({
 			authorization_endpoint: 'https://as.test/oauth/authorize',
 			token_endpoint: 'https://as.test/oauth/token',
+			end_session_endpoint: 'https://as.test/oauth/logout',
+			temper_end_session_ends_refresh_chain: true,
 		});
 	}
 	if (url === 'https://as.test/oauth/token') {
@@ -66,9 +72,13 @@ async function network(input: string | URL | Request, init?: RequestInit): Promi
 		return Response.json({
 			access_token: `access-for-${token}+`,
 			refresh_token: `${token}+`,
-			expires_in: TTL,
+			expires_in: ttl,
 			token_type: 'Bearer',
 		});
+	}
+	if (url === 'https://as.test/oauth/logout') {
+		await endSessionAsked();
+		return new Response(null, { status: 204 });
 	}
 	if (url === 'https://api.test/api/profile') {
 		profileTokens.push(new Headers(init?.headers).get('authorization') ?? '');
@@ -136,12 +146,14 @@ let browser: Browser;
 beforeEach(() => {
 	vi.useFakeTimers({ toFake: ['Date'], now: START * 1000 });
 	live = new Set(['rt']);
+	ttl = TTL;
 	presented = [];
 	profileTokens = [];
 	tokenAnswer = null;
 	discoveryAnswer = null;
 	profileAnswer = null;
 	gate = Promise.resolve();
+	endSessionAsked = async () => {};
 	browser = new Browser();
 	vi.stubGlobal('fetch', vi.fn(network));
 	logged = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -339,8 +351,8 @@ describe('signing out', () => {
 		expect((await laterVisit()).user).not.toBeNull();
 	});
 
-	// A request with a copy of the session's cookie, and no record of the sign-out, is answered by the
-	// provider and not from this instance's memory.
+	// A later request that still carries the session's cookie, and no record of the sign-out, is
+	// answered by the provider and not from this instance's memory.
 	it.each<[string, 'in flight' | 'answered' | 'landed']>([
 		['still in flight', 'in flight'],
 		['answered, its cookie not yet landed', 'answered'],
@@ -369,6 +381,69 @@ describe('signing out', () => {
 		expect(await late.done).toMatchObject({ user: null, accessToken: null });
 		expect(presented).toEqual(['rt', 'rt']);
 	});
+
+	it('stops the reuse at once, not only when the provider has answered', async () => {
+		const server = await instance();
+		await server.signIn(browser, left(-10));
+		const copy = new Browser();
+		for (const [name, value] of browser.jar) copy.jar.set(name, value);
+		await server.start(browser).done;
+		endSessionAsked = async () => {
+			expect((await server.start(copy).done).user).toBeNull();
+		};
+		await server.signOut(browser);
+		expect(presented).toEqual(['rt', 'rt']);
+	});
+
+	it('stops the reuse of a refresh that began before the provider ended the chain', async () => {
+		const server = await instance();
+		await server.signIn(browser, left(-10));
+		const copy = new Browser();
+		for (const [name, value] of browser.jar) copy.jar.set(name, value);
+		endSessionAsked = async () => {
+			expect((await server.start(copy).done).accessToken).toBe('access-for-rt+');
+			live.clear();
+		};
+		await server.signOut(browser);
+		expect(presented).toEqual(['rt']);
+		expect(await server.start(copy).done).toMatchObject({ user: null, accessToken: null });
+		expect(presented).toEqual(['rt', 'rt']);
+	});
+
+	it.each([
+		['newest', 2],
+		['oldest', 0],
+	])(
+		'stops the reuse of every renewal in the line, signed out from the %s',
+		async (_which, held) => {
+			const server = await instance();
+			// Access tokens so short that each is due for renewal at once.
+			await server.signIn(browser, left(-10));
+			const stages: Browser[] = [];
+			const keep = () => {
+				const stage = new Browser();
+				for (const [name, value] of browser.jar) stage.jar.set(name, value);
+				stages.push(stage);
+			};
+			ttl = 30;
+			keep();
+			for (let i = 0; i < 2; i++) {
+				await server.visit(browser);
+				keep();
+			}
+			expect(presented).toEqual(['rt', 'rt+']);
+			await server.signOut(stages[held]);
+			presented = [];
+			for (const token of ['rt', 'rt+']) {
+				const stage = new Browser();
+				const { cookies, land } = stage.send();
+				await server.session.writeSession(cookies, sessionFor(token, left(-10)));
+				land();
+				expect((await server.start(stage).done).user).toBeNull();
+			}
+			expect(presented).toEqual(['rt', 'rt+']);
+		},
+	);
 
 	it("leaves other sessions' shared refreshes alone", async () => {
 		live.add('other');

@@ -10,11 +10,12 @@ What changed, all in the web UI:
   is. A refresh the provider refuses leaves the access token in use until it expires; then the
   session is over and the person is asked to sign in.
 - Requests on one server instance share one refresh per refresh token, and reuse its answer for 10
-  seconds, or until that session is signed out of on that instance. No response deletes the session cookie except a sign-out. A session that is over is named
-  in `temper_session_ended`, and one signed out of in `temper_signed_out` (both `Secure`,
-  `HttpOnly`, 31 days, holding a hash and no token), so a late response neither ends a renewed
-  session nor undoes a sign-out. One that lands after the person has signed out and in again does
-  displace the new session, and they sign in once more.
+  seconds, or until a sign-out from that session reaches the instance. No response deletes the
+  session cookie except a sign-out. A session that is over is named in `temper_session_ended`, and
+  one signed out of in `temper_signed_out` (both `Secure`, `HttpOnly`, 31 days, holding a hash and
+  no token), so a late response neither ends a renewed session nor undoes a sign-out. One that lands
+  after the person has signed out and in again does displace the new session, and they sign in once
+  more.
 - When the profile cannot be read, or the sign-in cannot be renewed, the page is an error with a
   retry and a sign-out button. When the API does not accept the token of a sign-in less than five
   minutes old, the page says so. The pages show 503 and 403. That is also the HTTP status, except on

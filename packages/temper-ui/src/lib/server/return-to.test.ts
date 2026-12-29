@@ -28,7 +28,7 @@ describe('safeReturnTo honours only a path on this site', () => {
 		expect(longest).toHaveLength(1024);
 		expect(safeReturnTo(longest, ORIGIN)).toBe(longest);
 		expect(safeReturnTo(`${longest}a`, ORIGIN)).toBe(ARRIVAL);
-		// Measured percent-encoded, which is how it is stored: six bytes for each of these.
+		// Measured percent-encoded: six characters for each of these.
 		expect(safeReturnTo(`/vault?q=${'é'.repeat(200)}`, ORIGIN)).toBe(ARRIVAL);
 	});
 
