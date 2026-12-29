@@ -6,7 +6,7 @@
  * Read an environment variable without its surrounding whitespace, or `undefined` when it is unset,
  * empty or only whitespace.
  *
- * Every variable these modules read goes through here or `requireEnv`. The Rust surfaces read the
+ * Every value these modules use is read through here or `requireEnv`. The Rust surfaces read the
  * variables they share with this server the same way (`parse_auth_config` and `shared_secret` in
  * `crates/temper-auth/src/config.rs`, `DiscoveryConfig` in `crates/temper-mcp-server`), so a value
  * pasted with a trailing newline means one thing on both sides. The one exception is

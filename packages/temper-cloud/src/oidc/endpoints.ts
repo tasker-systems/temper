@@ -41,7 +41,7 @@ export function callbackUrl(): string {
 }
 
 /**
- * Whether the flow requires a fresh upstream sign-in: only for a flow
+ * Whether the flow requires a fresh upstream sign-in. While `MCP_CLIENT_ID` is set, only for a flow
  * started by the shared MCP client id (`MCP_CLIENT_ID`) whose redirect is not an `http` loopback
  * address, which is a remote connector. The provider is asked for one (`prompt=login` and
  * `max_age=0`) rather than a session already open in that browser, and the callback refuses an

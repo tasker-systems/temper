@@ -398,7 +398,7 @@ describe("OIDC upstream sign-in", () => {
 
     // The upstream is asked to prompt for a fresh sign-in only for the shared MCP client id on a
     // redirect that leaves the machine: a remote connector. Every other client keeps the upstream's
-    // session.
+    // session. While MCP_CLIENT_ID is unset, every redirect that leaves the machine is prompted.
     const MCP_ID = "mcp-shared";
     const REMOTE_MCP = "https://connector.example.net/api/mcp/auth_callback";
     const LOOPBACK_MCP = "http://127.0.0.1:33418/callback";

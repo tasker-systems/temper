@@ -14,6 +14,6 @@ says what happens while it is not.
 
 Who observes: people authorizing a remote MCP connector against an instance with an active OIDC
 connector, whom the provider is asked to have sign in each time. CLI, desktop, UI, Slack-link and loopback MCP
-logins are unchanged. With no active connector nothing changes; the SAML login is untouched.
+logins are unchanged while `MCP_CLIENT_ID` is set. With no active connector nothing changes; the SAML login is untouched.
 Release relevance: signal-only (the OIDC sign-in is itself unreleased).
 '''

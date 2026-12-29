@@ -455,10 +455,12 @@ distinct from every other client's id: only that id requires a fresh sign-in.
 
 While `MCP_CLIENT_ID` is unset, the AS cannot tell a remote connector from any other client, so
 every login whose redirect is not an `http` loopback address requires a fresh sign-in. You then see
-people prompted at the provider every time they sign in to the website, and in the CLI and the Slack
-link too, whose callbacks are `https` addresses. Each sign-in logs an error that names
+people prompted at the provider every time they sign in to the website, and in the CLI, the desktop
+app and the Slack link too, whose callbacks are `https` addresses. Each sign-in logs an error that names
 `MCP_CLIENT_ID`. If the provider does not return `auth_time`, those sign-ins are refused with
-`access_denied`. Set `MCP_CLIENT_ID` to end this.
+`access_denied`. To end this, set `MCP_CLIENT_ID` to an id of its own that is also a key in
+`AS_CLIENTS`: the MCP server does not start with one that `AS_CLIENTS` does not register. See
+[Connect MCP clients](#connect-mcp-clients-claude-desktop--claude-code).
 
 `auth_time` is the provider's statement about its own sign-in. When the provider hands the person
 on to another one (a social or enterprise connection in Auth0, for example), it can state the time
@@ -540,7 +542,9 @@ the same way, except `AUTH_PROVIDER_NAME`: it takes that one exactly as written,
 are stored under it. Set it with no surrounding whitespace: the authorization server serves no
 [OpenID Connect sign-in](#sign-in-through-an-openid-connect-upstream) while it has any, and its log
 names the setting. On an instance that has been running with a padded name, existing account links
-are stored under the padded form, and stop matching once the padding is removed.
+are stored under the padded form, and stop matching once the padding is removed. At the next sign-in a
+person with a verified email rejoins the profile that holds that verified address, and anyone else
+gets a new profile.
 
 Generate an Ed25519 signing key:
 

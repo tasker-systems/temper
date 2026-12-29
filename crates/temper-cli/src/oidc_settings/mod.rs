@@ -345,7 +345,7 @@ impl OidcSettingsConfig {
             return Err(refuse(
                 "AS_CLIENTS",
                 format!(
-                    "a further client reuses the first-party id {client_id}; give it its own id"
+                    "a further client reuses the first-party id {client_id:?}; give it its own id"
                 ),
             ));
         }

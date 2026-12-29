@@ -548,22 +548,26 @@ fn a_provider_name_with_a_control_character_is_refused() {
 
 #[test]
 fn a_control_character_in_any_rendered_value_is_refused_by_its_name() {
-    // Every setting of every project, so one added later is covered as well.
+    // Every setting the sample renders, with the one it leaves out by default.
+    let bundle = || {
+        OidcSettingsConfig {
+            mcp_audience: Some("https://temper.example.org/mcp".into()),
+            ..sample()
+        }
+        .derive()
+    };
+    check(&bundle()).expect("passes before it is altered");
     type Project = fn(&mut SettingsBundle) -> &mut ProjectSettings;
     let projects: [Project; 3] = [|b| &mut b.api, |b| &mut b.ui, |b| &mut b.steward];
     for project in projects {
-        let names: Vec<&str> = project(&mut sample().derive())
-            .set
-            .iter()
-            .map(|s| s.name)
-            .collect();
+        let names: Vec<&str> = project(&mut bundle()).set.iter().map(|s| s.name).collect();
         assert!(!names.is_empty());
         for name in names {
             for control in ['\n', '\u{1b}', '\u{7f}', '\u{85}'] {
-                let refusal = refusal_reason(|b| {
-                    let value = project(b).set_mut(name).unwrap();
-                    value.insert(value.len() / 2, control);
-                });
+                let mut altered = bundle();
+                let value = project(&mut altered).set_mut(name).unwrap();
+                value.insert(value.len() / 2, control);
+                let refusal = check(&altered).expect_err("refused");
                 assert_eq!(refusal.setting, name, "{control:?}");
                 assert_eq!(refusal.reason, "contains a control character", "{name}");
             }
@@ -596,6 +600,20 @@ fn a_control_character_inside_a_json_setting_is_refused() {
     let refusal = render_checked(&config).expect_err("refused");
     assert_eq!(refusal.setting, "AS_POST_LOGOUT_REDIRECTS");
     assert_eq!(refusal.reason, "contains a control character");
+}
+
+#[test]
+fn a_reused_first_party_id_is_named_without_its_control_characters() {
+    let mut config = OidcSettingsConfig {
+        cli_client_id: "cli\u{1b}[2J".into(),
+        ..sample()
+    };
+    config.extra_clients.push((
+        config.cli_client_id.clone(),
+        vec!["https://elsewhere.example.org/cb".into()],
+    ));
+    let shown = render_checked(&config).expect_err("refused").to_string();
+    assert!(!shown.contains(char::is_control), "{shown:?}");
 }
 
 #[test]
