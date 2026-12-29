@@ -182,8 +182,8 @@ COMMENT ON FUNCTION any_word_tsquery(text) IS
 'phrase, and nothing under a leading minus, within each side of an OR. Plain words count only among '
 'the first 64 distinct words (exact_query_words), except that each side of an OR keeps its first; '
 'phrases and minuses are kept however many there are. The words of a side that also quotes a phrase '
-'are left out, because they rank and do not admit. A plain word with the stem of a quoted one counts as '
-'quoted. NULL or no indexable word gives NULL, which '
+'are left out, because they rank and do not admit. A plain word with the stem of a word '
+'quoted on its own counts as quoted. NULL or no indexable word gives NULL, which '
 'matches nothing.';
 
 COMMENT ON FUNCTION __temper_ungated_find_exact(
