@@ -1195,6 +1195,58 @@ async fn the_reaper_sweeps_expired_intents_and_spares_a_page_awaiting_its_answer
     assert_eq!(remaining, ["slack:T1:ULIVE", "slack:T1:UUSED"]);
 }
 
+/// A disconnect that starts while a confirmation is writing removes what the confirmation wrote.
+///
+/// Why this bites: the link row is uncommitted when the disconnect starts, so a disconnect that
+/// deleted link rows before it waited on the intent would find none and leave the new one behind.
+#[sqlx::test(migrations = "../../migrations")]
+async fn a_disconnect_waits_for_a_confirmation_and_removes_its_link(pool: PgPool) {
+    use crate::services::slack_link_service::{
+        consume_intent, create_intent, link_slack_principal, settle_intent,
+    };
+    let principal = "slack:T5:URACE";
+    let profile_id = insert_profile(&pool).await;
+    let who = crate::test_support::human_principal_for(&pool, profile_id).await;
+    let ttl = std::time::Duration::from_secs(600);
+    let nonce = create_intent(&pool, principal, &Default::default(), "v", ttl)
+        .await
+        .unwrap();
+    consume_intent(&pool, &nonce).await.unwrap().unwrap();
+
+    let mut confirming = pool.begin().await.unwrap();
+    settle_intent(&mut *confirming, &nonce)
+        .await
+        .unwrap()
+        .expect("waiting");
+    link_slack_principal(&mut confirming, &who, principal)
+        .await
+        .unwrap();
+
+    let disconnect = tokio::spawn({
+        let pool = pool.clone();
+        async move {
+            disconnect_slack_principal(
+                &pool,
+                ProfileId::from(profile_id),
+                DisconnectRequest {
+                    slack_principal_id: principal,
+                    key: &key(),
+                    mode: AuthMode::TemperAs,
+                    revoke_url: "http://127.0.0.1:1/unused".to_string(),
+                    client_id: "slack-link-client",
+                },
+            )
+            .await
+        }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert!(!disconnect.is_finished(), "it must wait for the intent row");
+    confirming.commit().await.unwrap();
+
+    assert!(disconnect.await.unwrap().expect("disconnect").was_linked);
+    assert_eq!(link_count(&pool, principal).await, 0);
+}
+
 /// Cancelling revokes the unused grant in AS mode, and touches nothing in ExternalIdp mode, where a
 /// revoke could take the person's other grants with it.
 #[sqlx::test(migrations = "../../migrations")]

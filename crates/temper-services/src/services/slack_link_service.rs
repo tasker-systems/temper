@@ -125,13 +125,14 @@ impl SlackDisplayNames {
 
 /// One line of visible text, at most [`MAX_DISPLAY_NAME_CHARS`] long, or `None` if nothing is left.
 ///
-/// Drops control characters (Postgres refuses a NUL) and the invisible formatting characters that
-/// reorder or hide the text around them, so a chosen name cannot rewrite the line it is shown on.
+/// Drops control characters (Postgres refuses a NUL), letters that print as blanks, and the
+/// invisible formatting characters that reorder or hide the text around them, so a chosen name cannot rewrite the line it is shown on.
 /// It never refuses: a strange name must not stop someone linking.
 fn clean_display_name(raw: &str) -> Option<String> {
     let invisible = |c: char| {
         matches!(c,
             '\u{00AD}' | '\u{061C}' | '\u{180E}' | '\u{FEFF}'
+            | '\u{115F}' | '\u{1160}' | '\u{2800}' | '\u{3164}' | '\u{FFA0}'
             | '\u{200B}'..='\u{200F}'
             | '\u{2028}'..='\u{202E}'
             | '\u{2060}'..='\u{206F}'
@@ -294,7 +295,13 @@ pub async fn consume_intent(pool: &PgPool, state_nonce: &str) -> ApiResult<Optio
 /// The conditional DELETE is what makes an answer count once, whether it is connect or cancel: two
 /// submissions race on one row and exactly one gets it back. `None` means never opened, already
 /// answered, expired, or swept by a disconnect, and the caller must not say which.
-pub async fn settle_intent(pool: &PgPool, state_nonce: &str) -> ApiResult<Option<String>> {
+///
+/// Run in a transaction, it holds the row until the commit, which is what orders a confirmation
+/// against a disconnect of the same principal (`slack_link_complete_service`).
+pub async fn settle_intent(
+    executor: impl sqlx::PgExecutor<'_>,
+    state_nonce: &str,
+) -> ApiResult<Option<String>> {
     let row = sqlx::query!(
         r#"
         DELETE FROM kb_slack_link_intents
@@ -305,7 +312,7 @@ pub async fn settle_intent(pool: &PgPool, state_nonce: &str) -> ApiResult<Option
         "#,
         state_nonce,
     )
-    .fetch_optional(pool)
+    .fetch_optional(executor)
     .await?;
 
     Ok(row.map(|r| r.slack_principal_id))

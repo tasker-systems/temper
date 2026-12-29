@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { LinkState } from "../agent/lib/link.js";
 import type { MintOutcome } from "../agent/lib/mint.js";
-import { forgetWorkspace } from "../agent/lib/names.js";
+import { forgetNames } from "../agent/lib/names.js";
 
 /**
  * The dispatch fork in `onAppMention`: who gets a model turn, and who gets which sentence.
@@ -74,7 +74,7 @@ async function mention(ctx: unknown) {
 }
 
 beforeEach(() => {
-  forgetWorkspace();
+  forgetNames();
   defaultSlackAuth.mockReturnValue(humanAuth());
   requestLinkState.mockReset();
   requestMintedToken.mockReset();

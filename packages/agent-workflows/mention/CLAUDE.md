@@ -92,7 +92,7 @@ there it is correct, because the user genuinely IS unlinked by then.
 > anything is vaulted, so a stolen re-link URL cannot move the principal. The e2e tests
 > `a_dead_grant_mints_a_relink_url_that_restores_minting` and
 > `a_stolen_relink_url_cannot_move_the_principal` pin both halves. A re-link overwrites the stored
-> grant, which may still be live. In AS mode the callback revokes it first
+> grant, which may still be live. In AS mode the confirmation revokes it first
 > (`revoke_superseded_grant`, pinned by `an_as_mode_relink_revokes_the_superseded_refresh_token`).
 > In ExternalIdp mode it is left alone, because Auth0 can revoke the replacement along with it.
 
@@ -100,7 +100,7 @@ there it is correct, because the user genuinely IS unlinked by then.
 Slack account and the temper profile, and connects them only when the person presses Connect there
 (`crates/temper-api/src/handlers/slack_link.rs`). temper-api holds no Slack credential, so the names on
 that page come from here: `lookupNames` (`agent/lib/names.ts`) reads them with `users.info` and
-`auth.test`, and both signed calls carry them as optional fields. It is best effort. A missing scope,
+`auth.test`, and both signed calls carry them as optional fields. It is best effort, and kept per instance so that a user's later mentions wait for nothing. A missing scope,
 an error or a slow answer leaves a name out, and the page shows the principal id either way. The two
 sides deploy separately, in either order. Do not switch this to eve's `messageContext.users`: that
 puts the names into the model's context.

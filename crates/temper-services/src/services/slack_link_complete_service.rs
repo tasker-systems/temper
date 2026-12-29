@@ -6,23 +6,25 @@
 //! opens no transaction.
 //!
 //! **Why one transaction.** The identity row (`kb_profile_auth_links`) and the vaulted grant are
-//! one fact. A link with no grant can never mint. The state nonce that would let the user retry is
-//! already burned (`slack_link_service::settle_intent`) by the time either write runs. As two
-//! autocommits, a process death between them left the user linked with a refresh token held only
-//! in a stack frame, unrecoverable, and with no page rendered. A rollback of both is recoverable:
-//! the user mentions @temper and gets a fresh intent.
+//! one fact. A link with no grant can never mint. Ending the attempt is part of the same write: the
+//! attempt's row is what a disconnect sweeps, so holding it from the first statement to the commit
+//! is what orders the two. A disconnect that got there first leaves nothing to settle, and one that
+//! comes second waits, then removes what this wrote. A failure rolls all of it back, and the page
+//! can still be answered.
 //!
 //! **Write order** is deliberate and is what a later edit must keep:
 //!
-//! 1. Bind the principal (`link_slack_principal`). A principal already bound to a *different*
+//! 1. Settle the attempt (`slack_link_service::settle_intent`), which locks its row and names the
+//!    principal. Nothing to settle, nothing is written. A refusal below still ends the attempt.
+//! 2. Bind the principal (`link_slack_principal`). A principal already bound to a *different*
 //!    profile is refused here, before anything else is written.
-//! 2. With no refresh token there is nothing to vault, so the link is rolled back rather than left
+//! 3. With no refresh token there is nothing to vault, so the link is rolled back rather than left
 //!    inert. That check comes after the bind so a principal bound elsewhere still answers
 //!    [`CompleteLinkOutcome::AlreadyLinkedToAnotherProfile`].
-//! 3. Revoke a superseded grant (AS mode only, see `revoke_superseded_grant`), then store the new
+//! 4. Revoke a superseded grant (AS mode only, see `revoke_superseded_grant`), then store the new
 //!    one, then commit.
 
-use sqlx::PgPool;
+use sqlx::{Acquire, PgPool};
 
 use super::grant_crypto::VaultKey;
 use super::{slack_disconnect_service, slack_grant_vault_service, slack_link_service};
@@ -44,10 +46,11 @@ pub struct LinkGrant<'a> {
     pub access_ttl_secs: Option<u64>,
 }
 
-/// What a completed link attempt did. Every arm but `Linked` wrote nothing: its transaction was
-/// dropped without a commit.
+/// What a confirmed link attempt did. Every arm but `Linked` wrote no link and no grant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompleteLinkOutcome {
+    /// The attempt is not waiting for an answer: already answered, expired, or disconnected.
+    AttemptOver,
     /// The identity row and the grant are committed together.
     Linked,
     /// The principal is already bound to a different profile. The existing binding stands.
@@ -66,32 +69,68 @@ pub enum CompleteLinkError {
     Grant(ApiError),
 }
 
-/// Bind `slack_principal_id` to `linker` and vault `grant`, in one transaction.
+/// Settle the attempt `state_nonce` names, bind its Slack principal to `linker` and vault `grant`,
+/// in one transaction.
 ///
-/// Auth before write: `linker` is a [`HumanPrincipal`] the caller has already verified, and the
-/// attempt has already been settled by that person's own answer. This command authorizes nothing
+/// Auth before write: `linker` is a [`HumanPrincipal`] the caller has already verified, and
+/// `state_nonce` came sealed from the page that person answered. This command authorizes nothing
 /// further.
 pub async fn complete_link(
     pool: &PgPool,
     vault_key: &VaultKey,
     mode: AuthMode,
     linker: &HumanPrincipal,
+    state_nonce: &str,
+    grant: LinkGrant<'_>,
+) -> Result<CompleteLinkOutcome, CompleteLinkError> {
+    let link_phase = |e: sqlx::Error| CompleteLinkError::Link(e.into());
+    let grant_phase = |e: sqlx::Error| CompleteLinkError::Grant(e.into());
+
+    let mut tx = pool.begin().await.map_err(link_phase)?;
+    let Some(slack_principal_id) = slack_link_service::settle_intent(&mut *tx, state_nonce)
+        .await
+        .map_err(CompleteLinkError::Link)?
+    else {
+        return Ok(CompleteLinkOutcome::AttemptOver);
+    };
+
+    // A savepoint, so a refusal undoes the link and still ends the attempt.
+    let mut write = tx.begin().await.map_err(link_phase)?;
+    let outcome = write_link(
+        &mut write,
+        vault_key,
+        mode,
+        linker,
+        &slack_principal_id,
+        grant,
+    )
+    .await?;
+    if outcome == CompleteLinkOutcome::Linked {
+        write.commit().await.map_err(grant_phase)?;
+    } else {
+        write.rollback().await.map_err(link_phase)?;
+    }
+    tx.commit().await.map_err(grant_phase)?;
+    Ok(outcome)
+}
+
+/// The link and the grant, on the caller's transaction. Any outcome but `Linked` must be rolled back.
+async fn write_link(
+    conn: &mut sqlx::PgConnection,
+    vault_key: &VaultKey,
+    mode: AuthMode,
+    linker: &HumanPrincipal,
     slack_principal_id: &str,
     grant: LinkGrant<'_>,
 ) -> Result<CompleteLinkOutcome, CompleteLinkError> {
-    let mut tx = pool
-        .begin()
-        .await
-        .map_err(|e| CompleteLinkError::Link(e.into()))?;
-
-    let bound = slack_link_service::link_slack_principal(&mut tx, linker, slack_principal_id)
+    let bound = slack_link_service::link_slack_principal(conn, linker, slack_principal_id)
         .await
         .map_err(CompleteLinkError::Link)?;
     if bound == slack_link_service::SlackLinkOutcome::AlreadyLinkedToAnotherProfile {
         return Ok(CompleteLinkOutcome::AlreadyLinkedToAnotherProfile);
     }
 
-    // Dropping `tx` rolls the directory row back too. Half-linked is the worst of the three
+    // The caller rolls the directory row back too. Half-linked is the worst of the three
     // states: `lookup_linked_handle` reads the auth-link table, not the vault, so a link with no
     // grant reads as "connected" and the user's next mention spends a mint that answers
     // `not_vaulted`. Unlinked, their next mention gets a fresh intent.
@@ -100,7 +139,7 @@ pub async fn complete_link(
     };
 
     slack_disconnect_service::revoke_superseded_grant(
-        &mut tx,
+        conn,
         vault_key,
         mode,
         slack_principal_id,
@@ -115,7 +154,7 @@ pub async fn complete_link(
     })?;
 
     slack_grant_vault_service::store_grant(
-        &mut tx,
+        conn,
         vault_key,
         slack_grant_vault_service::NewGrant {
             owner: linker,
@@ -127,9 +166,5 @@ pub async fn complete_link(
     )
     .await
     .map_err(CompleteLinkError::Grant)?;
-
-    tx.commit()
-        .await
-        .map_err(|e| CompleteLinkError::Grant(e.into()))?;
     Ok(CompleteLinkOutcome::Linked)
 }

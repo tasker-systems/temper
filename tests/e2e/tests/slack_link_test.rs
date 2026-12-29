@@ -716,8 +716,8 @@ async fn a_replayed_state_or_answer_is_rejected(pool: PgPool) {
     assert!(first.text().await.expect("body").contains("Linked as"));
     let linked = linked_state(&pool).await;
 
-    assert_refused(app.answer(&page, "connect").await).await;
-    assert_refused(app.answer(&page, "cancel").await).await;
+    assert_over(app.answer(&page, "connect").await).await;
+    assert_over(app.answer(&page, "cancel").await).await;
     assert_eq!(
         linked_state(&pool).await,
         linked,
@@ -744,7 +744,16 @@ async fn linked_state(pool: &PgPool) -> (i64, Vec<Vec<u8>>) {
     (count_slack_links(pool).await, grants)
 }
 
-/// The one answer to a POST that is not an answer this instance is waiting for.
+/// The answer to a page of this instance's own whose attempt is over. It must not claim the account
+/// is unconnected: an earlier answer may have connected it.
+async fn assert_over(res: reqwest::Response) {
+    assert_eq!(res.status(), 409);
+    let body = res.text().await.expect("page");
+    assert!(body.contains("Already <em>answered</em>."), "{body}");
+    assert!(!body.contains("Not <em>connected</em>."), "{body}");
+}
+
+/// The one answer to a POST that did not come from this instance's own page.
 async fn assert_refused(res: reqwest::Response) {
     assert_eq!(res.status(), 403);
     let body = res.text().await.expect("refusal body");
@@ -891,7 +900,7 @@ async fn an_answer_needs_what_only_the_page_carries(pool: PgPool) {
         .contains("Linked as"));
 }
 
-/// A page left open past its expiry, and one whose attempt a disconnect removed, link nothing.
+/// A page left open past its expiry links nothing.
 #[sqlx::test(migrator = "temper_api::MIGRATOR")]
 async fn an_expired_confirmation_links_nothing(pool: PgPool) {
     let app = setup_slack_app(&pool).await;
@@ -902,7 +911,100 @@ async fn an_expired_confirmation_links_nothing(pool: PgPool) {
         .execute(&pool)
         .await
         .expect("expire the attempt");
-    assert_refused(app.answer(&page, "connect").await).await;
+    assert_over(app.answer(&page, "connect").await).await;
+    assert_eq!(linked_state(&pool).await, (0, vec![]));
+}
+
+/// A disconnect ends an open page's attempt, even one still running when Connect is pressed: the
+/// answer waits for it and then finds nothing to settle.
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn a_disconnect_ends_an_open_confirmation(pool: PgPool) {
+    let app = setup_slack_app(&pool).await;
+    let page = app
+        .open(&a_link_ready_to_open(&app, "disconnects-77d1e0").await)
+        .await;
+
+    // The disconnect's own first statement, held open.
+    let mut disconnecting = pool.begin().await.expect("begin");
+    sqlx::query("DELETE FROM kb_slack_link_intents WHERE slack_principal_id = $1")
+        .bind(SLACK_PRINCIPAL)
+        .execute(&mut *disconnecting)
+        .await
+        .expect("sweep");
+    let (res, ()) = tokio::join!(app.answer(&page, "connect"), async {
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        disconnecting.commit().await.expect("commit");
+    });
+    assert_over(res).await;
+    assert_eq!(linked_state(&pool).await, (0, vec![]));
+}
+
+/// A failed write changes nothing, the attempt included, so the same page can be answered again.
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn a_failed_write_leaves_the_page_answerable(pool: PgPool) {
+    let app = setup_slack_app(&pool).await;
+    let page = app
+        .open(&a_link_ready_to_open(&app, "retries-b13f60").await)
+        .await;
+    let refuse_grants = |sql: &'static str| sqlx::query(sql).execute(&pool);
+    refuse_grants("ALTER TABLE kb_slack_grant_vault ADD CONSTRAINT refuse CHECK (false)")
+        .await
+        .expect("refuse every grant");
+    let failed = app.answer(&page, "connect").await;
+    let failed = failed.text().await.expect("body");
+    assert!(failed.contains("Something went wrong"), "{failed}");
+    assert_eq!(linked_state(&pool).await, (0, vec![]));
+
+    refuse_grants("ALTER TABLE kb_slack_grant_vault DROP CONSTRAINT refuse")
+        .await
+        .expect("accept grants");
+    let res = app.answer(&page, "connect").await;
+    assert!(res.text().await.expect("body").contains("Linked as"));
+}
+
+/// Answers sent at the same moment: exactly one counts, whatever they say.
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn simultaneous_answers_count_once(pool: PgPool) {
+    let app = setup_slack_app(&pool).await;
+    let page = app
+        .open(&a_link_ready_to_open(&app, "double-0ac4b9").await)
+        .await;
+    let (a, b, c) = tokio::join!(
+        app.answer(&page, "connect"),
+        app.answer(&page, "connect"),
+        app.answer(&page, "cancel"),
+    );
+    let mut statuses = [a.status(), b.status(), c.status()].map(|s| s.as_u16());
+    statuses.sort_unstable();
+    assert_eq!(statuses, [200, 409, 409]);
+    let linked = i64::from(c.status() != 200);
+    assert_eq!(count_slack_links(&pool).await, linked);
+}
+
+/// The sign-in is verified again when the person answers: a profile deactivated while its page was
+/// open links nothing.
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn a_profile_deactivated_while_the_page_is_open_links_nothing(pool: PgPool) {
+    let app = setup_slack_app(&pool).await;
+    let page = app
+        .open(&a_link_ready_to_open(&app, "gone-4e52c8").await)
+        .await;
+    sqlx::query(
+        "INSERT INTO kb_principal_standing (profile_id, state) VALUES ($1, 'deactivated') \
+         ON CONFLICT (profile_id) DO UPDATE SET state = 'deactivated'",
+    )
+    .bind(profile_id_for_sub(&pool, "idp-sub-gone-4e52c8").await)
+    .execute(&pool)
+    .await
+    .expect("deactivate");
+
+    let body = app
+        .answer(&page, "connect")
+        .await
+        .text()
+        .await
+        .expect("body");
+    assert!(body.contains("Your sign-in is no longer valid"), "{body}");
     assert_eq!(linked_state(&pool).await, (0, vec![]));
 }
 
@@ -919,7 +1021,7 @@ async fn cancelling_links_nothing_and_ends_the_attempt(pool: PgPool) {
     assert!(body.contains("Nothing was <em>connected</em>."), "{body}");
     assert_eq!(count_intents(&pool).await, 0, "the attempt is over");
 
-    assert_refused(app.answer(&page, "connect").await).await;
+    assert_over(app.answer(&page, "connect").await).await;
     assert!(app.open(&url).await.contains("already used"));
     assert_eq!(linked_state(&pool).await, (0, vec![]));
 }
@@ -1086,6 +1188,7 @@ async fn a_callback_for_a_principal_linked_to_another_profile_is_refused(pool: P
         1,
         "the refusal must not add a row"
     );
+    assert_eq!(count_intents(&pool).await, 0, "a refusal ends the attempt");
     let after: uuid::Uuid = sqlx::query_scalar(
         "SELECT profile_id FROM kb_profile_auth_links \
          WHERE auth_provider = 'slack' AND auth_provider_user_id = $1",
@@ -2467,8 +2570,8 @@ async fn a_relink_page_shows_the_names_the_mint_call_sent(pool: PgPool) {
 
 /// **In AS mode, a re-link revokes the grant it overwrites — at the real call site.** The token a
 /// re-link overwrites may be live (a user who completes two outstanding link URLs supersedes the
-/// grant the first one stored), and once overwritten nothing could revoke it. The callback revokes it, in its own transaction,
-/// before `store_grant`.
+/// grant the first one stored), and once overwritten nothing could revoke it. The confirmation revokes it, in its own
+/// transaction, before `store_grant`.
 ///
 /// Why this bites where the unit test cannot: the unit test calls `revoke_superseded_grant` alone.
 /// This one fails if the call is deleted, if it is passed the wrong mode, or if it is moved after

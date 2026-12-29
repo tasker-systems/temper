@@ -11,7 +11,8 @@ encrypted grant are written only by `POST` to the same path, from that page's **
 **Cancel** links nothing and ends the attempt.
 
 The post is accepted only with an `Origin` equal to that of `PUBLIC_BASE_URL`, only with the sealed
-form the page carried, once, and within 10 minutes. Any other post gets one `403` page. The sign-in's
+form the page carried, once, and within 10 minutes. A post that did not come from the page gets one
+`403` page, and an answer to a page already answered or expired gets a `409` page. The sign-in's
 tokens wait inside the sealed form and are not stored before the confirmation. The callback's pages
 are sent with `Cache-Control: no-store`.
 

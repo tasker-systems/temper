@@ -78,8 +78,8 @@ a stray click does not mint an account or confer team reach.
 Signing in does not link anything. When the browser returns from the identity
 provider, Temper shows a page that names both sides and asks:
 
-- the Slack workspace and user, by the names the agent sent. A Slack user chooses
-  their own display name, and the page says so;
+- the Slack workspace `@temper` belongs to and the Slack user, by the names the
+  agent sent. A Slack user chooses their own display name, and the page says so;
 - the Slack account ID, the whole principal, which Slack assigns and nobody can
   choose. Its last part is the member ID each person can copy from their own
   Slack profile;
@@ -94,10 +94,10 @@ The answer is a form post that Temper accepts only:
 - **from its own origin.** The `Origin` header must be that of `PUBLIC_BASE_URL`;
   a missing one is refused;
 - **from the browser that was shown the page.** The page carries the finished
-  sign-in, sealed under the vault key. Knowing the callback URL or its `state` is
-  not enough, because each opens a page once;
-- **once, within 10 minutes.** Answering deletes the attempt, and a disconnect of
-  the same principal ends it too.
+  sign-in, sealed under the vault key. Once the browser has opened the callback
+  URL, knowing that URL or its `state` is not enough: it opens a page only once;
+- **once, within 10 minutes.** Answering ends the attempt, and so does a disconnect
+  of the same principal, even one that runs at the same moment.
 
 The tokens from the sign-in wait only inside that sealed page. They are never in a
 URL, a log, or the database, so a page nobody answers leaves no credential

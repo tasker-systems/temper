@@ -133,6 +133,11 @@ pub async fn confirm(
             *page.status_mut() = StatusCode::FORBIDDEN;
             page
         }
+        Err(NotConfirmed::AttemptOver) => {
+            let mut page = attempt_over_page();
+            *page.status_mut() = StatusCode::CONFLICT;
+            page
+        }
         Err(NotConfirmed::Failed(message)) => not_connected_page(&message),
     }
 }
@@ -163,10 +168,13 @@ enum Decision {
 
 /// Why an answer did not complete.
 enum NotConfirmed {
-    /// Not an answer this instance is waiting for: another origin or none, a form it did not seal,
-    /// an attempt already answered or expired, or no account linking here. One answer for all of
-    /// them, so it tells nobody which. The log says.
+    /// Not an answer from this instance's page: another origin or none, a form it did not seal, or
+    /// no account linking here. One answer for all of them, so it tells nobody which. The log says.
     Refused,
+    /// The page is this instance's own, and its attempt was already answered, has expired, or was
+    /// ended by a disconnect. Only a holder of the sealed form gets here. It may well be linked: a
+    /// second press of Connect lands here after the first one worked.
+    AttemptOver,
     /// The answer counted, and the link still could not be made. A user-actionable sentence.
     Failed(String),
 }
@@ -300,8 +308,9 @@ fn is_from_own_origin(headers: &HeaderMap, public_base_url: &str) -> bool {
 /// 1. the form was posted by this instance's own page ([`is_from_own_origin`]);
 /// 2. it carries a [`PendingLink`] this instance sealed, which only the browser that was shown the
 ///    page has;
-/// 3. the attempt is still waiting ([`slack_link_service::settle_intent`]), which this answer ends;
-/// 4. the sign-in still resolves to a profile that may link.
+/// 3. the sign-in still resolves to a profile that may link;
+/// 4. the attempt is still waiting ([`slack_link_service::settle_intent`]), which this answer ends in
+///    the transaction that writes the link.
 ///
 /// No cookie takes part: the website's reverse proxy forwards none.
 async fn run_confirm(
@@ -313,8 +322,6 @@ async fn run_confirm(
         tracing::warn!(why, "slack link: answer refused");
         NotConfirmed::Refused
     };
-    let went_wrong =
-        || NotConfirmed::Failed("Something went wrong. Mention @temper again to retry.".into());
 
     let cfg = state
         .config
@@ -330,12 +337,18 @@ async fn run_confirm(
     let pending = PendingLink::open(&cfg.vault_key, &form.pending)
         .ok_or_else(|| refuse("not a form this instance sealed"))?;
 
-    let slack_principal_id = slack_link_service::settle_intent(&state.pool, &pending.state_nonce)
-        .await
-        .map_err(|_| went_wrong())?
-        .ok_or_else(|| refuse("already answered, expired or disconnected"))?;
+    let over = || {
+        tracing::warn!("slack link: answer refused (already answered, expired or disconnected)");
+        NotConfirmed::AttemptOver
+    };
 
     if form.decision == Decision::Cancel {
+        slack_link_service::settle_intent(&state.pool, &pending.state_nonce)
+            .await
+            .map_err(|_| {
+                NotConfirmed::Failed("Something went wrong. Mention @temper again to retry.".into())
+            })?
+            .ok_or_else(over)?;
         if let Some(refresh_token) = &pending.refresh_token {
             // The attempt is already over, so a failure here is the operator's and not the page's.
             if let Err(e) = slack_disconnect_service::revoke_cancelled_grant(
@@ -363,15 +376,15 @@ async fn run_confirm(
             )
         })?;
 
-    // The identity row and the sealed grant are one write, owned by the service command: it opens
-    // the transaction, and this handler renders what it did. Why they are one transaction, and
+    // Ending the attempt, the identity row and the sealed grant are one write, owned by the service
+    // command: it opens the transaction, and this handler renders what it did. Why they are one transaction, and
     // the order the writes run in, are documented on `slack_link_complete_service`.
     let outcome = slack_link_complete_service::complete_link(
         &state.pool,
         &cfg.vault_key,
         state.config.auth.mode,
         &profile,
-        &slack_principal_id,
+        &pending.state_nonce,
         slack_link_complete_service::LinkGrant {
             refresh_token: pending.refresh_token.as_deref(),
             access_token: &pending.access_token,
@@ -392,6 +405,7 @@ async fn run_confirm(
 
     match outcome {
         slack_link_complete_service::CompleteLinkOutcome::Linked => {}
+        slack_link_complete_service::CompleteLinkOutcome::AttemptOver => return Err(over()),
         slack_link_complete_service::CompleteLinkOutcome::AlreadyLinkedToAnotherProfile => {
             tracing::warn!(
                 profile_id = %profile.profile().id,
@@ -634,7 +648,7 @@ const TEMPLATE: &str = r##"<!DOCTYPE html>
   .body + .body, .facts + .body, form, form + .body { margin-top: 1.05rem; }
   .facts { margin: 0; font-family: var(--serif); line-height: 1.6; }
   .facts dt { font-family: var(--mono); font-size: 0.7rem; color: var(--chalk); margin-top: 0.8rem; }
-  .facts dd { margin: 0; color: var(--parchment); overflow-wrap: anywhere; }
+  .facts dd { margin: 0; color: var(--parchment); overflow-wrap: anywhere; overflow: hidden; }
   .facts code { font-family: var(--mono); font-size: 0.9rem; }
   .note { font-size: 0.85rem; color: var(--chalk); }
   .warning { border: 1px solid var(--temper-blue); padding: 0.8rem 1rem; color: var(--parchment); }
@@ -723,7 +737,8 @@ fn confirm_page(ask: &ConfirmAsk) -> Response {
     let slug = html_escape(&ask.slug);
     let body = format!(
         "<dl class=\"facts\">\
-         <dt>Slack workspace</dt><dd><bdi>{workspace}</bdi></dd>\
+         <dt>Slack workspace</dt><dd><bdi>{workspace}</bdi>\
+         <div class=\"note\">The workspace this @temper belongs to.</div></dd>\
          <dt>Slack user</dt><dd><bdi>{user}</bdi>\
          <div class=\"note\">Slack users choose this name themselves.</div></dd>\
          <dt>Slack account ID</dt><dd><code>{principal}</code>\
@@ -799,6 +814,17 @@ fn connected_pending_page(slug: &str, reason: &str) -> Response {
         html_escape(reason),
     );
     render("temper · Slack", "Almost <em>there</em>.", &body)
+}
+
+/// Shown for an answer to a page that is no longer waiting for one. It does not say "not connected",
+/// because an earlier answer may have connected the account.
+fn attempt_over_page() -> Response {
+    render(
+        "temper · Slack",
+        "Already <em>answered</em>.",
+        "<p class=\"body\">This page was already answered, or it has expired. If you pressed \
+         Connect, mention @temper in Slack to see whether you are connected.</p>",
+    )
 }
 
 /// Shown for every non-success outcome. `message` is one of this flow's user-actionable
@@ -971,6 +997,7 @@ mod tests {
             .await,
             body_html(not_connected_page("That link has expired.")).await,
             body_html(cancelled_page()).await,
+            body_html(attempt_over_page()).await,
             body_html(confirm_page(&an_ask())).await,
         ] {
             assert!(

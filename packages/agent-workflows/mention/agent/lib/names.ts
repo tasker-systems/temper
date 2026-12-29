@@ -6,8 +6,10 @@
  * names come from here, alongside the signed link-state and mint calls.
  *
  * **Best effort, always.** Every field is optional to temper, whose page shows the principal id
- * whatever arrives. A name that cannot be read in time is left out; it never delays or fails a
- * mention, and nothing here throws.
+ * whatever arrives. A name that cannot be read in time is left out, and nothing here throws.
+ *
+ * Every mention asks, because only temper knows whether the reply will need the names. So answers
+ * are kept for a while per instance, refusals included, and a user's later mentions wait for nothing.
  *
  * eve can also resolve users itself (`messageContext.users`), but that puts names into the model's
  * context, which this needs nothing of.
@@ -26,20 +28,25 @@ export interface SlackRequester {
 }
 
 /** How long a mention waits for its names. */
-export const NAMES_TIMEOUT_MS = 2_000;
+export const NAMES_TIMEOUT_MS = 1_000;
+
+/** How long an answer is kept, and how long the lack of one is. */
+export const KEEP_MS = 60 * 60_000;
+export const KEEP_MISS_MS = 5 * 60_000;
+
+/** The most answers one instance keeps. Past it, it starts again. */
+const MAX_KEPT = 1_000;
 
 interface Workspace {
-  readonly teamId: string;
   readonly name?: string;
   readonly host?: string;
 }
 
-/** The installed workspace. One deployment serves exactly one, so one answer lasts the instance. */
-let installed: Workspace | undefined;
+const kept = new Map<string, { readonly value: unknown; readonly until: number }>();
 
-/** For tests: forget the installed workspace. */
-export function forgetWorkspace(): void {
-  installed = undefined;
+/** For tests: forget every kept answer. */
+export function forgetNames(): void {
+  kept.clear();
 }
 
 function text(value: unknown): string | undefined {
@@ -56,12 +63,8 @@ function hostOf(url: unknown): string | undefined {
 
 /** `auth.test` needs no scope: it describes the bot token's own workspace. */
 async function workspace(slack: SlackRequester): Promise<Workspace | undefined> {
-  if (installed) return installed;
   const res = (await slack.request("auth.test", {})) as Record<string, unknown>;
-  const teamId = text(res.team_id);
-  if (res.ok !== true || !teamId) return undefined;
-  installed = { teamId, name: text(res.team), host: hostOf(res.url) };
-  return installed;
+  return res.ok === true ? { name: text(res.team), host: hostOf(res.url) } : undefined;
 }
 
 /** `users.info` needs the `users:read` scope. Without it Slack answers `ok: false`: no name. */
@@ -74,39 +77,37 @@ async function userName(slack: SlackRequester, userId: string): Promise<string |
   );
 }
 
-/** The lookup's answer, or `undefined` if it fails or outlasts {@link NAMES_TIMEOUT_MS}. */
-async function inTime<T>(lookup: Promise<T | undefined>): Promise<T | undefined> {
+/** The kept answer for `key`, or `lookup`'s: `undefined` if it fails or outlasts the timeout. */
+async function keep<T>(key: string, lookup: () => Promise<T | undefined>): Promise<T | undefined> {
+  const hit = kept.get(key);
+  if (hit && Date.now() < hit.until) return hit.value as T | undefined;
+
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<undefined>((resolve) => {
     timer = setTimeout(() => resolve(undefined), NAMES_TIMEOUT_MS);
   });
-  try {
-    return await Promise.race([lookup.catch(() => undefined), late]);
-  } finally {
-    clearTimeout(timer);
-  }
+  const value = await Promise.race([lookup().catch(() => undefined), late]);
+  clearTimeout(timer);
+
+  if (kept.size >= MAX_KEPT) kept.clear();
+  kept.set(key, { value, until: Date.now() + (value === undefined ? KEEP_MISS_MS : KEEP_MS) });
+  return value;
 }
 
 /**
  * Look up the names for one mention.
  *
- * `teamId` is the message's team. The installed workspace is named only when the user belongs to
- * it: in a channel shared between workspaces a user from the other one also reaches this agent, and
- * naming ours beside their account would be wrong.
+ * The workspace is the one this agent is installed in, and temper's page labels it that way: in a
+ * channel shared between workspaces, a user from another one also reaches this agent.
  */
-export async function lookupNames(
-  slack: SlackRequester,
-  userId: string,
-  teamId: unknown,
-): Promise<SlackNames> {
+export async function lookupNames(slack: SlackRequester, userId: string): Promise<SlackNames> {
   const [user, team] = await Promise.all([
-    inTime(userName(slack, userId)),
-    inTime(workspace(slack)),
+    keep(`user:${userId}`, () => userName(slack, userId)),
+    keep("workspace", () => workspace(slack)),
   ]);
-  const theirs = team && team.teamId === teamId ? team : undefined;
   return {
     ...(user && { slack_user_name: user }),
-    ...(theirs?.name && { slack_workspace_name: theirs.name }),
-    ...(theirs?.host && { slack_workspace_host: theirs.host }),
+    ...(team?.name && { slack_workspace_name: team.name }),
+    ...(team?.host && { slack_workspace_host: team.host }),
   };
 }

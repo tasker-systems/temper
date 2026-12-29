@@ -148,6 +148,7 @@ fn display_names_are_cleaned() {
     assert_eq!(clean("Da\u{202e}na\u{200b}\u{0}").as_deref(), Some("Dana"));
     assert_eq!(clean("José 日本").as_deref(), Some("José 日本"));
     assert_eq!(clean(" \u{200b} "), None);
+    assert_eq!(clean("\u{3164}\u{2800}\u{115f}"), None);
     assert_eq!(clean(&"é".repeat(500)).unwrap().chars().count(), 80);
 }
 

@@ -120,8 +120,8 @@ export default slackChannel({
     // an error reply to a bot is how mention loops start.
     if (decision.kind === "rejected") return null;
 
-    // The link challenge is a CREDENTIAL: whoever opens it binds their temper identity to
-    // this Slack principal. So it goes to the mentioning user ONLY — never `thread.post`,
+    // The link challenge is a CREDENTIAL: whoever opens it is asked to connect their temper
+    // profile to this Slack principal. So it goes to the mentioning user ONLY — never `thread.post`,
     // which is public. The user id comes from `attributes.user_id`; NEVER from parsing
     // principalId, which has 2-4 segments.
     const userId = decision.auth.attributes.user_id;
@@ -137,8 +137,8 @@ export default slackChannel({
     }
 
     try {
-      // For the page a connect link leads to. Never fails, and never waits long.
-      const names = await lookupNames(ctx.slack, userId, decision.auth.attributes.team_id);
+      // For the page a connect link leads to. Best effort and bounded; see `names.ts`.
+      const names = await lookupNames(ctx.slack, userId);
 
       // Ask what to SAY, not for a URL. A linked user gets no challenge and mints no intent;
       // asking for a URL unconditionally is what re-prompted linked users forever.

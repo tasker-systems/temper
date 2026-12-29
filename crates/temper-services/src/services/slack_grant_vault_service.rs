@@ -368,8 +368,8 @@ async fn stamp_fingerprint(
     Ok(())
 }
 
-/// Seal a freshly obtained grant for its principal. Called at T2's callback seam once the
-/// directory row is written.
+/// Seal a freshly obtained grant for its principal. Called when a person confirms a link,
+/// once the directory row is written.
 ///
 /// Upsert on the principal: re-linking (a fresh consent) replaces the stored grant with the new
 /// one and **clears any prior revocation** — a new consent is a new, working grant, so a user who
@@ -377,10 +377,10 @@ async fn stamp_fingerprint(
 /// profile (T2's guarantee), so `profile_id` is re-stamped defensively but does not move.
 ///
 /// The overwritten refresh token's plaintext is gone after this write, so nothing can revoke it
-/// later. The link callback calls `slack_disconnect_service::revoke_superseded_grant` first, which
+/// later. `slack_link_complete_service` calls `slack_disconnect_service::revoke_superseded_grant` first, which
 /// revokes it in AS mode and deliberately leaves it in ExternalIdp mode (see that function).
 ///
-/// **Takes `&mut PgConnection`, not a pool, so the callback can run this in the SAME transaction
+/// **Takes `&mut PgConnection`, not a pool, so the confirmation can run this in the SAME transaction
 /// as [`slack_link_service::link_slack_principal`].** These two writes used to be independent
 /// autocommits, and the gap between them was not benign: process death after the directory row
 /// committed and before the vault row did left the user LINKED with a refresh token that existed
