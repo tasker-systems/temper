@@ -22,11 +22,17 @@ export type RefreshOutcome =
 /**
  * How long an answer is reused after it arrives. A request sent before the browser received the
  * renewed cookie still carries the spent token, and presenting that again would be refused.
+ *
+ * Ten seconds, no longer than the default window in which temper's authorization server takes a
+ * spent token for a client's retry (`AS_REFRESH_REPLAY_GRACE_SECONDS`). A token that comes back
+ * later than that is for the provider to judge, not for this instance to answer.
  */
-export const REUSE_MS = 30_000;
+export const REUSE_MS = 10_000;
 
 interface Refresh {
 	outcome: Promise<RefreshOutcome>;
+	/** The key of the refresh token the answer brought, once it has arrived with one. */
+	renewedKey?: string;
 	/** When the answer stops being reused, in Unix milliseconds. Never, while it is awaited. */
 	reuseUntil: number;
 }
@@ -37,13 +43,17 @@ interface Refresh {
  */
 const refreshes = new Map<string, Refresh>();
 
+function keyOf(refreshToken: string): string {
+	return createHash('sha256').update(refreshToken).digest('base64url');
+}
+
 export function refreshOnce(refreshToken: string): Promise<RefreshOutcome> {
 	// Swept here rather than by a timer: a suspended instance runs its timers late.
 	for (const [key, { reuseUntil }] of refreshes) {
 		if (reuseUntil <= Date.now()) refreshes.delete(key);
 	}
 
-	const key = createHash('sha256').update(refreshToken).digest('base64url');
+	const key = keyOf(refreshToken);
 	const known = refreshes.get(key);
 	if (known) return known.outcome;
 
@@ -52,11 +62,26 @@ export function refreshOnce(refreshToken: string): Promise<RefreshOutcome> {
 		outcome: attempt(refreshToken).then((outcome) => {
 			// An unavailable provider is asked again by the next request.
 			refresh.reuseUntil = outcome.kind === 'unavailable' ? 0 : Date.now() + REUSE_MS;
+			if (outcome.kind === 'refreshed' && outcome.tokens.refresh_token) {
+				refresh.renewedKey = keyOf(outcome.tokens.refresh_token);
+			}
 			return outcome;
 		}),
 	};
 	refreshes.set(key, refresh);
 	return refresh.outcome;
+}
+
+/**
+ * Stop reusing any answer that was given for this refresh token or that brought it, one still
+ * awaited included. Called at sign-out: a later request holding a copy of the session is then
+ * answered by the provider. Requests already waiting still get their answer.
+ */
+export function forgetRefreshes(refreshToken: string): void {
+	const ended = keyOf(refreshToken);
+	for (const [key, { renewedKey }] of refreshes) {
+		if (key === ended || renewedKey === ended) refreshes.delete(key);
+	}
 }
 
 /** Never rejects: a refusal and a failure are answers. */

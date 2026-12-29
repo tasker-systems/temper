@@ -3,9 +3,10 @@
  *
  * A GET shows a sign-out button and signs nobody out, so a cross-site link, image or prefetch
  * cannot end a session. The POST runs behind the UI's origin guard (`hooks.server.ts`, see
- * `$lib/server/csrf`). It signs the browser out whatever else happens (`signOut`), asks the provider to
- * end the session's refresh chain when the provider advertises that (`endRefreshChain`), and
- * hands the page the provider's RP-initiated logout address to continue to, which brings the
+ * `$lib/server/csrf`). It signs the browser out whatever else happens (`signOut`), stops this
+ * instance reusing a refresh of the session (`forgetRefreshes`), asks the provider to end the
+ * session's refresh chain when the provider advertises that (`endRefreshChain`), and hands the page
+ * the provider's RP-initiated logout address to continue to, which brings the
  * browser back to APP_URL — that address must be registered with the provider as a post-logout
  * redirect (`AS_POST_LOGOUT_REDIRECTS` on temper's own authorization server, Allowed Logout URLs
  * on Auth0).
@@ -21,6 +22,7 @@
 
 import { APP_BASE_URL, endRefreshChain, logoutUrl } from '$lib/server/oidc';
 import { readSession, signOut } from '$lib/server/session';
+import { forgetRefreshes } from '$lib/server/session-refresh';
 import type { Actions, PageServerLoad } from './$types';
 
 /** The longest sign-out waits on the provider, all of its calls together. */
@@ -52,6 +54,7 @@ export const actions: Actions = {
 	default: async ({ cookies }) => {
 		const session = await readSession(cookies);
 		signOut(cookies, session);
+		if (session?.refreshToken) forgetRefreshes(session.refreshToken);
 		const budget = providerBudget();
 		try {
 			return { continueTo: await askProvider(session?.refreshToken ?? null, budget) };

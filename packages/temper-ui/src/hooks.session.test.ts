@@ -82,6 +82,7 @@ async function instance() {
 	vi.resetModules();
 	const { handle } = await import('./hooks.server');
 	const session = await import('$lib/server/session');
+	const { actions } = await import('./routes/auth/logout/+page.server');
 	const start = (browser: Browser, path = '/vault', routeId = '/(app)/vault') => {
 		const { cookies, land, changes } = browser.send();
 		const url = new URL(`https://app.test${path}`);
@@ -100,6 +101,12 @@ async function instance() {
 			const locals = await request.done;
 			request.land();
 			return { locals, changes: request.changes };
+		},
+		/** The sign-out button, pressed and its response landed. */
+		signOut: async (browser: Browser) => {
+			const { cookies, land } = browser.send();
+			await actions.default({ cookies } as unknown as Parameters<typeof actions.default>[0]);
+			land();
 		},
 		signIn: async (browser: Browser, over: Partial<SessionData> = {}) => {
 			const { cookies, land } = browser.send();
@@ -259,10 +266,10 @@ describe('requests that refresh at the same time', () => {
 		const server = await instance();
 		await server.signIn(browser, left(-10));
 		await server.start(browser).done;
-		vi.setSystemTime((START + 29) * 1000);
+		vi.setSystemTime((START + 9) * 1000);
 		expect((await server.start(browser).done).accessToken).toBe('access-for-rt+');
 		expect(presented).toEqual(['rt']);
-		vi.setSystemTime((START + 60) * 1000);
+		vi.setSystemTime((START + 11) * 1000);
 		await server.start(browser).done;
 		expect(presented).toEqual(['rt', 'rt']);
 	});
@@ -330,6 +337,49 @@ describe('signing out', () => {
 			signedInAt: START,
 		});
 		expect((await laterVisit()).user).not.toBeNull();
+	});
+
+	// A request with a copy of the session's cookie, and no record of the sign-out, is answered by the
+	// provider and not from this instance's memory.
+	it.each<[string, 'in flight' | 'answered' | 'landed']>([
+		['still in flight', 'in flight'],
+		['answered, its cookie not yet landed', 'answered'],
+		['whose renewed cookie the browser holds', 'landed'],
+	])('stops the reuse of a refresh %s', async (_what, progress) => {
+		const server = await instance();
+		await server.signIn(browser, left(-10));
+		const copy = new Browser();
+		for (const [name, value] of browser.jar) copy.jar.set(name, value);
+		let answer = () => {};
+		if (progress === 'in flight') {
+			gate = new Promise((resolve) => {
+				answer = resolve;
+			});
+		}
+		const refreshing = server.start(browser);
+		if (progress === 'in flight') await vi.waitFor(() => expect(presented).toEqual(['rt']));
+		else await refreshing.done;
+		if (progress === 'landed') refreshing.land();
+
+		await server.signOut(browser);
+		const late = server.start(copy);
+		answer();
+		// The request that was waiting is still answered.
+		expect((await refreshing.done).accessToken).toBe('access-for-rt+');
+		expect(await late.done).toMatchObject({ user: null, accessToken: null });
+		expect(presented).toEqual(['rt', 'rt']);
+	});
+
+	it("leaves other sessions' shared refreshes alone", async () => {
+		live.add('other');
+		const server = await instance();
+		const otherBrowser = new Browser();
+		await server.signIn(browser, left(-10));
+		await server.signIn(otherBrowser, { ...sessionFor('other'), ...left(-10) });
+		await server.start(otherBrowser).done;
+		await server.signOut(browser);
+		expect((await server.start(otherBrowser).done).accessToken).toBe('access-for-other+');
+		expect(presented).toEqual(['other']);
 	});
 
 	it('does not refresh the session it is ending', async () => {
