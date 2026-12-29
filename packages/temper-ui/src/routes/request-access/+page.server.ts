@@ -17,7 +17,7 @@
 
 import { fail, redirect } from '@sveltejs/kit';
 import { ARRIVAL } from '$lib/first-view';
-import { requireAccount, signInProblemMessage } from '$lib/server/account';
+import { requireAccount, signInProblem } from '$lib/server/account';
 import { ApiError, apiDelete, apiGet, apiPost } from '$lib/server/api';
 import type { JoinRequest, PublicSystemSettings } from '$lib/types';
 import type { Actions, PageServerLoad } from './$types';
@@ -51,8 +51,8 @@ export const actions: Actions = {
 		const message = (form.get('message') ?? '').toString().trim();
 
 		if (!locals.accessToken) {
-			const problem = signInProblemMessage(locals);
-			if (problem) return fail(503, { error: problem, message });
+			const problem = signInProblem(locals);
+			if (problem) return fail(problem.status, { error: problem.message, message });
 			throw redirect(303, '/auth/login?returnTo=/request-access');
 		}
 
@@ -86,8 +86,8 @@ export const actions: Actions = {
 
 	withdraw: async ({ locals }) => {
 		if (!locals.accessToken) {
-			const problem = signInProblemMessage(locals);
-			if (problem) return fail(503, { error: problem });
+			const problem = signInProblem(locals);
+			if (problem) return fail(problem.status, { error: problem.message });
 			throw redirect(303, '/auth/login?returnTo=/request-access');
 		}
 

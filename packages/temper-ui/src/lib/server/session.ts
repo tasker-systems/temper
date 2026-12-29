@@ -12,12 +12,13 @@
  * entitlements current. The cookie's job is just to remember "who is this
  * person" between requests.
  *
- * Responses can reach the browser in any order, so a response that ends a session never deletes the
- * session cookie: the deletion could land after a newer cookie and take that one with it. Instead
- * it names, in a cookie of its own, exactly what ended (`endSession`, `signOut`), and a session so
- * named is not used again. A newer session is never the one named. (A renewed cookie can still land
- * after the person signed out AND signed in again. It replaces the new session, and because it is one
- * signed out of, the person has to sign in once more.)
+ * Responses can reach the browser in any order, so no response but a sign-out deletes the session
+ * cookie: the deletion could land after a newer cookie and take that one with it. Instead a
+ * response that ends a session, a sign-out included, names, in a cookie of its own, exactly what
+ * ended (`endSession`, `signOut`), and a session so named is not used again. A newer session is
+ * never the one named. (A renewed cookie can still land after the person signed out AND signed in
+ * again. It replaces the new session, and because it is one signed out of, the person has to sign
+ * in once more.)
  */
 
 import { createHash } from 'node:crypto';

@@ -164,7 +164,11 @@ const EXPIRY_MARGIN_SECONDS = 5;
  */
 const FRESH_SIGN_IN_SECONDS = 5 * 60;
 
-/** What `/api/profile` answers, with status 401, when it could not do its part of the check. */
+/**
+ * What `/api/profile` answers, with status 401, when it could not do its part of the check. The
+ * words are the API's own: `UNAVAILABLE_MESSAGE` in `temper-services`' `error`, and the email
+ * lookup's in its `auth::email`.
+ */
 const API_CHECK_FAILED = new Set<unknown>([
 	'Unauthorized: Authentication service unavailable',
 	'Unauthorized: Token missing email claim and userinfo lookup failed',

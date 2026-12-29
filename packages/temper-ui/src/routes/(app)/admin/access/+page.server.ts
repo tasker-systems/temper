@@ -14,7 +14,7 @@
  */
 
 import { error, fail, redirect } from '@sveltejs/kit';
-import { requireAccount, signInProblemMessage } from '$lib/server/account';
+import { requireAccount, signInProblem } from '$lib/server/account';
 import { ApiError, apiGet, apiPatch } from '$lib/server/api';
 import type { JoinRequest, JoinRequestWithProfile } from '$lib/types';
 import type { Actions, PageServerLoad } from './$types';
@@ -54,8 +54,8 @@ export const actions: Actions = {
 		const form = await request.formData();
 		const id = (form.get('id') ?? '').toString();
 		if (!id) return fail(400, { error: 'Missing request id' });
-		const problem = !locals.accessToken && signInProblemMessage(locals);
-		if (problem) return fail(503, { error: problem });
+		const problem = !locals.accessToken && signInProblem(locals);
+		if (problem) return fail(problem.status, { error: problem.message });
 
 		try {
 			await review(locals.accessToken, id, 'approved', null);
@@ -72,8 +72,8 @@ export const actions: Actions = {
 		const id = (form.get('id') ?? '').toString();
 		const note = (form.get('decision_note') ?? '').toString().trim();
 		if (!id) return fail(400, { error: 'Missing request id' });
-		const problem = !locals.accessToken && signInProblemMessage(locals);
-		if (problem) return fail(503, { error: problem });
+		const problem = !locals.accessToken && signInProblem(locals);
+		if (problem) return fail(problem.status, { error: problem.message });
 
 		try {
 			await review(locals.accessToken, id, 'rejected', note || null);
