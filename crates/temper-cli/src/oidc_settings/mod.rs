@@ -1,9 +1,10 @@
 //! Settings renderer for an instance on temper's own authorization server with an OpenID Connect
 //! upstream — pure core (no I/O), the OIDC sibling of `crate::saml`'s `render_env`.
 //!
-//! One [`OidcSettingsConfig`] derives every issuer-shaped value from one base URL, for the API
-//! project, the UI project and the steward's machine settings, plus the connector row. The result,
-//! a [`SettingsBundle`], is then held to [`check`]: the boot rules the API runs
+//! One [`OidcSettingsConfig`] derives every issuer-shaped value from one base URL, and the one
+//! address that must reach the API itself from the API's own origin. They make up the API project,
+//! the UI project and the steward's machine settings, plus the connector row. The result, a
+//! [`SettingsBundle`], is then held to [`check`]: the boot rules the API runs
 //! (`temper_auth::config::parse_auth_config`), the authorization server's per-client parsers (the
 //! twins in [`client_settings`]), and the agreements between projects that no single process can
 //! see. [`render_checked`] prints only a bundle that passes.
@@ -58,11 +59,14 @@ pub struct ConnectorConfig {
     pub verified_email_sub_prefixes: Vec<String>,
 }
 
-/// One run's inputs. Every issuer-shaped value is derived from `base_url`.
+/// One run's inputs. Every issuer-shaped value is derived from `base_url`, the public address.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OidcSettingsConfig {
     /// The instance's issuer, exactly as tokens will carry `iss` (a trailing slash is kept).
     pub base_url: String,
+    /// The API's own origin, which is not the public address when the website answers there: the
+    /// website forwards `/api`, `/mcp`, `/oauth` and `/.well-known` to the API, and not `/internal`.
+    pub api_origin: String,
     /// The UI's own origin. Defaults to the base URL without its trailing slash.
     pub app_url: Option<String>,
     /// `AUTH_PROVIDER_NAME`, which the connector's provider tag must equal.
@@ -95,7 +99,7 @@ pub struct Setting {
     pub value: String,
 }
 
-/// A setting listed by name only, with what the operator does with it.
+/// A setting listed by name only, or a command, with what the operator does with it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Named {
     pub name: &'static str,
@@ -189,7 +193,6 @@ fn refuse(setting: impl Into<String>, reason: impl Into<String>) -> SettingsRefu
 /// Every secret any project holds. [`check`] refuses a bundle that sets a value under one.
 pub const SECRET_NAMES: &[&str] = &[
     "AS_SIGNING_KEY_PKCS8",
-    "AS_SIGNING_KEY_PKCS8_NEXT",
     "INTERNAL_RECONCILE_SECRET",
     "AS_OIDC_CLIENT_SECRET",
     "MCP_PROXY_SECRET",
@@ -409,7 +412,10 @@ impl OidcSettingsConfig {
             api.push("AS_CLIENT_LIFETIMES", json(&lifetimes));
         }
         api.push("AS_POST_LOGOUT_REDIRECTS", json(&post_logout));
-        api.push("INTERNAL_RESOLVE_URL", format!("{origin}{RESOLVE_DOOR}"));
+        api.push(
+            "INTERNAL_RESOLVE_URL",
+            format!("{}{RESOLVE_DOOR}", self.api_origin.trim_end_matches('/')),
+        );
         if !self.retired_issuers.is_empty() {
             api.push("AUTH_RETIRED_ISSUERS", self.retired_issuers.join(","));
             api.on_rollback.push(Named {
@@ -418,6 +424,18 @@ impl OidcSettingsConfig {
                        AUTH_ISSUER again, and a retired issuer is never the current one",
             });
         }
+        if self.slack_link_client_id.is_some() {
+            api.on_rollback.push(Named {
+                name: "SLACK_LINK_CLIENT_ID",
+                note: "put back the client id registered with the previous provider: the Slack \
+                       link signs people in at AUTH_ISSUER as this client",
+            });
+        }
+        api.on_rollback.push(Named {
+            name: "temper auth login",
+            note: "sign in again through the previous provider before running any admin command: \
+                   once rolled back, the API refuses the tokens this authorization server issued",
+        });
         api.secrets = vec![
             Named {
                 name: "AS_SIGNING_KEY_PKCS8",
@@ -499,6 +517,10 @@ impl OidcSettingsConfig {
             note: "kept for rollback until retirement; each OIDC_* value takes precedence",
         })
         .collect();
+        ui.keep.push(Named {
+            name: "API_BASE_URL",
+            note: "the API's own origin, the same one INTERNAL_RESOLVE_URL is built on",
+        });
 
         ui
     }
@@ -626,6 +648,15 @@ fn as_clients(api: &ProjectSettings) -> Result<BTreeMap<String, Vec<String>>, Se
         }
     }
     Ok(clients)
+}
+
+/// Whether two absolute URLs name one host and port.
+fn same_host(a: &str, b: &str) -> bool {
+    let host = |raw: &str| {
+        let url = url::Url::parse(raw).ok()?;
+        Some((url.host_str()?.to_owned(), url.port_or_known_default()))
+    };
+    host(a).is_some_and(|a| Some(a) == host(b))
 }
 
 fn whole_seconds(
@@ -757,12 +788,14 @@ fn check_api(api: &ProjectSettings) -> Result<BTreeMap<String, Vec<String>>, Set
         ));
     }
     let resolve = exact(api, "INTERNAL_RESOLVE_URL")?;
-    let resolve_ok = url::Url::parse(resolve).is_ok_and(|u| {
-        is_https_or_loopback(&u)
-            && u.username().is_empty()
-            && u.password().is_none()
-            && u.path().ends_with(RESOLVE_DOOR)
-    });
+    // `is_token`, because a URL parser drops a newline inside the text, which would split the line.
+    let resolve_ok = is_token(resolve)
+        && url::Url::parse(resolve).is_ok_and(|u| {
+            is_https_or_loopback(&u)
+                && u.username().is_empty()
+                && u.password().is_none()
+                && u.path().ends_with(RESOLVE_DOOR)
+        });
     if !resolve_ok {
         return Err(refuse(
             "INTERNAL_RESOLVE_URL",
@@ -800,6 +833,15 @@ pub fn check(bundle: &SettingsBundle) -> Result<(), SettingsRefused> {
     let ui = &bundle.ui;
     let app_url = exact(ui, "APP_URL")?;
     origin_url("APP_URL", app_url, false)?;
+    if same_host(exact(api, "INTERNAL_RESOLVE_URL")?, app_url) {
+        return Err(refuse(
+            "INTERNAL_RESOLVE_URL",
+            "is on the website's host (APP_URL), and the website does not forward /internal, so \
+             the call would be answered 404 and refresh chains would have no owner. Give \
+             --api-origin the API's own origin, the value of the website's API_BASE_URL. If the \
+             API itself answers there, give the website's address as --app-url",
+        ));
+    }
     if exact(ui, "OIDC_ISSUER")? != issuer {
         return Err(refuse("OIDC_ISSUER", "differs from AS_ISSUER"));
     }
@@ -973,10 +1015,11 @@ fn render_project(out: &mut String, heading: &str, project: &ProjectSettings) {
     render_names(out, "On rollback:", &project.on_rollback);
 }
 
-/// The env bundle as text: `NAME=value` lines per project, names-only lists as comments, and the
-/// connector row as the `temper admin oidc set` command that writes it.
+/// The bundle as text: the connector row as the `temper admin oidc set` command that writes it, then
+/// `NAME=value` lines per project, with names-only lists as comments.
 pub fn render(bundle: &SettingsBundle) -> String {
     let mut out = String::new();
+    render_connector(&mut out, &bundle.connector);
     render_project(
         &mut out,
         "API project (temper-api + authorization server)",
@@ -988,7 +1031,12 @@ pub fn render(bundle: &SettingsBundle) -> String {
         "Steward project (machine settings)",
         &bundle.steward,
     );
-    let row = &bundle.connector;
+    out
+}
+
+/// The connector section, first because it is the one step that must be done before the API is
+/// promoted: afterwards nobody can sign in until it exists, and writing it needs a sign-in.
+fn render_connector(out: &mut String, row: &ConnectorRow) {
     let mut args = vec![
         "temper".to_owned(),
         "admin".to_owned(),
@@ -1009,10 +1057,14 @@ pub fn render(bundle: &SettingsBundle) -> String {
     if row.active {
         args.push("--active".to_owned());
     }
-    render_heading(&mut out, "Connector row (once the API is deployed)");
+    render_heading(out, "Connector row (first, before the API is promoted)");
+    out.push_str(
+        "# Run this signed in through the present provider, before the API is promoted with the\n\
+         # settings below. Once it is, sign-in fails until an active connector exists, and the\n\
+         # present provider's token is refused, so this command could no longer be run.\n",
+    );
     out.push_str(&shell_words::join(args));
     out.push('\n');
-    out
 }
 
 /// Derive, check and render: the text of a bundle that passes, or the refusal naming its setting.

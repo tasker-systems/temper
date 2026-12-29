@@ -1,12 +1,14 @@
 use super::*;
 
 const BASE: &str = "https://temper.example.org/";
+const API: &str = "https://api.temper.example.org";
 
-/// A made-up instance shaped like a cutover: the issuer keeps its trailing slash, the Slack link
-/// has its own client id, and the CLI, UI and Slack link carry their own lifetimes.
+/// A made-up instance shaped like a cutover: the website answers at the base URL and the API at
+/// its own origin, the issuer keeps its trailing slash, the Slack link has its own client id, and the CLI, UI and Slack link carry their own lifetimes.
 fn sample() -> OidcSettingsConfig {
     OidcSettingsConfig {
         base_url: BASE.to_owned(),
+        api_origin: API.to_owned(),
         app_url: None,
         provider_name: Some("example_idp".to_owned()),
         cli_client_id: "cli-0001".to_owned(),
@@ -93,7 +95,7 @@ fn the_sample_bundle_passes_and_derives_every_issuer_shaped_value_from_the_base(
         "AUTH_PROVIDER_NAME=example_idp",
         "MCP_CLIENT_ID=mcp-0003",
         "SLACK_LINK_CLIENT_ID=slack-0004",
-        "INTERNAL_RESOLVE_URL=https://temper.example.org/internal/principal/resolve",
+        "INTERNAL_RESOLVE_URL=https://api.temper.example.org/internal/principal/resolve",
         "AUTH_RETIRED_ISSUERS=https://tenant.example-idp.com/",
         "APP_URL=https://temper.example.org",
         "OIDC_ISSUER=https://temper.example.org/",
@@ -278,7 +280,7 @@ fn a_missing_resolve_door_is_refused() {
     );
     assert_eq!(
         refused_bundle(|b| *b.api.set_mut("INTERNAL_RESOLVE_URL").unwrap() =
-            "https://temper.example.org/internal/saml/reconcile".into()),
+            "https://api.temper.example.org/internal/saml/reconcile".into()),
         "INTERNAL_RESOLVE_URL"
     );
 }
@@ -501,14 +503,14 @@ fn api_values_outside_the_authorization_servers_bounds_are_refused() {
 fn a_resolve_door_refusal_gives_its_real_reason() {
     let refusal = refusal_reason(|b| {
         *b.api.set_mut("INTERNAL_RESOLVE_URL").unwrap() =
-            "https://temper.example.org/internal/principal/resolve ".into()
+            "https://api.temper.example.org/internal/principal/resolve ".into()
     });
     assert_eq!(refusal.setting, "INTERNAL_RESOLVE_URL");
     assert!(refusal.reason.contains("whitespace"), "{}", refusal.reason);
 
     let refusal = refusal_reason(|b| {
         *b.api.set_mut("INTERNAL_RESOLVE_URL").unwrap() =
-            "http://temper.example.org/internal/principal/resolve".into()
+            "http://api.temper.example.org/internal/principal/resolve".into()
     });
     assert!(refusal.reason.contains("loopback"), "{}", refusal.reason);
 }
@@ -547,7 +549,7 @@ fn a_provider_name_with_a_control_character_is_refused() {
 fn a_resolve_door_with_a_password_is_refused() {
     assert_eq!(
         refused_bundle(|b| *b.api.set_mut("INTERNAL_RESOLVE_URL").unwrap() =
-            "https://:pw@temper.example.org/internal/principal/resolve".into()),
+            "https://:pw@api.temper.example.org/internal/principal/resolve".into()),
         "INTERNAL_RESOLVE_URL"
     );
 }
@@ -567,4 +569,160 @@ fn a_further_client_may_not_reuse_a_first_party_id() {
         vec!["https://preview.example.org/auth/callback".into()],
     ));
     render_checked(&config).expect("a further client with its own id passes");
+}
+
+#[test]
+fn a_resolve_door_on_the_websites_host_is_refused() {
+    // The website forwards no /internal path, so each of these would be answered 404.
+    for api_origin in [
+        "https://temper.example.org",
+        "https://temper.example.org/",
+        "https://temper.example.org:443",
+        "https://TEMPER.example.org",
+    ] {
+        let config = OidcSettingsConfig {
+            api_origin: api_origin.into(),
+            ..sample()
+        };
+        let refusal = render_checked(&config).expect_err("refused");
+        assert_eq!(refusal.setting, "INTERNAL_RESOLVE_URL", "{api_origin}");
+        assert!(
+            refusal.reason.contains("--api-origin"),
+            "{}",
+            refusal.reason
+        );
+    }
+
+    // With the website elsewhere, the API may answer at the base URL.
+    let config = OidcSettingsConfig {
+        api_origin: "https://temper.example.org/".into(),
+        app_url: Some("https://app.temper.example.org".into()),
+        ..sample()
+    };
+    let text = render_checked(&config).expect("passes");
+    assert!(text.contains(
+        "\nINTERNAL_RESOLVE_URL=https://temper.example.org/internal/principal/resolve\n"
+    ));
+}
+
+#[test]
+fn an_api_origin_that_makes_no_usable_address_is_refused() {
+    for api_origin in [
+        "",
+        "api.temper.example.org",
+        "http://api.temper.example.org",
+        "https://api.temper.example.org\n",
+        "https://api.temper.example.org/?x",
+        "https://api.temper.example.org/#x",
+    ] {
+        let config = OidcSettingsConfig {
+            api_origin: api_origin.into(),
+            ..sample()
+        };
+        assert_eq!(
+            refused_setting(&config),
+            "INTERNAL_RESOLVE_URL",
+            "{api_origin:?}"
+        );
+    }
+}
+
+/// The path roots the website forwards to the API, read from its proxy's own source.
+fn proxied_roots() -> Vec<String> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../packages/temper-ui/src/lib/server/proxy.ts");
+    let source = std::fs::read_to_string(path).expect("the website's proxy source");
+    let list = source
+        .split_once("const PROXIED_ROOTS = [")
+        .and_then(|(_, rest)| rest.split_once(']'))
+        .expect("PROXIED_ROOTS is an array literal")
+        .0;
+    let roots: Vec<String> = list
+        .split(',')
+        .map(|r| r.trim().trim_matches('\'').to_owned())
+        .filter(|r| !r.is_empty())
+        .collect();
+    assert!(roots.iter().all(|r| r.starts_with('/')), "{roots:?}");
+    assert!(!roots.is_empty());
+    roots
+}
+
+#[test]
+fn every_address_rendered_on_the_public_host_is_one_the_website_answers() {
+    let roots = proxied_roots();
+    let bundle = sample().derive();
+    let mut paths = 0;
+    let settings = [&bundle.api, &bundle.ui, &bundle.steward]
+        .into_iter()
+        .flat_map(|project| &project.set);
+    for setting in settings {
+        for (at, _) in setting.value.match_indices(BASE) {
+            let path = setting.value[at + BASE.len() - 1..]
+                .split('"')
+                .next()
+                .expect("split yields one piece");
+            // The origin itself, and the website's own callback page.
+            if path == "/" || path == "/auth/callback" {
+                continue;
+            }
+            paths += 1;
+            assert!(
+                roots
+                    .iter()
+                    .any(|r| path.starts_with(&format!("{r}/")) || path == r),
+                "{} names {path}, which the website does not forward",
+                setting.name
+            );
+        }
+    }
+    assert!(paths >= 8, "the bundle renders public addresses: {paths}");
+}
+
+#[test]
+fn the_connector_command_comes_before_every_setting_and_says_why() {
+    let text = render_checked(&sample()).expect("passes");
+    let command = text.find("temper admin oidc set").expect("rendered");
+    let first_setting = text.find("AS_ISSUER=").expect("rendered");
+    assert!(command < first_setting, "{text}");
+    let section = &text[..command];
+    assert!(section.contains("before the API is promoted"), "{section}");
+    assert!(!text.contains("once the API is deployed"));
+}
+
+/// The names listed under the API project's "On rollback" heading.
+fn rollback_names(config: &OidcSettingsConfig) -> Vec<&'static str> {
+    let bundle = config.derive();
+    let names: Vec<&'static str> = bundle.api.on_rollback.iter().map(|n| n.name).collect();
+    let text = render(&bundle);
+    let listed = text.split_once("# On rollback:\n").expect("rendered").1;
+    for name in &names {
+        assert!(listed.contains(&format!("#   {name} — ")), "{listed}");
+    }
+    names
+}
+
+#[test]
+fn the_rollback_list_names_each_setting_to_change_and_the_sign_in() {
+    assert_eq!(
+        rollback_names(&sample()),
+        [
+            "AUTH_RETIRED_ISSUERS",
+            "SLACK_LINK_CLIENT_ID",
+            "temper auth login"
+        ]
+    );
+    let config = OidcSettingsConfig {
+        retired_issuers: vec![],
+        slack_link_client_id: None,
+        lifetimes: vec![],
+        ..sample()
+    };
+    assert_eq!(rollback_names(&config), ["temper auth login"]);
+}
+
+#[test]
+fn no_setting_is_named_that_nothing_reads() {
+    assert!(!SECRET_NAMES.contains(&"AS_SIGNING_KEY_PKCS8_NEXT"));
+    let text = render_checked(&sample()).expect("passes");
+    assert!(!text.contains("PKCS8_NEXT"));
 }
