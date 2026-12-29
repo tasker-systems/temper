@@ -156,6 +156,7 @@ describe("a value set with a trailing newline", () => {
   it("recognizes the shared MCP client id", async () => {
     const { upstreamPrompt } = await import("../../src/oidc/endpoints.js");
     vi.stubEnv("MCP_CLIENT_ID", "mcp-1\n");
+    vi.stubEnv("AS_CLIENTS", '{"mcp-1":["https://remote.example.com/callback"]}');
     const flow = { clientId: "mcp-1", redirectUri: "https://remote.example.com/callback" };
     expect(upstreamPrompt(flow as Parameters<typeof upstreamPrompt>[0])).toBe("login");
     // Any other client on the same address is told apart, so the setting was read as "mcp-1".

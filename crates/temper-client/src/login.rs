@@ -197,10 +197,29 @@ pub async fn login(config: &OAuthConfig, store: &dyn auth::TokenStore) -> Result
 const MAX_ERROR_CHARS: usize = 128;
 const MAX_DESCRIPTION_CHARS: usize = 512;
 
-/// Callback text as it may be shown in a terminal: without control characters, and at most `max`
-/// characters. Any page the browser opens can call the callback server, so its text is untrusted.
+/// Callback text as it may be shown in a terminal: without control characters or invisible and
+/// bidirectional format characters, and at most `max` characters. Any page the browser opens can
+/// call the callback server, so its text is untrusted.
 fn displayable(text: &str, max: usize) -> String {
-    text.chars().filter(|c| !c.is_control()).take(max).collect()
+    text.chars()
+        .filter(|c| !c.is_control() && !is_invisible_format(*c))
+        .take(max)
+        .collect()
+}
+
+/// Characters that show nothing themselves, or change the order the text around them is shown in.
+fn is_invisible_format(c: char) -> bool {
+    matches!(
+        c,
+        '\u{ad}'
+            | '\u{61c}'
+            | '\u{180e}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{feff}'
+            | '\u{e0000}'..='\u{e007f}'
+    )
 }
 
 /// Parsed outcome of an OAuth2 callback request's query string.
@@ -471,6 +490,37 @@ mod tests {
             shown.ends_with("OAuth error: access[2J_denied — café31mclosed"),
             "{shown:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_callback_error_is_shown_without_invisible_or_bidirectional_characters() {
+        let hidden = [
+            '\u{ad}',
+            '\u{61c}',
+            '\u{180e}',
+            '\u{200b}',
+            '\u{200f}',
+            '\u{2028}',
+            '\u{202e}',
+            '\u{2060}',
+            '\u{206f}',
+            '\u{feff}',
+            '\u{e0000}',
+            '\u{e007f}',
+        ];
+        for c in hidden {
+            // More of them than the limit, so they are dropped before the text is cut.
+            let run = c.to_string().repeat(MAX_ERROR_CHARS + 1);
+            let query = url::form_urlencoded::Serializer::new(String::new())
+                .append_pair("error", &format!("{run}access_denied"))
+                .append_pair("error_description", &format!("clo{c}sed"))
+                .finish();
+            let shown = callback_error(&query).await;
+            assert!(
+                shown.ends_with("OAuth error: access_denied — closed"),
+                "{shown:?}"
+            );
+        }
     }
 
     #[tokio::test]

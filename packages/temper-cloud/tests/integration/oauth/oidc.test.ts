@@ -15,7 +15,11 @@ import { logger } from "../../../src/logger.js";
 import { handleAuthorize, handleToken } from "../../../src/oauth/endpoints.js";
 import { bindCodeToFlow } from "../../../src/oauth/flow.js";
 import { getPublicJwks } from "../../../src/oauth/keys.js";
-import { handleOidcCallback, handleOidcLogin } from "../../../src/oidc/endpoints.js";
+import {
+  handleOidcCallback,
+  handleOidcLogin,
+  resetMissingMcpClientIdLog,
+} from "../../../src/oidc/endpoints.js";
 import { clearUpstreamCaches } from "../../../src/oidc/upstream.js";
 import { makeTestDb, truncateOauthTables } from "../helpers/oauth-db.js";
 
@@ -141,6 +145,11 @@ describe("OIDC upstream sign-in", () => {
       .filter((err): err is string => typeof err === "string");
   }
 
+  /** How many errors named `MCP_CLIENT_ID`. */
+  function loggedMcpClientId(): number {
+    return errorLog.mock.calls.filter((call) => String(call[1]).includes("MCP_CLIENT_ID")).length;
+  }
+
   async function signIdToken(claims: JWTPayload, opts?: { key?: KeyLike; alg?: string }) {
     return new SignJWT(claims)
       .setProtectedHeader({ alg: opts?.alg ?? "RS256", kid: UPSTREAM_KID })
@@ -239,6 +248,7 @@ describe("OIDC upstream sign-in", () => {
   beforeEach(async () => {
     await truncateOauthTables(sql);
     clearUpstreamCaches();
+    resetMissingMcpClientIdLog();
     jar = new Map();
     vi.stubEnv("AUTH_PROVIDER_NAME", PROVIDER);
     vi.stubEnv("AS_OIDC_CLIENT_SECRET", CLIENT_SECRET);
@@ -398,7 +408,8 @@ describe("OIDC upstream sign-in", () => {
 
     // The upstream is asked to prompt for a fresh sign-in only for the shared MCP client id on a
     // redirect that leaves the machine: a remote connector. Every other client keeps the upstream's
-    // session. While MCP_CLIENT_ID is unset, every redirect that leaves the machine is prompted.
+    // session. While MCP_CLIENT_ID names no client in AS_CLIENTS, every redirect that leaves the
+    // machine is prompted.
     const MCP_ID = "mcp-shared";
     const REMOTE_MCP = "https://connector.example.net/api/mcp/auth_callback";
     const LOOPBACK_MCP = "http://127.0.0.1:33418/callback";
@@ -429,6 +440,13 @@ describe("OIDC upstream sign-in", () => {
       ],
       ["the UI while MCP_CLIENT_ID is unset prompts", "temper-ui", UI_CALLBACK, undefined, true],
       ["the UI while MCP_CLIENT_ID is blank prompts", "temper-ui", UI_CALLBACK, " \n", true],
+      [
+        "the UI while MCP_CLIENT_ID is unregistered prompts",
+        "temper-ui",
+        UI_CALLBACK,
+        "typo",
+        true,
+      ],
       ["a loopback redirect while MCP_CLIENT_ID is unset", MCP_ID, LOOPBACK_MCP, undefined, false],
     ])(
       "asks the upstream to prompt only for a login that must be fresh: %s",
@@ -448,13 +466,25 @@ describe("OIDC upstream sign-in", () => {
         const { upstream } = await login(relayStateOf(auth));
         expect(upstream.searchParams.getAll("prompt")).toEqual(prompts ? ["login"] : []);
         expect(upstream.searchParams.getAll("max_age")).toEqual(prompts ? ["0"] : []);
-        // The setting is named in one error per login while it has no value, and never otherwise.
-        const named = errorLog.mock.calls.filter((call) =>
-          String(call[1]).includes("MCP_CLIENT_ID"),
-        );
-        expect(named).toHaveLength(mcpEnv?.trim() ? 0 : 1);
+        expect(loggedMcpClientId()).toBe(mcpEnv === MCP_ID ? 0 : 1);
       },
     );
+
+    it("names a missing MCP_CLIENT_ID in the log once, however many logins there are", async () => {
+      vi.stubEnv("MCP_CLIENT_ID", undefined as unknown as string);
+      await startSignIn();
+      await startSignIn();
+      expect(loggedMcpClientId()).toBe(1);
+    });
+
+    it("prompts when AS_CLIENTS cannot be read", async () => {
+      vi.stubEnv("AS_CLIENTS", JSON.stringify({ [MCP_ID]: [REMOTE_MCP] }));
+      const rs = relayStateOf(await handleAuthorize(authorizeRequest(MCP_ID, REMOTE_MCP), db));
+      vi.stubEnv("AS_CLIENTS", "{not json");
+      const { upstream } = await login(rs);
+      expect(upstream.searchParams.get("prompt")).toBe("login");
+      expect(loggedMcpClientId()).toBe(1);
+    });
   });
 
   describe("/oauth/oidc/callback", () => {
@@ -1110,7 +1140,7 @@ describe("OIDC upstream sign-in", () => {
 
       it("holds the website to it only while MCP_CLIENT_ID is unset", async () => {
         const UI = "https://ui.example.test/auth/callback";
-        vi.stubEnv("AS_CLIENTS", JSON.stringify({ ui: [UI] }));
+        vi.stubEnv("AS_CLIENTS", JSON.stringify({ ui: [UI], "mcp-shared": [REMOTE] }));
         const signIn = async (offset: number) => {
           stub.idToken = (n) => signIdToken({ ...goodClaims(n), auth_time: seconds() + offset });
           const { rs, code } = await startSignIn(authorizeRequest("ui", UI));

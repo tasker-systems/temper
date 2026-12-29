@@ -4,8 +4,8 @@
 import { createHash } from "node:crypto";
 import type { NeonClient } from "../db.js";
 import { logger } from "../logger.js";
-import { isLoopback } from "../oauth/clients.js";
-import { issuerUrl, optionalEnv } from "../oauth/env.js";
+import { isLoopback, sharedMcpClientId } from "../oauth/clients.js";
+import { issuerUrl } from "../oauth/env.js";
 import { bindCodeToFlow, CODE_TTL_SECONDS, NoPendingFlow } from "../oauth/flow.js";
 import { type MintedClaims, newOpaqueToken } from "../oauth/mint.js";
 import {
@@ -41,18 +41,18 @@ export function callbackUrl(): string {
 }
 
 /**
- * Whether the flow requires a fresh upstream sign-in. While `MCP_CLIENT_ID` is set, only for a flow
- * started by the shared MCP client id (`MCP_CLIENT_ID`) whose redirect is not an `http` loopback
- * address, which is a remote connector. The provider is asked for one (`prompt=login` and
- * `max_age=0`) rather than a session already open in that browser, and the callback refuses an
- * id_token that does not show it. Every other client, the MCP client on a loopback redirect
- * included, may use the provider's open session.
+ * Whether the flow requires a fresh upstream sign-in. While there is a shared MCP client id
+ * (`sharedMcpClientId`), only for a flow it started whose redirect is not an `http` loopback address,
+ * which is a remote connector. The provider is asked for one (`prompt=login` and `max_age=0`) rather
+ * than a session already open in that browser, and the callback refuses an id_token that does not
+ * show it. Every other client, the MCP client on a loopback redirect included, may use the
+ * provider's open session.
  *
- * While `MCP_CLIENT_ID` is unset, a remote connector cannot be told from any other client, so every
- * redirect that is not an `http` loopback address requires one.
+ * While there is none, a remote connector cannot be told from any other client, so every redirect
+ * that is not an `http` loopback address requires one.
  */
 export function upstreamPrompt(flow: FlowClient): "login" | undefined {
-  const mcpClientId = optionalEnv("MCP_CLIENT_ID");
+  const mcpClientId = sharedMcpClientId();
   if (mcpClientId && flow.clientId !== mcpClientId) {
     return undefined;
   }
@@ -63,6 +63,25 @@ export function upstreamPrompt(flow: FlowClient): "login" | undefined {
     return "login";
   }
   return isLoopback(redirect) ? undefined : "login";
+}
+
+let missingMcpClientIdLogged = false;
+
+/** Logs, once per server instance, that there is no shared MCP client id. */
+function logMissingMcpClientId(): void {
+  if (missingMcpClientIdLogged || sharedMcpClientId()) {
+    return;
+  }
+  missingMcpClientIdLogged = true;
+  logger.error(
+    {},
+    "OIDC login: MCP_CLIENT_ID is not set to a client id that AS_CLIENTS registers, so every sign-in whose redirect is not an http loopback address must be a fresh one",
+  );
+}
+
+/** Lets this instance log the missing MCP client id again. Tests use it; nothing else needs to. */
+export function resetMissingMcpClientIdLog(): void {
+  missingMcpClientIdLogged = false;
 }
 
 const messageOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
@@ -133,12 +152,7 @@ async function login(req: Request, db: NeonClient): Promise<Response> {
   if (!flow) {
     return failSignIn("expired", null);
   }
-  if (!optionalEnv("MCP_CLIENT_ID")) {
-    logger.error(
-      {},
-      "OIDC login: MCP_CLIENT_ID is not set, so every sign-in whose redirect is not an http loopback address must be a fresh one",
-    );
-  }
+  logMissingMcpClientId();
 
   let discovery: Awaited<ReturnType<typeof discover>>;
   try {
