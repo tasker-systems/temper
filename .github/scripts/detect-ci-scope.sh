@@ -333,6 +333,9 @@ RUST_INERT_ROOTS='^packages/temper-cloud/|^packages/temper-ui/|^packages/temper-
 #     coupling is stated and survives a change to that rule. Verified before the
 #     entry was added: a lone edit to policy/erasure/estate.toml produced
 #     DOCS_ONLY=false, SKIP_ALL=false, RUN_TEST_RUST=true.
+#   packages/temper-ui/src/lib/server/proxy.ts — temper-cli's settings-renderer
+#     tests read PROXIED_ROOTS out of it, to hold every address the renderer puts
+#     on the public host to one the website forwards.
 #   docs/reference/** — the committed projection of the BUILT CLI's `--help` tree
 #     (and, next to it, of TemperConfig). All `.md` under `docs/`, so it scoped as
 #     docs-only and turned rust-quality OFF — leaving a hand-edit to a GENERATED
@@ -360,7 +363,7 @@ RUST_INERT_ROOTS='^packages/temper-cloud/|^packages/temper-ui/|^packages/temper-
 # `assert_every_compiled_in_doc_is_vetoed` in test-detect-ci-scope.sh guards —
 # it derives the set from the source rather than trusting this list to stay
 # complete.
-RUST_COUPLED='^packages/temper-ui/src/lib/types/generated/|^packages/agent-workflows/mention/agent/generated/|^skills/|^openapi\.json$|^tests/contracts/|^crates/temper-cli/skill-content/|^scripts/install/containment-corpus\.txt$|^scripts/migration-declaration-corpus\.txt$|^policy/erasure/|^docs/reference/'
+RUST_COUPLED='^packages/temper-ui/src/lib/types/generated/|^packages/temper-ui/src/lib/server/proxy\.ts$|^packages/agent-workflows/mention/agent/generated/|^skills/|^openapi\.json$|^tests/contracts/|^crates/temper-cli/skill-content/|^scripts/install/containment-corpus\.txt$|^scripts/migration-declaration-corpus\.txt$|^policy/erasure/|^docs/reference/'
 
 HAS_RUST_COUPLED=false
 if changes_match "$RUST_COUPLED"; then

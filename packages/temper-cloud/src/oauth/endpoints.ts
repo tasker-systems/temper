@@ -15,7 +15,7 @@ import {
   validateAssertion,
 } from "../saml/sp.js";
 import { isRedirectUriAllowed, loadClientRegistry } from "./clients.js";
-import { requireEnv, servedAudiences } from "./env.js";
+import { optionalEnv, requireEnv, servedAudiences } from "./env.js";
 import {
   bindCodeToFlow,
   CODE_TTL_SECONDS,
@@ -120,7 +120,7 @@ const ROTATION_RETRY_AFTER_SECONDS = 2;
 
 /** Validated refresh-token TTL, read from AS_REFRESH_TTL_SECONDS (mirrors mint.ts's accessTtlSeconds). */
 function refreshTtlSeconds(): number {
-  const raw = process.env.AS_REFRESH_TTL_SECONDS;
+  const raw = optionalEnv("AS_REFRESH_TTL_SECONDS");
   if (!raw) {
     return DEFAULT_REFRESH_TTL_SECONDS;
   }
@@ -138,7 +138,7 @@ function refreshTtlSeconds(): number {
  * does not.
  */
 function refreshChainMaxSeconds(): number {
-  const raw = process.env.AS_REFRESH_CHAIN_MAX_SECONDS;
+  const raw = optionalEnv("AS_REFRESH_CHAIN_MAX_SECONDS");
   if (!raw) {
     return DEFAULT_REFRESH_CHAIN_MAX_SECONDS;
   }
@@ -209,7 +209,7 @@ function chainMaxSecondsFor(lifetimes: ClientLifetimeMap, clientId: string): num
  * outlives the deployment, which is why that one refuses instead of substituting.
  */
 function refreshReplayGraceSeconds(): number {
-  const raw = process.env.AS_REFRESH_REPLAY_GRACE_SECONDS;
+  const raw = optionalEnv("AS_REFRESH_REPLAY_GRACE_SECONDS");
   if (!raw) {
     return DEFAULT_REFRESH_REPLAY_GRACE_SECONDS;
   }
@@ -362,7 +362,7 @@ export async function handleAuthorize(req: Request, db: NeonClient): Promise<Res
   // chain's write-time check in `storeRefreshToken`, so the audience authorize accepts is the
   // audience a chain is allowed to carry, by construction.
   const requestedAudience = params.get("resource")?.trim() || params.get("audience")?.trim() || "";
-  let audience = requireEnv("AS_AUDIENCE").trim();
+  let audience = requireEnv("AS_AUDIENCE");
   if (requestedAudience) {
     if (!servedAudiences().includes(requestedAudience)) {
       return badRequest("requested resource is not served by this authorization server");

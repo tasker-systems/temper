@@ -29,6 +29,7 @@
  */
 
 import { loadClientRegistry } from "./clients.js";
+import { optionalEnv } from "./env.js";
 
 /**
  * Ceiling on any configured lifetime — ten years. Not a policy, a units check: anything above it
@@ -130,7 +131,7 @@ export function parseClientLifetimes(
  * allowlist stops new logins at authorize and leaves live sessions refreshing.
  */
 export function loadClientLifetimes(): ClientLifetimeMap {
-  const raw = process.env.AS_CLIENT_LIFETIMES;
+  const raw = optionalEnv("AS_CLIENT_LIFETIMES");
   if (!raw) {
     return {};
   }

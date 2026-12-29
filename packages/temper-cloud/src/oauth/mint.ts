@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { SignJWT } from "jose";
-import { requireEnv } from "./env.js";
+import { optionalEnv, requireEnv } from "./env.js";
 import { getSigningKey } from "./keys.js";
 
 const DEFAULT_ACCESS_TTL_SECONDS = 900;
@@ -19,7 +19,7 @@ export interface MintedClaims {
  * the env var is unset).
  */
 export function accessTtlSeconds(): number {
-  const raw = process.env.AS_ACCESS_TTL_SECONDS;
+  const raw = optionalEnv("AS_ACCESS_TTL_SECONDS");
   if (!raw) {
     return DEFAULT_ACCESS_TTL_SECONDS;
   }

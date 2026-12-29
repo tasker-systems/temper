@@ -88,6 +88,17 @@ impl SamlProvisionConfig {
         format!("saml:{}", self.idp_key)
     }
 
+    /// A caution above the internal URLs while they sit on the instance's public address: this
+    /// config cannot tell whether the API or the website answers there.
+    fn api_origin_note(&self) -> &'static str {
+        if self.api_origin.trim_end_matches('/') == self.issuer() {
+            "# The next two must reach the API itself. If the website answers at this address, it\n\
+             # does not forward /internal: use the API's own origin (--api-origin) instead.\n"
+        } else {
+            ""
+        }
+    }
+
     fn clients_json(&self) -> String {
         let map: BTreeMap<&str, &Vec<String>> =
             self.clients.iter().map(|(c, r)| (c.as_str(), r)).collect();
@@ -116,6 +127,7 @@ impl SamlProvisionConfig {
              AUTH_PROVIDER_NAME={provider}\n\
              # ── shared (BOTH functions, identical value) ─────────────────────\n\
              INTERNAL_RECONCILE_SECRET={secret}\n\
+             {api_note}\
              INTERNAL_RECONCILE_URL={api}/internal/saml/reconcile\n\
              INTERNAL_RESOLVE_URL={api}/internal/principal/resolve\n",
             issuer = issuer,
@@ -129,6 +141,7 @@ impl SamlProvisionConfig {
             provider = self.provider_name(),
             secret = self.reconcile_secret,
             api = self.api_origin.trim_end_matches('/'),
+            api_note = self.api_origin_note(),
         )
     }
 }
@@ -258,6 +271,20 @@ mod tests {
             clients["temper-cli"][0],
             "https://temper.acme.com/api/auth/cli-callback"
         );
+    }
+
+    #[test]
+    fn internal_urls_on_the_public_address_carry_a_caution() {
+        let on_public = sample_config().render_env();
+        assert!(on_public.contains("--api-origin"));
+
+        let mut cfg = sample_config();
+        cfg.api_origin = "https://api.temper.acme.com/".into();
+        let on_api = cfg.render_env();
+        assert!(!on_api.contains("--api-origin"));
+        assert!(on_api.contains(
+            "\nINTERNAL_RECONCILE_URL=https://api.temper.acme.com/internal/saml/reconcile\n"
+        ));
     }
 
     #[test]

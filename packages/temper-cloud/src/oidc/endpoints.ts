@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import type { NeonClient } from "../db.js";
 import { logger } from "../logger.js";
 import { isLoopback } from "../oauth/clients.js";
-import { requireEnv } from "../oauth/env.js";
+import { optionalEnv, requireEnv } from "../oauth/env.js";
 import { bindCodeToFlow, CODE_TTL_SECONDS } from "../oauth/flow.js";
 import { type MintedClaims, newOpaqueToken } from "../oauth/mint.js";
 import {
@@ -41,7 +41,7 @@ function redirect(location: string): Response {
 
 /** The absolute callback URL, on this authorization server's issuer. */
 export function callbackUrl(): string {
-  return `${requireEnv("AS_ISSUER").trim().replace(/\/+$/, "")}${CALLBACK_PATH}`;
+  return `${requireEnv("AS_ISSUER").replace(/\/+$/, "")}${CALLBACK_PATH}`;
 }
 
 /**
@@ -52,7 +52,7 @@ export function callbackUrl(): string {
  * Every other client, the MCP client on a loopback redirect included, is sent no prompt.
  */
 export function upstreamPrompt(flow: StampedFlow): "login" | undefined {
-  const mcpClientId = process.env.MCP_CLIENT_ID;
+  const mcpClientId = optionalEnv("MCP_CLIENT_ID");
   if (!mcpClientId || flow.clientId !== mcpClientId) {
     return undefined;
   }

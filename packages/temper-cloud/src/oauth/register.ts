@@ -32,7 +32,7 @@
 
 import type { NeonClient } from "../db.js";
 import { isRedirectUriAllowed, loadClientRegistry } from "./clients.js";
-import { isTemperAsMode } from "./env.js";
+import { isTemperAsMode, optionalEnv } from "./env.js";
 import { hashToken, newOpaqueToken } from "./mint.js";
 
 /** The one redirect URI Vercel Connect uses; the provider docs require an exact match. */
@@ -82,7 +82,7 @@ type ClientClass = "connect" | "mcp-compat" | "refused";
  * who wrote it meant something and the class stays shut until they say `true`.
  */
 export async function connectClassEnabled(): Promise<boolean> {
-  const raw = process.env.AS_DCR_CONNECT_ENABLED?.trim().toLowerCase() ?? "";
+  const raw = optionalEnv("AS_DCR_CONNECT_ENABLED")?.toLowerCase() ?? "";
   if (raw === "true" || raw === "1") {
     return true;
   }
@@ -159,7 +159,7 @@ function connectResponse(
 
 /** The MCP-compat echo, semantics-matched to the Rust thin proxy (discovery.rs). */
 function mcpCompatResponse(req: RegistrationRequest): RegistrationResponse {
-  const clientId = process.env.MCP_CLIENT_ID;
+  const clientId = optionalEnv("MCP_CLIENT_ID");
   if (!clientId) {
     return error(503, "temporarily_unavailable", "Dynamic client registration is not configured");
   }
