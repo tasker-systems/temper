@@ -42,6 +42,14 @@ export function isTemperAsMode(): boolean {
 }
 
 /**
+ * The absolute URL of `path` on this authorization server's issuer: the origin the upstream provider
+ * returns the browser to, and so the one a cookie has to be set on to come back with it.
+ */
+export function issuerUrl(path: string): string {
+  return `${requireEnv("AS_ISSUER").replace(/\/+$/, "")}${path}`;
+}
+
+/**
  * The RFC 8707 resource indicators this authorization server serves tokens for: the instance
  * audience (AS_AUDIENCE) and, when configured, the MCP surface's own resource indicator
  * (MCP_AUDIENCE). Unset/empty MCP_AUDIENCE collapses the set to the one instance audience —

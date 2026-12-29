@@ -1,4 +1,4 @@
-import { exportPKCS8, generateKeyPair } from "jose";
+import { decodeJwt, exportPKCS8, generateKeyPair } from "jose";
 import type postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NeonClient } from "../../../src/db.js";
@@ -267,6 +267,51 @@ describe("refresh chain bound + admission gate", () => {
       const afterSuccess = await resolveHealth();
       expect(afterSuccess?.consecutive_failures).toBe(0);
       expect(afterSuccess?.last_success_at).not.toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+      delete process.env.INTERNAL_RESOLVE_URL;
+      delete process.env.INTERNAL_RECONCILE_SECRET;
+    }
+  });
+
+  // FAILS IF a refresh vouches for the address its chain was minted with, to the API directly or in
+  // the token, at any depth of the chain. The first row is one a sign-in stored as verified, which is
+  // also the shape of every row stored before refreshes stopped repeating it.
+  it("never says a refreshed address is verified, in the token or to the principal resolve", async () => {
+    process.env.INTERNAL_RESOLVE_URL = "https://api.internal/internal/principal/resolve";
+    process.env.INTERNAL_RECONCILE_SECRET = "resolve-secret-for-tests";
+    const resolved: unknown[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        resolved.push(JSON.parse(String(init.body)));
+        // Never answered, so every generation of the chain stays ownerless and asks again.
+        return new Response("unavailable", { status: 503 });
+      }),
+    );
+    try {
+      const signedIn = await login(db, { relay: "rs-v", code: "c-v", profileId: null });
+      expect(decodeJwt(signedIn.access_token).email_verified).toBe(true);
+      const stored = await sql`SELECT claims FROM kb_oauth_refresh_tokens`;
+      expect(JSON.stringify(stored[0])).toContain("email_verified");
+
+      let token = signedIn.refresh_token;
+      for (const generation of [1, 2]) {
+        const res = await refresh(db, token);
+        expect(res.status).toBe(200);
+        const body = (await res.json()) as { access_token: string; refresh_token: string };
+        const claims = decodeJwt(body.access_token);
+        expect(claims.email, `generation ${generation}`).toBe("u1@example.com");
+        expect(claims, `generation ${generation}`).not.toHaveProperty("email_verified");
+        token = body.refresh_token;
+      }
+      expect(resolved).toEqual(
+        [1, 2].map(() => ({
+          external_user_id: "u1",
+          email: "u1@example.com",
+          email_verified: null,
+        })),
+      );
     } finally {
       vi.unstubAllGlobals();
       delete process.env.INTERNAL_RESOLVE_URL;

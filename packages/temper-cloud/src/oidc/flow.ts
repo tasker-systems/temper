@@ -14,6 +14,9 @@ export interface StampedFlow {
   redirectUri: string;
 }
 
+/** A stamped flow as the callback reads it: its secrets and the client it was started for. */
+export type PendingUpstreamFlow = UpstreamSecrets & StampedFlow;
+
 /**
  * Stamps a fresh nonce and PKCE verifier on a live `pending_oidc` flow and answers the client the
  * flow was started for. Answers `null` when no such flow exists: the relay state is unknown or
@@ -36,19 +39,33 @@ export async function stampUpstreamSecrets(
 }
 
 /**
- * The secrets stamped on a live `pending_oidc` flow, or `null` when there is no such flow or it
- * was never stamped.
+ * A live `pending_oidc` flow's stamped secrets and its client, or `null` when there is no such flow
+ * or it was never stamped.
  */
-export async function readUpstreamSecrets(
+export async function readUpstreamFlow(
   db: NeonClient,
   relayState: string,
-): Promise<UpstreamSecrets | null> {
+): Promise<PendingUpstreamFlow | null> {
   const rows = await db`
-    SELECT upstream_nonce, upstream_code_verifier
+    SELECT upstream_nonce, upstream_code_verifier, client_id, redirect_uri
     FROM kb_oauth_flow
     WHERE relay_state = ${relayState} AND status = 'pending_oidc' AND expires_at > now()
       AND upstream_nonce IS NOT NULL AND upstream_code_verifier IS NOT NULL
   `;
-  const row = rows[0] as { upstream_nonce: string; upstream_code_verifier: string } | undefined;
-  return row ? { nonce: row.upstream_nonce, codeVerifier: row.upstream_code_verifier } : null;
+  const row = rows[0] as
+    | {
+        upstream_nonce: string;
+        upstream_code_verifier: string;
+        client_id: string;
+        redirect_uri: string;
+      }
+    | undefined;
+  return row
+    ? {
+        nonce: row.upstream_nonce,
+        codeVerifier: row.upstream_code_verifier,
+        clientId: row.client_id,
+        redirectUri: row.redirect_uri,
+      }
+    : null;
 }

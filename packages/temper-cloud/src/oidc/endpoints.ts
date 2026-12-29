@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import type { NeonClient } from "../db.js";
 import { logger } from "../logger.js";
 import { isLoopback } from "../oauth/clients.js";
-import { optionalEnv, requireEnv } from "../oauth/env.js";
+import { issuerUrl, optionalEnv } from "../oauth/env.js";
 import { bindCodeToFlow, CODE_TTL_SECONDS } from "../oauth/flow.js";
 import { type MintedClaims, newOpaqueToken } from "../oauth/mint.js";
 import {
@@ -14,13 +14,15 @@ import {
   recordChannelSuccess,
 } from "../oauth/reconcile-health.js";
 import { resolvePrincipal } from "../oauth/resolve.js";
+import { bindBrowser, browserStartedAt, unbindBrowser } from "./browser-binding.js";
 import { loadActiveConnector, type ServableConnector, servableConnector } from "./connector.js";
-import { readUpstreamSecrets, type StampedFlow, stampUpstreamSecrets } from "./flow.js";
+import { readUpstreamFlow, type StampedFlow, stampUpstreamSecrets } from "./flow.js";
 import {
   buildAuthorizationUrl,
   discover,
   exchangeCode,
   mapIdTokenToClaims,
+  requireFreshSignIn,
   verifyIdToken,
 } from "./upstream.js";
 
@@ -35,21 +37,22 @@ function serviceUnavailable(reason: string): Response {
   return new Response(reason, { status: 503 });
 }
 
-function redirect(location: string): Response {
-  return new Response(null, { status: 302, headers: { location } });
+function redirect(location: string, setCookie: string): Response {
+  return new Response(null, { status: 302, headers: { location, "set-cookie": setCookie } });
 }
 
 /** The absolute callback URL, on this authorization server's issuer. */
 export function callbackUrl(): string {
-  return `${requireEnv("AS_ISSUER").replace(/\/+$/, "")}${CALLBACK_PATH}`;
+  return issuerUrl(CALLBACK_PATH);
 }
 
 /**
- * Whether the upstream is asked to prompt for a fresh sign-in (`prompt=login`): only for a flow
+ * Whether the flow requires a fresh upstream sign-in: only for a flow
  * started by the shared MCP client id (`MCP_CLIENT_ID`) whose redirect is not an `http` loopback
- * address, which is a remote connector. The provider is asked to take the person's own sign-in
- * rather than a session already open in that browser; the callback does not check that it did.
- * Every other client, the MCP client on a loopback redirect included, is sent no prompt.
+ * address, which is a remote connector. The provider is asked for one (`prompt=login` and
+ * `max_age=0`) rather than a session already open in that browser, and the callback refuses an
+ * id_token that does not show it. Every other client, the MCP client on a loopback redirect
+ * included, may use the provider's open session.
  */
 export function upstreamPrompt(flow: StampedFlow): "login" | undefined {
   const mcpClientId = optionalEnv("MCP_CLIENT_ID");
@@ -91,7 +94,8 @@ async function activeServableConnector(
 /**
  * `GET /oauth/oidc/login?rs=<relay_state>` — stamps a fresh nonce and PKCE verifier on the pending
  * flow and redirects the browser to the upstream provider's authorization endpoint. The flow is
- * stamped before anything is fetched upstream, so an unknown relay state costs no outbound call.
+ * stamped before anything is fetched upstream, so an unknown relay state costs no outbound call. The
+ * redirect sets the cookie the callback requires (`./browser-binding.ts`).
  */
 export async function handleOidcLogin(req: Request, db: NeonClient): Promise<Response> {
   const rs = new URL(req.url).searchParams.get("rs");
@@ -131,13 +135,15 @@ export async function handleOidcLogin(req: Request, db: NeonClient): Promise<Res
       codeChallenge: createHash("sha256").update(codeVerifier).digest("base64url"),
       prompt: upstreamPrompt(flow),
     }),
+    bindBrowser(rs, codeVerifier),
   );
 }
 
 /**
  * `GET /oauth/oidc/callback?code=…&state=<relay_state>` — redeems the upstream code, verifies the
  * id_token, and binds a fresh authorization code to the pending flow before redirecting back to
- * the client's redirect_uri.
+ * the client's redirect_uri. Only the browser the login sent upstream is served: any other is
+ * refused before the upstream code is spent, so the flow stays open to the one that started it.
  */
 export async function handleOidcCallback(req: Request, db: NeonClient): Promise<Response> {
   const params = new URL(req.url).searchParams;
@@ -161,9 +167,17 @@ export async function handleOidcCallback(req: Request, db: NeonClient): Promise<
   }
   const { connector, clientSecret } = active;
 
-  const secrets = await readUpstreamSecrets(db, relayState);
-  if (!secrets) {
+  const flow = await readUpstreamFlow(db, relayState);
+  if (!flow) {
     return badRequest("unknown or expired sign-in");
+  }
+  const startedAt = browserStartedAt(req, relayState, flow.codeVerifier);
+  if (startedAt === null) {
+    logger.warn({}, "OIDC callback: the browser does not carry this sign-in's cookie");
+    return badRequest(
+      "This sign-in was not started in this browser. Finish it in the browser you started it in, " +
+        "or start again from the app you are signing in to, with cookies allowed.",
+    );
   }
 
   let claims: MintedClaims;
@@ -171,11 +185,14 @@ export async function handleOidcCallback(req: Request, db: NeonClient): Promise<
     const discovery = await discover(connector.issuer);
     const idToken = await exchangeCode(discovery, connector, {
       code,
-      codeVerifier: secrets.codeVerifier,
+      codeVerifier: flow.codeVerifier,
       redirectUri: callbackUrl(),
       clientSecret,
     });
-    const payload = await verifyIdToken(idToken, discovery, connector, secrets.nonce);
+    const payload = await verifyIdToken(idToken, discovery, connector, flow.nonce);
+    if (upstreamPrompt(flow)) {
+      requireFreshSignIn(payload, startedAt);
+    }
     claims = mapIdTokenToClaims(payload, connector);
   } catch (err) {
     // Only the message: never the id_token, the code or the token response.
@@ -228,5 +245,5 @@ export async function handleOidcCallback(req: Request, db: NeonClient): Promise<
   const u = new URL(bound.redirectUri);
   u.searchParams.set("code", authCode);
   u.searchParams.set("state", bound.oauthState);
-  return redirect(u.toString());
+  return redirect(u.toString(), unbindBrowser(relayState));
 }

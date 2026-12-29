@@ -84,6 +84,25 @@ describe("OIDC upstream sign-in", () => {
   let upstreamJwk: Record<string, unknown>;
   let stub: UpstreamStub;
   let errorLog: ReturnType<typeof vi.spyOn>;
+  /** The browser the sign-ins run in: its cookies by name. A test that needs another sends its own. */
+  let jar: Map<string, string>;
+
+  /** Applies a response's `Set-Cookie` to the jar as a browser does: `Max-Age=0` removes. */
+  function storeCookies(res: Response): void {
+    for (const line of res.headers.getSetCookie()) {
+      const [pair, ...attributes] = line.split("; ");
+      const eq = pair.indexOf("=");
+      if (attributes.includes("Max-Age=0")) {
+        jar.delete(pair.slice(0, eq));
+      } else {
+        jar.set(pair.slice(0, eq), pair.slice(eq + 1));
+      }
+    }
+  }
+
+  function cookieHeader(): string {
+    return [...jar].map(([name, value]) => `${name}=${value}`).join("; ");
+  }
 
   /**
    * The `err` of every error the endpoints logged, in order. An error logged without an `err`
@@ -150,19 +169,24 @@ describe("OIDC upstream sign-in", () => {
   async function login(rs: string): Promise<{ code: string; upstream: URL }> {
     const res = await handleOidcLogin(new Request(`https://as/oauth/oidc/login?rs=${rs}`), db);
     expect(res.status).toBe(302);
+    storeCookies(res);
     const upstream = new URL(res.headers.get("location") as string);
     return { code: issueUpstreamCode(upstream), upstream };
   }
 
   /** authorize → login; answers the relay state, the upstream URL and the upstream code. */
-  async function startSignIn(): Promise<{ rs: string; upstream: URL; code: string }> {
-    const rs = relayStateOf(await handleAuthorize(authorizeRequest(), db));
+  async function startSignIn(
+    request = authorizeRequest(),
+  ): Promise<{ rs: string; upstream: URL; code: string }> {
+    const rs = relayStateOf(await handleAuthorize(request, db));
     return { rs, ...(await login(rs)) };
   }
 
-  function callback(rs: string, code: string): Request {
+  /** The provider's redirect back, in the test's browser unless `cookie` says otherwise. */
+  function callback(rs: string, code: string, cookie = cookieHeader()): Request {
     return new Request(
       `${CALLBACK}?code=${encodeURIComponent(code)}&state=${encodeURIComponent(rs)}`,
+      { headers: cookie ? { cookie } : {} },
     );
   }
 
@@ -188,6 +212,7 @@ describe("OIDC upstream sign-in", () => {
   beforeEach(async () => {
     await truncateOauthTables(sql);
     clearUpstreamCaches();
+    jar = new Map();
     vi.stubEnv("AUTH_PROVIDER_NAME", PROVIDER);
     vi.stubEnv("AS_OIDC_CLIENT_SECRET", CLIENT_SECRET);
     // Unset, so the principal resolve fails open without leaving the process.
@@ -249,6 +274,7 @@ describe("OIDC upstream sign-in", () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
     vi.restoreAllMocks();
@@ -279,7 +305,10 @@ describe("OIDC upstream sign-in", () => {
       const res = await handleAuthorize(authorizeRequest(), db);
       const rs = relayStateOf(res);
       expect(res.status).toBe(302);
-      expect(res.headers.get("location")).toBe(`/oauth/oidc/login?rs=${encodeURIComponent(rs)}`);
+      // On the issuer's origin, where the callback will look for the cookie the login sets.
+      expect(res.headers.get("location")).toBe(
+        `${AS_ISSUER}/oauth/oidc/login?rs=${encodeURIComponent(rs)}`,
+      );
       expect((await flowRow(rs)).status).toBe("pending_oidc");
     });
   });
@@ -380,6 +409,7 @@ describe("OIDC upstream sign-in", () => {
         expect(auth.status).toBe(302);
         const { upstream } = await login(relayStateOf(auth));
         expect(upstream.searchParams.getAll("prompt")).toEqual(prompts ? ["login"] : []);
+        expect(upstream.searchParams.getAll("max_age")).toEqual(prompts ? ["0"] : []);
       },
     );
   });
@@ -737,6 +767,160 @@ describe("OIDC upstream sign-in", () => {
       const { rs, code } = await startSignIn();
       expect((await handleOidcCallback(callback(rs, code), db)).status).toBe(302);
       expect((await handleOidcCallback(callback(rs, code), db)).status).toBe(400);
+    });
+
+    describe("a sign-in finishes only in the browser that started it", () => {
+      const NOT_THIS_BROWSER = /not started in this browser/;
+
+      it("sets a short-lived __Host- cookie at login and removes it once the sign-in is done", async () => {
+        const rs = relayStateOf(await handleAuthorize(authorizeRequest(), db));
+        const res = await handleOidcLogin(new Request(`https://as/oauth/oidc/login?rs=${rs}`), db);
+        const set = res.headers.getSetCookie();
+        expect(set).toHaveLength(1);
+        expect(set[0]).toMatch(
+          /^__Host-temper_oidc_[\w-]{22}=\d+\.[\w-]{43}; Path=\/; Max-Age=600; HttpOnly; SameSite=Lax; Secure$/,
+        );
+        storeCookies(res);
+        const code = issueUpstreamCode(new URL(res.headers.get("location") as string));
+
+        const done = await handleOidcCallback(callback(rs, code), db);
+        expect(done.status).toBe(302);
+        const name = (set[0] as string).split("=")[0];
+        expect(done.headers.getSetCookie()).toEqual([
+          `${name}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax; Secure`,
+        ]);
+      });
+
+      it("refuses the callback in a browser without the cookie, and leaves the flow to the one with it", async () => {
+        const { rs, code } = await startSignIn();
+        const elsewhere = await handleOidcCallback(callback(rs, code, ""), db);
+        expect(elsewhere.status).toBe(400);
+        expect(await elsewhere.text()).toMatch(NOT_THIS_BROWSER);
+        // Nothing was spent: not the upstream code, not the flow.
+        expect(stub.calls.some((c) => c.url === TOKEN_URL)).toBe(false);
+        expect((await flowRow(rs)).status).toBe("pending_oidc");
+
+        expect((await handleOidcCallback(callback(rs, code), db)).status).toBe(302);
+      });
+
+      it("refuses a cookie that is not this flow's own", async () => {
+        const { rs, code } = await startSignIn();
+        const [name, value] = [...jar][0] as [string, string];
+        const [startedAt, mac] = value.split(".") as [string, string];
+        jar = new Map();
+        await startSignIn();
+        const otherValue = [...jar.values()][0] as string;
+        const publicChallenge = stub.codes.get(code)?.challenge as string;
+
+        for (const wrong of [
+          cookieHeader(), // another sign-in's cookie, as it stands
+          `${name}=${otherValue}`, // another sign-in's value under this flow's name
+          `${name}=${Number(startedAt) + 1}.${mac}`, // this flow's, with its start time changed
+          `${name}=${startedAt}.${publicChallenge}`, // made from what the provider was sent
+          `${name}=${startedAt}`,
+          `${name}=`,
+        ]) {
+          const res = await handleOidcCallback(callback(rs, code, wrong), db);
+          expect(res.status, wrong).toBe(400);
+          expect(await res.text(), wrong).toMatch(NOT_THIS_BROWSER);
+        }
+        expect(stub.calls.some((c) => c.url === TOKEN_URL)).toBe(false);
+        expect((await handleOidcCallback(callback(rs, code, `${name}=${value}`), db)).status).toBe(
+          302,
+        );
+      });
+
+      it("accepts only the newest visit's cookie when the same sign-in is opened twice", async () => {
+        const { rs } = await startSignIn();
+        const firstVisit = cookieHeader();
+        const { code } = await login(rs);
+        const stale = await handleOidcCallback(callback(rs, code, firstVisit), db);
+        expect(stale.status).toBe(400);
+        expect(await stale.text()).toMatch(NOT_THIS_BROWSER);
+        expect((await handleOidcCallback(callback(rs, code), db)).status).toBe(302);
+      });
+
+      it("finishes two sign-ins started in two tabs, in either order", async () => {
+        const first = await startSignIn();
+        const second = await startSignIn();
+        expect(jar.size).toBe(2);
+        for (const tab of [second, first]) {
+          const res = await handleOidcCallback(callback(tab.rs, tab.code), db);
+          expect(res.status).toBe(302);
+          storeCookies(res);
+        }
+        expect(jar.size).toBe(0);
+      });
+
+      it("uses a cookie a browser stores over http when the issuer is a loopback address", async () => {
+        vi.stubEnv("AS_ISSUER", "http://localhost:3000");
+        const { rs, code } = await startSignIn();
+        const [name] = [...jar.keys()];
+        expect(name).toMatch(/^temper_oidc_/);
+        const res = await handleOidcCallback(callback(rs, code), db);
+        expect(res.status).toBe(302);
+        expect(res.headers.get("set-cookie")).not.toContain("Secure");
+      });
+    });
+
+    describe("a client that requires a fresh sign-in", () => {
+      const REMOTE = "https://connector.example.net/api/mcp/auth_callback";
+      const seconds = () => Math.floor(Date.now() / 1000);
+
+      beforeEach(() => {
+        vi.stubEnv("AS_CLIENTS", JSON.stringify({ cli: [REDIRECT_URI], "mcp-shared": [REMOTE] }));
+        vi.stubEnv("MCP_CLIENT_ID", "mcp-shared");
+      });
+
+      // The clock is held still, so each offset is from the login and from now alike. The accepted
+      // window is 60 s of skew before the login and after now.
+      it.each<[string, number | string | undefined, number, string | null]>([
+        ["at the login", 0, 302, null],
+        ["just before the login, within the skew allowance", -60, 302, null],
+        ["just ahead of the clock, within the skew allowance", 60, 302, null],
+        ["before the login", -61, 400, "id_token auth_time is earlier than this sign-in"],
+        ["a week ago", -604_800, 400, "id_token auth_time is earlier than this sign-in"],
+        ["in the future", 61, 400, "id_token auth_time is in the future"],
+        [
+          "never stated",
+          undefined,
+          400,
+          "id_token carries no auth_time, and this client requires a fresh sign-in",
+        ],
+        [
+          "not a number",
+          "now",
+          400,
+          "id_token carries no auth_time, and this client requires a fresh sign-in",
+        ],
+      ])("with auth_time %s answers %s with %i", async (_why, offset, status, reason) => {
+        vi.useFakeTimers({ toFake: ["Date"], now: seconds() * 1000 });
+        stub.idToken = (n) =>
+          signIdToken({
+            ...goodClaims(n),
+            auth_time: typeof offset === "number" ? seconds() + offset : offset,
+          });
+        const { rs, code } = await startSignIn(authorizeRequest("mcp-shared", REMOTE));
+        expect((await handleOidcCallback(callback(rs, code), db)).status).toBe(status);
+        if (reason !== null) {
+          expect(loggedErrors()).toEqual([reason]);
+          expect((await flowRow(rs)).status).toBe("pending_oidc");
+        }
+      });
+
+      it("measures from the login, so time spent at the provider afterwards does not count against it", async () => {
+        const { rs, code } = await startSignIn(authorizeRequest("mcp-shared", REMOTE));
+        const start = seconds();
+        vi.useFakeTimers({ toFake: ["Date"], now: (start + 300) * 1000 });
+        stub.idToken = (n) => signIdToken({ ...goodClaims(n), auth_time: start + 5 });
+        expect((await handleOidcCallback(callback(rs, code), db)).status).toBe(302);
+      });
+
+      it("asks nothing of auth_time for any other client", async () => {
+        stub.idToken = (n) => signIdToken({ ...goodClaims(n), auth_time: seconds() - 604_800 });
+        const { rs, code } = await startSignIn();
+        expect((await handleOidcCallback(callback(rs, code), db)).status).toBe(302);
+      });
     });
 
     it("never binds a SAML flow, and the SAML bind never takes an OIDC flow", async () => {

@@ -10,7 +10,7 @@ import type { OidcConnector } from "./connector.js";
 const UPSTREAM_TIMEOUT_MS = 10_000;
 /** How long a discovery document is reused before it is fetched again. */
 const DISCOVERY_TTL_MS = 10 * 60 * 1000;
-/** Clock skew tolerated on an id_token's `exp`, `iat` and `nbf`, in both directions. */
+/** Clock skew tolerated on an id_token's `exp`, `iat`, `nbf` and `auth_time`, in both directions. */
 const CLOCK_TOLERANCE_SECONDS = 60;
 /**
  * The oldest an id_token's `iat` may be: the pending flow's lifetime, since a token issued before
@@ -160,7 +160,11 @@ export interface AuthorizationRequest {
   state: string;
   nonce: string;
   codeChallenge: string;
-  /** `login` asks the provider to prompt for a fresh sign-in rather than reuse its session. */
+  /**
+   * `login` asks the provider for a fresh sign-in rather than its open session. It is sent with
+   * `max_age=0`, which obliges the provider to state `auth_time` (OpenID Connect Core §3.1.2.1), so
+   * that `requireFreshSignIn` can check it.
+   */
   prompt?: "login";
 }
 
@@ -181,6 +185,7 @@ export function buildAuthorizationUrl(
   url.searchParams.set("code_challenge_method", "S256");
   if (req.prompt) {
     url.searchParams.set("prompt", req.prompt);
+    url.searchParams.set("max_age", "0");
   }
   return url.toString();
 }
@@ -274,6 +279,28 @@ export async function verifyIdToken(
     throw new Error("id_token azp is not this client");
   }
   return payload;
+}
+
+/**
+ * Refuses a verified id_token unless its `auth_time` shows the person signed in at the provider
+ * after `startedAt` (Unix seconds), when this server sent the browser there. The authorization
+ * request passes through that browser, so what it asked for proves nothing on its own. An absent
+ * `auth_time` is refused.
+ *
+ * `auth_time` is the provider's word about its own sign-in. A provider that itself federates to
+ * another one may state the time of that exchange, whether or not the person was prompted there.
+ */
+export function requireFreshSignIn(payload: JWTPayload, startedAt: number): void {
+  const authTime = payload.auth_time;
+  if (typeof authTime !== "number") {
+    throw new Error("id_token carries no auth_time, and this client requires a fresh sign-in");
+  }
+  if (authTime < startedAt - CLOCK_TOLERANCE_SECONDS) {
+    throw new Error("id_token auth_time is earlier than this sign-in");
+  }
+  if (authTime > Math.floor(Date.now() / 1000) + CLOCK_TOLERANCE_SECONDS) {
+    throw new Error("id_token auth_time is in the future");
+  }
 }
 
 /**

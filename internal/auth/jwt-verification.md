@@ -107,6 +107,11 @@ ladder is deliberately concrete rather than a trait — there is exactly one imp
 no policy to vary, and a surface that wanted a different email answer would be re-introducing
 the drift.
 
+`email_verified` travels with whichever rung answered. A token temper's own AS mints on a refresh
+carries `email` and no `email_verified`, so it reads as unknown (`None`): it authenticates its
+subject, and neither `refresh_link_verification` nor `reconcile_by_email` acts on it. From that AS,
+only what a sign-in produces can say `true`: its access token, and its calls to the internal doors.
+
 The ladder is on the **human arm only**. A machine token has no human email and no
 `/userinfo` to ask, so running it on that path would be an authentication failure dressed as a
 lookup — see the [machine-token contract](./machine-token-contract.md).

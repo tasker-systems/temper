@@ -443,18 +443,38 @@ refuses this authorization server's tokens from then on.
 ### What the upstream sign-in checks
 
 A login started by the shared MCP client id (`MCP_CLIENT_ID`) on a redirect that is not an `http`
-loopback address, which is a remote MCP connector, sends the provider `prompt=login`: it asks the
-provider to have the person sign in rather than use a provider session already open in that
-browser. Every other login, the MCP client on a loopback redirect included, is sent no prompt.
-Keep `MCP_CLIENT_ID` distinct from every other client's id: only that id is sent the prompt, and
-with it unset no login is sent one.
+loopback address, which is a remote MCP connector, requires a fresh sign-in. It sends the provider
+`prompt=login` and `max_age=0`, which ask it to have the person sign in rather than use a provider
+session already open in that browser, and the AS then checks the answer: the `id_token` must carry
+an `auth_time` no earlier than the moment the AS sent the browser to the provider. One that is
+earlier, or absent, is refused. The provider therefore has to return `auth_time` when `max_age` is
+requested, as OpenID Connect requires. Every other login, the MCP client on a loopback redirect
+included, is sent neither parameter and may use the provider's open session. Keep `MCP_CLIENT_ID`
+distinct from every other client's id: only that id requires a fresh sign-in, and with it unset no
+login does.
+
+`auth_time` is the provider's statement about its own sign-in. When the provider hands the person
+on to another one (a social or enterprise connection in Auth0, for example), it can state the time
+of that exchange even if the other provider did not ask the person for anything. Auth0
+[documents this](https://auth0.com/docs/authenticate/login/max-age-reauthentication) and cannot
+force the other provider to prompt.
+
+A sign-in finishes only in the browser that started it. `/oauth/oidc/login` sets a cookie for that
+one sign-in (`__Host-temper_oidc_…`, `Secure`, `HttpOnly`, `SameSite=Lax`, ten minutes) and
+`/oauth/oidc/callback` answers `400`, with a message saying so, to a browser that does not send it
+back. The sign-in stays open in the browser that did start it. Sign-ins in several tabs do not
+disturb each other. The web UI's proxy carries this cookie both ways. If you put a proxy of your own
+in front of the instance, let it pass `Set-Cookie` from the first route and `Cookie` to the second.
+`AS_ISSUER` must be `https`, since browsers discard a `Secure` cookie set over `http`. The one
+exception is an `http` loopback address, for local development, where the cookie is neither `Secure`
+nor `__Host-`.
 
 The AS discovers the provider's endpoints and keys from `<issuer>/.well-known/openid-configuration`,
 and refuses a discovery document that names another issuer. It accepts an `id_token` only with an
 asymmetric signature by a key from that JWKS, `iss` equal to the connector's issuer, `aud`
 containing the client id (and `azp` equal to it when `aud` names several audiences or `azp` is
 present), an unexpired `exp`, an `iat` no older than a pending flow (ten minutes), and the nonce it
-sent. Each time check allows sixty seconds of clock skew. The `id_token`'s `sub`
+sent. Each time check, `auth_time`'s included, allows sixty seconds of clock skew. The `id_token`'s `sub`
 becomes the token `sub` unchanged, so a person who already signs in through this provider resolves
 to the same profile. Because subjects resolve under `AUTH_PROVIDER_NAME`, the provider must issue
 them from the namespace that name already holds: a provider whose subjects could equal another
@@ -474,8 +494,15 @@ address. An unverified one never does, and the sign-in gets a new profile. A sub
 already linked resolves to its profile either way. A stored link is marked verified only by a
 verified sign-in, and invitation redemption reads that mark: a member whose sign-ins never count as
 verified cannot redeem an email invitation. Removing a prefix takes effect at each person's next
-sign-in (a refresh keeps the claims its chain was minted with). A link already marked verified
-stays marked: removing a prefix does not revoke it.
+sign-in. A link already marked verified stays marked: removing a prefix does not revoke it.
+
+Only a sign-in speaks for an address. The token a refresh returns carries the `email` the person
+signed in with and no `email_verified`, so it never changes a stored address, never marks one
+verified or unverified, and never joins a subject to a profile by address. This holds for SAML
+sign-ins too, and for sessions that began before an upgrade to a release that does this. The access
+token of a sign-in with a verified address speaks for that address until it expires, so a long
+access-token lifetime (`AS_ACCESS_TTL_SECONDS`, `AS_CLIENT_LIFETIMES`) is also how long an earlier
+address can still be written back after a sign-in elsewhere with a newer one.
 
 Both OIDC routes answer `503` while `AS_OIDC_CLIENT_SECRET` is unset, or while
 `AUTH_PROVIDER_NAME` is unset or differs from the connector's provider tag. A rejected `id_token`
