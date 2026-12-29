@@ -1,5 +1,5 @@
-import { createLocalJWKSet, exportPKCS8, generateKeyPair, jwtVerify } from "jose";
-import { beforeAll, describe, expect, it } from "vitest";
+import { createLocalJWKSet, decodeJwt, exportPKCS8, generateKeyPair, jwtVerify } from "jose";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 
 beforeAll(async () => {
   const { privateKey } = await generateKeyPair("Ed25519", { extractable: true });
@@ -35,6 +35,25 @@ describe("mintAccessToken", () => {
     });
     expect(typeof payload.exp).toBe("number");
     expect(typeof payload.iat).toBe("number");
+  });
+
+  it("mints iss and aud without the whitespace around AS_ISSUER and AS_AUDIENCE", async () => {
+    const { mintAccessToken, mintMachineAccessToken } = await import("../../src/oauth/mint.js");
+    vi.stubEnv("AS_ISSUER", "https://issuer.test/\n");
+    vi.stubEnv("AS_AUDIENCE", " https://audience.test\n");
+    try {
+      const claims = { sub: "u1", email: "u1@x.io", email_verified: true };
+      for (const jwt of [await mintAccessToken(claims), await mintMachineAccessToken("m1")]) {
+        const { iss, aud } = decodeJwt(jwt);
+        // The trailing slash is part of the issuer and is kept.
+        expect({ iss, aud }).toEqual({
+          iss: "https://issuer.test/",
+          aud: "https://audience.test",
+        });
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("defaults the access TTL to 900 seconds when unset", async () => {

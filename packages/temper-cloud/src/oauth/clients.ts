@@ -9,19 +9,21 @@
  * may use.
  */
 
+import { optionalEnv } from "./env.js";
+
 /** Maps a registered client_id to its allowlisted redirect_uris. */
 export interface ClientRegistry {
   [clientId: string]: string[];
 }
 
 /**
- * Parses `AS_CLIENTS` (JSON `Record<string, string[]>`) into a `ClientRegistry`. Unset or an empty
- * string deny-alls (returns `{}`, so every `isRedirectUriAllowed` check fails closed). Throws if
+ * Parses `AS_CLIENTS` (JSON `Record<string, string[]>`) into a `ClientRegistry`. Unset, empty
+ * or only whitespace deny-alls (returns `{}`, so every `isRedirectUriAllowed` check fails closed). Throws if
  * the value is set but isn't valid JSON, or isn't an object mapping client ids to string arrays --
  * a malformed allowlist should fail loudly at startup, not silently deny (or worse, silently allow).
  */
 export function loadClientRegistry(): ClientRegistry {
-  const raw = process.env.AS_CLIENTS;
+  const raw = optionalEnv("AS_CLIENTS");
   if (!raw) {
     return {};
   }
@@ -52,7 +54,7 @@ export function loadClientRegistry(): ClientRegistry {
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "[::1]", "localhost"]);
 
 /** True for `http://` redirect URIs whose host is a loopback host (RFC 8252 §7.3). */
-function isLoopback(u: URL): boolean {
+export function isLoopback(u: URL): boolean {
   return u.protocol === "http:" && LOOPBACK_HOSTS.has(u.hostname);
 }
 

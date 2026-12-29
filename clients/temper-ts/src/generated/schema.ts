@@ -581,6 +581,56 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/oidc/connectors": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The calling surface, for event-ledger attribution. Accepted values are `cli` and `sdk`; an absent or unrecognized value attributes the write to `web`. This is provenance, never authorization — an unrecognized value degrades, it never rejects. */
+                "X-Temper-Surface"?: "cli" | "sdk";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the OIDC sign-in connectors
+         * @description Lists the upstream OpenID Connect sign-in connectors, by key. At most one is active. A connector holds no secret. Requires a system admin.
+         */
+        get: operations["admin_list_oidc_connectors"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/oidc/connectors/{connector_key}": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The calling surface, for event-ledger attribution. Accepted values are `cli` and `sdk`; an absent or unrecognized value attributes the write to `web`. This is provenance, never authorization — an unrecognized value degrades, it never rejects. */
+                "X-Temper-Surface"?: "cli" | "sdk";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set an OIDC sign-in connector
+         * @description Creates or replaces the connector `connector_key`: the upstream issuer, exactly as its id_tokens carry `iss`, the client id presented to it, the provider tag its subjects resolve under, and the `sub` prefixes whose upstream `email_verified` is believed. The provider tag must equal this deployment's `AUTH_PROVIDER_NAME`. Activating a connector while another is active is refused. The upstream client secret is never sent here: it is set in the deployment's environment. Recorded as `oidc_connector_changed`; the same values again record nothing and answer `changed: false`. Requires a system admin.
+         */
+        put: operations["admin_set_oidc_connector"];
+        post?: never;
+        /**
+         * Remove an OIDC sign-in connector
+         * @description Removes the connector `connector_key`. Recorded as `oidc_connector_changed`. Requires a system admin.
+         */
+        delete: operations["admin_remove_oidc_connector"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/resources/block-history-scrub": {
         parameters: {
             query?: never;
@@ -783,6 +833,29 @@ export interface paths {
         put?: never;
         /** Disconnect any principal's Slack link */
         post: operations["admin_disconnect"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/slack/vault/retire": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The calling surface, for event-ledger attribution. Accepted values are `cli` and `sdk`; an absent or unrecognized value attributes the write to `web`. This is provenance, never authorization — an unrecognized value degrades, it never rejects. */
+                "X-Temper-Surface"?: "cli" | "sdk";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retire vaulted Slack grants
+         * @description Revokes each vaulted Slack refresh token last sealed before `sealed_before` at the named revocation endpoint, under the named client id, then deletes its vault row. The endpoint must be one the operator approved in the server's `SLACK_VAULT_RETIRE_REVOKE_URLS`, matching the whole URL exactly; any other is refused with 400, on a dry run too, with nothing sent or recorded. An unset or invalid list approves none. The Slack identity bindings are kept, so each person stays linked and authorizes again on their next mention. A dry run (the default) counts and changes nothing. An executed run first records the endpoint, client id and cutoff on the admin ledger, then sends tokens; each deleted grant is recorded too. A revocation the endpoint does not answer with success, or answers with an HTML page, keeps its grant, and a run stops starting revocations before the request time limit, so a rerun finishes the job. The call to the endpoint follows no redirect. Success means only that the endpoint answered success: an endpoint that did not issue a token may answer success for it too (RFC 7009), and the vaulted copy is then deleted while the token stays live. Approve and name only the provider that issued the grants. `sealed_before` may not be later than now. A system admin may run it; a person with system access who is not one, sending a well-formed body, gets 404.
+         */
+        post: operations["admin_retire_slack_vault"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8800,6 +8873,23 @@ export interface components {
          * @enum {string}
          */
         NodeHome: "context" | "cogmap";
+        /** @description One `kb_oidc_idp` row. */
+        OidcConnector: {
+            client_id: string;
+            connector_key: string;
+            /** Format: date-time */
+            created: string;
+            is_active: boolean;
+            issuer: string;
+            provider_tag: string;
+            /** Format: date-time */
+            updated: string;
+            verified_email_sub_prefixes: string[];
+        };
+        /** @description Response body for `GET /api/admin/oidc/connectors`: every connector, by key. */
+        OidcConnectors: {
+            connectors: components["schemas"]["OidcConnector"][];
+        };
         /** @description Request body for `POST /api/invocations`. */
         OpenInvocationRequest: {
             /**
@@ -10115,6 +10205,11 @@ export interface components {
          */
         RemoveMemberOutcome: {
             residual_owned: components["schemas"]["ResidualOwnedReach"];
+        };
+        /** @description Response body for `DELETE /api/admin/oidc/connectors/{connector_key}`. */
+        RemoveOidcConnectorOutcome: {
+            /** @description The connector as it was. */
+            removed: components["schemas"]["OidcConnector"];
         };
         /**
          * @description Response body for `DELETE /api/admin/saml/group-mappings`.
@@ -11712,6 +11807,45 @@ export interface components {
         SetAutoJoinRequest: {
             role?: components["schemas"]["TeamRole"] | null;
         };
+        /** @description Response body for `PUT /api/admin/oidc/connectors/{connector_key}`. */
+        SetOidcConnectorOutcome: {
+            /**
+             * @description `false` when the connector already held exactly these values: nothing was written or
+             *     recorded.
+             */
+            changed: boolean;
+            /** @description The connector as it now stands. */
+            connector: components["schemas"]["OidcConnector"];
+        };
+        /**
+         * @description Request body for `PUT /api/admin/oidc/connectors/{connector_key}`. Every value is written as
+         *     given; a value left out is a refusal, not a default.
+         */
+        SetOidcConnectorRequest: {
+            /**
+             * @description Whether this is to be the active connector. Activating one while another is active is
+             *     refused.
+             */
+            active: boolean;
+            /** @description The client id this instance presents to the upstream. */
+            client_id: string;
+            /**
+             * @description The upstream issuer, exactly as its `id_token`s carry `iss` (an `https://` URL, compared
+             *     byte for byte, trailing slash included), and the issuer its discovery document is
+             *     published under.
+             */
+            issuer: string;
+            /**
+             * @description The provider tag the connector's subjects resolve under. It must equal this deployment's
+             *     `AUTH_PROVIDER_NAME`.
+             */
+            provider_tag: string;
+            /**
+             * @description The `sub` prefixes whose upstream `email_verified: true` is believed (for example
+             *     `google-oauth2|`). Empty believes none. No prefix may be empty.
+             */
+            verified_email_sub_prefixes: string[];
+        };
         /**
          * @description Declare the read-only remote tools a connection exposes, by name. A non-empty manifest makes
          *     the connection reach-capable.
@@ -11916,6 +12050,98 @@ export interface components {
              * @description Grants Slack (or the AS) confirmed revoked.
              */
             revoked: number;
+        };
+        /**
+         * @description Request body for the admin door that retires vaulted Slack grants: each refresh token last
+         *     sealed before `sealed_before` is revoked at `revoke_url` under `client_id`, then its vault row
+         *     is deleted. The identity bindings are kept. A dry run (`execute: false`, the default) counts
+         *     and changes nothing. An unknown field is refused, so a misspelt field never reads as a dry run.
+         */
+        SlackVaultRetireRequest: {
+            /** @description The client id the tokens were issued to, sent with each revocation. */
+            client_id: string;
+            /** @description Revoke and delete. Absent or false is a dry run. */
+            execute?: boolean;
+            /**
+             * @description The identity provider's revocation endpoint. It must equal, character for character, one
+             *     the operator approved in the server's `SLACK_VAULT_RETIRE_REVOKE_URLS`; any other is
+             *     refused, on a dry run too. The call follows no redirect.
+             */
+            revoke_url: string;
+            /**
+             * Format: date-time
+             * @description Only grants last sealed before this instant are retired. Refused when it is later than
+             *     now: a grant sealed since the identity provider was replaced came from the new one.
+             */
+            sealed_before: string;
+        };
+        /** @description What a vault retirement found and did. Counts only; no token and no Slack principal. */
+        SlackVaultRetireResponse: {
+            /**
+             * Format: int32
+             * @description The endpoint answered success, but the grant was resealed or removed since it was read, or
+             *     a lock its delete needed was held too long; this run did not delete it.
+             */
+            changed: number;
+            /** @description The client id, as the run used it. */
+            client_id: string;
+            /**
+             * Format: uuid
+             * @description The correlation id of this run's ledger records. Absent on a dry run.
+             */
+            correlation?: string | null;
+            /**
+             * Format: int32
+             * @description Grants last sealed before the cutoff, including those marked revoked locally.
+             */
+            eligible: number;
+            /**
+             * Format: date-time
+             * @description The earliest last-sealed time among the eligible grants. Absent when none is eligible.
+             */
+            eligible_sealed_from?: string | null;
+            /**
+             * Format: date-time
+             * @description The latest last-sealed time among the eligible grants. Absent when none is eligible.
+             */
+            eligible_sealed_to?: string | null;
+            /** @description Whether this run revoked and deleted (`false`: a dry run that changed nothing). */
+            executed: boolean;
+            /**
+             * Format: int32
+             * @description Openable eligible grants this run did not reach before its deadline; a rerun
+             *     reaches them.
+             */
+            remaining: number;
+            /**
+             * Format: int32
+             * @description The revocation endpoint answered success, and the grant was deleted.
+             */
+            retired: number;
+            /**
+             * Format: int32
+             * @description The revocation endpoint did not answer success, or answered with an HTML page; kept, so a
+             *     rerun retries them.
+             */
+            revoke_failed: number;
+            /** @description The revocation endpoint, as the run used it. */
+            revoke_url: string;
+            /**
+             * Format: date-time
+             * @description The run's cutoff.
+             */
+            sealed_before: string;
+            /**
+             * Format: int32
+             * @description Grants sealed at or after the cutoff, left untouched.
+             */
+            skipped_newer: number;
+            /**
+             * Format: int32
+             * @description Eligible grants that will not open under the configured vault key: nothing to revoke, so
+             *     they are kept.
+             */
+            unopenable: number;
         };
         /**
          * @description R4 request: focus seeds (required, non-empty), BFS depth, and an optional
@@ -13030,10 +13256,14 @@ export interface components {
          * @description What the wide arm ranked its answer from.
          *
          *     A scoped read (a context, a cogmap, or a resource bound) scores every resource the scope admits,
-         *     so an answer with nothing after it is the whole answer. An unscoped read first draws the nearest
-         *     chunks across the corpus and only then applies visibility and doc type, so its answer is bounded
-         *     by that draw however short the page is — and unscoped similarity has no membership threshold
-         *     that could make it whole.
+         *     so an answer with nothing after it is the whole answer. An unscoped read ranks the resources that
+         *     own the chunks nearest the query among those the caller can see, and more of them when that is
+         *     cheap or the page needs it. The response does not say how far it went, so do not read an unscoped
+         *     answer as the whole one.
+         *
+         *     Deep pages of an unscoped read may repeat or skip results. A later page that the first draw cannot
+         *     fill is ranked from a wider one, and a resource the wider draw adds can rank above ones already
+         *     returned. A scoped read pages without either.
          */
         WideDraw: {
             /** @enum {string} */
@@ -14617,6 +14847,182 @@ export interface operations {
             };
         };
     };
+    admin_list_oidc_connectors: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The calling surface, for event-ledger attribution. Accepted values are `cli` and `sdk`; an absent or unrecognized value attributes the write to `web`. This is provenance, never authorization — an unrecognized value degrades, it never rejects. */
+                "X-Temper-Surface"?: "cli" | "sdk";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The connectors */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OidcConnectors"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Caller is not a system admin, or lacks system access (`SYSTEM_ACCESS_REQUIRED`); or the caller is a machine principal (`FORBIDDEN_DETAIL`: this action is not available to a machine principal) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    admin_set_oidc_connector: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The calling surface, for event-ledger attribution. Accepted values are `cli` and `sdk`; an absent or unrecognized value attributes the write to `web`. This is provenance, never authorization — an unrecognized value degrades, it never rejects. */
+                "X-Temper-Surface"?: "cli" | "sdk";
+            };
+            path: {
+                /** @description The connector's key: lowercase letters, digits and hyphens */
+                connector_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetOidcConnectorRequest"];
+            };
+        };
+        responses: {
+            /** @description Set, or already so */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetOidcConnectorOutcome"];
+                };
+            };
+            /** @description A malformed key, issuer, client id, provider tag or prefix, or a provider tag other than this deployment's `AUTH_PROVIDER_NAME`. Nothing is written */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Caller is not a system admin, or lacks system access (`SYSTEM_ACCESS_REQUIRED`); or the caller is a machine principal (`FORBIDDEN_DETAIL`: this action is not available to a machine principal) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Another connector is active; deactivate or remove it first. Nothing is written */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The body is JSON but not the expected shape (a plain-text rejection, not an ErrorBody) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    admin_remove_oidc_connector: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The calling surface, for event-ledger attribution. Accepted values are `cli` and `sdk`; an absent or unrecognized value attributes the write to `web`. This is provenance, never authorization — an unrecognized value degrades, it never rejects. */
+                "X-Temper-Surface"?: "cli" | "sdk";
+            };
+            path: {
+                /** @description The connector's key */
+                connector_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemoveOidcConnectorOutcome"];
+                };
+            };
+            /** @description A malformed key */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Caller is not a system admin, or lacks system access (`SYSTEM_ACCESS_REQUIRED`); or the caller is a machine principal (`FORBIDDEN_DETAIL`: this action is not available to a machine principal) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No connector has this key */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     admin_scrub_block_history: {
         parameters: {
             query?: never;
@@ -15276,6 +15682,83 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
+            };
+        };
+    };
+    admin_retire_slack_vault: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The calling surface, for event-ledger attribution. Accepted values are `cli` and `sdk`; an absent or unrecognized value attributes the write to `web`. This is provenance, never authorization — an unrecognized value degrades, it never rejects. */
+                "X-Temper-Surface"?: "cli" | "sdk";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SlackVaultRetireRequest"];
+            };
+        };
+        responses: {
+            /** @description The run's counts; `executed: false` for a dry run */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlackVaultRetireResponse"];
+                };
+            };
+            /** @description The revocation endpoint is not approved in the server's `SLACK_VAULT_RETIRE_REVOKE_URLS` (or that list is unset or invalid), the client id or cutoff is refused, or Slack linking is not configured on this instance; or the body is not JSON (a plain-text rejection, not an ErrorBody) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Caller lacks system access (`SYSTEM_ACCESS_REQUIRED`), answered by the access gate before the admin check; or the caller is a machine principal (`FORBIDDEN_DETAIL`: this action is not available to a machine principal) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Caller is not a system admin */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The body is not sent as `application/json` (a plain-text rejection, not an ErrorBody) */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The body is JSON but not the expected shape, e.g. a missing or unknown field (a plain-text rejection, not an ErrorBody) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

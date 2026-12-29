@@ -1,0 +1,18 @@
+title    = "The web UI's own form posts are no longer refused as cross-site"
+pr       = "self"
+classes  = ["behavioral"]
+surfaces = ["internal"]
+status   = "signal-only"
+body = '''
+What changed: pages the web UI renders send `Referrer-Policy: same-origin` where they sent
+`no-referrer`. Under `no-referrer` a browser sends `Origin: null` on a plain form submission, even
+to the page's own origin, and the UI's origin guard answered
+`403 Cross-site POST form submissions are forbidden`. The vault's state and description controls
+submit that way.
+
+Unchanged: no referrer is sent to any other origin, and a form submitted from another origin, or
+with a `null` origin, is still refused. API and MCP responses keep `no-referrer`.
+
+Who observes: a reader changing a resource's state or description in the browser, which now
+succeeds. Release relevance: signal-only.
+'''

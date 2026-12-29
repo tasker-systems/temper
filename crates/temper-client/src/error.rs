@@ -53,15 +53,54 @@ pub enum ClientError {
     /// grant this mode never reads, so "run `temper auth login`" would send the caller the wrong
     /// way. The fix lives in whatever attaches the credential in transit. `message` is the API's
     /// envelope message when it sent one.
-    #[error(
-        "the credential attached outside this process was refused (TEMPER_AUTH=ambient) — check \
-         the secret this environment attaches for the temper API host{}",
-        .message.as_deref().map(|m| format!(": {m}")).unwrap_or_default()
-    )]
+    ///
+    /// A credential from a retired issuer is told to be replaced, and
+    /// the API's sentence is left out: it is written for every kind of client.
+    #[error("{}", ambient_refused_text(.message.as_deref()))]
     AmbientRefused { message: Option<String> },
 
     #[error("token expired")]
     TokenExpired,
+
+    /// The stored credential came from a sign-in server this instance no longer uses, so its
+    /// refresh token is not sent anywhere. Holds in either direction of a change of sign-in
+    /// server; the remedy is the same.
+    #[error("the sign-in server for this instance has changed — run `temper auth login` to sign in again")]
+    SignInServerChanged,
+
+    /// The instance's description of its sign-in server could not be read or did not pass the
+    /// checks it must. Nothing was sent and the stored credential is untouched; trying again
+    /// later may succeed.
+    #[error(
+        "could not read this instance's sign-in server from {url}: {reason}; try again shortly"
+    )]
+    SignInServerUnreadable { url: String, reason: String },
+
+    /// The token endpoint in `TEMPER_M2M_TOKEN_URL` refused the machine credential with a `4xx`.
+    /// `code` is the RFC 6749 `error` it named, when it named one; nothing else of its answer is
+    /// kept.
+    #[error(
+        "the machine credential in TEMPER_M2M_* was refused by its token endpoint ({status}{}) — \
+         check TEMPER_M2M_CLIENT_ID, TEMPER_M2M_CLIENT_SECRET and TEMPER_M2M_AUDIENCE",
+        .code.as_deref().map(|c| format!(": {c}")).unwrap_or_default()
+    )]
+    MachineCredentialRefused { status: u16, code: Option<String> },
+
+    /// A `401` from the API to a token minted from the machine credential in `TEMPER_M2M_*`. The
+    /// client mints once more and sends the request again first, unless the refusal names the
+    /// machine credential itself or the body cannot be sent again. Distinct from
+    /// [`Self::NotAuthenticated`] because logging in writes a disk grant this mode never reads.
+    /// `message` is the API's envelope message when it sent one.
+    ///
+    /// A credential from a retired issuer is told to be replaced, and
+    /// the API's sentence is left out: it is written for every kind of client.
+    #[error("{}", machine_token_refused_text(.message.as_deref()))]
+    MachineTokenRefused { message: Option<String> },
+
+    /// The token endpoint in `TEMPER_M2M_TOKEN_URL` answered with something that is not a usable
+    /// token: a redirect, a `5xx`, or a `2xx` without a Bearer token and a usable `expires_in`.
+    #[error("the token endpoint in TEMPER_M2M_TOKEN_URL answered {status} without a usable token: {detail}")]
+    MachineCredentialUnusable { status: u16, detail: String },
 
     #[error("forbidden")]
     Forbidden,
@@ -275,3 +314,42 @@ impl ClientError {
 }
 
 pub type Result<T> = std::result::Result<T, ClientError>;
+
+/// Whether the API's `401` says the credential came from an issuer the instance has retired. The
+/// envelope carries it as `ApiError::Unauthorized` displays it, after `Unauthorized: `.
+pub(crate) fn names_retired_issuer(message: &str) -> bool {
+    message
+        .strip_prefix("Unauthorized: ")
+        .unwrap_or(message)
+        .starts_with(temper_core::error::RETIRED_ISSUER_CAUSE)
+}
+
+fn ambient_refused_text(message: Option<&str>) -> String {
+    if message.is_some_and(names_retired_issuer) {
+        return "the credential attached outside this process (TEMPER_AUTH=ambient) was issued by \
+                a sign-in service this instance no longer uses — replace the secret this \
+                environment attaches for the temper API host"
+            .to_owned();
+    }
+    let cause = message.map(|m| format!(": {m}")).unwrap_or_default();
+    format!(
+        "the credential attached outside this process was refused (TEMPER_AUTH=ambient) — check \
+         the secret this environment attaches for the temper API host{cause}"
+    )
+}
+
+fn machine_token_refused_text(message: Option<&str>) -> String {
+    if message.is_some_and(names_retired_issuer) {
+        return "the machine credential in TEMPER_M2M_* belongs to a sign-in service this \
+                instance no longer uses — get a new credential from the instance's operator, and \
+                set TEMPER_M2M_CLIENT_ID, TEMPER_M2M_CLIENT_SECRET and TEMPER_M2M_TOKEN_URL from \
+                it, with TEMPER_M2M_AUDIENCE if it names one"
+            .to_owned();
+    }
+    let cause = message.map(|m| format!(": {m}")).unwrap_or_default();
+    format!(
+        "the API refused the token minted from the machine credential in TEMPER_M2M_*{cause} — \
+         check that the machine principal is registered with this instance and that \
+         TEMPER_M2M_AUDIENCE is the audience the instance expects"
+    )
+}

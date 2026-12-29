@@ -2339,6 +2339,253 @@
         "x-apidog-folder": "Reference/API Reference/Admin Ledger"
       }
     },
+    "/api/admin/oidc/connectors": {
+      "parameters": [
+        {
+          "name": "X-Temper-Surface",
+          "in": "header",
+          "description": "The calling surface, for event-ledger attribution. Accepted values are `cli` and `sdk`; an absent or unrecognized value attributes the write to `web`. This is provenance, never authorization — an unrecognized value degrades, it never rejects.",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": [
+              "cli",
+              "sdk"
+            ]
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "List the OIDC sign-in connectors",
+        "description": "Lists the upstream OpenID Connect sign-in connectors, by key. At most one is active. A connector holds no secret. Requires a system admin.",
+        "operationId": "admin_list_oidc_connectors",
+        "responses": {
+          "200": {
+            "description": "The connectors",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OidcConnectors"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller is not a system admin, or lacks system access (`SYSTEM_ACCESS_REQUIRED`); or the caller is a machine principal (`FORBIDDEN_DETAIL`: this action is not available to a machine principal)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "x-apidog-folder": "Reference/API Reference/Admin"
+      }
+    },
+    "/api/admin/oidc/connectors/{connector_key}": {
+      "parameters": [
+        {
+          "name": "X-Temper-Surface",
+          "in": "header",
+          "description": "The calling surface, for event-ledger attribution. Accepted values are `cli` and `sdk`; an absent or unrecognized value attributes the write to `web`. This is provenance, never authorization — an unrecognized value degrades, it never rejects.",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": [
+              "cli",
+              "sdk"
+            ]
+          }
+        }
+      ],
+      "put": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Set an OIDC sign-in connector",
+        "description": "Creates or replaces the connector `connector_key`: the upstream issuer, exactly as its id_tokens carry `iss`, the client id presented to it, the provider tag its subjects resolve under, and the `sub` prefixes whose upstream `email_verified` is believed. The provider tag must equal this deployment's `AUTH_PROVIDER_NAME`. Activating a connector while another is active is refused. The upstream client secret is never sent here: it is set in the deployment's environment. Recorded as `oidc_connector_changed`; the same values again record nothing and answer `changed: false`. Requires a system admin.",
+        "operationId": "admin_set_oidc_connector",
+        "parameters": [
+          {
+            "name": "connector_key",
+            "in": "path",
+            "description": "The connector's key: lowercase letters, digits and hyphens",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetOidcConnectorRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Set, or already so",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetOidcConnectorOutcome"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A malformed key, issuer, client id, provider tag or prefix, or a provider tag other than this deployment's `AUTH_PROVIDER_NAME`. Nothing is written",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller is not a system admin, or lacks system access (`SYSTEM_ACCESS_REQUIRED`); or the caller is a machine principal (`FORBIDDEN_DETAIL`: this action is not available to a machine principal)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another connector is active; deactivate or remove it first. Nothing is written",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The body is JSON but not the expected shape (a plain-text rejection, not an ErrorBody)"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "x-apidog-folder": "Reference/API Reference/Admin"
+      },
+      "delete": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Remove an OIDC sign-in connector",
+        "description": "Removes the connector `connector_key`. Recorded as `oidc_connector_changed`. Requires a system admin.",
+        "operationId": "admin_remove_oidc_connector",
+        "parameters": [
+          {
+            "name": "connector_key",
+            "in": "path",
+            "description": "The connector's key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Removed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoveOidcConnectorOutcome"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A malformed key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller is not a system admin, or lacks system access (`SYSTEM_ACCESS_REQUIRED`); or the caller is a machine principal (`FORBIDDEN_DETAIL`: this action is not available to a machine principal)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No connector has this key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "x-apidog-folder": "Reference/API Reference/Admin"
+      }
+    },
     "/api/admin/resources/block-history-scrub": {
       "parameters": [
         {
@@ -3263,6 +3510,105 @@
           }
         ],
         "x-apidog-folder": "Reference/API Reference/Slack Link"
+      }
+    },
+    "/api/admin/slack/vault/retire": {
+      "parameters": [
+        {
+          "name": "X-Temper-Surface",
+          "in": "header",
+          "description": "The calling surface, for event-ledger attribution. Accepted values are `cli` and `sdk`; an absent or unrecognized value attributes the write to `web`. This is provenance, never authorization — an unrecognized value degrades, it never rejects.",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "enum": [
+              "cli",
+              "sdk"
+            ]
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Retire vaulted Slack grants",
+        "description": "Revokes each vaulted Slack refresh token last sealed before `sealed_before` at the named revocation endpoint, under the named client id, then deletes its vault row. The endpoint must be one the operator approved in the server's `SLACK_VAULT_RETIRE_REVOKE_URLS`, matching the whole URL exactly; any other is refused with 400, on a dry run too, with nothing sent or recorded. An unset or invalid list approves none. The Slack identity bindings are kept, so each person stays linked and authorizes again on their next mention. A dry run (the default) counts and changes nothing. An executed run first records the endpoint, client id and cutoff on the admin ledger, then sends tokens; each deleted grant is recorded too. A revocation the endpoint does not answer with success, or answers with an HTML page, keeps its grant, and a run stops starting revocations before the request time limit, so a rerun finishes the job. The call to the endpoint follows no redirect. Success means only that the endpoint answered success: an endpoint that did not issue a token may answer success for it too (RFC 7009), and the vaulted copy is then deleted while the token stays live. Approve and name only the provider that issued the grants. `sealed_before` may not be later than now. A system admin may run it; a person with system access who is not one, sending a well-formed body, gets 404.",
+        "operationId": "admin_retire_slack_vault",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SlackVaultRetireRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The run's counts; `executed: false` for a dry run",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SlackVaultRetireResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The revocation endpoint is not approved in the server's `SLACK_VAULT_RETIRE_REVOKE_URLS` (or that list is unset or invalid), the client id or cutoff is refused, or Slack linking is not configured on this instance; or the body is not JSON (a plain-text rejection, not an ErrorBody)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller lacks system access (`SYSTEM_ACCESS_REQUIRED`), answered by the access gate before the admin check; or the caller is a machine principal (`FORBIDDEN_DETAIL`: this action is not available to a machine principal)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Caller is not a system admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The body is not sent as `application/json` (a plain-text rejection, not an ErrorBody)"
+          },
+          "422": {
+            "description": "The body is JSON but not the expected shape, e.g. a missing or unknown field (a plain-text rejection, not an ErrorBody)"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "x-apidog-folder": "Reference/API Reference/Admin"
       }
     },
     "/api/auditor/dispatch": {
@@ -24845,6 +25191,66 @@
           "cogmap"
         ]
       },
+      "OidcConnector": {
+        "type": "object",
+        "description": "One `kb_oidc_idp` row.",
+        "required": [
+          "connector_key",
+          "is_active",
+          "issuer",
+          "client_id",
+          "provider_tag",
+          "verified_email_sub_prefixes",
+          "created",
+          "updated"
+        ],
+        "properties": {
+          "client_id": {
+            "type": "string"
+          },
+          "connector_key": {
+            "type": "string"
+          },
+          "created": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "is_active": {
+            "type": "boolean"
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "provider_tag": {
+            "type": "string"
+          },
+          "updated": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "verified_email_sub_prefixes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "OidcConnectors": {
+        "type": "object",
+        "description": "Response body for `GET /api/admin/oidc/connectors`: every connector, by key.",
+        "required": [
+          "connectors"
+        ],
+        "properties": {
+          "connectors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OidcConnector"
+            }
+          }
+        }
+      },
       "OpenInvocationRequest": {
         "type": "object",
         "description": "Request body for `POST /api/invocations`.",
@@ -27526,6 +27932,19 @@
           }
         }
       },
+      "RemoveOidcConnectorOutcome": {
+        "type": "object",
+        "description": "Response body for `DELETE /api/admin/oidc/connectors/{connector_key}`.",
+        "required": [
+          "removed"
+        ],
+        "properties": {
+          "removed": {
+            "$ref": "#/components/schemas/OidcConnector",
+            "description": "The connector as it was."
+          }
+        }
+      },
       "RemoveSamlGroupMappingOutcome": {
         "type": "object",
         "description": "Response body for `DELETE /api/admin/saml/group-mappings`.\n\nRemoving a mapping deletes no membership. The team's IdP memberships stay until each member's\nnext login, when the reconcile removes those that no remaining mapping confers.",
@@ -29798,6 +30217,60 @@
           }
         }
       },
+      "SetOidcConnectorOutcome": {
+        "type": "object",
+        "description": "Response body for `PUT /api/admin/oidc/connectors/{connector_key}`.",
+        "required": [
+          "connector",
+          "changed"
+        ],
+        "properties": {
+          "changed": {
+            "type": "boolean",
+            "description": "`false` when the connector already held exactly these values: nothing was written or\nrecorded."
+          },
+          "connector": {
+            "$ref": "#/components/schemas/OidcConnector",
+            "description": "The connector as it now stands."
+          }
+        }
+      },
+      "SetOidcConnectorRequest": {
+        "type": "object",
+        "description": "Request body for `PUT /api/admin/oidc/connectors/{connector_key}`. Every value is written as\ngiven; a value left out is a refusal, not a default.",
+        "required": [
+          "issuer",
+          "client_id",
+          "provider_tag",
+          "verified_email_sub_prefixes",
+          "active"
+        ],
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Whether this is to be the active connector. Activating one while another is active is\nrefused."
+          },
+          "client_id": {
+            "type": "string",
+            "description": "The client id this instance presents to the upstream."
+          },
+          "issuer": {
+            "type": "string",
+            "description": "The upstream issuer, exactly as its `id_token`s carry `iss` (an `https://` URL, compared\nbyte for byte, trailing slash included), and the issuer its discovery document is\npublished under."
+          },
+          "provider_tag": {
+            "type": "string",
+            "description": "The provider tag the connector's subjects resolve under. It must equal this deployment's\n`AUTH_PROVIDER_NAME`."
+          },
+          "verified_email_sub_prefixes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The `sub` prefixes whose upstream `email_verified: true` is believed (for example\n`google-oauth2|`). Empty believes none. No prefix may be empty."
+          }
+        }
+      },
       "SetToolManifestRequest": {
         "type": "object",
         "description": "Declare the read-only remote tools a connection exposes, by name. A non-empty manifest makes\nthe connection reach-capable.",
@@ -30127,6 +30600,137 @@
             "type": "integer",
             "format": "int32",
             "description": "Grants Slack (or the AS) confirmed revoked.",
+            "minimum": 0
+          }
+        }
+      },
+      "SlackVaultRetireRequest": {
+        "type": "object",
+        "description": "Request body for the admin door that retires vaulted Slack grants: each refresh token last\nsealed before `sealed_before` is revoked at `revoke_url` under `client_id`, then its vault row\nis deleted. The identity bindings are kept. A dry run (`execute: false`, the default) counts\nand changes nothing. An unknown field is refused, so a misspelt field never reads as a dry run.",
+        "required": [
+          "revoke_url",
+          "client_id",
+          "sealed_before"
+        ],
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "The client id the tokens were issued to, sent with each revocation."
+          },
+          "execute": {
+            "type": "boolean",
+            "description": "Revoke and delete. Absent or false is a dry run."
+          },
+          "revoke_url": {
+            "type": "string",
+            "description": "The identity provider's revocation endpoint. It must equal, character for character, one\nthe operator approved in the server's `SLACK_VAULT_RETIRE_REVOKE_URLS`; any other is\nrefused, on a dry run too. The call follows no redirect."
+          },
+          "sealed_before": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Only grants last sealed before this instant are retired. Refused when it is later than\nnow: a grant sealed since the identity provider was replaced came from the new one."
+          }
+        },
+        "additionalProperties": false
+      },
+      "SlackVaultRetireResponse": {
+        "type": "object",
+        "description": "What a vault retirement found and did. Counts only; no token and no Slack principal.",
+        "required": [
+          "executed",
+          "revoke_url",
+          "client_id",
+          "sealed_before",
+          "eligible",
+          "skipped_newer",
+          "unopenable",
+          "retired",
+          "revoke_failed",
+          "changed",
+          "remaining"
+        ],
+        "properties": {
+          "changed": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The endpoint answered success, but the grant was resealed or removed since it was read, or\na lock its delete needed was held too long; this run did not delete it.",
+            "minimum": 0
+          },
+          "client_id": {
+            "type": "string",
+            "description": "The client id, as the run used it."
+          },
+          "correlation": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The correlation id of this run's ledger records. Absent on a dry run."
+          },
+          "eligible": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Grants last sealed before the cutoff, including those marked revoked locally.",
+            "minimum": 0
+          },
+          "eligible_sealed_from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The earliest last-sealed time among the eligible grants. Absent when none is eligible."
+          },
+          "eligible_sealed_to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The latest last-sealed time among the eligible grants. Absent when none is eligible."
+          },
+          "executed": {
+            "type": "boolean",
+            "description": "Whether this run revoked and deleted (`false`: a dry run that changed nothing)."
+          },
+          "remaining": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Openable eligible grants this run did not reach before its deadline; a rerun\nreaches them.",
+            "minimum": 0
+          },
+          "retired": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The revocation endpoint answered success, and the grant was deleted.",
+            "minimum": 0
+          },
+          "revoke_failed": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The revocation endpoint did not answer success, or answered with an HTML page; kept, so a\nrerun retries them.",
+            "minimum": 0
+          },
+          "revoke_url": {
+            "type": "string",
+            "description": "The revocation endpoint, as the run used it."
+          },
+          "sealed_before": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The run's cutoff."
+          },
+          "skipped_newer": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Grants sealed at or after the cutoff, left untouched.",
+            "minimum": 0
+          },
+          "unopenable": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Eligible grants that will not open under the configured vault key: nothing to revoke, so\nthey are kept.",
             "minimum": 0
           }
         }
@@ -31680,7 +32284,7 @@
           },
           {
             "type": "object",
-            "description": "The `chunks` nearest chunks were drawn before anything else narrowed the answer.",
+            "description": "About the `chunks` nearest chunks the caller can see were ranked, or all of them when there\nare fewer. The read may have ranked more.",
             "required": [
               "chunks",
               "kind"
@@ -31700,7 +32304,7 @@
             }
           }
         ],
-        "description": "What the wide arm ranked its answer from.\n\nA scoped read (a context, a cogmap, or a resource bound) scores every resource the scope admits,\nso an answer with nothing after it is the whole answer. An unscoped read first draws the nearest\nchunks across the corpus and only then applies visibility and doc type, so its answer is bounded\nby that draw however short the page is — and unscoped similarity has no membership threshold\nthat could make it whole."
+        "description": "What the wide arm ranked its answer from.\n\nA scoped read (a context, a cogmap, or a resource bound) scores every resource the scope admits,\nso an answer with nothing after it is the whole answer. An unscoped read ranks the resources that\nown the chunks nearest the query among those the caller can see, and more of them when that is\ncheap or the page needs it. The response does not say how far it went, so do not read an unscoped\nanswer as the whole one.\n\nDeep pages of an unscoped read may repeat or skip results. A later page that the first draw cannot\nfill is ranked from a wider one, and a resource the wider draw adds can rank above ones already\nreturned. A scoped read pages without either."
       },
       "WideHit": {
         "type": "object",

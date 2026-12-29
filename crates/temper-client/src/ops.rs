@@ -179,6 +179,9 @@ registry! {
         ADMIN_REMOVE_ERASURE_RETENTION = Delete "/api/admin/erasure/retention/{category}" => "admin_remove_erasure_retention";
         ADMIN_CREATE_SAML_GROUP_MAPPING = Post "/api/admin/saml/group-mappings" => "admin_create_saml_group_mapping";
         ADMIN_REMOVE_SAML_GROUP_MAPPING = Delete "/api/admin/saml/group-mappings" => "admin_remove_saml_group_mapping";
+        ADMIN_LIST_OIDC_CONNECTORS = Get "/api/admin/oidc/connectors" => "admin_list_oidc_connectors";
+        ADMIN_SET_OIDC_CONNECTOR = Put "/api/admin/oidc/connectors/{connector_key}" => "admin_set_oidc_connector";
+        ADMIN_REMOVE_OIDC_CONNECTOR = Delete "/api/admin/oidc/connectors/{connector_key}" => "admin_remove_oidc_connector";
         ADMIN_ERASE_RESOURCE = Post "/api/admin/resources/erasure" => "admin_erase_resource";
         ADMIN_SURVEY_RESOURCE_ERASURE = Post "/api/admin/resources/erasure/survey" => "admin_survey_resource_erasure";
         ADMIN_SCRUB_BLOCK_HISTORY = Post "/api/admin/resources/block-history-scrub" => "admin_scrub_block_history";
@@ -209,6 +212,7 @@ registry! {
         GET_SETTINGS = Get "/api/access/settings" => "get_settings";
         LIST_ADMIN_LEDGER = Get "/api/admin/ledger" => "list_admin_ledger";
         ADMIN_DISCONNECT = Post "/api/admin/slack/links/disconnect" => "admin_disconnect";
+        ADMIN_RETIRE_SLACK_VAULT = Post "/api/admin/slack/vault/retire" => "admin_retire_slack_vault";
         DISCONNECT_ME = Delete "/api/auth/slack/link/me" => "disconnect_me";
         COMMIT_BLOB = Post "/api/blobs" => "commit_blob";
         LIST_BLOBS = Get "/api/blobs" => "list_blobs";

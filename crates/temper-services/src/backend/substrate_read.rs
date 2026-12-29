@@ -1576,9 +1576,14 @@ pub async fn search_select(
                 .map_err(|e| search_stage_err("search_exact", e))
         },
         async {
-            readback::search_wide(pool, params.embedding.as_deref(), VECTOR_K, arm)
-                .await
-                .map_err(|e| search_stage_err("search_wide", e))
+            readback::search_wide(
+                pool,
+                params.embedding.as_deref(),
+                readback::WIDE_DRAW_K,
+                arm,
+            )
+            .await
+            .map_err(|e| search_stage_err("search_wide", e))
         },
     )?;
 
@@ -1649,34 +1654,23 @@ pub async fn search_select(
     })
 }
 
-/// What the wide arm read its answer from — the same predicate `__temper_ungated_find_wide` branches
-/// on (`p_anchor_id IS NULL AND p_bound_ids IS NULL` takes the top-k draw; `20260810000010`). An
-/// arm with no vector drew nothing, so it says nothing: a degraded embed, or a request with neither
-/// a query to embed nor an embedding.
+/// What the wide arm read its answer from, by the one condition `__temper_ungated_find_wide` branches
+/// on that this side can know: a scoped read is always exhaustive. An unscoped one says `Nearest` even
+/// when everything was scored, because the SQL does not say which path it took, and `Nearest` never
+/// calls a partial answer whole. An arm with no vector drew nothing, so it says nothing: a degraded
+/// embed, or a request with neither a query to embed nor an embedding.
 fn wide_draw(has_vector: bool, arm: readback::ArmQuery<'_>) -> Option<WideDraw> {
     if !has_vector {
         return None;
     }
     Some(if arm.anchor.is_none() && arm.bound_ids.is_none() {
         WideDraw::Nearest {
-            chunks: VECTOR_K.unsigned_abs(),
+            chunks: readback::WIDE_DRAW_K.unsigned_abs(),
         }
     } else {
         WideDraw::Exhaustive
     })
 }
-
-/// How many nearest chunks the wide arm's UNSCOPED branch draws before visibility and completeness
-/// are applied. Carried over from the retired `unified_search`'s `vector_k` — the one tuning constant
-/// this phase keeps, because it governs ADMISSION (how much the index is asked for) rather than
-/// ranking (how what came back is ordered). Nothing weighs it against anything.
-///
-/// **`hnsw.ef_search` is pinned on `query_find_wide` at or above this value** — the twin
-/// `readback::search_wide` calls since `/api/search` gained a resource bound; proconfig binds to a
-/// signature, so the pin on the incumbent `search_wide` no longer covers this path. Raising it past the pin
-/// silently truncates the draw — the pin's whole reason for existing. See
-/// `search_wide_pins_ef_search_at_or_above_the_k_it_is_asked_for`.
-const VECTOR_K: i32 = 100;
 
 /// Enrich both arms' hits in one batched round-trip, keyed by resource id.
 async fn enrich_hits(
@@ -1982,7 +1976,7 @@ pub async fn invocation_show_select(
     // an error rather than silently degrading to `None`.
     let disposition = match row.status.as_str() {
         "open" => None,
-        terminal => Some(Disposition::try_from(terminal).map_err(api_err)?),
+        terminal => Some(terminal.parse::<Disposition>().map_err(api_err)?),
     };
     Ok(Some(InvocationView {
         id: row.id,
@@ -2389,16 +2383,16 @@ mod clamp_tests {
         };
         assert_eq!(
             wide_draw(true, unscoped),
-            Some(WideDraw::Nearest { chunks: 100 })
+            Some(WideDraw::Nearest { chunks: 400 })
         );
-        // A doc-type filter narrows after the draw, so it leaves the read unscoped.
+        // A doc-type filter is not a scope: it leaves the read unscoped.
         let typed = readback::ArmQuery {
             doc_type: Some("research"),
             ..unscoped
         };
         assert_eq!(
             wide_draw(true, typed),
-            Some(WideDraw::Nearest { chunks: 100 })
+            Some(WideDraw::Nearest { chunks: 400 })
         );
         // An empty bound is still a bound: it takes the exhaustive branch and returns nothing.
         let bounded = readback::ArmQuery {

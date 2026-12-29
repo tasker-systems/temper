@@ -1,0 +1,31 @@
+title    = "An OIDC sign-in finishes only in the browser that started it, and a remote MCP connector's is accepted only when the provider shows it was fresh"
+pr       = "self"
+classes  = ["additive", "behavioral"]
+surfaces = ["http"]
+status   = "signal-only"
+body = '''
+What changed:
+
+- `/oauth/oidc/login` sets a cookie for the sign-in it starts (`__Host-temper_oidc_<flow>`,
+  `Secure`, `HttpOnly`, `SameSite=Lax`, ten minutes). `/oauth/oidc/callback` requires it, and removes
+  it when the sign-in is done. A callback without the matching cookie answers 400 with a message
+  saying the sign-in was not started in this browser. It spends neither the upstream code nor the
+  flow. Each sign-in has its own cookie, so several tabs work at once. On an `http` loopback
+  `AS_ISSUER` the cookie is neither `Secure` nor `__Host-`.
+- While an OIDC connector is active, `/oauth/authorize` redirects to `/oauth/oidc/login` by its
+  absolute URL on `AS_ISSUER`, the origin the callback is on.
+- The web UI's proxy forwards these cookies, and no others, to `/oauth/oidc/callback`. Every other
+  proxied request still carries no cookie.
+- For the logins sent `prompt=login` (the shared MCP client id on a non-loopback redirect), the
+  `id_token` must carry an `auth_time` no earlier than the moment the browser was sent to the
+  provider, within sixty seconds of clock skew. An absent, earlier or future `auth_time` answers 400
+  and binds no code.
+
+Who observes: people signing in to an instance with an active OIDC connector. A sign-in in progress
+while the instance is upgraded has no cookie and has to be started again. An operator whose own proxy
+fronts the instance must let it pass the cookie on those two routes, and one whose provider returns
+no `auth_time` for `max_age` cannot authorize remote MCP connectors. CLI, desktop, UI, Slack-link and
+loopback MCP logins are asked nothing of `auth_time`. SAML sign-ins and instances fronted by an
+external identity provider are unchanged.
+Release relevance: signal-only (the OIDC sign-in is itself unreleased).
+'''

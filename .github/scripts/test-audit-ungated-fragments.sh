@@ -110,7 +110,7 @@ __temper_ungated_find_wide"
 set +e
 OUT="$(MIGRATIONS_DIR="$NEWFN" bash "$AUDIT_SCRIPT" 2>&1)"; RC=$?
 set -e
-if [ "$RC" -eq 1 ] && printf '%s' "$OUT" | grep -qF "__temper_ungated_find_everything"; then
+if [ "$RC" -eq 1 ] && grep -qF "__temper_ungated_find_everything" <<<"$OUT"; then
     ok "  ...and fails the guard, naming the new core"
 else
     bad "  ...and fails the guard, naming the new core" "exit=${RC}" "output: ${OUT}"
@@ -141,7 +141,7 @@ expect "  ...and the FILE scan catches it" "$CALLER" "SQL files" \
 set +e
 OUT="$(MIGRATIONS_DIR="$CALLER" bash "$AUDIT_SCRIPT" 2>&1)"; RC=$?
 set -e
-if [ "$RC" -eq 1 ] && printf '%s' "$OUT" | grep -qF "20260901000002_sneaky_caller.sql"; then
+if [ "$RC" -eq 1 ] && grep -qF "20260901000002_sneaky_caller.sql" <<<"$OUT"; then
     ok "  ...and fails the guard, naming the file"
 else
     bad "  ...and fails the guard, naming the file" "exit=${RC}" "output: ${OUT}"
@@ -161,7 +161,7 @@ else bad "NEW production Rust site: detected" "expected one site, got: [${ACTUAL
 set +e
 OUT="$(CRATES_DIR="${FIXTURE_DIR}/crates" bash "$AUDIT_SCRIPT" 2>&1)"; RC=$?
 set -e
-if [ "$RC" -eq 1 ] && printf '%s' "$OUT" | grep -qF "rogue.rs"; then
+if [ "$RC" -eq 1 ] && grep -qF "rogue.rs" <<<"$OUT"; then
     ok "  ...and fails the guard, naming the file"
 else
     bad "  ...and fails the guard, naming the file" "exit=${RC}" "output: ${OUT}"
@@ -189,7 +189,7 @@ mkdir -p "$EMPTY"
 set +e
 OUT="$(MIGRATIONS_DIR="$EMPTY" bash "$AUDIT_SCRIPT" 2>&1)"; RC=$?
 set -e
-if [ "$RC" -eq 1 ] && printf '%s' "$OUT" | grep -qF "scan found NOTHING"; then
+if [ "$RC" -eq 1 ] && grep -qF "scan found NOTHING" <<<"$OUT"; then
     ok "empty migrations dir: fails rather than passing vacuously"
 else
     bad "empty migrations dir: fails rather than passing vacuously" "exit=${RC}" "output: ${OUT}"
@@ -214,7 +214,7 @@ expect "relation redefinition: prefix scan is UNCHANGED (it cannot see it)" \
 "20260808000030_composable_find_family.sql"
 
 RELACTUAL="$(section "SQL relations" "$RELDEF")"
-if printf '%s' "$RELACTUAL" | grep -qF "20260901000003_redefine_view.sql"; then
+if grep -qF "20260901000003_redefine_view.sql" <<<"$RELACTUAL"; then
     ok "  ...and the RELATION scan catches it"
 else
     bad "  ...and the RELATION scan catches it" "expected 20260901000003 in SQL relations, got: [${RELACTUAL}]"
@@ -223,7 +223,7 @@ fi
 set +e
 OUT="$(MIGRATIONS_DIR="$RELDEF" bash "$AUDIT_SCRIPT" 2>&1)"; RC=$?
 set -e
-if [ "$RC" -eq 1 ] && printf '%s' "$OUT" | grep -qF "20260901000003_redefine_view.sql"; then
+if [ "$RC" -eq 1 ] && grep -qF "20260901000003_redefine_view.sql" <<<"$OUT"; then
     ok "  ...and fails the guard, naming the file"
 else
     bad "  ...and fails the guard, naming the file" "exit=${RC}" "output: ${OUT}"

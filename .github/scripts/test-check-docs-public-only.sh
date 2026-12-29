@@ -57,7 +57,7 @@ run_case() {
         FAIL=$((FAIL + 1))
         return 0
     fi
-    if [ -n "$needle" ] && ! echo "$out" | grep -qF "$needle"; then
+    if [ -n "$needle" ] && ! grep -qF "$needle" <<<"$out"; then
         echo "  FAIL: ${name} — exit ${actual} was right but the message did not mention '${needle}'"
         echo "        output: ${out}"
         FAIL=$((FAIL + 1))

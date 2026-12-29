@@ -57,7 +57,7 @@ if [ -z "$STAGED" ]; then
   exit 0
 fi
 
-staged_match() { echo "$STAGED" | grep -qE "$1"; }
+staged_match() { grep -qE "$1" <<<"$STAGED"; }
 
 # --- Secrets battery (gitleaks) — runs whenever ANYTHING is staged. ---
 # A secret can ride any file, including docs, so unlike the batteries below it
@@ -234,7 +234,7 @@ if [ "$HAS_SH" = "true" ]; then
       *)         continue ;;
     esac
     [ -f "$h" ] || continue
-    printf '%s\n' "$harnesses" | grep -qxF "$h" || harnesses="${harnesses}${h}"$'\n'
+    grep -qxF "$h" <<<"$harnesses" || harnesses="${harnesses}${h}"$'\n'
   done <<< "$SH_STAGED"
 
   # Harnesses too slow for a commit hook, skipped LOUDLY. Every other harness ran in <=25s on a
@@ -244,7 +244,7 @@ if [ "$HAS_SH" = "true" ]; then
 
   while IFS= read -r h; do
     [ -n "$h" ] || continue
-    if echo "$h" | grep -qE "$SLOW_HARNESSES"; then
+    if grep -qE "$SLOW_HARNESSES" <<<"$h"; then
       echo "  ! $h takes ~6 minutes — SKIPPING here; run it by hand, CI runs it regardless." >&2
       continue
     fi

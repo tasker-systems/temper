@@ -87,7 +87,7 @@ else bad "no migration, no wire move: passes" "exit=$rc" "$out"; fi
 # ── 2. ROW 1 — the wire moved and nothing declares shape-breaking: FAIL ─────────────────────────
 reset_migs; add_mig 20260801000001 additive
 out="$(run_check moved)"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q '20260801000001'; then
+if [ "$rc" -ne 0 ] && grep -q '20260801000001' <<<"$out"; then
   ok "wire moved + only additive declared: fails, naming the migration"
 else bad "wire moved + only additive declared: fails, naming the migration" "exit=$rc" "$out"; fi
 
@@ -103,7 +103,7 @@ else bad "wire moved + shape-breaking declared: passes" "exit=$rc" "$out"; fi
 # something.
 reset_migs; add_mig 20260801000003 shape-breaking
 out="$(run_check unchanged)"; rc=$?
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -qi 'noted'; then
+if [ "$rc" -eq 0 ] && grep -qi 'noted' <<<"$out"; then
   ok "declared shape-breaking + empty wire diff: passes AND is noted"
 else bad "declared shape-breaking + empty wire diff: passes AND is noted" "exit=$rc" "$out"; fi
 
@@ -112,7 +112,7 @@ else bad "declared shape-breaking + empty wire diff: passes AND is noted" "exit=
 # one spelling. The cross-check still has to FAIL on it, which is what this asserts.
 reset_migs; add_mig 20260801000004 ''
 out="$(run_check unchanged)"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q '20260801000004'; then
+if [ "$rc" -ne 0 ] && grep -q '20260801000004' <<<"$out"; then
   ok "a migration that declares nothing fails the cross-check too"
 else bad "a migration that declares nothing fails the cross-check too" "exit=$rc" "$out"; fi
 
@@ -123,7 +123,7 @@ else bad "a migration that declares nothing fails the cross-check too" "exit=$rc
 # drift this goal exists to catch, so it fails and says which.
 reset_migs
 out="$(run_check moved)"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -qi 'no migration in this change'; then
+if [ "$rc" -ne 0 ] && grep -qi 'no migration in this change' <<<"$out"; then
   ok "wire moved with no migration at all: fails, and says why"
 else bad "wire moved with no migration at all: fails, and says why" "exit=$rc" "$out"; fi
 
@@ -134,14 +134,14 @@ reset_migs; add_mig 20260801000005 additive
 out="$(run_check undeterminable)"; rc=$?
 # Asserting only `rc != 0` would be satisfied by the script not existing at all — a green for the
 # wrong reason, which this harness caught on its own first run. The message has to be there too.
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -qi 'undeterminable'; then
+if [ "$rc" -ne 0 ] && grep -qi 'undeterminable' <<<"$out"; then
   ok "undeterminable wire diff + a migration present: fails, never passes"
 else bad "undeterminable wire diff + a migration present: fails, never passes" "exit=$rc" "$out"; fi
 
 # ── 8. ...but with no migration present there is nothing to cross-check ─────────────────────────
 reset_migs
 out="$(run_check undeterminable)"; rc=$?
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -qi 'undeterminable'; then
+if [ "$rc" -eq 0 ] && grep -qi 'undeterminable' <<<"$out"; then
   ok "undeterminable wire diff + no migration: passes, loudly"
 else bad "undeterminable wire diff + no migration: passes, loudly" "exit=$rc" "$out"; fi
 

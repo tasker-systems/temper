@@ -80,6 +80,8 @@ mod tests {
             )
             .unwrap(),
             retired_vault_keys: Default::default(),
+            vault_retire_revoke_urls:
+                crate::services::slack_vault_retire_service::ApprovedRevokeUrls::parse(""),
         }
     }
 
@@ -90,6 +92,7 @@ mod tests {
             audience: "https://api.temperkb.io".to_string(),
             mcp_audience: "https://api.temperkb.io".to_string(),
             mode,
+            retired_issuers: Vec::new(),
         }
     }
 

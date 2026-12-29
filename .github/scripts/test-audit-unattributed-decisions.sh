@@ -68,7 +68,7 @@ EOF
 # probe did on its first run (a `grep -v` on an empty baseline exiting 1 under `pipefail`). Requiring
 # the flagged path to be NAMED is what makes the probe about the property rather than about redness.
 c1="$(run_audit "$d" "")"
-if [ "$(printf '%s' "$c1" | head -1)" = "1" ] && printf '%s' "$c1" | grep -q 'c1/lib.rs'; then
+if [ "$(printf '%s' "$c1" | head -1)" = "1" ] && grep -q 'c1/lib.rs' <<<"$c1"; then
     ok "claim 1 — unattributed decision voice goes RED, naming the file"
 else
     bad "claim 1 — unattributed decision voice goes RED, naming the file" \

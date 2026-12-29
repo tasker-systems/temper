@@ -59,7 +59,7 @@ routes match in order:
 | `/mcp`, `/mcp/(.*)` | `api/mcp.rs` | The MCP server. |
 | `/api/embed/dispatch`, `/api/region/dispatch`, `/api/slack/intents/reap`, `/api/as/reap`, `/api/internal-calls/health`, `/api/erasure/drain`, `/api/sensitivity/sweep`, `/api/shape/reconcile` | `api/internal.rs` | Cron-driven work. **Not called by clients** — see below. |
 | `/internal/(.*)` | `api/internal.rs` | Server-to-server, HMAC-gated (the SAML reconcile channel). |
-| `/oauth/token`, `/oauth/jwks`, `/oauth/authorize`, `/oauth/clients`, `/oauth/saml/{login,acs,metadata}`, `/.well-known/oauth-authorization-server` | `api/oauth/*.ts` | The authorization server. TypeScript, not Rust. |
+| `/oauth/token`, `/oauth/jwks`, `/oauth/authorize`, `/oauth/clients`, `/oauth/logout`, `/oauth/saml/{login,acs,metadata}`, `/oauth/oidc/{login,callback,logout-callback}`, `/.well-known/oauth-authorization-server` | `api/oauth/*.ts` | The authorization server. TypeScript, not Rust. |
 | `/oauth/(.*)`, `/.well-known/(.*)` | `api/mcp.rs` | Whatever the named OAuth routes above did not claim. |
 | `/(.*)` | `api/axum.rs` | The REST API (catch-all), and the `/api/embed/warm` cron, which has no route of its own so that it warms the function that serves search. |
 
@@ -115,6 +115,22 @@ CREATE EXTENSION IF NOT EXISTS pg_uuidv7;
 `vector` provides the `pgvector` embedding type used by the search pipeline.
 `pg_uuidv7` provides in-database UUIDv7 generation. `plpgsql` is enabled by
 default and does not require an explicit `CREATE EXTENSION`.
+
+The search functions need pgvector **0.8 or later**: they use index settings that
+earlier versions do not have. Check the installed version:
+
+```sql
+SELECT extversion FROM pg_extension WHERE extname = 'vector';
+```
+
+If it is older than 0.8, update it before running migrations, then check again:
+
+```sql
+ALTER EXTENSION vector UPDATE;
+```
+
+This moves to the newest version your PostgreSQL server provides. If that is still
+older than 0.8, upgrade pgvector on the server first.
 
 ### Capture connection strings
 
@@ -265,6 +281,7 @@ deployment.
 | `AUTH_AUDIENCE` | api, mcp | Yes | The API audience the REST surface validates (e.g. `https://<instance>/api`). Boot fails if unset or empty |
 | `AUTH_PROVIDER_NAME` | api, mcp | Yes | Set to `auth0` |
 | `MCP_AUDIENCE` | api, mcp | No | The MCP surface's own OAuth `resource` (e.g. `https://<instance>/mcp`). Unset, it defaults to `AUTH_AUDIENCE`. Set it on both: the MCP server relays each call to the API with the caller's token, so the API must accept it too |
+| `AUTH_RETIRED_ISSUERS` | api, mcp | No | Comma-separated issuer URLs this instance no longer accepts tokens from, after moving to a new issuer. A token from one of them whose `kid` this instance does not publish is still refused, but its `401` says how to sign in again instead of the generic refusal. It chooses the message only. Anyone can confirm whether an issuer is listed, so list nothing you consider private. Each entry must be an http(s) URL and none may equal `AUTH_ISSUER` (trailing slash ignored), or every function that reads the auth configuration refuses to boot. Unset, nothing changes |
 | `MCP_CLIENT_ID` | mcp | Yes | MCP native application client_id |
 | `MCP_BASE_URL` | mcp | Yes | `https://<instance>` — used in OAuth discovery responses |
 | `TEMPER_API_BASE_URL` | mcp | Yes | `https://<instance>` — the relay's target for every tool act. Pin it to this deployment's own API URL in the MCP function's environment (never anywhere else): the relay presents the caller's bearer AND the service credential to that origin. Treated as credential-adjacent, not a tuning knob — the pool refuses redirects, but the origin it points at is trusted by construction |
@@ -334,7 +351,7 @@ for why.
 
 The authoritative routing, function and cron configuration is `vercel.json` at
 the repo root. It declares three Rust functions (`api/axum.rs`, `api/mcp.rs`,
-`api/internal.rs`), 23 routes and 12 crons; the Topology section above
+`api/internal.rs`), 27 routes and 12 crons; the Topology section above
 summarises what each one is for.
 
 Do not hand-edit it without also updating the function it routes to.

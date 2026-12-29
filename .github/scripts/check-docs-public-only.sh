@@ -50,7 +50,7 @@ while IFS= read -r f; do
     case "$(basename "$f")" in
         index.md) continue ;;
     esac
-    if echo "$f" | grep -qE "$ASSET_RE"; then
+    if grep -qE "$ASSET_RE" <<<"$f"; then
         continue
     fi
     echo "FAIL: $f is a loose file at the docs/ root — file it under a section, or move it to internal/." >&2

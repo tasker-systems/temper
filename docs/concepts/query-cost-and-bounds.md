@@ -145,7 +145,7 @@ Operators own the execution layer, and it is the one place a genuinely runaway s
 stopped. Postgres offers [`statement_timeout`](https://www.postgresql.org/docs/current/runtime-config-client.html) for this, and it can be attached at several grains:
 per-transaction with `SET LOCAL`, per-role with `ALTER ROLE … SET`, or per-function with
 `ALTER FUNCTION … SET`. Temper already uses the per-function grain to pin `hnsw.ef_search`
-(migration `20260808000030`), and it
+(migration `20261227000010`), and it
 is usually the right instrument here too, because it lets a read-heavy function carry a different
 budget from a long-running maintenance write without splitting pools or paths.
 

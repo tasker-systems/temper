@@ -47,7 +47,7 @@ run_test() {
         echo "    expected exit=${expected_exit} actual exit=${actual_exit}"
         echo "    output: ${output}"
         FAIL=$((FAIL + 1))
-    elif [ -n "$expected_text" ] && ! printf '%s' "$output" | grep -qF -- "$expected_text"; then
+    elif [ -n "$expected_text" ] && ! grep -qF -- "$expected_text" <<<"$output"; then
         echo "  FAIL: ${test_name}"
         echo "    expected output to contain: ${expected_text}"
         echo "    output: ${output}"

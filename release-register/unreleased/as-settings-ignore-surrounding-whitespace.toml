@@ -1,0 +1,27 @@
+title    = "The authorization server ignores whitespace around its settings, and saml provision cautions when the internal URLs sit on the public address"
+pr       = "self"
+classes  = ["additive", "behavioral"]
+surfaces = ["http", "cli-stdout"]
+status   = "signal-only"
+body = '''
+What changed: the authorization server (`/oauth/*` and its metadata) reads its settings
+without surrounding whitespace, and a value that is only whitespace counts as unset.
+`AS_ISSUER`, `AS_AUDIENCE`, `AS_CLIENTS`, `MCP_AUDIENCE`, `MCP_CLIENT_ID`, `MCP_BASE_URL`,
+`AUTH_ISSUER`, `AUTH_AUDIENCE` and `INTERNAL_RECONCILE_SECRET` therefore mean the same on this side
+as on the Rust side, which already read them so. `AS_OIDC_CLIENT_SECRET`, `AS_SIGNING_KEY_PKCS8`,
+`AS_SIGNING_KID`, `MCP_PROXY_SECRET` and the lifetime settings are read only here. `AUTH_PROVIDER_NAME`
+is unchanged: trimmed here, and taken as written by the API, whose stored links carry it. A
+trailing slash on an issuer is still kept.
+
+`temper admin saml provision` prints a comment above `INTERNAL_RECONCILE_URL` and
+`INTERNAL_RESOLVE_URL` when they are on the instance's public address, saying they must reach the
+API itself.
+
+Who observes: operators whose settings carry stray whitespace. Two such values worked before and
+now read differently. With whitespace around `AS_SIGNING_KID`, the published key id loses it, so
+access tokens issued before the deploy are refused and clients refresh. With whitespace around
+`MCP_PROXY_SECRET`, sign-ins in flight during the deploy fail once and succeed on retry, and a
+secret under 32 characters without its whitespace answers 503. With no surrounding whitespace,
+nothing changes.
+Release relevance: signal-only.
+'''
