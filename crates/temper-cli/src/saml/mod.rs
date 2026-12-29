@@ -276,12 +276,12 @@ mod tests {
     #[test]
     fn internal_urls_on_the_public_address_carry_a_caution() {
         let on_public = sample_config().render_env();
-        assert!(on_public.contains("--api-origin"), "{on_public}");
+        assert!(on_public.contains("--api-origin"));
 
         let mut cfg = sample_config();
         cfg.api_origin = "https://api.temper.acme.com/".into();
         let on_api = cfg.render_env();
-        assert!(!on_api.contains("--api-origin"), "{on_api}");
+        assert!(!on_api.contains("--api-origin"));
         assert!(on_api.contains(
             "\nINTERNAL_RECONCILE_URL=https://api.temper.acme.com/internal/saml/reconcile\n"
         ));
