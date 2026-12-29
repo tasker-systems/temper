@@ -72,6 +72,7 @@ pub fn oauth_config(config: &TemperConfig) -> crate::error::Result<crate::login:
             };
             crate::error::ClientError::Other(msg)
         })?;
+    let instance = api_url(config);
     Ok(crate::login::OAuthConfig {
         authorize_url: provider.authorize_url.clone(),
         token_url: provider.token_url.clone(),
@@ -79,15 +80,25 @@ pub fn oauth_config(config: &TemperConfig) -> crate::error::Result<crate::login:
         audience: Some(provider.audience.clone()),
         callback_url: provider.callback_url.clone(),
         scopes: provider.scopes.clone(),
+        instance_url: crate::discovery::reads_sign_in_server(
+            provider.discover,
+            &instance,
+            &provider.client_id,
+        )
+        .then_some(instance),
     })
 }
 
 /// Build client from explicit config and an explicit [`crate::auth::TokenStore`].
 ///
 /// When the store resolves a current [`crate::auth::StoredAuth`], its access
-/// token is set as a request-path override on the underlying `HttpClient`.
-/// The store is still held for refresh / logout / status, so cloud sessions
-/// never reach for a disk fallback.
+/// token is set as a request-path override on the underlying `HttpClient`,
+/// except over a store that mints ([`crate::auth::TokenStore::mints_on_load`]),
+/// which the client reads for every request instead. A stored grant that carries
+/// a refresh token is renewed once when the API refuses its access token, and
+/// the refused request is sent again. The store is still held
+/// for refresh / logout / status, so cloud sessions never reach for a disk
+/// fallback.
 pub fn build_client_from(
     config: &TemperConfig,
     store: std::sync::Arc<dyn crate::auth::TokenStore>,
@@ -97,7 +108,15 @@ pub fn build_client_from(
     let auth = store.load()?;
     let device_id = auth.as_ref().and_then(|a| a.device_id.clone());
 
-    let client = if let Some(auth) = auth {
+    let renewable = !store.mints_on_load()
+        && auth
+            .as_ref()
+            .is_some_and(|auth| auth.refresh_token.is_some());
+
+    // A store that mints is read for every request, so a token it re-mints reaches the wire.
+    let client = if store.mints_on_load() {
+        crate::TemperClient::new(&url, device_id, surface, store)?
+    } else if let Some(auth) = auth {
         crate::TemperClient::with_token(
             &url,
             device_id,
@@ -110,6 +129,7 @@ pub fn build_client_from(
     };
 
     let client = match oauth_config(config) {
+        Ok(oauth) if renewable => client.with_oauth(oauth).renewing_refused_tokens(),
         Ok(oauth) => client.with_oauth(oauth),
         Err(e) => {
             tracing::debug!("OAuth config not available: {e}");
@@ -325,6 +345,69 @@ scopes        = ["openid"]
         assert_eq!(
             oauth.audience,
             Some("https://id.example.com/api".to_string())
+        );
+    }
+
+    /// The instance URL `oauth_config` reads the sign-in server from, for a config whose one
+    /// provider has `client_id` and `discover`, and whose `cloud.api_url` is `api_url`.
+    fn reads_from(api_url: &str, client_id: &str, discover: bool) -> Option<String> {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("config.toml");
+        let marker = if discover { "discover = true\n" } else { "" };
+        let toml = format!(
+            r#"
+[vault]
+path = "~/vault"
+
+[auth]
+provider = "auth0"
+
+[[auth.providers]]
+name          = "auth0"
+authorize_url = "https://idp.example.com/authorize"
+token_url     = "https://idp.example.com/oauth/token"
+client_id     = "{client_id}"
+audience      = "https://temperkb.io/api"
+{marker}
+[cloud]
+api_url = "{api_url}"
+"#
+        );
+        fs::write(&path, toml).unwrap();
+        let config = load_cloud_config_from(&path).unwrap();
+        temp_env::with_var("TEMPER_API_URL", None::<&str>, || {
+            oauth_config(&config).unwrap().instance_url
+        })
+    }
+
+    #[test]
+    fn a_hosted_config_written_before_the_marker_reads_the_instance() {
+        use crate::discovery::{HOSTED_API_URL, HOSTED_CLIENT_ID};
+        assert_eq!(
+            reads_from(HOSTED_API_URL, HOSTED_CLIENT_ID, false).as_deref(),
+            Some(HOSTED_API_URL)
+        );
+    }
+
+    #[test]
+    fn the_marker_reads_the_instance_at_any_api_url() {
+        assert_eq!(
+            reads_from("https://rehearsal.example.com", "any-client", true).as_deref(),
+            Some("https://rehearsal.example.com")
+        );
+    }
+
+    #[test]
+    fn any_other_config_reads_nothing_from_the_instance() {
+        use crate::discovery::{HOSTED_API_URL, HOSTED_CLIENT_ID};
+        assert_eq!(
+            reads_from("https://temper.acme.com", "acme-cli", false),
+            None
+        );
+        assert_eq!(reads_from(HOSTED_API_URL, "acme-cli", false), None);
+        assert_eq!(
+            reads_from("https://temper.acme.com", HOSTED_CLIENT_ID, false),
+            None
         );
     }
 

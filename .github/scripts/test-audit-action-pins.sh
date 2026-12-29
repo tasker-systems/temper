@@ -33,7 +33,7 @@ check() {
         bash "$GUARD" 2>&1)" || rc=$?
     if [ "$expect" = pass ] && [ "$rc" -eq 0 ]; then
         echo "  PASS: ${name}"; PASS=$((PASS + 1))
-    elif [ "$expect" = fail ] && [ "$rc" -ne 0 ] && echo "$out" | grep -qF -- "$needle"; then
+    elif [ "$expect" = fail ] && [ "$rc" -ne 0 ] && grep -qF -- "$needle" <<<"$out"; then
         echo "  PASS: ${name}"; PASS=$((PASS + 1))
     else
         echo "  FAIL: ${name} (expected ${expect}${needle:+ mentioning \"${needle}\"}, rc=${rc})"

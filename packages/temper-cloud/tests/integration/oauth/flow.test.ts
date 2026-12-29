@@ -258,9 +258,8 @@ describe("oauth flow store", () => {
       }
 
       expect(result.clientId).toBe("client-9");
-      expect(result.claims.sub).toBe(CLAIMS.sub);
-      expect(result.claims.email).toBe(CLAIMS.email);
-      expect(result.claims.email_verified).toBe(CLAIMS.email_verified);
+      // Who and at what address, and not whether it is verified: the stored row says `true`.
+      expect(result.claims).toEqual({ sub: CLAIMS.sub, email: CLAIMS.email });
     });
 
     it("refuses a second rotation of the same token (single-use) as null, not a throw", async () => {

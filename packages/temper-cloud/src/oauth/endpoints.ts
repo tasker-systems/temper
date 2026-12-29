@@ -3,6 +3,7 @@
 // no persistence or SAML logic lives here.
 import type { NeonClient } from "../db.js";
 import { logger } from "../logger.js";
+import { loadActiveConnector } from "../oidc/connector.js";
 import { loadActiveIdp } from "../saml/config.js";
 import { guardReplay } from "../saml/replay.js";
 import {
@@ -14,18 +15,21 @@ import {
   validateAssertion,
 } from "../saml/sp.js";
 import { isRedirectUriAllowed, loadClientRegistry } from "./clients.js";
-import { requireEnv, servedAudiences } from "./env.js";
+import { issuerUrl, optionalEnv, requireEnv, servedAudiences } from "./env.js";
 import {
   bindCodeToFlow,
+  CODE_TTL_SECONDS,
   consumeCode,
   createPendingFlow,
   endRefreshChain,
   findRotatedToken,
+  PENDING_FLOW_TTL_SECONDS,
   recordRefreshReplay,
   rotateRefreshToken,
   storeRefreshToken,
   unmarkRotation,
 } from "./flow.js";
+import { type ClientLifetimeMap, loadClientLifetimes, MAX_LIFETIME_SECONDS } from "./lifetimes.js";
 import { touchMachineLastSeen, verifyMachineSecret } from "./machine-clients.js";
 import {
   accessTtlSeconds,
@@ -33,6 +37,7 @@ import {
   mintAccessToken,
   mintMachineAccessToken,
   newOpaqueToken,
+  type RefreshedClaims,
 } from "./mint.js";
 import { reconcileMemberships } from "./reconcile.js";
 import {
@@ -41,13 +46,9 @@ import {
   recordChannelFailure,
   recordChannelSuccess,
 } from "./reconcile-health.js";
-import { dcrClientGrants, verifyDcrClientSecret } from "./register.js";
+import { connectClassEnabled, dcrClientGrants, verifyDcrClientSecret } from "./register.js";
 import { resolvePrincipal } from "./resolve.js";
 
-/** How long a pending flow (awaiting the IdP round-trip) stays valid. */
-const PENDING_FLOW_TTL_SECONDS = 600;
-/** How long a freshly-issued authorization code stays redeemable at /oauth/token. */
-const CODE_TTL_SECONDS = 300;
 /**
  * How long a consumed SAML assertion ID is retained in the replay guard — stamped as the row's
  * `expires_at` at the `guardReplay` call site below.
@@ -76,9 +77,9 @@ const DEFAULT_REFRESH_CHAIN_MAX_SECONDS = 7776000;
 /**
  * Ceiling on a configured chain lifetime — ten years. Not a policy, a units check: anything above
  * this is a seconds-vs-milliseconds slip rather than an intent, and a chain that outlives the
- * deployment is not a bound.
+ * deployment is not a bound. The same ceiling holds every per-client lifetime.
  */
-const MAX_REFRESH_CHAIN_SECONDS = 315360000;
+const MAX_REFRESH_CHAIN_SECONDS = MAX_LIFETIME_SECONDS;
 /**
  * Default grace window for a replayed refresh token, when AS_REFRESH_REPLAY_GRACE_SECONDS is unset
  * or unusable. Ten seconds.
@@ -120,7 +121,7 @@ const ROTATION_RETRY_AFTER_SECONDS = 2;
 
 /** Validated refresh-token TTL, read from AS_REFRESH_TTL_SECONDS (mirrors mint.ts's accessTtlSeconds). */
 function refreshTtlSeconds(): number {
-  const raw = process.env.AS_REFRESH_TTL_SECONDS;
+  const raw = optionalEnv("AS_REFRESH_TTL_SECONDS");
   if (!raw) {
     return DEFAULT_REFRESH_TTL_SECONDS;
   }
@@ -138,7 +139,7 @@ function refreshTtlSeconds(): number {
  * does not.
  */
 function refreshChainMaxSeconds(): number {
-  const raw = process.env.AS_REFRESH_CHAIN_MAX_SECONDS;
+  const raw = optionalEnv("AS_REFRESH_CHAIN_MAX_SECONDS");
   if (!raw) {
     return DEFAULT_REFRESH_CHAIN_MAX_SECONDS;
   }
@@ -162,11 +163,40 @@ function refreshChainMaxSeconds(): number {
   return parsed;
 }
 
+/** The per-token lifetimes a pair minted for one client carries. */
+interface PairLifetimes {
+  accessTtlSeconds: number;
+  refreshTtlSeconds: number;
+}
+
+/** `clientId`'s `AS_CLIENT_LIFETIMES` entry, or none. Own keys only: a client id is caller text. */
+function entryFor(lifetimes: ClientLifetimeMap, clientId: string) {
+  return Object.hasOwn(lifetimes, clientId) ? lifetimes[clientId] : undefined;
+}
+
+/** The access and refresh TTLs for `clientId`: its entry, field by field, over the global values. */
+function pairLifetimesFor(lifetimes: ClientLifetimeMap, clientId: string): PairLifetimes {
+  const entry = entryFor(lifetimes, clientId);
+  return {
+    accessTtlSeconds: entry?.accessTtlSeconds ?? accessTtlSeconds(),
+    refreshTtlSeconds: entry?.refreshTtlSeconds ?? refreshTtlSeconds(),
+  };
+}
+
+/**
+ * The chain bound for a login by `clientId`: its entry's, else AS_REFRESH_CHAIN_MAX_SECONDS. Read
+ * only when a chain starts, so a refusal of the global value lands on logins that use it, and
+ * never on refreshes.
+ */
+function chainMaxSecondsFor(lifetimes: ClientLifetimeMap, clientId: string): number {
+  return entryFor(lifetimes, clientId)?.refreshChainMaxSeconds ?? refreshChainMaxSeconds();
+}
+
 /**
  * Validated replay grace window, read from AS_REFRESH_REPLAY_GRACE_SECONDS.
  *
  * **Substitutes and warns rather than refusing**, which is the opposite of `refreshChainMaxSeconds`
- * above, and the difference is what a refusal would actually cost. That one is read once per login,
+ * above, and the difference is what a refusal would actually cost. That one is read at most once per login,
  * in a branch that answers 503 — the refusal reaches the operator, and a login is the thing being
  * protected. This one is read on a path whose caller catches everything, precisely so a failed
  * audit write cannot change the client's answer; a throw here would therefore surface as nothing at
@@ -180,7 +210,7 @@ function refreshChainMaxSeconds(): number {
  * outlives the deployment, which is why that one refuses instead of substituting.
  */
 function refreshReplayGraceSeconds(): number {
-  const raw = process.env.AS_REFRESH_REPLAY_GRACE_SECONDS;
+  const raw = optionalEnv("AS_REFRESH_REPLAY_GRACE_SECONDS");
   if (!raw) {
     return DEFAULT_REFRESH_REPLAY_GRACE_SECONDS;
   }
@@ -272,7 +302,8 @@ function isValidUrl(value: string): boolean {
 
 /**
  * `GET /oauth/authorize` — the OAuth entry point. Validates the PKCE authorize request, stashes it
- * as a pending flow keyed by a fresh opaque relay_state, and hands off to the SAML login redirect.
+ * as a pending flow keyed by a fresh opaque relay_state, and hands off to the upstream login: the
+ * OIDC login while an OIDC connector is active (`kb_oidc_idp`), the SAML login otherwise.
  */
 export async function handleAuthorize(req: Request, db: NeonClient): Promise<Response> {
   const params = new URL(req.url).searchParams;
@@ -307,6 +338,18 @@ export async function handleAuthorize(req: Request, db: NeonClient): Promise<Res
     return badRequest("unregistered client_id or redirect_uri");
   }
 
+  // Checked here as well as at the token endpoint so a bad value stops a login before the user is
+  // sent through the identity provider, rather than after.
+  try {
+    loadClientLifetimes();
+  } catch (configErr) {
+    logger.error(
+      { err: configErr instanceof Error ? configErr.message : String(configErr) },
+      "authorize: per-client token lifetimes could not be validated; refusing to start a login",
+    );
+    return serviceUnavailable("token lifetimes are misconfigured");
+  }
+
   // RFC 8707: a caller may name the resource it wants a token FOR. MCP clients always do (they
   // read `resource` off the protected-resource metadata); the CLI sends the same fact under
   // Auth0's `audience` parameter name. An instance serves two audiences — the API audience and,
@@ -320,7 +363,7 @@ export async function handleAuthorize(req: Request, db: NeonClient): Promise<Res
   // chain's write-time check in `storeRefreshToken`, so the audience authorize accepts is the
   // audience a chain is allowed to carry, by construction.
   const requestedAudience = params.get("resource")?.trim() || params.get("audience")?.trim() || "";
-  let audience = requireEnv("AS_AUDIENCE").trim();
+  let audience = requireEnv("AS_AUDIENCE");
   if (requestedAudience) {
     if (!servedAudiences().includes(requestedAudience)) {
       return badRequest("requested resource is not served by this authorization server");
@@ -328,6 +371,7 @@ export async function handleAuthorize(req: Request, db: NeonClient): Promise<Res
     audience = requestedAudience;
   }
 
+  const oidc = (await loadActiveConnector(db)) !== null;
   const relayState = newOpaqueToken();
   await createPendingFlow(db, {
     relayState,
@@ -338,9 +382,13 @@ export async function handleAuthorize(req: Request, db: NeonClient): Promise<Res
     oauthState: state,
     audience,
     expiresAt: new Date(Date.now() + PENDING_FLOW_TTL_SECONDS * 1000),
+    pendingStatus: oidc ? "pending_oidc" : "pending_saml",
   });
 
-  return redirect(`/oauth/saml/login?rs=${encodeURIComponent(relayState)}`);
+  // The OIDC login sets a cookie its callback reads, so it is served on the issuer's origin, where
+  // the callback is, whichever of this server's origins the request arrived on.
+  const login = oidc ? issuerUrl("/oauth/oidc/login") : "/oauth/saml/login";
+  return redirect(`${login}?rs=${encodeURIComponent(relayState)}`);
 }
 
 /** `GET /oauth/saml/login` — redirects the browser to the configured IdP's SSO endpoint. */
@@ -546,7 +594,7 @@ function oauthError(error: string, status = 400, headers: Record<string, string>
  */
 async function issueTokenPair(
   db: NeonClient,
-  claims: MintedClaims,
+  claims: MintedClaims | RefreshedClaims,
   clientId: string,
   chain: {
     id: string | null;
@@ -554,14 +602,15 @@ async function issueTokenPair(
     profileId: string | null;
     audience: string | null;
   },
+  lifetimes: PairLifetimes,
 ): Promise<TokenResponse> {
-  const accessToken = await mintAccessToken(claims, chain.audience);
+  const accessToken = await mintAccessToken(claims, chain.audience, lifetimes.accessTtlSeconds);
   const refreshToken = newOpaqueToken();
   const chainId = await storeRefreshToken(db, {
     token: refreshToken,
     clientId,
     claims,
-    expiresAt: new Date(Date.now() + refreshTtlSeconds() * 1000),
+    expiresAt: new Date(Date.now() + lifetimes.refreshTtlSeconds * 1000),
     chainExpiresAt: chain.expiresAt,
     chainId: chain.id,
     profileId: chain.profileId,
@@ -582,7 +631,7 @@ async function issueTokenPair(
   return {
     access_token: accessToken,
     token_type: "Bearer",
-    expires_in: accessTtlSeconds(),
+    expires_in: lifetimes.accessTtlSeconds,
     ...(chainId !== null ? { refresh_token: refreshToken } : {}),
   };
 }
@@ -624,6 +673,22 @@ export async function handleToken(req: Request, db: NeonClient): Promise<Respons
   }
   const grantType = String(form.get("grant_type") ?? "");
 
+  // Read before either user grant spends anything — a code, or a rotation that revokes the token
+  // presented — so a refusal here costs the client nothing it can't retry once the value is fixed.
+  // The value is refused as a whole, whichever client is asking.
+  let lifetimes: ClientLifetimeMap = {};
+  if (grantType === "authorization_code" || grantType === "refresh_token") {
+    try {
+      lifetimes = loadClientLifetimes();
+    } catch (configErr) {
+      logger.error(
+        { err: configErr instanceof Error ? configErr.message : String(configErr) },
+        "token: per-client token lifetimes could not be validated; refusing to mint on lifetimes nobody can state",
+      );
+      return oauthError("temporarily_unavailable", 503);
+    }
+  }
+
   if (grantType === "authorization_code") {
     const code = form.get("code");
     const codeVerifier = form.get("code_verifier");
@@ -649,14 +714,16 @@ export async function handleToken(req: Request, db: NeonClient): Promise<Respons
     }
 
     // A fresh login starts a NEW chain, and this is the only place a chain deadline is computed —
-    // which is also the only place the configured bound is parsed, so a bad value lands HERE and
+    // which is also the only place the global bound is parsed, so a bad value lands HERE and
     // only here. Refusing an unusable value is right; letting the refusal escape as an uncaught
     // 500 is not. It would be a platform error with no reason attached, on new logins only, while
     // existing sessions kept rotating — the hardest possible shape to attribute to a typo in an
     // environment variable.
     let chainDeadline: string;
     try {
-      chainDeadline = new Date(Date.now() + refreshChainMaxSeconds() * 1000).toISOString();
+      chainDeadline = new Date(
+        Date.now() + chainMaxSecondsFor(lifetimes, clientId) * 1000,
+      ).toISOString();
     } catch (configErr) {
       logger.error(
         { err: configErr instanceof Error ? configErr.message : String(configErr) },
@@ -672,17 +739,23 @@ export async function handleToken(req: Request, db: NeonClient): Promise<Respons
     // an access token and no refresh token, and the revoke that ended their standing is not undone
     // by their next sign-in.
     return oauthJson(
-      await issueTokenPair(db, consumed.claims, clientId, {
-        // A fresh login starts a chain, so it has no identity to inherit — `storeRefreshToken`
-        // roots the new one at this very token.
-        id: null,
-        expiresAt: chainDeadline,
-        profileId: consumed.profileId,
-        // The audience the flow was authorized for — what the PRM promised and the caller
-        // requested. Stamped onto the chain so every rotation mints it too; the refresh grant
-        // below reads it back off the token it rotates rather than re-deriving it.
-        audience: consumed.audience,
-      }),
+      await issueTokenPair(
+        db,
+        consumed.claims,
+        clientId,
+        {
+          // A fresh login starts a chain, so it has no identity to inherit — `storeRefreshToken`
+          // roots the new one at this very token.
+          id: null,
+          expiresAt: chainDeadline,
+          profileId: consumed.profileId,
+          // The audience the flow was authorized for — what the PRM promised and the caller
+          // requested. Stamped onto the chain so every rotation mints it too; the refresh grant
+          // below reads it back off the token it rotates rather than re-deriving it.
+          audience: consumed.audience,
+        },
+        pairLifetimesFor(lifetimes, clientId),
+      ),
       200,
     );
   }
@@ -760,7 +833,8 @@ export async function handleToken(req: Request, db: NeonClient): Promise<Respons
           await resolvePrincipal({
             external_user_id: rotated.claims.sub,
             email: rotated.claims.email,
-            email_verified: rotated.claims.email_verified,
+            // Unknown, not false: a refresh says nothing about the address.
+            email_verified: null,
           })
         ).profile_id;
         await recordChannelSuccess(db, RESOLVE_CHANNEL);
@@ -783,15 +857,21 @@ export async function handleToken(req: Request, db: NeonClient): Promise<Respons
     // the same reasoning as the admission-decline branch below.
     let pair: TokenResponse;
     try {
-      pair = await issueTokenPair(db, rotated.claims, rotated.clientId, {
-        // Handed back UNCHANGED — all of them. The deadline is what makes the bound absolute; the
-        // identity is what lets a later replay of ANY token in this chain reach the live one; the
-        // audience is what keeps a refreshed session on the resource its login was authorized for.
-        id: rotated.chainId,
-        expiresAt: rotated.chainExpiresAt,
-        profileId,
-        audience: rotated.audience,
-      });
+      pair = await issueTokenPair(
+        db,
+        rotated.claims,
+        rotated.clientId,
+        {
+          // Handed back UNCHANGED — all of them. The deadline is what makes the bound absolute; the
+          // identity is what lets a later replay of ANY token in this chain reach the live one; the
+          // audience is what keeps a refreshed session on the resource its login was authorized for.
+          id: rotated.chainId,
+          expiresAt: rotated.chainExpiresAt,
+          profileId,
+          audience: rotated.audience,
+        },
+        pairLifetimesFor(lifetimes, rotated.clientId),
+      );
     } catch (issueErr) {
       logger.error(
         { err: issueErr instanceof Error ? issueErr.message : String(issueErr) },
@@ -848,10 +928,15 @@ export async function handleToken(req: Request, db: NeonClient): Promise<Respons
       );
     }
     // Not a machine principal. A DCR-registered (Connect) client mints the same claim shape
-    // plus the scope it asked for — the through-path probe's measurement. Its registered
-    // grants gate the mint (the store's own record, not an env allowlist), and the requested
-    // scope rides the token verbatim: enscoping is Phase 1's decision, measured here.
-    if (await verifyDcrClientSecret(db, creds.clientId, creds.clientSecret)) {
+    // plus the scope it asked for — the through-path probe's measurement — and only while the
+    // instance has the Connect class open (`connectClassEnabled`); closed, its credentials are
+    // not looked up and the answer is the same `invalid_client` as an unknown client. Its
+    // registered grants gate the mint (the store's own record, not an env allowlist), and the
+    // requested scope rides the token verbatim: enscoping is Phase 1's decision, measured here.
+    if (
+      (await connectClassEnabled()) &&
+      (await verifyDcrClientSecret(db, creds.clientId, creds.clientSecret))
+    ) {
       const grants = await dcrClientGrants(db, creds.clientId);
       if (!grants?.includes("client_credentials")) {
         return oauthError("unauthorized_client", 401);

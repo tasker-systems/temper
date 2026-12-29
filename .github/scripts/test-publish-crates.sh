@@ -131,10 +131,10 @@ run_target "$CALLS_BUILD" "$VERSION" --out "$OUT" > "$TMP/build.log" 2>&1 \
 PKG_LINE="$(grep '^cargo package' "$CALLS_BUILD")"
 [ "$(printf '%s\n' "$PKG_LINE" | grep -c .)" = "1" ] \
     || fail "the build stage did not package the closure in one call: $(cat "$CALLS_BUILD")"
-printf '%s' "$PKG_LINE" | grep -q -- "--no-verify" \
+grep -q -- "--no-verify" <<<"$PKG_LINE" \
     && fail "the build stage skipped verification — it is the stage that compiles: $PKG_LINE"
 for c in "${CRATES[@]}"; do
-    printf '%s' "$PKG_LINE" | grep -q -- "-p $c" || fail "the build stage did not package $c: $PKG_LINE"
+    grep -q -- "-p $c" <<<"$PKG_LINE" || fail "the build stage did not package $c: $PKG_LINE"
     [ -s "$OUT/$c-$VERSION.crate" ] || fail "$c-$VERSION.crate was not copied out: $(ls -la "$OUT")"
 done
 grep -Eq "^(cargo publish|curl)" "$CALLS_BUILD" \

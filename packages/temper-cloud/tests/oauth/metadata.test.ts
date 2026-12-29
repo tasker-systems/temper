@@ -2,11 +2,11 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { buildAsMetadata, buildAuth0AsMetadata } from "../../src/oauth/metadata.js";
 
 describe("buildAsMetadata", () => {
-  it("builds the Temper AS's own metadata, trimming a trailing slash from the issuer", () => {
+  it("builds the Temper AS's own metadata, single-slashing every endpoint", () => {
     const meta = buildAsMetadata("https://saml.example.com/");
 
     expect(meta).toEqual({
-      issuer: "https://saml.example.com",
+      issuer: "https://saml.example.com/",
       authorization_endpoint: "https://saml.example.com/oauth/authorize",
       token_endpoint: "https://saml.example.com/oauth/token",
       registration_endpoint: "https://saml.example.com/oauth/clients",
@@ -17,6 +17,8 @@ describe("buildAsMetadata", () => {
       code_challenge_methods_supported: ["S256"],
       token_endpoint_auth_methods_supported: ["none", "client_secret_basic", "client_secret_post"],
       client_id_metadata_document_supported: false,
+      end_session_endpoint: "https://saml.example.com/oauth/logout",
+      temper_end_session_ends_refresh_chain: true,
     });
   });
 
@@ -31,12 +33,20 @@ describe("buildAsMetadata", () => {
     expect(meta.token_endpoint_auth_methods_supported).toContain("client_secret_basic");
   });
 
-  it("leaves an issuer with no trailing slash unchanged", () => {
-    const meta = buildAsMetadata("https://saml.example.com");
+  // RFC 8414 §3.3 and the PRM: the protected-resource metadata names `AS_ISSUER` verbatim as its
+  // authorization server (`discovery::authorization_server`, temper-mcp-server), and the tokens
+  // this AS mints carry `AS_ISSUER` verbatim as `iss` (`mintAccessToken`). The document a client
+  // fetches must carry that same string, trailing slash or not, or strict clients abort discovery.
+  it.each(["https://saml.example.com", "https://saml.example.com/"])(
+    "serves AS_ISSUER verbatim as issuer (%s)",
+    (asIssuer) => {
+      const meta = buildAsMetadata(asIssuer);
 
-    expect(meta.issuer).toBe("https://saml.example.com");
-    expect(meta.authorization_endpoint).toBe("https://saml.example.com/oauth/authorize");
-  });
+      expect(meta.issuer).toBe(asIssuer);
+      expect(meta.authorization_endpoint).toBe("https://saml.example.com/oauth/authorize");
+      expect(meta.jwks_uri).toBe("https://saml.example.com/oauth/jwks");
+    },
+  );
 
   it("points registration_endpoint at the real DCR handler, not the MCP thin proxy", () => {
     // `/oauth/register` routes to the MCP service's thin Auth0-echo proxy (vercel.json
@@ -110,6 +120,22 @@ describe("buildAuth0AsMetadata", () => {
     expect(meta.token_endpoint).toBe("https://temperkb.io/oauth/token");
     expect(meta.registration_endpoint).toBe("https://temperkb.io/oauth/register");
   });
+
+  // The temper CLI tells the two documents apart by `jwks_uri` alone (`describes_temper_as` in
+  // crates/temper-client/src/discovery.rs): present means the instance issues its own tokens, so
+  // the CLI signs in at its endpoints and refreshes only credentials it issued. A `jwks_uri` here
+  // would tell every hosted CLI that its credential came from a sign-in server the instance no
+  // longer uses: each would be asked to sign in again, and could not refresh after doing so.
+  it("carries no jwks_uri, which the CLI reads as the instance issuing its own tokens", () => {
+    const fronted = buildAuth0AsMetadata({
+      base: "https://temperkb.io",
+      audience: "https://api.temperkb.io",
+    });
+    const own = buildAsMetadata("https://temperkb.io");
+
+    expect(fronted).not.toHaveProperty("jwks_uri");
+    expect(own.jwks_uri).toBe("https://temperkb.io/oauth/jwks");
+  });
 });
 
 describe("handleJwks", () => {
@@ -170,6 +196,19 @@ describe("handleAuthorizationServer (RFC 8414 §3.1 path-suffixed form)", () => 
       }
     }
   });
+
+  it.each(["https://temper.example.com", "https://temper.example.com/"])(
+    "serves AS_ISSUER verbatim as the document's issuer (%s)",
+    async (asIssuer) => {
+      process.env.AS_ISSUER = asIssuer;
+      const { handleAuthorizationServer } = await import("../../src/oauth/metadata.js");
+      const res = await handleAuthorizationServer(requestFor(""));
+      const body = (await res.json()) as { issuer: string };
+
+      expect(res.status).toBe(200);
+      expect(body.issuer).toBe(asIssuer);
+    },
+  );
 
   it("serves the bare well-known for a pathless issuer (unchanged behavior)", async () => {
     const { handleAuthorizationServer } = await import("../../src/oauth/metadata.js");

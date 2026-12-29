@@ -102,30 +102,30 @@ echo
 make_register 943 '"shape-breaking", "retirement-train"'
 out="$(run_calc "$REG")"; rc=$?
 if [ "$rc" -ne 0 ] \
-    && printf '%s' "$out" | grep -q 'require --minor' \
-    && printf '%s' "$out" | grep -q 'pr:943' \
-    && printf '%s' "$out" | grep -q 'the row under probe'; then
+    && grep -q 'require --minor' <<<"$out" \
+    && grep -q 'pr:943' <<<"$out" \
+    && grep -q 'the row under probe' <<<"$out"; then
   ok "routed row refuses a patch next, naming the row"
 else bad "routed row refuses a patch next, naming the row" "exit=$rc" "$out"; fi
 
 # ── 2. TRIGGER — the routed row under --minor computes the era bump ─────────────
 make_register 943 '"shape-breaking", "retirement-train"'
 out="$(run_calc "$REG" --minor)"; rc=$?
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'NEXT_CORE_VERSION=0.6.0'; then
+if [ "$rc" -eq 0 ] && grep -q 'NEXT_CORE_VERSION=0.6.0' <<<"$out"; then
   ok "routed row with --minor computes the era bump (0.5.0 -> 0.6.0)"
 else bad "routed row with --minor computes the era bump (0.5.0 -> 0.6.0)" "exit=$rc" "$out"; fi
 
 # ── 3. TRIGGER — a bare shape-breaking row computes a patch, no refusal ─────────
 make_register 901 '"shape-breaking"'
 out="$(run_calc "$REG")"; rc=$?
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'NEXT_CORE_VERSION=0.5.1'; then
+if [ "$rc" -eq 0 ] && grep -q 'NEXT_CORE_VERSION=0.5.1' <<<"$out"; then
   ok "bare shape-breaking row computes a patch without refusal"
 else bad "bare shape-breaking row computes a patch without refusal" "exit=$rc" "$out"; fi
 
 # ── 4. TRIGGER — a converted row (additive + behavioral) computes a patch ───────
 make_register 906 '"additive", "behavioral"'
 out="$(run_calc "$REG")"; rc=$?
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'NEXT_CORE_VERSION=0.5.1'; then
+if [ "$rc" -eq 0 ] && grep -q 'NEXT_CORE_VERSION=0.5.1' <<<"$out"; then
   ok "converted row (additive + behavioral) computes a patch without refusal"
 else bad "converted row (additive + behavioral) computes a patch without refusal" "exit=$rc" "$out"; fi
 
@@ -139,9 +139,9 @@ sandbox_git commit -q -m "v0.5.0"
 sandbox_git tag v0.5.0
 out="$(run_calc "$REG")"; rc=$?
 if [ "$rc" -ne 0 ] \
-    && printf '%s' "$out" | grep -q 'still holds entries that v0.5.0 shipped' \
-    && printf '%s' "$out" | grep -q 'under-probe' \
-    && printf '%s' "$out" | grep -q 'roll-register.sh v0.5.0'; then
+    && grep -q 'still holds entries that v0.5.0 shipped' <<<"$out" \
+    && grep -q 'under-probe' <<<"$out" \
+    && grep -q 'roll-register.sh v0.5.0' <<<"$out"; then
   ok "W6: an unreleased entry the current tag shipped refuses, naming it and the roll command"
 else bad "W6: an unreleased entry the current tag shipped refuses" "exit=$rc" "$out"; fi
 
@@ -150,7 +150,7 @@ mkdir -p "${REG}/v0.5.0"
 mv "${REG}/unreleased/under-probe.toml" "${REG}/v0.5.0/under-probe.toml"
 sed 's/the row under probe/merged after the tag/' "${REG}/v0.5.0/under-probe.toml" > "${REG}/unreleased/after-tag.toml"
 out="$(run_calc "$REG")"; rc=$?
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'REGISTER_ROWS=1$'; then
+if [ "$rc" -eq 0 ] && grep -q 'REGISTER_ROWS=1$' <<<"$out"; then
   ok "W6: rolled, the window computes, counting only the entry merged after the tag"
 else bad "W6: rolled, the window computes, counting only the entry after the tag" "exit=$rc" "$out"; fi
 

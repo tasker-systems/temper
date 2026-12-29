@@ -300,7 +300,7 @@ fi
 
 # (a5) A route call that closed without a literal path cannot be frozen — a const or composed
 # path would be invisible to the baseline while its route serves.
-if printf '%s\n' "$ALL" | grep -q '^UNPARSEABLE'; then
+if grep -q '^UNPARSEABLE' <<<"$ALL"; then
   echo "$GUARD_NAME: FAIL — a .route( call produced no literal path string:" >&2
   printf '%s\n' "$(printf '%s\n' "$ALL" | grep '^UNPARSEABLE')" >&2
   echo "  Paths must be literals in build_router; a const or composed path cannot be frozen by" >&2
@@ -321,13 +321,13 @@ if [[ -z "$auth_block_body" ]]; then
   echo "  removed?). /mcp is the gated surface; the guard must be re-read, not re-baselined blind." >&2
   fail=1
 else
-  printf '%s\n' "$auth_block_body" | grep -qF -- "$AUTH_NEST" || {
+  grep -qF -- "$AUTH_NEST" <<<"$auth_block_body" || {
     echo "$GUARD_NAME: FAIL — missing wiring: '$AUTH_NEST' not present in the $AUTH_BLOCK block" >&2
     echo "  of $ROUTER_FILE. The protected MCP service is no longer mounted where the auth layer" >&2
     echo "  gates it. Re-read the router, then re-baseline." >&2
     fail=1
   }
-  printf '%s\n' "$auth_block_body" | grep -Eq "(^|[^A-Za-z0-9_])${AUTH_LAYER}([^A-Za-z0-9_]|$)" || {
+  grep -Eq "(^|[^A-Za-z0-9_])${AUTH_LAYER}([^A-Za-z0-9_]|$)" <<<"$auth_block_body" || {
     echo "$GUARD_NAME: FAIL — missing auth wiring: '$AUTH_LAYER' not mounted in the $AUTH_BLOCK" >&2
     echo "  block of $ROUTER_FILE (as a whole ident on a non-comment line). A name elsewhere in" >&2
     echo "  the file does not gate THIS block; a /mcp request would be served ungated. See the" >&2

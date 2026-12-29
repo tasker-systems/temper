@@ -13,11 +13,12 @@
     "  - clients/temper-rb/spec/temper/credentials_spec.rb  (the client emits this shape)",
     "  - clients/temper-ts/tests/contract.test.ts           (the client emits this shape)",
     "  - clients/temper-py/tests/test_contract.py           (the client emits this shape)",
+    "  - crates/temper-client/tests/m2m_test.rs             (the client emits this shape)",
     "  - clients/temper-ts/src/testing/mock-issuer.ts       (the mock issuer IS this shape)",
     "  - packages/temper-cloud/tests/integration/oauth/client-credentials.test.ts  (the server accepts it)",
     "",
-    "temper-py was the third, and it was pinned here on the day it landed. Adding a fourth client",
-    "means pinning it against this file too."
+    "temper-py and temperkb-client were each pinned here on the day they landed. Adding another",
+    "client means pinning it against this file too."
   ],
 
   "content_type": "application/x-www-form-urlencoded",

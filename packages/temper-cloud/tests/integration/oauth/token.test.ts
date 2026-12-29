@@ -141,6 +141,9 @@ describe("handleToken", () => {
       audience: process.env.AS_AUDIENCE,
     });
     expect(rotatedPayload.sub).toBe("u1");
+    // The address, and nothing about whether it is verified: a refresh is not a sign-in.
+    expect(rotatedPayload.email).toBe("u1@example.com");
+    expect(rotatedPayload).not.toHaveProperty("email_verified");
 
     const reuseOldRefresh = await handleToken(
       tokenRequest({ grant_type: "refresh_token", refresh_token: body.refresh_token }),

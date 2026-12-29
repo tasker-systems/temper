@@ -28,10 +28,15 @@ fn cloud_env<'a>(
     api_url: &'a str,
     token: &'a str,
     global_config: &'a str,
-) -> [(&'static str, Option<&'a str>); 4] {
+) -> [(&'static str, Option<&'a str>); 9] {
     [
         ("TEMPER_API_URL", Some(api_url)),
         ("TEMPER_TOKEN", Some(token)),
+        ("TEMPER_AUTH", None),
+        ("TEMPER_M2M_CLIENT_ID", None),
+        ("TEMPER_M2M_CLIENT_SECRET", None),
+        ("TEMPER_M2M_TOKEN_URL", None),
+        ("TEMPER_M2M_AUDIENCE", None),
         ("TEMPER_GLOBAL_CONFIG", Some(global_config)),
         ("TEMPER_AUTH_PATH", None),
     ]

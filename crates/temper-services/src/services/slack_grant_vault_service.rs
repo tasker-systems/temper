@@ -931,6 +931,97 @@ pub async fn grants_for_erasure(
         .collect())
 }
 
+/// A vault grant last sealed before a cutoff, read for retirement. `refresh_token` is `None` when
+/// the row will not open under the configured key: there is nothing usable to revoke, so the row
+/// is kept. `rt_ciphertext` is what the retiring delete is held to, so a row resealed since this
+/// read is never deleted on the strength of revoking its earlier token.
+pub struct RetirableGrant {
+    pub id: Uuid,
+    pub rt_ciphertext: Vec<u8>,
+    pub refresh_token: Option<String>,
+}
+
+impl std::fmt::Debug for RetirableGrant {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RetirableGrant")
+            .field("id", &self.id)
+            .field(
+                "refresh_token",
+                &self.refresh_token.as_ref().map(|_| "redacted"),
+            )
+            .finish_non_exhaustive()
+    }
+}
+
+/// The vault's grants split at a cutoff, read in one snapshot.
+pub struct RetirementSnapshot {
+    /// The grants last sealed before the cutoff, in random order, opened for retirement.
+    pub grants: Vec<RetirableGrant>,
+    /// How many grants were sealed at or after the cutoff.
+    pub newer: u64,
+    /// The earliest and latest last-sealed times among `grants`.
+    pub sealed_range: Option<(DateTime<Utc>, DateTime<Utc>)>,
+}
+
+/// The vault's grants split at a cutoff. `updated_at` moves only when a refresh token is sealed
+/// (`store_grant`, and the mint's reseal after a refresh), so it is when the row's token was last
+/// sealed. A row marked `revoked_at` is included: the mark is local, and the token may still be
+/// live at the identity provider. Random order, so a rerun cut short by its time budget reaches
+/// rows a previous run did not.
+pub async fn grants_sealed_before(
+    pool: &PgPool,
+    key: &VaultKey,
+    cutoff: DateTime<Utc>,
+) -> ApiResult<RetirementSnapshot> {
+    let mut tx = pool.begin().await?;
+    sqlx::query!("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        .execute(&mut *tx)
+        .await?;
+    let rows = sqlx::query!(
+        r#"
+        SELECT id, slack_principal_id, rt_nonce, rt_ciphertext, updated_at
+          FROM kb_slack_grant_vault
+         WHERE updated_at < $1
+         ORDER BY random()
+        "#,
+        cutoff
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    let newer = sqlx::query_scalar!(
+        r#"SELECT count(*) AS "n!" FROM kb_slack_grant_vault WHERE updated_at >= $1"#,
+        cutoff
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    let sealed_range = rows
+        .iter()
+        .map(|r| r.updated_at)
+        .min()
+        .zip(rows.iter().map(|r| r.updated_at).max());
+    let grants = rows
+        .into_iter()
+        .map(|r| RetirableGrant {
+            id: r.id,
+            refresh_token: open_secret(
+                key,
+                &r.rt_nonce,
+                &r.rt_ciphertext,
+                &aad(&r.slack_principal_id, FIELD_RT),
+            )
+            .ok(),
+            rt_ciphertext: r.rt_ciphertext,
+        })
+        .collect();
+    Ok(RetirementSnapshot {
+        grants,
+        newer: u64::try_from(newer).unwrap_or(0),
+        sealed_range,
+    })
+}
+
 /// Associated data for a token queued for revocation after an erasure: bound to the queue row's
 /// own id, because the row holds no Slack principal to bind it to.
 fn revocation_aad(row: Uuid) -> Vec<u8> {

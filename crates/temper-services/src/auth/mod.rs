@@ -51,6 +51,7 @@ use temper_core::types::{AuthClaims, PrincipalKind, Profile};
 mod email;
 pub mod machine_door;
 mod normalize;
+pub mod retired_issuer;
 pub mod secret;
 pub use normalize::{RawJwtClaims, MACHINE_PROVIDER_TAG};
 // Crate-private on purpose: classification is a decision the seam makes, not one a

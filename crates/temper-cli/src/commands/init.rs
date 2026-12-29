@@ -8,6 +8,9 @@ use std::path::{Path, PathBuf};
 
 use dialoguer::{theme::ColorfulTheme, Confirm, Input, Select};
 use serde::Serialize;
+// The hosted preset's API URL and client id live beside the code that recognises a hosted
+// configuration by them.
+use temper_client::discovery::{HOSTED_API_URL, HOSTED_CLIENT_ID};
 
 use crate::config::global_config_path;
 use crate::error::{Result, TemperError};
@@ -22,11 +25,11 @@ pub(crate) struct InitSummary {
     pub auth: String,
 }
 
-/// Hosted-instance preset values (the only place the temperkb.io constants
-/// live after the binary stopped baking them into config defaults).
-const HOSTED_API_URL: &str = "https://temperkb.io";
+/// The external sign-in server the hosted preset writes as its configured endpoints. The preset
+/// also writes `discover = true`, so these are used only while the instance's own document says
+/// it is fronted by that server. This can go once the hosted instance issues its own tokens and
+/// a return to the external server is no longer planned.
 const HOSTED_AUTH_DOMAIN: &str = "temperkb.us.auth0.com";
-const HOSTED_CLIENT_ID: &str = "mWp8znLw2MUJNCiZNl8wwBv6SPJI2mfF";
 const HOSTED_AUDIENCE: &str = "https://temperkb.io/api";
 
 /// Which IdP's OAuth endpoint shapes `temper init` should emit. For `Auth0`/`Okta`
@@ -602,6 +605,7 @@ fn provider_and_cloud_sections(
     client_id: &str,
     audience: &str,
     idp: &Idp,
+    discover: bool,
 ) -> (String, String) {
     // Route every interpolated value through `toml::Value::String` (the same
     // escaping the vault path gets) so any character requiring escaping
@@ -627,6 +631,7 @@ fn provider_and_cloud_sections(
     let callback_url = tv(format!("{api_url}/api/auth/cli-callback"));
     let client_id_toml = tv(client_id.to_string());
     let audience_toml = tv(audience.to_string());
+    let discover_line = if discover { "discover = true\n" } else { "" };
 
     let auth = format!(
         r#"[auth]
@@ -640,7 +645,7 @@ client_id = {client_id_toml}
 audience = {audience_toml}
 callback_url = {callback_url}
 scopes = {scopes}
-"#
+{discover_line}"#
     );
     let cloud = format!("[cloud]\napi_url = {}\n", tv(api_url.to_string()));
     (auth, cloud)
@@ -668,6 +673,7 @@ pub fn render_config_toml(answers: &WizardAnswers) -> String {
             HOSTED_CLIENT_ID,
             HOSTED_AUDIENCE,
             &Idp::Auth0,
+            true,
         ),
         AuthChoice::SelfHosted(sh) => provider_and_cloud_sections(
             &sh.instance_url,
@@ -675,6 +681,7 @@ pub fn render_config_toml(answers: &WizardAnswers) -> String {
             &sh.client_id,
             &sh.audience,
             &sh.idp,
+            false,
         ),
         AuthChoice::None => ("[auth]\nprovider = \"none\"\n".to_string(), String::new()),
     };
@@ -753,6 +760,30 @@ mod tests {
         assert_eq!(p.authorize_url, "https://temperkb.us.auth0.com/authorize");
         assert_eq!(p.audience, "https://temperkb.io/api");
         assert_eq!(p.callback_url, "https://temperkb.io/api/auth/cli-callback");
+        assert_eq!(p.client_id, HOSTED_CLIENT_ID);
+        assert!(
+            p.discover,
+            "the hosted preset reads its sign-in server from the instance"
+        );
+    }
+
+    #[test]
+    fn a_self_hosted_preset_reads_nothing_from_the_instance() {
+        for idp in [Idp::Auth0, Idp::TemperAs] {
+            let answers = WizardAnswers {
+                vault_path: "/tmp/v".into(),
+                extra_contexts: vec![],
+                auth_choice: AuthChoice::SelfHosted(SelfHostConfig {
+                    instance_url: "https://temper.acme.com".into(),
+                    auth_domain: "acme.us.auth0.com".into(),
+                    client_id: "acme-cli".into(),
+                    audience: "https://temper.acme.com/api".into(),
+                    idp,
+                }),
+            };
+            let cfg: TemperConfig = toml::from_str(&render_config_toml(&answers)).unwrap();
+            assert!(!cfg.auth.providers[0].discover);
+        }
     }
 
     #[test]

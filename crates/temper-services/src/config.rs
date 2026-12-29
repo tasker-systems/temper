@@ -2,6 +2,7 @@ use crate::auth_config::{parse_auth_config, AuthConfig, ConfigError};
 use crate::broker::VercelConnectConfig;
 use crate::services::grant_crypto::VaultKey;
 use crate::services::slack_grant_vault_service::RetiredKeys;
+use crate::services::slack_vault_retire_service::{ApprovedRevokeUrls, APPROVED_REVOKE_URLS_VAR};
 use crate::transport::VERCEL_REQUEST_BODY_CAP_BYTES;
 use std::env;
 use temper_auth::config::shared_secret;
@@ -242,6 +243,10 @@ pub struct SlackLinkConfig {
     /// `SLACK_VAULT_RETIRED_KEY_FINGERPRINTS`. A vault row sealed under one of them that no longer
     /// opens is a refusal with a re-link URL rather than a 500. Not secret. Empty unless set.
     pub retired_vault_keys: RetiredKeys,
+    /// The revocation endpoints `POST /api/admin/slack/vault/retire` may send vaulted tokens to,
+    /// from `SLACK_VAULT_RETIRE_REVOKE_URLS`. Unset approves none and a malformed list closes it:
+    /// either way that door refuses every run, and the rest of the Slack flow is unaffected.
+    pub vault_retire_revoke_urls: ApprovedRevokeUrls,
 }
 
 impl std::fmt::Debug for ApiConfig {
@@ -298,6 +303,7 @@ impl std::fmt::Debug for SlackLinkConfig {
             .field("public_base_url", &self.public_base_url)
             .field("vault_key", &self.vault_key)
             .field("retired_vault_keys", &self.retired_vault_keys)
+            .field("vault_retire_revoke_urls", &self.vault_retire_revoke_urls)
             .finish()
     }
 }
@@ -649,6 +655,7 @@ fn parse_slack_link(lookup: impl Fn(&str) -> Option<String>) -> Option<SlackLink
     );
     let retired_vault_keys =
         parse_retired_vault_keys(get("SLACK_VAULT_RETIRED_KEY_FINGERPRINTS"), &vault_key);
+    let vault_retire_revoke_urls = parse_vault_retire_revoke_urls(get(APPROVED_REVOKE_URLS_VAR));
 
     Some(SlackLinkConfig {
         client_id,
@@ -656,7 +663,24 @@ fn parse_slack_link(lookup: impl Fn(&str) -> Option<String>) -> Option<SlackLink
         public_base_url,
         vault_key,
         retired_vault_keys,
+        vault_retire_revoke_urls,
     })
+}
+
+/// Parse `SLACK_VAULT_RETIRE_REVOKE_URLS`, failing CLOSED: any malformed entry refuses every vault
+/// retirement, here with an error in the log and at the door with a message naming the variable.
+/// It does not refuse the boot, because the list serves one admin door and nothing else reads it.
+fn parse_vault_retire_revoke_urls(raw: Option<String>) -> ApprovedRevokeUrls {
+    let approved = ApprovedRevokeUrls::parse(raw.as_deref().unwrap_or_default());
+    if let Some(entry) = approved.malformed_entry() {
+        tracing::error!(
+            entry,
+            "SLACK_VAULT_RETIRE_REVOKE_URLS is invalid; every Slack vault retirement is refused \
+             until it is corrected. Expected a comma separated list of https URLs (http only on a \
+             loopback host) with no credentials, query or fragment."
+        );
+    }
+    approved
 }
 
 /// Parse `SLACK_VAULT_RETIRED_KEY_FINGERPRINTS`, failing SAFE: any malformed entry discards the
@@ -928,6 +952,33 @@ mod tests {
             ])),
             Ok(())
         );
+    }
+
+    // FAILS IF: the list is not read from its variable, or a malformed one approves an endpoint or
+    // takes the rest of the Slack flow down with it.
+    #[test]
+    fn the_vault_retire_list_is_read_and_a_malformed_one_closes_only_itself() {
+        let link = |list: Option<&'static str>| {
+            let mut vars = vec![
+                (
+                    "SLACK_VAULT_ENC_KEY",
+                    "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+                ),
+                ("SLACK_LINK_CLIENT_ID", "client"),
+                ("SLACK_LINK_SECRET", "link-secret"),
+                ("PUBLIC_BASE_URL", "https://temper.example"),
+            ];
+            vars.extend(list.map(|list| (APPROVED_REVOKE_URLS_VAR, list)));
+            parse_slack_link(env(&vars))
+                .expect("the Slack flow stays configured")
+                .vault_retire_revoke_urls
+        };
+        const LISTED: &str = "https://idp.example.org/oauth/revoke";
+        assert_eq!(link(None), ApprovedRevokeUrls::parse(""));
+        assert_eq!(link(Some(LISTED)), ApprovedRevokeUrls::parse(LISTED));
+        assert_ne!(link(Some(LISTED)), link(None));
+        let malformed = link(Some("https://idp.example.org/oauth/revoke,idp.example.org"));
+        assert_eq!(malformed.malformed_entry(), Some(2));
     }
 
     // FAILS IF: only ONE of a colliding pair is set — that is a single secret, not a shared one.

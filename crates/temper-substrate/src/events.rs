@@ -125,6 +125,10 @@ pub enum EventKind {
     /// A Slack principal unbound from a temper profile. Fires from the SQL chokepoint
     /// `_admin_slack_disconnected`, on both the self-serve and admin arms.
     SlackPrincipalDisconnected,
+    /// A system admin's retirement of the Slack link's vaulted grants: a run starting, before any
+    /// token is sent, and each grant retired. Fires from `_admin_slack_vault_retire_run_started`
+    /// and `_admin_slack_vault_retire_grant`; identity bindings are kept.
+    SlackVaultRetire,
     /// A webhook received from a remote system (S2 chunk B). Fires from
     /// `intake_service::receive_webhook`. PERMISSIVE (NULL `payload_schema`) and therefore absent
     /// from `TYPED_EVENT_NAMES` — which is exactly why its missing arm went unnoticed: the
@@ -188,6 +192,10 @@ pub enum EventKind {
     /// NULL-anchored, written only by `_admin_saml_group_mapping_write` in the same statement as
     /// the `kb_saml_group_mappings` row.
     SamlGroupMappingChanged,
+    /// The upstream OpenID Connect sign-in connector set or removed by a system admin. Category
+    /// `admin`, NULL-anchored, written only by `_admin_oidc_connector_write` in the same statement
+    /// as the `kb_oidc_idp` row.
+    OidcConnectorChanged,
     /// A `public_within` row opened, closed, lapsed or cascade-deleted.
     /// Category `admin`, NULL-anchored. Row STATE is replayed from `kb_team_public_within`.
     TeamPublicWithinChanged,
@@ -297,6 +305,7 @@ impl EventKind {
             EventKind::GrantCreated => "grant_created",
             EventKind::GrantRevoked => "grant_revoked",
             EventKind::SlackPrincipalDisconnected => "slack_principal_disconnected",
+            EventKind::SlackVaultRetire => "slack_vault_retire",
             EventKind::WebhookReceived => "webhook_received",
             EventKind::SubscriptionDeliveryDisposed => "subscription_delivery_disposed",
             EventKind::PrincipalStandingChanged => "principal_standing_changed",
@@ -312,6 +321,7 @@ impl EventKind {
             EventKind::TeamParentLinkChanged => "team_parent_link_changed",
             EventKind::TeamLifecycleChanged => "team_lifecycle_changed",
             EventKind::SamlGroupMappingChanged => "saml_group_mapping_changed",
+            EventKind::OidcConnectorChanged => "oidc_connector_changed",
             EventKind::TeamPublicWithinChanged => "team_public_within_changed",
             EventKind::PublicWithinEffectChanged => "public_within_effect_changed",
             EventKind::PublicWithinPolicyChanged => "public_within_policy_changed",
@@ -373,6 +383,7 @@ impl EventKind {
             "grant_created" => EventKind::GrantCreated,
             "grant_revoked" => EventKind::GrantRevoked,
             "slack_principal_disconnected" => EventKind::SlackPrincipalDisconnected,
+            "slack_vault_retire" => EventKind::SlackVaultRetire,
             "webhook_received" => EventKind::WebhookReceived,
             "subscription_delivery_disposed" => EventKind::SubscriptionDeliveryDisposed,
             "principal_standing_changed" => EventKind::PrincipalStandingChanged,
@@ -388,6 +399,7 @@ impl EventKind {
             "team_parent_link_changed" => EventKind::TeamParentLinkChanged,
             "team_lifecycle_changed" => EventKind::TeamLifecycleChanged,
             "saml_group_mapping_changed" => EventKind::SamlGroupMappingChanged,
+            "oidc_connector_changed" => EventKind::OidcConnectorChanged,
             "team_public_within_changed" => EventKind::TeamPublicWithinChanged,
             "public_within_effect_changed" => EventKind::PublicWithinEffectChanged,
             "public_within_policy_changed" => EventKind::PublicWithinPolicyChanged,
@@ -426,8 +438,9 @@ impl EdgeHome {
 }
 
 /// One seeding mutation, carrying its params (typed ids — bare `Uuid` only at the SQL-bind boundary).
-/// One variant per reusable SQL mutation function, plus `Materialize` (whose event has no SQL function —
-/// it is the raw `region_materialized` INSERT, reconciled here so it shares the one firing surface).
+/// Most variants fire a reusable SQL mutation function; `PropertyRetract` and `PropertyUnset` append
+/// their event directly. `Materialize` fires `region_materialize`, the one writer of
+/// `region_materialized` acts.
 #[derive(Debug)]
 pub enum SeedAction<'a> {
     CogmapGenesis {

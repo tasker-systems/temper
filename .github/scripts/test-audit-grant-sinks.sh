@@ -109,7 +109,7 @@ _bulk_grant_everyone"
 set +e
 OUT="$(MIGRATIONS_DIR="$NEWFN" bash "$AUDIT_SCRIPT" 2>&1)"; RC=$?
 set -e
-if [ "$RC" -eq 1 ] && printf '%s' "$OUT" | grep -qF "_bulk_grant_everyone"; then
+if [ "$RC" -eq 1 ] && grep -qF "_bulk_grant_everyone" <<<"$OUT"; then
     ok "  ...and fails the guard, naming the new sink"
 else
     bad "  ...and fails the guard, naming the new sink" "exit=${RC}" "output: ${OUT}"
@@ -158,7 +158,7 @@ mkdir -p "$EMPTY"
 set +e
 OUT="$(MIGRATIONS_DIR="$EMPTY" bash "$AUDIT_SCRIPT" 2>&1)"; RC=$?
 set -e
-if [ "$RC" -eq 1 ] && printf '%s' "$OUT" | grep -qF "found NO kb_access_grants writes"; then
+if [ "$RC" -eq 1 ] && grep -qF "found NO kb_access_grants writes" <<<"$OUT"; then
     ok "empty migrations dir: fails rather than passing vacuously"
 else
     bad "empty migrations dir: fails rather than passing vacuously" "exit=${RC}" "output: ${OUT}"

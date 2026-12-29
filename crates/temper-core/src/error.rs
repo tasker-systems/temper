@@ -9,6 +9,15 @@ use thiserror::Error;
 /// and the consumer each name independently is a wire contract nothing checks.
 pub const FORBIDDEN_DETAIL_CODE: &str = "FORBIDDEN_DETAIL";
 
+/// The cause a `401` opens with when the credential came from an issuer the instance has retired.
+///
+/// The refusal travels under the same `UNAUTHORIZED` code as every other `401`, so this text is
+/// what tells it apart. `temper-services` words the refusal and `temper-client` reads it: a
+/// machine credential refused this way needs replacing, and minting again cannot help. Spelled
+/// here for the same reason as [`FORBIDDEN_DETAIL_CODE`].
+pub const RETIRED_ISSUER_CAUSE: &str =
+    "this credential was issued by a sign-in service this instance no longer uses";
+
 /// The wire `error.code` an ordinary caller-fixable refusal travels under: a `400` whose message
 /// names the input to correct, and whose body carries nothing else a client must read.
 ///

@@ -74,7 +74,7 @@ run_case() {
         FAIL=$((FAIL + 1))
         return
     fi
-    if [ -n "$needle" ] && ! printf '%s' "$output" | grep -qF -- "$needle"; then
+    if [ -n "$needle" ] && ! grep -qF -- "$needle" <<<"$output"; then
         echo "  FAIL: ${name}"
         echo "    exit matched but expected message missing: ${needle}"
         echo "    output: ${output}"
@@ -178,7 +178,7 @@ assert_uncommented "the gate is a dependency of \`cargo make check\`" \
 # base ref and the assertion passes no matter what the detector contains.
 ref_verdict="$(printf 'docs/reference/cli/config.md\n' \
     | bash "${REPO_ROOT}/.github/scripts/detect-ci-scope.sh" --stdin 2>/dev/null || true)"
-if echo "$ref_verdict" | grep -q '^RUN_RUST_QUALITY=true'; then
+if grep -q '^RUN_RUST_QUALITY=true' <<<"$ref_verdict"; then
     echo "  ok: an edit to a generated reference page summons the Rust corpus"
     PASS=$((PASS + 1))
 else
@@ -194,7 +194,7 @@ fi
 # once.
 guide_verdict="$(printf 'docs/guides/install.md\n' \
     | bash "${REPO_ROOT}/.github/scripts/detect-ci-scope.sh" --stdin 2>/dev/null || true)"
-if echo "$guide_verdict" | grep -q '^RUN_RUST_QUALITY=false'; then
+if grep -q '^RUN_RUST_QUALITY=false' <<<"$guide_verdict"; then
     echo "  ok: an ordinary guide edit still skips the Rust corpus"
     PASS=$((PASS + 1))
 else

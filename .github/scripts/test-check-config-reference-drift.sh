@@ -65,7 +65,7 @@ run_case() {
         FAIL=$((FAIL + 1))
         return
     fi
-    if [ -n "$needle" ] && ! printf '%s' "$output" | grep -qF -- "$needle"; then
+    if [ -n "$needle" ] && ! grep -qF -- "$needle" <<<"$output"; then
         echo "  FAIL: ${name}"
         echo "    exit matched but expected message missing: ${needle}"
         echo "    output: ${output}"
@@ -175,7 +175,7 @@ fi
 # `git diff` against the base ref and the assertion passes regardless.
 verdict="$(printf 'docs/reference/config/README.md\n' \
     | bash "${REPO_ROOT}/.github/scripts/detect-ci-scope.sh" --stdin 2>/dev/null || true)"
-if echo "$verdict" | grep -q '^RUN_RUST_QUALITY=true'; then
+if grep -q '^RUN_RUST_QUALITY=true' <<<"$verdict"; then
     echo "  ok: an edit to the generated config page summons the Rust corpus"
     PASS=$((PASS + 1))
 else

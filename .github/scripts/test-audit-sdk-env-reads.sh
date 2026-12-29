@@ -89,7 +89,7 @@ run_test() {
         bad "$test_name" "expected exit=${expected_exit} actual exit=${actual_exit}" "output: ${output}"
         return
     fi
-    if [ -n "$expected_substr" ] && ! printf '%s' "$output" | grep -qF -- "$expected_substr"; then
+    if [ -n "$expected_substr" ] && ! grep -qF -- "$expected_substr" <<<"$output"; then
         bad "$test_name" "exit matched but expected text missing: ${expected_substr}" "output: ${output}"
         return
     fi

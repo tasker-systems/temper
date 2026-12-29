@@ -351,6 +351,7 @@ pub async fn snapshot(pool: &PgPool) -> Result<LedgerSnapshot> {
             | EventKind::GrantCreated
             | EventKind::GrantRevoked
             | EventKind::SlackPrincipalDisconnected
+            | EventKind::SlackVaultRetire
             // Principal-admission acts (spec 2026-07-20): authority acts, not knowledge. Same
             // NULL-anchored, content-free shape as the ledger events above.
             | EventKind::PrincipalStandingChanged
@@ -364,6 +365,8 @@ pub async fn snapshot(pool: &PgPool) -> Result<LedgerSnapshot> {
             | EventKind::TeamLifecycleChanged
             // A SAML group mapping act: the same posture.
             | EventKind::SamlGroupMappingChanged
+            // An OIDC connector act: the same posture.
+            | EventKind::OidcConnectorChanged
             // The public_within records: the same posture.
             | EventKind::TeamPublicWithinChanged
             | EventKind::PublicWithinEffectChanged
@@ -1185,6 +1188,9 @@ pub async fn replay(pool: &PgPool, snap: &LedgerSnapshot) -> Result<()> {
             | EventKind::GrantCreated
             | EventKind::GrantRevoked
             | EventKind::SlackPrincipalDisconnected
+            // A Slack vault retirement: the same posture. kb_slack_grant_vault is not one of
+            // replay's input tables.
+            | EventKind::SlackVaultRetire
             // Principal-admission acts (spec 2026-07-20 §10): same posture as the ledger events
             // above — they ride kb_events but touch no _project_* cognition half, so the walk is a
             // no-op. Standing STATE is replayed from the kb_principal_standing / _events /
@@ -1205,6 +1211,9 @@ pub async fn replay(pool: &PgPool, snap: &LedgerSnapshot) -> Result<()> {
             // A SAML group mapping act: the same posture. Replay rebuilds no SAML configuration;
             // kb_saml_group_mappings is not one of its input tables.
             | EventKind::SamlGroupMappingChanged
+            // An OIDC connector act: the same posture. kb_oidc_idp is not one of replay's input
+            // tables.
+            | EventKind::OidcConnectorChanged
             // The public_within records: the same posture. Row STATE is replayed from the
             // kb_team_public_within input table; the forbid rides kb_teams, which replay does not
             // rebuild from events either.
@@ -1648,8 +1657,19 @@ const STRUCTURAL_EVENTS: &[&str] = &[
 /// append-only: every `region_materialized` event written before T3 carries `cogmap_id` and no
 /// anchor pair, and those rows are immortal. Probing only the new key would silently find no prior
 /// act on the first pass after deploy — incremental would skip the moved-member readout refresh
-/// exactly once, with no error. The `cogmap_id` arm can never false-positive for a context anchor
-/// (uuids don't collide across tables), so the dual-read is safe for both regimes.
+/// exactly once, with no error. The producing anchor's table keeps the `cogmap_id` arm from ever
+/// matching for a context anchor, so the dual-read is safe for both regimes.
+///
+/// **The producing anchor columns scope the probe; the payload predicates decide it.** The columns
+/// are what `idx_kb_events_producing_anchor` leads with, so the probe reads this anchor's events,
+/// never the ledger's. They narrow without changing the answer. `region_materialize` anchors each
+/// act at `coalesce(home_anchor_table, 'kb_cogmaps')`, `coalesce(home_anchor_id, cogmap_id)` from
+/// its payload (`20260712000040_region_anchor_functions.sql`); acts carrying only `cogmap_id` were
+/// anchored at `('kb_cogmaps', cogmap_id)` by `20260624000002_canonical_functions.sql`.
+/// `region_materialize`'s one production caller, `SeedAction::Materialize`, always writes both
+/// anchor keys, and `cogmap_id` only for a cogmap anchor, equal to `home_anchor_id`, so whichever
+/// payload key matches also names the producing anchor. `kb_events` refuses a half-set anchor
+/// pair, and `kb_events_append_only` refuses any update to either column.
 ///
 /// One body, two callers (`write::last_materialize_watermark`, `drift::touched_since_last_materialize`)
 /// — the probe is load-bearing and two copies would drift. "Most recent" and "before" are id
@@ -1660,21 +1680,26 @@ pub(crate) async fn last_materialize_event<'e, E: sqlx::PgExecutor<'e>>(
     lens_id: Uuid,
     before: Option<Uuid>,
 ) -> Result<Option<Uuid>> {
-    Ok(sqlx::query_scalar(
-        "SELECT e.id FROM kb_events e JOIN kb_event_types et ON et.id = e.event_type_id \
-         WHERE et.name = 'region_materialized' \
-           AND (e.payload->>'lens_id')::uuid = $2 \
-           AND ( (e.payload->>'home_anchor_id')::uuid = $1 \
-              OR (e.payload->>'cogmap_id')::uuid = $1 ) \
-           AND ($3::uuid IS NULL OR e.id < $3) \
-         ORDER BY e.id DESC LIMIT 1",
-    )
-    .bind(anchor.uuid())
-    .bind(lens_id)
-    .bind(before)
-    .fetch_optional(conn)
-    .await?)
+    Ok(sqlx::query_scalar(LAST_MATERIALIZE_EVENT_SQL)
+        .bind(anchor.uuid())
+        .bind(lens_id)
+        .bind(before)
+        .bind(anchor.table())
+        .fetch_optional(conn)
+        .await?)
 }
+
+/// [`last_materialize_event`]'s query: `$1` anchor id, `$2` lens id, `$3` exclusive upper bound,
+/// `$4` anchor table.
+pub(crate) const LAST_MATERIALIZE_EVENT_SQL: &str =
+    "SELECT e.id FROM kb_events e JOIN kb_event_types et ON et.id = e.event_type_id \
+     WHERE et.name = 'region_materialized' \
+       AND e.producing_anchor_table = $4 AND e.producing_anchor_id = $1 \
+       AND (e.payload->>'lens_id')::uuid = $2 \
+       AND ( (e.payload->>'home_anchor_id')::uuid = $1 \
+          OR (e.payload->>'cogmap_id')::uuid = $1 ) \
+       AND ($3::uuid IS NULL OR e.id < $3) \
+     ORDER BY e.id DESC LIMIT 1";
 
 /// Did any event whose type is in `names` touch this anchor after `watermark`? The shared body behind
 /// the formation and content gates — the anchor-scoping predicate is load-bearing and easy to get

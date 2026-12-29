@@ -5796,6 +5796,7 @@ dependencies = [
  "similar",
  "temp-env",
  "temper-ingest",
+ "temperkb-auth",
  "temperkb-client",
  "temperkb-core",
  "temperkb-principal",

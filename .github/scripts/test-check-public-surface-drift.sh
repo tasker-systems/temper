@@ -144,7 +144,7 @@ run_case() {
         FAIL=$((FAIL + 1))
         return 0
     fi
-    if [ -n "$needle" ] && ! echo "$out" | grep -qF -e "$needle"; then
+    if [ -n "$needle" ] && ! grep -qF -e "$needle" <<<"$out"; then
         echo "  FAIL: ${name} — exit ${actual} was right but the message did not mention '${needle}'"
         echo "        output: ${out}"
         FAIL=$((FAIL + 1))
@@ -382,7 +382,7 @@ fi
 # new file (the sweep). A README change must stay DOCS_ONLY: the gate is reachable
 # without the scope script, so a docs-only PR need not conscript the heavy pipeline.
 verdict="$(echo 'README.md' | bash "${REPO_ROOT}/.github/scripts/detect-ci-scope.sh" --stdin 2>/dev/null || true)"
-if echo "$verdict" | grep -qE '^DOCS_ONLY=true'; then
+if grep -qE '^DOCS_ONLY=true' <<<"$verdict"; then
     echo "  PASS: a README.md change stays docs-only — the heavy pipeline stays off"
     PASS=$((PASS + 1))
 else

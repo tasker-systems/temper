@@ -20,6 +20,7 @@ Commands:
   erasure       Erase a resource or a principal, or scrub a resource's block history or one of its fields. Surveys by default; --execute acts. `retention` sets what a principal erasure keeps
   ledger        Read the admin ledger: who granted what, to whom, and when
   saml          SAML provisioning: generate keys + emit the consistent env bundle and SQL (operator tooling)
+  oidc          The upstream OpenID Connect sign-in connector: list, set and remove (system admin only; each change is recorded on the admin ledger)
   machine       Register and rotate machine (client_credentials) principals
   slack         Administer Slack account links
   team          Administer teams: the acts only a system admin takes
@@ -671,7 +672,7 @@ Options:
           
 
       --api-origin <API_ORIGIN>
-          API origin the AS calls for reconcile (defaults to --instance-url)
+          The API's own origin, which the AS calls for reconcile and principal resolve. Give it whenever the website answers at --instance-url, because the website does not forward those calls (defaults to --instance-url)
 
       --embed-threads <N>
           ONNX intra-op threads for embedding. `0` = let ONNX Runtime decide. Default: this machine's performance-core count (NOT its total core count — efficiency cores measurably slow the batch down). Precedence: --embed-threads → TEMPER_ONNX_INTRA_THREADS → detected → 1
@@ -804,6 +805,160 @@ Options:
       --embed-threads <N>            ONNX intra-op threads for embedding. `0` = let ONNX Runtime decide. Default: this machine's performance-core count (NOT its total core count — efficiency cores measurably slow the batch down). Precedence: --embed-threads → TEMPER_ONNX_INTRA_THREADS → detected → 1
       --color <COLOR>                Color output: auto | always | never (default: auto). Precedence: --color → TEMPER_COLOR → cli.color config → NO_COLOR → auto
   -h, --help                         Print help
+```
+
+### `temper admin oidc`
+
+```text
+The upstream OpenID Connect sign-in connector: list, set and remove (system admin only; each change is recorded on the admin ledger)
+
+Usage: temper admin oidc [OPTIONS] <COMMAND>
+
+Commands:
+  list        List the OIDC sign-in connectors. At most one is active
+  set         Create or replace a connector. Every value is written as given. The upstream client secret is not an argument: it is set in the deployment's environment
+  remove      Remove a connector
+  render-env  Print every non-secret setting for an instance on temper's own authorization server with an OpenID Connect upstream, derived from one base URL and the API's own origin: the connector row, to be written before the API is promoted, then the API, UI and steward projects. Secrets are listed by name only. Refuses, naming the setting, a set the deployment would refuse. Needs no sign-in and changes nothing. Prints `NAME=value` text whatever `--format` says
+  help        Print this message or the help of the given subcommand(s)
+
+Options:
+      --vault <VAULT>      Path to vault (overrides TEMPER_VAULT and auto-detection)
+      --format <FORMAT>    Output format: json | toon (default: toon on a TTY, json otherwise). Precedence: --format → TEMPER_FORMAT → cli.format config → TTY default
+      --embed-threads <N>  ONNX intra-op threads for embedding. `0` = let ONNX Runtime decide. Default: this machine's performance-core count (NOT its total core count — efficiency cores measurably slow the batch down). Precedence: --embed-threads → TEMPER_ONNX_INTRA_THREADS → detected → 1
+      --color <COLOR>      Color output: auto | always | never (default: auto). Precedence: --color → TEMPER_COLOR → cli.color config → NO_COLOR → auto
+  -h, --help               Print help
+```
+
+#### `temper admin oidc list`
+
+```text
+List the OIDC sign-in connectors. At most one is active
+
+Usage: temper admin oidc list [OPTIONS]
+
+Options:
+      --vault <VAULT>      Path to vault (overrides TEMPER_VAULT and auto-detection)
+      --format <FORMAT>    Output format: json | toon (default: toon on a TTY, json otherwise). Precedence: --format → TEMPER_FORMAT → cli.format config → TTY default
+      --embed-threads <N>  ONNX intra-op threads for embedding. `0` = let ONNX Runtime decide. Default: this machine's performance-core count (NOT its total core count — efficiency cores measurably slow the batch down). Precedence: --embed-threads → TEMPER_ONNX_INTRA_THREADS → detected → 1
+      --color <COLOR>      Color output: auto | always | never (default: auto). Precedence: --color → TEMPER_COLOR → cli.color config → NO_COLOR → auto
+  -h, --help               Print help
+```
+
+#### `temper admin oidc set`
+
+```text
+Create or replace a connector. Every value is written as given. The upstream client secret is not an argument: it is set in the deployment's environment
+
+Usage: temper admin oidc set [OPTIONS] --issuer <ISSUER> --client-id <CLIENT_ID> --provider-tag <PROVIDER_TAG> <CONNECTOR_KEY>
+
+Arguments:
+  <CONNECTOR_KEY>  The connector's key: lowercase letters, digits and hyphens
+
+Options:
+      --issuer <ISSUER>
+          The upstream issuer, exactly as its id_tokens carry `iss` (trailing slash included)
+      --vault <VAULT>
+          Path to vault (overrides TEMPER_VAULT and auto-detection)
+      --client-id <CLIENT_ID>
+          The client id this instance presents to the upstream
+      --format <FORMAT>
+          Output format: json | toon (default: toon on a TTY, json otherwise). Precedence: --format → TEMPER_FORMAT → cli.format config → TTY default
+      --embed-threads <N>
+          ONNX intra-op threads for embedding. `0` = let ONNX Runtime decide. Default: this machine's performance-core count (NOT its total core count — efficiency cores measurably slow the batch down). Precedence: --embed-threads → TEMPER_ONNX_INTRA_THREADS → detected → 1
+      --provider-tag <PROVIDER_TAG>
+          The provider tag the connector's subjects resolve under. Must equal the deployment's AUTH_PROVIDER_NAME
+      --color <COLOR>
+          Color output: auto | always | never (default: auto). Precedence: --color → TEMPER_COLOR → cli.color config → NO_COLOR → auto
+      --verified-email-prefix <VERIFIED_EMAIL_PREFIXES>
+          A `sub` prefix whose upstream `email_verified: true` is believed (repeatable). None given believes no upstream email assertion
+      --active
+          Make this the active connector. Without it the connector is written inactive: editing a staged connector never activates it by omission, and editing the active connector without `--active` deactivates it
+  -h, --help
+          Print help
+```
+
+#### `temper admin oidc remove`
+
+```text
+Remove a connector
+
+Usage: temper admin oidc remove [OPTIONS] <CONNECTOR_KEY>
+
+Arguments:
+  <CONNECTOR_KEY>  The connector's key
+
+Options:
+      --vault <VAULT>      Path to vault (overrides TEMPER_VAULT and auto-detection)
+      --format <FORMAT>    Output format: json | toon (default: toon on a TTY, json otherwise). Precedence: --format → TEMPER_FORMAT → cli.format config → TTY default
+      --embed-threads <N>  ONNX intra-op threads for embedding. `0` = let ONNX Runtime decide. Default: this machine's performance-core count (NOT its total core count — efficiency cores measurably slow the batch down). Precedence: --embed-threads → TEMPER_ONNX_INTRA_THREADS → detected → 1
+      --color <COLOR>      Color output: auto | always | never (default: auto). Precedence: --color → TEMPER_COLOR → cli.color config → NO_COLOR → auto
+  -h, --help               Print help
+```
+
+#### `temper admin oidc render-env`
+
+```text
+Print every non-secret setting for an instance on temper's own authorization server with an OpenID Connect upstream, derived from one base URL and the API's own origin: the connector row, to be written before the API is promoted, then the API, UI and steward projects. Secrets are listed by name only. Refuses, naming the setting, a set the deployment would refuse. Needs no sign-in and changes nothing. Prints `NAME=value` text whatever `--format` says
+
+Usage: temper admin oidc render-env [OPTIONS] --base-url <BASE_URL> --api-origin <API_ORIGIN> --cli-client-id <CLI_CLIENT_ID> --ui-client-id <UI_CLIENT_ID> --mcp-client-id <MCP_CLIENT_ID> --connector-key <CONNECTOR_KEY> --upstream-issuer <UPSTREAM_ISSUER> --upstream-client-id <UPSTREAM_CLIENT_ID>
+
+Options:
+      --base-url <BASE_URL>
+          The instance's issuer, exactly as its tokens will carry `iss` (a trailing slash is kept)
+      --vault <VAULT>
+          Path to vault (overrides TEMPER_VAULT and auto-detection)
+      --api-origin <API_ORIGIN>
+          The API's own origin, which INTERNAL_RESOLVE_URL is built on. When the website answers at the base URL this is a different host: the value of the website's API_BASE_URL
+      --format <FORMAT>
+          Output format: json | toon (default: toon on a TTY, json otherwise). Precedence: --format → TEMPER_FORMAT → cli.format config → TTY default
+      --app-url <APP_URL>
+          The UI's origin, when it is not the base URL (no trailing slash)
+      --embed-threads <N>
+          ONNX intra-op threads for embedding. `0` = let ONNX Runtime decide. Default: this machine's performance-core count (NOT its total core count — efficiency cores measurably slow the batch down). Precedence: --embed-threads → TEMPER_ONNX_INTRA_THREADS → detected → 1
+      --color <COLOR>
+          Color output: auto | always | never (default: auto). Precedence: --color → TEMPER_COLOR → cli.color config → NO_COLOR → auto
+      --provider-name <PROVIDER_NAME>
+          AUTH_PROVIDER_NAME, the provider tag every human subject resolves under. The connector's provider tag is set to it
+      --cli-client-id <CLI_CLIENT_ID>
+          The CLI's hosted client id
+      --ui-client-id <UI_CLIENT_ID>
+          The UI's client id (OIDC_CLIENT_ID)
+      --mcp-client-id <MCP_CLIENT_ID>
+          MCP_CLIENT_ID
+      --mcp-redirect <MCP_REDIRECTS>
+          A redirect the MCP client id may use (repeatable): each loopback path and remote callback
+      --slack-link-client-id <SLACK_LINK_CLIENT_ID>
+          SLACK_LINK_CLIENT_ID. Must differ from the UI's client id
+      --desktop-client-id <DESKTOP_CLIENT_ID>
+          The desktop app's client id
+      --client <CLIENTS>
+          A further AS_CLIENTS entry, `client_id=redirect_uri` (repeatable)
+      --lifetime <LIFETIMES>
+          A per-client lifetime, `client_id:field=seconds` (repeatable), where field is access_ttl_seconds, refresh_ttl_seconds or refresh_chain_max_seconds
+      --post-logout <POST_LOGOUT>
+          A further post-logout address, `client_id=address` (repeatable). The UI's own, its APP_URL, is always registered
+      --access-ttl <ACCESS_TTL>
+          AS_ACCESS_TTL_SECONDS [default: 900]
+      --refresh-ttl <REFRESH_TTL>
+          AS_REFRESH_TTL_SECONDS [default: 2592000]
+      --refresh-chain-max <REFRESH_CHAIN_MAX>
+          AS_REFRESH_CHAIN_MAX_SECONDS [default: 7776000]
+      --refresh-replay-grace <REFRESH_REPLAY_GRACE>
+          AS_REFRESH_REPLAY_GRACE_SECONDS [default: 10]
+      --mcp-audience <MCP_AUDIENCE>
+          MCP_AUDIENCE, to render it. Omitted, the present value is kept
+      --retired-issuer <RETIRED_ISSUERS>
+          An issuer this instance no longer trusts (repeatable), rendered as AUTH_RETIRED_ISSUERS
+      --connector-key <CONNECTOR_KEY>
+          The connector's key
+      --upstream-issuer <UPSTREAM_ISSUER>
+          The upstream issuer, exactly as its id_tokens carry `iss`
+      --upstream-client-id <UPSTREAM_CLIENT_ID>
+          The client id this instance presents to the upstream
+      --verified-email-prefix <VERIFIED_EMAIL_PREFIXES>
+          A `sub` prefix whose upstream `email_verified: true` is believed (repeatable)
+  -h, --help
+          Print help
 ```
 
 ### `temper admin machine`
@@ -991,8 +1146,9 @@ Administer Slack account links
 Usage: temper admin slack [OPTIONS] <COMMAND>
 
 Commands:
-  disconnect  Disconnect a Slack principal from its temper profile. Idempotent
-  help        Print this message or the help of the given subcommand(s)
+  disconnect    Disconnect a Slack principal from its temper profile. Idempotent
+  retire-vault  Retire vaulted Slack grants after the identity provider they came from is replaced
+  help          Print this message or the help of the given subcommand(s)
 
 Options:
       --vault <VAULT>      Path to vault (overrides TEMPER_VAULT and auto-detection)
@@ -1018,6 +1174,44 @@ Options:
       --embed-threads <N>  ONNX intra-op threads for embedding. `0` = let ONNX Runtime decide. Default: this machine's performance-core count (NOT its total core count — efficiency cores measurably slow the batch down). Precedence: --embed-threads → TEMPER_ONNX_INTRA_THREADS → detected → 1
       --color <COLOR>      Color output: auto | always | never (default: auto). Precedence: --color → TEMPER_COLOR → cli.color config → NO_COLOR → auto
   -h, --help               Print help
+```
+
+#### `temper admin slack retire-vault`
+
+```text
+Retire vaulted Slack grants after the identity provider they came from is replaced.
+
+Each refresh token last sealed before --sealed-before is revoked at --revoke-url under --client-id, then its vault row is deleted. The Slack identity links are kept, so each person stays linked and authorizes again on their next mention. --revoke-url must be one of the endpoints the operator approved in the server's SLACK_VAULT_RETIRE_REVOKE_URLS; any other is refused, on a dry run too, with nothing sent or recorded. A dry run unless --execute is given: it prints the counts and changes nothing. An executed run records the endpoint, client id and cutoff on the admin ledger before it sends any token. A revocation the endpoint does not answer with success keeps its grant, and a run stops starting revocations before the request time limit, so running again finishes the job. A success answer is all the run can see: an endpoint that did not issue a token may answer success for it too, and the grant is then deleted while its token stays live. Name only the provider that issued the grants. Never prints a token.
+
+Usage: temper admin slack retire-vault [OPTIONS] --revoke-url <REVOKE_URL> --client-id <CLIENT_ID> --sealed-before <SEALED_BEFORE>
+
+Options:
+      --revoke-url <REVOKE_URL>
+          The identity provider's revocation endpoint, exactly as the server's SLACK_VAULT_RETIRE_REVOKE_URLS spells it. Redirects are not followed, and an HTML page in answer is a failed revocation
+
+      --vault <VAULT>
+          Path to vault (overrides TEMPER_VAULT and auto-detection)
+
+      --client-id <CLIENT_ID>
+          The client id the tokens were issued to
+
+      --format <FORMAT>
+          Output format: json | toon (default: toon on a TTY, json otherwise). Precedence: --format → TEMPER_FORMAT → cli.format config → TTY default
+
+      --embed-threads <N>
+          ONNX intra-op threads for embedding. `0` = let ONNX Runtime decide. Default: this machine's performance-core count (NOT its total core count — efficiency cores measurably slow the batch down). Precedence: --embed-threads → TEMPER_ONNX_INTRA_THREADS → detected → 1
+
+      --sealed-before <SEALED_BEFORE>
+          RFC 3339 cutoff, no later than now: only grants last sealed before it are retired
+
+      --color <COLOR>
+          Color output: auto | always | never (default: auto). Precedence: --color → TEMPER_COLOR → cli.color config → NO_COLOR → auto
+
+      --execute
+          Revoke and delete. Without it, nothing changes
+
+  -h, --help
+          Print help (see a summary with '-h')
 ```
 
 ### `temper admin team`

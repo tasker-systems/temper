@@ -354,6 +354,12 @@ async fn spawn_temper(
         cmd.env("TEMPER_API_URL", &url)
             .env("TEMPER_TOKEN", &token)
             .env("TEMPER_GLOBAL_CONFIG", &config_path)
+            // A machine set inherited from the shell would be refused beside the token.
+            .env_remove("TEMPER_AUTH")
+            .env_remove("TEMPER_M2M_CLIENT_ID")
+            .env_remove("TEMPER_M2M_CLIENT_SECRET")
+            .env_remove("TEMPER_M2M_TOKEN_URL")
+            .env_remove("TEMPER_M2M_AUDIENCE")
             .args(&args_owned);
         for (key, value) in &env_owned {
             cmd.env(key, value);
@@ -435,6 +441,7 @@ pub fn mcp_server_config(blob_door: temper_mcp::BlobDoor) -> temper_mcp_server::
             audience: TEST_AUDIENCE.to_string(),
             mcp_audience: TEST_AUDIENCE.to_string(),
             mode: temper_auth::config::AuthMode::ExternalIdp,
+            retired_issuers: Vec::new(),
         },
         cors_origins: vec![],
         blob_door,
@@ -1035,6 +1042,7 @@ async fn setup_with_recorder_and_blob(
             audience: TEST_AUDIENCE.to_string(),
             mcp_audience: TEST_AUDIENCE.to_string(),
             mode: AuthMode::ExternalIdp,
+            retired_issuers: Vec::new(),
         },
         auth_provider_name: "test-provider".to_string(),
         cors_origins: vec![],
@@ -1166,6 +1174,7 @@ pub async fn setup_eddsa_with_provider(pool: PgPool, provider: &str) -> E2eTestA
             audience: TEST_AUDIENCE.to_string(),
             mcp_audience: TEST_AUDIENCE.to_string(),
             mode: AuthMode::ExternalIdp,
+            retired_issuers: Vec::new(),
         },
         auth_provider_name: provider.to_string(),
         cors_origins: vec![],

@@ -103,7 +103,7 @@ reset_saw
 out="$(run_build)"; rc=$?
 if [ "$rc" -eq 0 ] \
    && [ "$(saw)" = "<not invoked>" ] \
-   && printf '%s' "$out" | grep -q 'SKIPPED'; then
+   && grep -q 'SKIPPED' <<<"$out"; then
   ok "no database URL skips loudly and does not invoke the runner"
 else bad "no database URL skips loudly and does not invoke the runner" "exit=$rc" "saw=$(saw)" "$out"; fi
 
@@ -111,7 +111,7 @@ else bad "no database URL skips loudly and does not invoke the runner" "exit=$rc
 # The load-bearing one. `[decided — 2026-07-31, Pete]`
 reset_saw
 out="$(run_build DATABASE_URL=postgres://x STUB_RC=3)"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'shape-breaking migration is pending'; then
+if [ "$rc" -ne 0 ] && grep -q 'shape-breaking migration is pending' <<<"$out"; then
   ok "a halted run (exit 3) fails the build, naming why"
 else bad "a halted run (exit 3) fails the build, naming why" "exit=$rc" "$out"; fi
 
@@ -121,8 +121,8 @@ else bad "a halted run (exit 3) fails the build, naming why" "exit=$rc" "$out"; 
 reset_saw
 out="$(run_build DATABASE_URL=postgres://x STUB_RC=1)"; rc=$?
 if [ "$rc" -ne 0 ] \
-   && printf '%s' "$out" | grep -q 'exited 1' \
-   && ! printf '%s' "$out" | grep -q 'shape-breaking migration is pending'; then
+   && grep -q 'exited 1' <<<"$out" \
+   && ! grep -q 'shape-breaking migration is pending' <<<"$out"; then
   ok "a failed apply fails the build and is distinguished from a refusal"
 else bad "a failed apply fails the build and is distinguished from a refusal" "exit=$rc" "$out"; fi
 
@@ -140,9 +140,9 @@ else bad "a failed apply fails the build and is distinguished from a refusal" "e
 reset_saw
 out="$(run_build DATABASE_URL=postgres://x STUB_RC=4)"; rc=$?
 if [ "$rc" -eq 4 ] \
-   && printf '%s' "$out" | grep -q 'disagree with the database' \
-   && ! printf '%s' "$out" | grep -q "state <> 'success'" \
-   && ! printf '%s' "$out" | grep -q 'shape-breaking migration is pending'; then
+   && grep -q 'disagree with the database' <<<"$out" \
+   && ! grep -q "state <> 'success'" <<<"$out" \
+   && ! grep -q 'shape-breaking migration is pending' <<<"$out"; then
   ok "a divergence (exit 4) is not reported as a failed apply, and omits the ledger query"
 else bad "a divergence (exit 4) is not reported as a failed apply, and omits the ledger query" "exit=$rc" "$out"; fi
 
@@ -153,9 +153,9 @@ else bad "a divergence (exit 4) is not reported as a failed apply, and omits the
 reset_saw
 out="$(run_build DATABASE_URL=postgres://x STUB_RC=5)"; rc=$?
 if [ "$rc" -eq 5 ] \
-   && printf '%s' "$out" | grep -q 'marked as a replay target' \
-   && ! printf '%s' "$out" | grep -q "state <> 'success'" \
-   && ! printf '%s' "$out" | grep -q 'shape-breaking migration is pending'; then
+   && grep -q 'marked as a replay target' <<<"$out" \
+   && ! grep -q "state <> 'success'" <<<"$out" \
+   && ! grep -q 'shape-breaking migration is pending' <<<"$out"; then
   ok "an unsafe replay posture (exit 5) is not reported as a failed apply, and omits the ledger query"
 else bad "an unsafe replay posture (exit 5) is not reported as a failed apply, and omits the ledger query" "exit=$rc" "$out"; fi
 

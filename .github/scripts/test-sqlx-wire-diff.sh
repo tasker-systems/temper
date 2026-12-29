@@ -84,7 +84,7 @@ else bad "identical caches report no move" "exit=$rc" "$out"; fi
 new_pair
 entry "${WORK}/head/.sqlx" aaa "$COL_UUID_ARRAY" "$P_ONE"
 out="$(run_diff)"; rc=$?
-if [ "$rc" -eq "$MOVED" ] && printf '%s' "$out" | grep -q 'UuidArray'; then
+if [ "$rc" -eq "$MOVED" ] && grep -q 'UuidArray' <<<"$out"; then
   ok "a changed type_info is a wire move, naming the new type"
 else bad "a changed type_info is a wire move, naming the new type" "exit=$rc" "$out"; fi
 
@@ -92,7 +92,7 @@ else bad "a changed type_info is a wire move, naming the new type" "exit=$rc" "$
 new_pair
 entry "${WORK}/head/.sqlx" aaa "$COL_UUID" "$P_TWO"
 out="$(run_diff)"; rc=$?
-if [ "$rc" -eq "$MOVED" ] && printf '%s' "$out" | grep -qi 'parameter'; then
+if [ "$rc" -eq "$MOVED" ] && grep -qi 'parameter' <<<"$out"; then
   ok "a changed parameters.Left[] is a wire move"
 else bad "a changed parameters.Left[] is a wire move" "exit=$rc" "$out"; fi
 
@@ -130,7 +130,7 @@ else bad "a changed query text (new+deleted) is not a wire move" "exit=$rc" "$ou
 new_pair
 entry "${WORK}/head/.sqlx" aaa "$COL_RENAMED" "$P_ONE"
 out="$(run_diff)"; rc=$?
-if [ "$rc" -eq "$MOVED" ] && printf '%s' "$out" | grep -q 'identifier'; then
+if [ "$rc" -eq "$MOVED" ] && grep -q 'identifier' <<<"$out"; then
   ok "a renamed output column is a wire move"
 else bad "a renamed output column is a wire move" "exit=$rc" "$out"; fi
 
@@ -150,7 +150,7 @@ else bad "a column count change under an unchanged query is a wire move" "exit=$
 new_pair
 entry "${WORK}/head/crates/temper-services/.sqlx" bbb "$COL_UUID_ARRAY" "$P_TWO"
 out="$(run_diff)"; rc=$?
-if [ "$rc" -eq "$MOVED" ] && printf '%s' "$out" | grep -q 'temper-services'; then
+if [ "$rc" -eq "$MOVED" ] && grep -q 'temper-services' <<<"$out"; then
   ok "the temper-services cache is in scope and reported by path"
 else bad "the temper-services cache is in scope and reported by path" "exit=$rc" "$out"; fi
 
@@ -162,7 +162,7 @@ new_pair
 entry "${WORK}/base/tests/e2e/.sqlx" eee "$COL_UUID" "$P_ONE"
 entry "${WORK}/head/tests/e2e/.sqlx" eee "$COL_UUID_ARRAY" "$P_ONE"
 out="$(run_diff)"; rc=$?
-if [ "$rc" -eq "$UNCHANGED" ] && printf '%s' "$out" | grep -q 'tests/e2e'; then
+if [ "$rc" -eq "$UNCHANGED" ] && grep -q 'tests/e2e' <<<"$out"; then
   ok "tests/e2e is excluded, and the exclusion is announced"
 else bad "tests/e2e is excluded, and the exclusion is announced" "exit=$rc" "$out"; fi
 
@@ -177,7 +177,7 @@ import json,sys
 p=sys.argv[1]; d=json.load(open(p)); d['describe']['nullable']=[True]; json.dump(d,open(p,'w'))
 PY
 out="$(run_diff)"; rc=$?
-if [ "$rc" -eq "$UNCHANGED" ] && printf '%s' "$out" | grep -qi 'nullab'; then
+if [ "$rc" -eq "$UNCHANGED" ] && grep -qi 'nullab' <<<"$out"; then
   ok "a nullable-only change is noted but does not trigger the verdict"
 else bad "a nullable-only change is noted but does not trigger the verdict" "exit=$rc" "$out"; fi
 

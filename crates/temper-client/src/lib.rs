@@ -14,6 +14,7 @@ pub mod config;
 pub mod connection;
 pub mod contexts;
 pub mod data_artifacts;
+pub mod discovery;
 pub mod endpoint;
 pub mod error;
 pub mod events;
@@ -25,6 +26,7 @@ pub mod ingest;
 pub mod invocations;
 pub mod login;
 mod login_page;
+pub mod m2m;
 pub mod machine;
 pub mod me;
 pub(crate) mod ops;
@@ -53,6 +55,7 @@ use error::{ClientError, Result};
 /// Cloud sessions bind `MemoryTokenStore`; local sessions bind
 /// `DiskTokenStore`. There is no "default disk path" fallback at this
 /// layer — a missing store is a programming error.
+#[derive(Clone)]
 pub struct TemperClient {
     http: http::HttpClient,
     oauth_config: Option<login::OAuthConfig>,
@@ -139,6 +142,12 @@ impl TemperClient {
         self.http.is_ambient()
     }
 
+    /// Whether this client mints its own token from a machine credential
+    /// ([`auth::TokenStore::mints_on_load`]).
+    pub fn mints_own_token(&self) -> bool {
+        self.store.mints_on_load()
+    }
+
     /// The API base URL this client sends every request to: the URL it was constructed with,
     /// trailing `/` trimmed. Built through [`config::build_client_from`] or
     /// [`config::build_ambient_client_from`], that is the value [`config::api_url`] resolved, so a
@@ -170,6 +179,24 @@ impl TemperClient {
     /// Attach OAuth configuration for login and token refresh.
     pub fn with_oauth(mut self, config: login::OAuthConfig) -> Self {
         self.oauth_config = Some(config);
+        self
+    }
+
+    /// Renew the stored grant once when the API refuses its access token. Does nothing without
+    /// OAuth config, which says where a refresh goes.
+    pub(crate) fn renewing_refused_tokens(mut self) -> Self {
+        if let Some(oauth) = self.oauth_config.clone() {
+            self.http = self.http.renewing_refused_tokens(self.store.clone(), oauth);
+        }
+        self
+    }
+
+    /// This client with a refused token left to stand, never renewed.
+    ///
+    /// For a request that may be abandoned part-way, such as one under a deadline: a renewal cut
+    /// off after the sign-in server has rotated the refresh token loses the replacement.
+    pub fn without_renewal(mut self) -> Self {
+        self.http = self.http.without_renewal();
         self
     }
 
@@ -208,7 +235,7 @@ impl TemperClient {
             .oauth_config
             .as_ref()
             .ok_or(ClientError::NotAuthenticated)?;
-        auth::get_valid_token(&*self.store, &config.token_url, &config.client_id).await
+        auth::get_valid_token_for(&*self.store, config).await
     }
 
     // ----- Sub-client accessors -----

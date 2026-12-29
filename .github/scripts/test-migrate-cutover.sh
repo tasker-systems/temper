@@ -164,7 +164,7 @@ out="$(run_cutover)"; rc=$?
 d_line="$(line_of "$out" "$EXPECT")"
 s_line="$(line_of "$out" "STUB-RUNNER-REACHED")"
 if [ "$rc" -eq 0 ] \
-   && printf '%s' "$out" | grep -q '20260101000010' \
+   && grep -q '20260101000010' <<<"$out" \
    && [ -n "$d_line" ] && [ -n "$s_line" ] && [ "$d_line" -lt "$s_line" ]; then
   ok "the version and its real SHA-384 are printed before the runner is reached"
 else bad "the version and its real SHA-384 are printed before the runner is reached" \
@@ -181,7 +181,7 @@ out="$(run_cutover)"; rc=$?
 CUT_DB_URL="$SAVED_DB_URL"
 if [ "$rc" -ne 0 ] \
    && [ "$(saw)" = "<not invoked>" ] \
-   && printf '%s' "$out" | grep -q 'DATABASE_URL is unset or empty'; then
+   && grep -q 'DATABASE_URL is unset or empty' <<<"$out"; then
   ok "an unset DATABASE_URL refuses and does not invoke the runner"
 else bad "an unset DATABASE_URL refuses and does not invoke the runner" "exit=$rc" "saw=$(saw)" "$out"; fi
 
@@ -191,9 +191,9 @@ else bad "an unset DATABASE_URL refuses and does not invoke the runner" "exit=$r
 make_repo; push_repo; reset_saw
 out="$(run_cutover)"; rc=$?
 if [ "$rc" -eq 0 ] \
-   && printf '%s' "$out" | grep -q 'db.example.invalid' \
-   && printf '%s' "$out" | grep -q 'cutover_target' \
-   && ! printf '%s' "$out" | grep -q 's3cr3t-never-print-me'; then
+   && grep -q 'db.example.invalid' <<<"$out" \
+   && grep -q 'cutover_target' <<<"$out" \
+   && ! grep -q 's3cr3t-never-print-me' <<<"$out"; then
   ok "the target host and database are printed, the password is not"
 else bad "the target host and database are printed, the password is not" "exit=$rc" "$out"; fi
 
@@ -210,14 +210,14 @@ out="$(run_cutover)"; rc=$?
 CUT_DB_URL="$SAVED_DB_URL"
 if [ "$rc" -eq 0 ] \
    && [ "$(saw)" = "invoked" ] \
-   && printf '%s' "$out" | grep -q 'POOLED endpoint'; then
+   && grep -q 'POOLED endpoint' <<<"$out"; then
   ok "a pooled endpoint warns and still applies"
 else bad "a pooled endpoint warns and still applies" "exit=$rc" "saw=$(saw)" "$out"; fi
 
 # And the unpooled default must NOT warn, or the warning is noise that trains a bypass.
 make_repo; push_repo; reset_saw
 out="$(run_cutover)"; rc=$?
-if [ "$rc" -eq 0 ] && ! printf '%s' "$out" | grep -q 'POOLED endpoint'; then
+if [ "$rc" -eq 0 ] && ! grep -q 'POOLED endpoint' <<<"$out"; then
   ok "an unpooled host does not warn"
 else bad "an unpooled host does not warn" "exit=$rc" "$out"; fi
 
@@ -230,7 +230,7 @@ echo "SELECT 2;" > "${WORK}/repo/migrations/20260101000020_untracked.sql"
 out="$(run_cutover)"; rc=$?
 if [ "$rc" -ne 0 ] \
    && [ "$(saw)" = "<not invoked>" ] \
-   && printf '%s' "$out" | grep -q 'not clean'; then
+   && grep -q 'not clean' <<<"$out"; then
   ok "an untracked migration refuses and does not invoke the runner"
 else bad "an untracked migration refuses and does not invoke the runner" "exit=$rc" "saw=$(saw)" "$out"; fi
 
@@ -242,7 +242,7 @@ echo "SELECT 99;" > "${WORK}/repo/migrations/20260101000010_first.sql"
 out="$(run_cutover)"; rc=$?
 if [ "$rc" -ne 0 ] \
    && [ "$(saw)" = "<not invoked>" ] \
-   && printf '%s' "$out" | grep -q 'not clean'; then
+   && grep -q 'not clean' <<<"$out"; then
   ok "an edited migration refuses and does not invoke the runner"
 else bad "an edited migration refuses and does not invoke the runner" "exit=$rc" "saw=$(saw)" "$out"; fi
 
@@ -261,8 +261,8 @@ fi
 out="$(run_cutover)"; rc=$?
 if [ "$rc" -ne 0 ] \
    && [ "$(saw)" = "<not invoked>" ] \
-   && printf '%s' "$out" | grep -q 'not what HEAD holds' \
-   && printf '%s' "$out" | grep -q '!= HEAD'; then
+   && grep -q 'not what HEAD holds' <<<"$out" \
+   && grep -q '!= HEAD' <<<"$out"; then
   ok "an assume-unchanged edit refuses even though porcelain is silent"
 else bad "an assume-unchanged edit refuses even though porcelain is silent" "exit=$rc" "saw=$(saw)" "$out"; fi
 
@@ -280,7 +280,7 @@ fi
 out="$(run_cutover)"; rc=$?
 if [ "$rc" -ne 0 ] \
    && [ "$(saw)" = "<not invoked>" ] \
-   && printf '%s' "$out" | grep -q 'in no commit'; then
+   && grep -q 'in no commit' <<<"$out"; then
   ok "an ignored, untracked migration refuses even though porcelain is silent"
 else bad "an ignored, untracked migration refuses even though porcelain is silent" "exit=$rc" "saw=$(saw)" "$out"; fi
 
@@ -302,8 +302,8 @@ fi
 out="$(run_cutover)"; rc=$?
 if [ "$rc" -ne 0 ] \
    && [ "$(saw)" = "<not invoked>" ] \
-   && printf '%s' "$out" | grep -q 'cannot be read' \
-   && printf '%s' "$out" | grep -q '20260101000005_dangling.sql'; then
+   && grep -q 'cannot be read' <<<"$out" \
+   && grep -q '20260101000005_dangling.sql' <<<"$out"; then
   ok "a dangling symlink refuses by name instead of truncating the evidence"
 else bad "a dangling symlink refuses by name instead of truncating the evidence" "exit=$rc" "saw=$(saw)" "$out"; fi
 
@@ -323,7 +323,7 @@ fi
 out="$(run_cutover)"; rc=$?
 if [ "$rc" -ne 0 ] \
    && [ "$(saw)" = "<not invoked>" ] \
-   && printf '%s' "$out" | grep -q 'no remote branch'; then
+   && grep -q 'no remote branch' <<<"$out"; then
   ok "a clean tree on an unpushed commit refuses and does not invoke the runner"
 else bad "a clean tree on an unpushed commit refuses and does not invoke the runner" "exit=$rc" "saw=$(saw)" "$out"; fi
 
@@ -349,7 +349,7 @@ fi
 out="$(run_cutover)"; rc=$?
 if [ "$rc" -ne 0 ] \
    && [ "$(saw)" = "<not invoked>" ] \
-   && printf '%s' "$out" | grep -q 'no remote branch'; then
+   && grep -q 'no remote branch' <<<"$out"; then
   ok "a remote-tracking ref for a deleted upstream branch does not count as pushed"
 else bad "a remote-tracking ref for a deleted upstream branch does not count as pushed" "exit=$rc" "saw=$(saw)" "$out"; fi
 
@@ -398,7 +398,7 @@ after_m="$(mtime_of "$LIB")"
 if [ "$rc" -eq 0 ] \
    && [ "$(saw)" = "invoked" ] \
    && [ "${after_m:-0}" -gt "${before_m:-0}" ] \
-   && printf '%s' "$out" | grep -q 'touched crates/temper-migrate/src/lib.rs'; then
+   && grep -q 'touched crates/temper-migrate/src/lib.rs' <<<"$out"; then
   ok "the sqlx::migrate! carrier is touched so a new migration cannot be missed"
 else bad "the sqlx::migrate! carrier is touched so a new migration cannot be missed" \
      "exit=$rc" "saw=$(saw)" "mtime ${before_m:-?} -> ${after_m:-?}" "$out"; fi
@@ -416,14 +416,14 @@ reset_saw
 CUT_ARGS="--yes-apply-bytes-that-are-not-in-a-pushed-commit"
 out="$(run_cutover)"; rc=$?
 if [ "$rc" -eq 0 ] && [ "$(saw)" = "invoked" ] \
-   && printf '%s' "$out" | grep -q 'ignored by --yes-apply-bytes-that-are-not-in-a-pushed-commit'; then
+   && grep -q 'ignored by --yes-apply-bytes-that-are-not-in-a-pushed-commit' <<<"$out"; then
   ok "the override applies anyway, and warns"
 else bad "the override applies anyway, and warns" "exit=$rc" "saw=$(saw)" "$out"; fi
 
 reset_saw
 CUT_ARGS="--force"
 out="$(run_cutover)"; rc=$?
-if [ "$rc" -ne 0 ] && [ "$(saw)" = "<not invoked>" ] && printf '%s' "$out" | grep -q 'Unknown argument'; then
+if [ "$rc" -ne 0 ] && [ "$(saw)" = "<not invoked>" ] && grep -q 'Unknown argument' <<<"$out"; then
   ok "an unrecognised flag is rejected, not silently ignored"
 else bad "an unrecognised flag is rejected, not silently ignored" "exit=$rc" "saw=$(saw)" "$out"; fi
 CUT_ARGS=""
@@ -443,8 +443,8 @@ CUTOVER_FENCE="$(awk '
 ' "${REPO_ROOT}/DEPLOYING.md")"
 
 if [ -n "$CUTOVER_FENCE" ] \
-   && printf '%s' "$CUTOVER_FENCE" | grep -q 'scripts/migrate-cutover.sh' \
-   && ! printf '%s' "$CUTOVER_FENCE" | grep -qE 'cargo run.*temper-migrate'; then
+   && grep -q 'scripts/migrate-cutover.sh' <<<"$CUTOVER_FENCE" \
+   && ! grep -qE 'cargo run.*temper-migrate' <<<"$CUTOVER_FENCE"; then
   ok "DEPLOYING.md's cutover fence runs the script, not the bare binary"
 else bad "DEPLOYING.md's cutover fence runs the script, not the bare binary" \
      "fence was:" "${CUTOVER_FENCE:-(no fenced block under '### Cutover command')}"; fi

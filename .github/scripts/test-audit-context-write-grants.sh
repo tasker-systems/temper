@@ -78,7 +78,7 @@ expect_guard() {
     set +e
     out="$(CRATES_DIR="$crates" MIGRATIONS_DIR="$mdir" bash "$AUDIT_SCRIPT" 2>&1)"; rc=$?
     set -e
-    if [ "$rc" -eq "$want_rc" ] && printf '%s' "$out" | grep -qF "$want_msg"; then
+    if [ "$rc" -eq "$want_rc" ] && grep -qF "$want_msg" <<<"$out"; then
         ok "$name"
     else
         bad "$name" "want rc=${want_rc} msg=[${want_msg}]" "got rc=${rc}" "output: ${out}"

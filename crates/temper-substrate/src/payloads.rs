@@ -1495,6 +1495,50 @@ pub struct SlackPrincipalDisconnected {
     pub idp_revocation: IdpRevocation,
 }
 
+/// `slack_vault_retire` — a system admin retiring the Slack link's vaulted grants after the
+/// identity provider they came from was replaced. Each refresh token is revoked at the revocation
+/// endpoint the admin names, and its vault row is then deleted; the identity bindings are kept.
+///
+/// `act` says which record this is. A `run_started` record is appended before the run sends any
+/// token anywhere, so the ledger names the endpoint before the endpoint receives anything; it has
+/// no subject. A `grant_retired` record is written by the same statement that deletes one vault
+/// row, after the endpoint answered success for its token; its subject is the profile that held
+/// the grant. Every record of one run shares the run's correlation id. No record carries a token
+/// or a Slack principal.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "scenario-schema", derive(schemars::JsonSchema))]
+pub struct SlackVaultRetire {
+    pub act: SlackVaultRetireAct,
+    /// `kb_profiles` on a `grant_retired` record; absent on `run_started`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subject_table: Option<AnchorTable>,
+    /// The profile that held the grant, on a `grant_retired` record; absent on `run_started`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subject_id: Option<Uuid>,
+    /// The system admin running the retirement.
+    pub actor: ProfileId,
+    /// The revocation endpoint the tokens are sent to.
+    pub revoke_url: String,
+    /// The client id the revocations are made under.
+    pub client_id: String,
+    /// The run's cutoff, RFC 3339: only grants last sealed before it are retired.
+    pub sealed_before: String,
+    /// On `run_started`: how many grants were last sealed before the cutoff.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eligible: Option<u32>,
+}
+
+/// Which record of a vault retirement a [`SlackVaultRetire`] is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "scenario-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SlackVaultRetireAct {
+    /// The run is about to send tokens to the endpoint.
+    RunStarted,
+    /// One grant's token was revoked and its vault row deleted.
+    GrantRetired,
+}
+
 /// `principal_standing_changed` — one principal-admission transition (spec 2026-07-20 §10, D4).
 ///
 /// ONE EVENT TYPE FOR ALL NINE ACTS, with the act in the payload. Nine types would mean nine
@@ -2177,6 +2221,47 @@ pub enum SamlGroupMappingAct {
     Unclamped,
 }
 
+/// `oidc_connector_changed` — the upstream OpenID Connect sign-in connector (`kb_oidc_idp`) was set
+/// or removed by a system admin. Written only by `_admin_oidc_connector_write`, in the same
+/// statement as the row.
+///
+/// A connector names the upstream `iss` for an instance running its own authorization server,
+/// under which provider tag its subjects resolve, and which subjects' upstream email assertions are
+/// believed. So each change is an authority record. The
+/// record carries the row's values: as written on `set`, as they were on `removed`. It carries no
+/// secret; the upstream client secret is held in the deployment's environment, never in the row.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "scenario-schema", derive(schemars::JsonSchema))]
+pub struct OidcConnectorChanged {
+    pub act: OidcConnectorAct,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor: Option<ProfileId>,
+    /// The connector's key (`kb_oidc_idp.connector_key`).
+    pub connector_key: String,
+    /// The upstream issuer, exactly as an upstream `id_token` must carry it in `iss`.
+    pub issuer: String,
+    /// The client id this instance presents to the upstream.
+    pub client_id: String,
+    /// The provider tag the connector's subjects resolve under, equal to the deployment's
+    /// `AUTH_PROVIDER_NAME` when written.
+    pub provider_tag: String,
+    /// The `sub` prefixes whose upstream `email_verified: true` is believed.
+    pub verified_email_sub_prefixes: Vec<String>,
+    /// Whether this is the active connector. At most one is.
+    pub is_active: bool,
+}
+
+/// What happened to the connector in an [`OidcConnectorChanged`] record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "scenario-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum OidcConnectorAct {
+    /// The connector was created or changed; the record carries its values as written.
+    Set,
+    /// The connector was removed; the record carries its values as they were.
+    Removed,
+}
+
 /// `team_public_within_changed` — a `public_within` row was opened, closed, lapsed or cascade-deleted.
 /// The row lets the people under the anchor team read the team's owned contexts. Both the team (T)
 /// and the anchor (A) are the event's `subject` references, so the managers of either side read it
@@ -2470,7 +2555,7 @@ impl FoldDisposition {
 }
 
 /// The typed event names — the registry-stamping and snapshot surfaces iterate this.
-pub const TYPED_EVENT_NAMES: [&str; 48] = [
+pub const TYPED_EVENT_NAMES: [&str; 50] = [
     "cogmap_seeded",
     "resource_created",
     "relationship_asserted",
@@ -2490,6 +2575,7 @@ pub const TYPED_EVENT_NAMES: [&str; 48] = [
     "grant_created",
     "grant_revoked",
     "slack_principal_disconnected",
+    "slack_vault_retire",
     "principal_standing_changed",
     "principal_governance_changed",
     "subscription_delivery_disposed",
@@ -2510,6 +2596,7 @@ pub const TYPED_EVENT_NAMES: [&str; 48] = [
     "team_parent_link_changed",
     "team_lifecycle_changed",
     "saml_group_mapping_changed",
+    "oidc_connector_changed",
     "team_public_within_changed",
     "public_within_effect_changed",
     "public_within_policy_changed",
@@ -2582,11 +2669,12 @@ pub const FOREIGN_EVENT_NAMES: [&str; 1] = ["webhook_received"];
 /// `20260718000020`). The migration stamps these on an existing registry; this const is what
 /// re-stamps them on a path that rebuilds the registry from scratch (`bootseed::seed_system` after
 /// a `reset_schema` truncate), so the classification cannot be lost to a reseed.
-pub const ADMIN_EVENT_NAMES: [&str; 26] = [
+pub const ADMIN_EVENT_NAMES: [&str; 28] = [
     "admin_ledger_opened",
     "grant_created",
     "grant_revoked",
     "slack_principal_disconnected",
+    "slack_vault_retire",
     "principal_standing_changed",
     "principal_governance_changed",
     "principal_erased",
@@ -2600,6 +2688,7 @@ pub const ADMIN_EVENT_NAMES: [&str; 26] = [
     "team_parent_link_changed",
     "team_lifecycle_changed",
     "saml_group_mapping_changed",
+    "oidc_connector_changed",
     "team_public_within_changed",
     "public_within_effect_changed",
     "public_within_policy_changed",
@@ -2681,6 +2770,9 @@ pub async fn verify_ledger_roundtrip(pool: &sqlx::PgPool) -> anyhow::Result<()> 
                 "slack_principal_disconnected" => {
                     serde_json::from_value::<SlackPrincipalDisconnected>(r.payload.clone())?;
                 }
+                "slack_vault_retire" => {
+                    serde_json::from_value::<SlackVaultRetire>(r.payload.clone())?;
+                }
                 // Principal-admission acts (spec 2026-07-20 §10, D4). The transition functions in
                 // 20260720000030 emit these, so they get arms for the same reason the grant events
                 // above do: this is where the typed contract meets a really-emitted payload.
@@ -2752,6 +2844,9 @@ pub async fn verify_ledger_roundtrip(pool: &sqlx::PgPool) -> anyhow::Result<()> 
                 }
                 "saml_group_mapping_changed" => {
                     serde_json::from_value::<SamlGroupMappingChanged>(r.payload.clone())?;
+                }
+                "oidc_connector_changed" => {
+                    serde_json::from_value::<OidcConnectorChanged>(r.payload.clone())?;
                 }
                 "team_public_within_changed" => {
                     serde_json::from_value::<TeamPublicWithinChanged>(r.payload.clone())?;
