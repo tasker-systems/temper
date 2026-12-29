@@ -1,5 +1,5 @@
 /**
- * What the mentioning Slack account is called, for temper's confirmation page.
+ * What the mentioning Slack account is called and where it is from, for temper's confirmation page.
  *
  * That page asks a person to connect a Slack account to their temper profile, and an opaque
  * `slack:T…:U…` is not something a person recognises. temper-api holds no Slack credential, so the
@@ -15,11 +15,19 @@
  * context, which this needs nothing of.
  */
 
-/** The optional name fields of temper-api's link-state and mint request bodies. */
+/** The optional display fields of temper-api's link-state and mint request bodies. */
 export interface SlackNames {
   readonly slack_user_name?: string;
   readonly slack_workspace_name?: string;
   readonly slack_workspace_host?: string;
+  /** Left out when it cannot be told, which temper's page then says. */
+  readonly slack_user_from_other_workspace?: boolean;
+}
+
+/** What this module reads of the mention itself. eve's `SlackMessage` satisfies it. */
+export interface Mention {
+  readonly installationTeamId?: string;
+  readonly raw: Record<string, unknown>;
 }
 
 /** The one method of eve's Slack context this module calls. */
@@ -40,6 +48,12 @@ const MAX_KEPT = 1_000;
 interface Workspace {
   readonly name?: string;
   readonly host?: string;
+  readonly teamId?: string;
+}
+
+interface User {
+  readonly name?: string;
+  readonly teamId?: string;
 }
 
 const kept = new Map<string, { readonly value: unknown; readonly until: number }>();
@@ -61,20 +75,60 @@ function hostOf(url: unknown): string | undefined {
   }
 }
 
+/**
+ * A workspace's ID, or nothing. Slack also puts an organisation's ID (`E…`) where a workspace's goes,
+ * for an app installed across one, and that compares with no user's workspace.
+ */
+function workspaceId(value: unknown): string | undefined {
+  return typeof value === "string" && /^T[A-Z0-9]+$/.test(value) ? value : undefined;
+}
+
 /** `auth.test` needs no scope: it describes the bot token's own workspace. */
 async function workspace(slack: SlackRequester): Promise<Workspace | undefined> {
   const res = (await slack.request("auth.test", {})) as Record<string, unknown>;
-  return res.ok === true ? { name: text(res.team), host: hostOf(res.url) } : undefined;
+  return res.ok === true
+    ? { name: text(res.team), host: hostOf(res.url), teamId: workspaceId(res.team_id) }
+    : undefined;
 }
 
-/** `users.info` needs the `users:read` scope. Without it Slack answers `ok: false`: no name. */
-async function userName(slack: SlackRequester, userId: string): Promise<string | undefined> {
+/** `users.info` needs the `users:read` scope. Without it Slack answers `ok: false`: nothing. */
+async function userInfo(slack: SlackRequester, userId: string): Promise<User | undefined> {
   const res = (await slack.request("users.info", { user: userId })) as Record<string, unknown>;
   if (res.ok !== true) return undefined;
-  const user = res.user as { profile?: Record<string, unknown>; name?: unknown } | undefined;
-  return (
-    text(user?.profile?.display_name) ?? text(user?.profile?.real_name) ?? text(user?.name)
-  );
+  const user = res.user as
+    | { profile?: Record<string, unknown>; name?: unknown; team_id?: unknown }
+    | undefined;
+  return {
+    name: text(user?.profile?.display_name) ?? text(user?.profile?.real_name) ?? text(user?.name),
+    teamId: workspaceId(user?.team_id),
+  };
+}
+
+/**
+ * Whether the user belongs to a workspace other than the one this app is installed in, or
+ * `undefined` when that cannot be told.
+ *
+ * The principal cannot say: eve builds it from the installation's workspace, whoever is asking. Two
+ * places name the user's own. The event's `user_team` is "the team the user sending the message
+ * belongs to" (Slack, "Developing for Enterprise orgs"), and needs no scope. `users.info`'s
+ * `team_id` is the "workspace ID the user belongs to" (Slack, "User object"), and needs
+ * `users:read`. The event's `team` and the envelope's `team_id` are not used: Slack documents them as
+ * where the event happened.
+ *
+ * Sources that disagree tell nothing, on either side.
+ */
+function fromOtherWorkspace(
+  mention: Mention,
+  installed: Workspace | undefined,
+  user: User | undefined,
+): boolean | undefined {
+  const one = (ids: (string | undefined)[]) => {
+    const known = new Set(ids.filter((id) => id !== undefined));
+    return known.size === 1 ? [...known][0] : undefined;
+  };
+  const own = one([workspaceId(mention.installationTeamId), installed?.teamId]);
+  const home = one([workspaceId(mention.raw.user_team), user?.teamId]);
+  return own === undefined || home === undefined ? undefined : own !== home;
 }
 
 /**
@@ -105,16 +159,23 @@ async function keep<T>(key: string, lookup: () => Promise<T | undefined>): Promi
  * Look up the names for one mention.
  *
  * The workspace is the one this agent is installed in, and temper's page labels it that way: in a
- * channel shared between workspaces, a user from another one also reaches this agent.
+ * channel shared between workspaces, a user from another one also reaches this agent. So what is sent
+ * includes whether this user is one of those.
  */
-export async function lookupNames(slack: SlackRequester, userId: string): Promise<SlackNames> {
+export async function lookupNames(
+  slack: SlackRequester,
+  userId: string,
+  mention: Mention,
+): Promise<SlackNames> {
   const [user, team] = await Promise.all([
-    keep(`user:${userId}`, () => userName(slack, userId)),
+    keep(`user:${userId}`, () => userInfo(slack, userId)),
     keep("workspace", () => workspace(slack)),
   ]);
+  const other = fromOtherWorkspace(mention, team, user);
   return {
-    ...(user && { slack_user_name: user }),
+    ...(user?.name && { slack_user_name: user.name }),
     ...(team?.name && { slack_workspace_name: team.name }),
     ...(team?.host && { slack_workspace_host: team.host }),
+    ...(other !== undefined && { slack_user_from_other_workspace: other }),
   };
 }

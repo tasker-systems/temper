@@ -138,7 +138,7 @@ export default slackChannel({
 
     try {
       // For the page a connect link leads to. Best effort and bounded; see `names.ts`.
-      const names = await lookupNames(ctx.slack, userId);
+      const names = await lookupNames(ctx.slack, userId, message);
 
       // Ask what to SAY, not for a URL. A linked user gets no challenge and mints no intent;
       // asking for a URL unconditionally is what re-prompted linked users forever.

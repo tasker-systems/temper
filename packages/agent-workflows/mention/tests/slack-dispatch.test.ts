@@ -70,7 +70,7 @@ type AnyArgs = any;
  */
 async function mention(ctx: unknown) {
   const channel = (await import("../agent/channels/slack.js")).default as AnyArgs;
-  return channel.onAppMention(ctx as AnyArgs, {} as AnyArgs);
+  return channel.onAppMention(ctx as AnyArgs, { raw: { user_team: "T0PARTNER" } } as AnyArgs);
 }
 
 beforeEach(() => {
@@ -105,7 +105,8 @@ describe("onAppMention — the mint pre-flight", () => {
     expect(ephemeralTexts(request)).toEqual([]);
   });
 
-  // FAILS IF: either call stops carrying the names temper's confirmation page shows.
+  // FAILS IF: either call stops carrying the names temper's confirmation page shows, or
+  // whether the user is from another workspace.
   it("sends the user's and workspace's names with both calls", async () => {
     requestLinkState.mockResolvedValue({ status: "linked", handle: "j-cole-taylor" });
     requestMintedToken.mockResolvedValue(NOT_VAULTED);
@@ -122,6 +123,7 @@ describe("onAppMention — the mint pre-flight", () => {
       slack_user_name: "Dana",
       slack_workspace_name: "Acme",
       slack_workspace_host: "acme.slack.com",
+      slack_user_from_other_workspace: true,
     };
     expect(requestLinkState).toHaveBeenCalledWith(PRINCIPAL, names);
     expect(requestMintedToken).toHaveBeenCalledWith(PRINCIPAL, names);

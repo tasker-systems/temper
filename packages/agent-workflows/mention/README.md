@@ -72,7 +72,8 @@ subscriptions declared, Slack has nothing to verify and the app is created clean
 2. **Basic Information** → *App Credentials* → copy the **Signing Secret**.
 
 The `users:read` scope is optional. It lets the page where people confirm their connection show
-their Slack name; without it that page shows only the account's ID. An app installed without it needs
+their Slack name, and lets the agent read which workspace they belong to; without it that page shows
+only the account's ID, and may say their workspace is not known. An app installed without it needs
 a **reinstall** after the scope is added.
 
 ### 4. Set the environment variables and redeploy
