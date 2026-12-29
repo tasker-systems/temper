@@ -46,13 +46,13 @@ for pkg in $DEPLOYED; do
   # Workspace crates only: a `{p}` line carries the crate's source path, and a workspace crate's is
   # under this repository. Third-party feature names are not this check's question.
   local_lines="$(printf '%s\n' "$tree" | grep -F "(${REPO_ROOT}" | sed 's/ (\*)$//' | sort -u || true)"
-  if ! printf '%s\n' "$local_lines" | grep -Eq "^${pkg} v"; then
+  if ! grep -Eq "^${pkg} v" <<<"$local_lines"; then
     echo "check-production-features: FAIL — ${pkg}: its own line is not in the cargo tree output" >&2
     echo "  (the output format moved, or the package was renamed; this check read nothing)." >&2
     fail=1
     continue
   fi
-  if [[ "$pkg" == "temper-cloud" ]] && ! printf '%s\n' "$local_lines" | grep -Eq '^temper-services v'; then
+  if [[ "$pkg" == "temper-cloud" ]] && ! grep -Eq '^temper-services v' <<<"$local_lines"; then
     echo "check-production-features: FAIL — temper-cloud's graph has no temper-services line;" >&2
     echo "  the doors this check guards live there, so a pass would say nothing." >&2
     fail=1

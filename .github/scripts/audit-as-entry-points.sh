@@ -214,7 +214,7 @@ fi
 # Comments stripped: prose may say "Router". (The set-but-empty override refusal lives at the
 # top of the script, before the default expansion would mask it.)
 for bin in "${API_BINS[@]}"; do
-  if [[ -f "$bin" ]] && sed 's#//.*##' "$bin" | grep -qE 'Router::|\.route\(|\.nest\(|\.merge\(|\.nest_service\('; then
+  if [[ -f "$bin" ]] && grep -qE 'Router::|\.route\(|\.nest\(|\.merge\(|\.nest_service\(' <<<"$(sed 's#//.*##' "$bin")"; then
     echo "$GUARD_NAME: FAIL — router assembly or route-declaration token in $bin." >&2
     echo "  The Vercel bins are entry points, not assembly sites; the routers live in the crates," >&2
     echo "  whose guards freeze them. Route through temper_mcp_server::build_router / temper_api's" >&2

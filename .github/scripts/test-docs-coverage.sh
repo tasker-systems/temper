@@ -57,7 +57,7 @@ run_case() {
         FAIL=$((FAIL + 1))
         return
     fi
-    if [ -n "$needle" ] && ! printf '%s' "$output" | grep -qF -- "$needle"; then
+    if [ -n "$needle" ] && ! grep -qF -- "$needle" <<<"$output"; then
         echo "  FAIL: ${name}"
         echo "    exit matched but expected text missing: ${needle}"
         echo "    output: ${output}"
@@ -154,7 +154,7 @@ set +e
 out="$(DOCS_COVERAGE_LLMS_URL='http://127.0.0.1:1/llms.txt' python3 "$TOOL" --docs "$T" --strict 2>&1)"
 code=$?
 set -e
-if [ "$code" -eq 0 ] && printf '%s' "$out" | grep -qF "UNKNOWN"; then
+if [ "$code" -eq 0 ] && grep -qF "UNKNOWN" <<<"$out"; then
     echo "  ok: an unreachable site reports UNKNOWN and never fails the run"
     PASS=$((PASS + 1))
 else
@@ -164,7 +164,7 @@ fi
 
 # And the navigation verdict must stay UNKNOWN unconditionally — it is not observable from
 # llms.txt at all, so no run, however clean, may report it as fine.
-if printf '%s' "$out" | grep -qF "A green run of this script does NOT mean the site navigates correctly"; then
+if grep -qF "A green run of this script does NOT mean the site navigates correctly" <<<"$out"; then
     echo "  ok: the navigation state is reported UNKNOWN, never inferred clean"
     PASS=$((PASS + 1))
 else

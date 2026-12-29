@@ -188,7 +188,7 @@ expect_green() {
 expect_red() {
     local name="$1" root="$2" needle="$3"
     run_audit "$root/crates" "$root/migrations"
-    if [ "$RC" -eq 1 ] && printf '%s' "$OUT" | grep -qF -- "$needle"; then ok "$name"
+    if [ "$RC" -eq 1 ] && grep -qF -- "$needle" <<<"$OUT"; then ok "$name"
     else bad "$name" "exit=${RC} (want 1, naming ${needle})" "output: ${OUT}"; fi
 }
 

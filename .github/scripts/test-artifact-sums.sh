@@ -42,7 +42,7 @@ printf 'two' > "$WORK/built/b-1.0.0.tgz"
 printf 'dist' > "$WORK/built/.gitignore"
 EXPECTED="$(bash "$SUMS_SH" emit "$WORK/built")"
 
-if [ "$(printf '%s\n' "$EXPECTED" | grep -c .)" -eq 2 ] && ! printf '%s' "$EXPECTED" | grep -q gitignore; then
+if [ "$(printf '%s\n' "$EXPECTED" | grep -c .)" -eq 2 ] && ! grep -q gitignore <<<"$EXPECTED"; then
     ok "emit lists every non-hidden file, one line each"
 else
     bad "emit lists every non-hidden file, one line each" "$EXPECTED"
