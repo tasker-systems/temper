@@ -23,7 +23,7 @@ const COOKIE_BASE = "temper_oidc_";
  * server's issuer is an `http` loopback address, where a browser may refuse to store one.
  */
 function isSecureOrigin(): boolean {
-  return !isLoopback(new URL(requireEnv("AS_ISSUER").trim()));
+  return !isLoopback(new URL(requireEnv("AS_ISSUER")));
 }
 
 /** One cookie per flow, so sign-ins in two tabs do not overwrite each other. */

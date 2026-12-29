@@ -1,6 +1,7 @@
 // The active upstream OpenID Connect sign-in connector, read from `kb_oidc_idp`. The row is written
 // only through the operator door (`/api/admin/oidc/connectors`); this module only reads it.
 import type { NeonClient } from "../db.js";
+import { optionalEnv } from "../oauth/env.js";
 
 /** The `kb_oidc_idp` columns sign-in reads. */
 export interface OidcConnector {
@@ -50,14 +51,14 @@ export interface ServableConnector {
 export function servableConnector(
   connector: OidcConnector,
 ): { servable: ServableConnector } | { refused: string } {
-  const provider = process.env.AUTH_PROVIDER_NAME?.trim();
+  const provider = optionalEnv("AUTH_PROVIDER_NAME");
   if (!provider) {
     return { refused: "AUTH_PROVIDER_NAME is not set" };
   }
   if (provider !== connector.provider_tag) {
     return { refused: "the connector's provider_tag differs from AUTH_PROVIDER_NAME" };
   }
-  const clientSecret = process.env[CLIENT_SECRET_ENV];
+  const clientSecret = optionalEnv(CLIENT_SECRET_ENV);
   if (!clientSecret) {
     return { refused: `${CLIENT_SECRET_ENV} is not set` };
   }

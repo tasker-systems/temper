@@ -2,9 +2,24 @@
  * Shared environment-variable access for the OAuth Authorization Server modules.
  */
 
-/** Read a required environment variable, throwing if it is unset or empty. */
+/**
+ * Read an environment variable without its surrounding whitespace, or `undefined` when it is unset,
+ * empty or only whitespace.
+ *
+ * Every variable these modules read goes through here or `requireEnv`. The Rust surfaces read the
+ * variables they share with this server the same way (`parse_auth_config` and `shared_secret` in
+ * `crates/temper-auth/src/config.rs`, `DiscoveryConfig` in `crates/temper-mcp-server`), so a value
+ * pasted with a trailing newline means one thing on both sides. The one exception is
+ * `AUTH_PROVIDER_NAME`, which `ApiConfig` reads as written because stored links carry its value: a
+ * padded one there matches no connector's provider tag.
+ */
+export function optionalEnv(name: string): string | undefined {
+  return process.env[name]?.trim() || undefined;
+}
+
+/** `optionalEnv` for a required variable: throws, naming it, when there is no value. */
 export function requireEnv(name: string): string {
-  const value = process.env[name];
+  const value = optionalEnv(name);
   if (!value) {
     throw new Error(`Missing required environment variable: ${name}`);
   }
@@ -23,7 +38,7 @@ export function requireEnv(name: string): string {
  * points cannot drift from each other either.
  */
 export function isTemperAsMode(): boolean {
-  return Boolean(process.env.AS_ISSUER);
+  return optionalEnv("AS_ISSUER") !== undefined;
 }
 
 /**
@@ -31,7 +46,7 @@ export function isTemperAsMode(): boolean {
  * returns the browser to, and so the one a cookie has to be set on to come back with it.
  */
 export function issuerUrl(path: string): string {
-  return `${requireEnv("AS_ISSUER").trim().replace(/\/+$/, "")}${path}`;
+  return `${requireEnv("AS_ISSUER").replace(/\/+$/, "")}${path}`;
 }
 
 /**
@@ -47,12 +62,7 @@ export function issuerUrl(path: string): string {
  * counterpart is `AuthConfig`'s resolved audience pair (crates/temper-services/src/auth_config.rs).
  */
 export function servedAudiences(): string[] {
-  // Trimmed to match `mintAccessToken`'s read of the same variable (mint.ts) and the Rust boot
-  // gate's parsing (auth_config.rs trims both sides) — a padded AS_AUDIENCE would otherwise be
-  // stored raw on chains and minted trimmed, a mismatch that can only fail closed but shouldn't
-  // exist at all. Fail-closed on trim-to-empty is fine: the minted fallback would refuse the same
-  // value at the same moment.
-  const asAudience = requireEnv("AS_AUDIENCE").trim();
-  const mcpAudience = process.env.MCP_AUDIENCE?.trim() || asAudience;
+  const asAudience = requireEnv("AS_AUDIENCE");
+  const mcpAudience = optionalEnv("MCP_AUDIENCE") ?? asAudience;
   return mcpAudience === asAudience ? [asAudience] : [asAudience, mcpAudience];
 }

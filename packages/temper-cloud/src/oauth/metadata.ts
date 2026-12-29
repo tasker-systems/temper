@@ -1,4 +1,4 @@
-import { requireEnv } from "./env.js";
+import { isTemperAsMode, optionalEnv, requireEnv } from "./env.js";
 import { getPublicJwks } from "./keys.js";
 
 /** RFC 8414 authorization-server metadata for Temper's own OAuth AS (SAML instances). */
@@ -46,7 +46,8 @@ export interface Auth0AsMetadata {
 /**
  * Builds RFC 8414 metadata for the Temper AS itself.
  *
- * `issuer` is `AS_ISSUER` verbatim, trailing slash or not. Three strings must be that one value:
+ * `issuer` is `AS_ISSUER` as written, trailing slash or not (`requireEnv` drops only surrounding
+ * whitespace, as the API does). Three strings must be that one value:
  * this document's `issuer`, the `iss` every token this AS mints carries (`mintAccessToken`), and
  * the protected-resource metadata's `authorization_servers` entry (`discovery::authorization_server`
  * in temper-mcp-server). RFC 8414 §3.3 has a client compare them as exact strings, so normalizing
@@ -159,7 +160,7 @@ function issuerWellKnownSuffix(issuer: string): string {
  * `vercel.json` routes rewrite need not preserve the original path in `req.url`.
  */
 export async function handleAuthorizationServer(req: Request): Promise<Response> {
-  const asIssuer = process.env.AS_ISSUER;
+  const asIssuer = optionalEnv("AS_ISSUER");
   const requested = (new URL(req.url).searchParams.get("issuer_path") ?? "").replace(
     /^\/+|\/+$/g,
     "",
@@ -180,9 +181,9 @@ export async function handleAuthorizationServer(req: Request): Promise<Response>
         // conformant MCP clients refuse a resource that is neither the MCP server URL nor its
         // origin. Each discovery door states the fact for the audience that discovers through
         // it; they agree by construction when `MCP_AUDIENCE` is unset, which is the fallback
-        // both sides resolve identically (`?.trim() ||` here, `unwrap_or_else` there — an
-        // empty value must mean "absent", never a literal empty audience).
-        audience: process.env.AUTH_AUDIENCE?.trim() || requireEnv("AUTH_AUDIENCE"),
+        // both sides resolve identically (an empty value means "absent", never a literal
+        // empty audience).
+        audience: requireEnv("AUTH_AUDIENCE"),
       });
 
   return new Response(JSON.stringify(body), {
@@ -197,7 +198,7 @@ export async function handleAuthorizationServer(req: Request): Promise<Response>
  * served a local `/oauth/jwks`, so a 404 here preserves today's behavior for them.
  */
 export async function handleJwks(_req: Request): Promise<Response> {
-  if (!process.env.AS_ISSUER) {
+  if (!isTemperAsMode()) {
     return new Response("Not Found", { status: 404 });
   }
 

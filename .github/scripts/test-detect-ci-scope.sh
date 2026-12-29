@@ -454,6 +454,13 @@ run_test "temper-ui ts-rs generated tree: VETO, rust corpus runs" \
     "RUN_RUST_QUALITY=true" \
     "RUN_TEST_RUST=true"
 
+# The website's proxy: temper-cli's settings-renderer tests read its PROXIED_ROOTS.
+run_test "temper-ui proxy.ts: VETO, rust corpus runs" \
+    "packages/temper-ui/src/lib/server/proxy.ts" \
+    "RUST_INERT=false" \
+    "RUN_RUST_QUALITY=true" \
+    "RUN_TEST_RUST=true"
+
 # The mention agent's ts-rs generated tree: same veto.
 run_test "mention-agent ts-rs generated tree: VETO, rust corpus runs" \
     "packages/agent-workflows/mention/agent/generated/LinkRefusal.ts" \

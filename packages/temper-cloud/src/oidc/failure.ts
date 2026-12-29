@@ -5,6 +5,7 @@
 // Every word sent is fixed here. The upstream provider's own error text goes to the log at most.
 import { logger } from "../logger.js";
 import { isRedirectUriAllowed, loadClientRegistry } from "../oauth/clients.js";
+import { optionalEnv } from "../oauth/env.js";
 import type { FlowClient } from "./flow.js";
 
 /** Where the website receives its sign-ins, and where it starts one. */
@@ -101,7 +102,7 @@ function registeredClients(): ReturnType<typeof loadClientRegistry> | null {
 function websiteLogin(): string | null {
   const found = new Set<string>();
   for (const [clientId, addresses] of Object.entries(registeredClients() ?? {})) {
-    if (clientId === process.env.MCP_CLIENT_ID) {
+    if (clientId === optionalEnv("MCP_CLIENT_ID")) {
       continue;
     }
     for (const address of addresses) {
