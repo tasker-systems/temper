@@ -1,0 +1,20 @@
+title    = "Word search needs every word of a plain query, as it did in 0.6.7"
+pr       = "self"
+classes  = ["additive", "behavioral"]
+surfaces = ["http", "mcp", "cli-stdout", "clients"]
+status   = "signal-only"
+body = '''
+Between 0.6.7 and this release `main` briefly returned resources that carried any of the words of a
+query, and corrected `vec_norm` for a resource's length. The word half took tens of seconds on real
+documents, so both are withdrawn together. `/api/search`'s exact arm and the `find-exact` act of
+`/api/query` need every word again, and `fts_norm`, `vec_norm` and the acts' `scoring_revision` are
+what they were before that change.
+
+Who observes it:
+- A caller upgrading from 0.6.7: nothing.
+- A deployment that ran `main` in between: fewer and differently ordered results, and
+  `scoring_revision` moving from 3 back to its earlier value.
+
+User-visible: no, from 0.6.7. Release relevance: additive because `openapi.json` moves in its
+descriptions only, behavioral for a deployment that tracks `main`.
+'''

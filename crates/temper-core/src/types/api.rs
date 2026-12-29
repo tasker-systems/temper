@@ -108,9 +108,7 @@ pub struct SearchParams {
     #[cfg_attr(feature = "web-api", schema(max_items = 768))]
     #[cfg_attr(feature = "mcp", schemars(length(max = 768)))]
     pub embedding: Option<Vec<f32>>,
-    /// Plain-text query for full-text search. At most 4096 bytes. The exact arm finds and ranks by
-    /// the first 64 distinct words, in the order given and counting those inside quoted phrases;
-    /// the phrases themselves, a leading minus and `OR` hold at any length.
+    /// Plain-text query for full-text search. At most 4096 bytes.
     #[serde(default)]
     #[cfg_attr(feature = "web-api", schema(max_length = 4096))]
     #[cfg_attr(feature = "mcp", schemars(length(max = 4096)))]
@@ -262,9 +260,7 @@ pub enum SearchReason {
 // types are ts-rs-exported. So the nesting is on the wire too — `hit.resource.title`, not
 // `hit.title`.
 
-/// One hit from the **exact** arm. It carries nothing under a leading minus, and every quoted phrase.
-/// When no phrase is quoted it carries at least one plain word, if the query has any. With `OR`, that
-/// holds for at least one side.
+/// One hit from the **exact** arm: you could quote the words.
 ///
 /// Ordered by `fts_norm` and carrying no other quantity. A second number here would be something to
 /// rank it against, which is the category error this whole shape exists to make unrepresentable.
@@ -277,9 +273,7 @@ pub struct ExactHit {
     /// The resource this hit names — the same shape `list`, `show`, `create`, `update` and
     /// `annotate` all answer in.
     pub resource: ResourceView,
-    /// How well the resource matches the words, in `[0,1)`: each word's `ts_rank`, weighted by how
-    /// few of the resources this search matched carry that word. Comparable only within one answer,
-    /// because the weights change with the caller, the scope and the other words asked for.
+    /// `ts_rank` flag 33 — `rank/(rank+1)` normalization plus log-length division — in `[0,1)`.
     pub fts_norm: f32,
 }
 
@@ -293,9 +287,7 @@ pub struct WideHit {
     /// The resource this hit names — identical in shape to [`ExactHit::resource`] and to a list
     /// row. Only the quantity beside it differs, because only the quantity is arm-specific.
     pub resource: ResourceView,
-    /// The pgvector cosine DISTANCE (span `[0,2]`) of the resource's nearest chunk, rescaled as
-    /// `1 - d/2` less what the best of its many chunks gains by chance, landing in `[0,1]`. A
-    /// resource of one chunk scores exactly `1 - d/2`.
+    /// The pgvector cosine DISTANCE (span `[0,2]`) rescaled as `1 - d/2`, landing in `[0,1]`.
     ///
     /// **Not the same quantity as `wayfind_region_scores.query_cos`**, which rescales the identical
     /// operator as `1 - d` and therefore spans `[-1,1]`. Two rescales of one distance; neither

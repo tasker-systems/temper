@@ -1365,9 +1365,9 @@ pub async fn find_edge(
 /// search read floor. Reads the stored `kb_resource_search_index` tsvector and returns the matching
 /// resource **ids** ranked by `ts_rank DESC`.
 ///
-/// The query is parsed with `websearch_to_tsquery` (issue #356), so `"quoted phrases"`, `OR`, and
-/// `-negation` are expressible. Every plain word must match here; the exact arm of `/api/search`
-/// needs only one of them. Plain unquoted input parses identically to `plainto_tsquery`, so this is fully
+/// The query is parsed with `websearch_to_tsquery` (issue #356) — mirroring the `search_exact` SQL
+/// function, which the exact arm of `/api/search` runs — so `"quoted phrases"`, `OR`, and `-negation` are
+/// expressible. Plain unquoted input parses identically to `plainto_tsquery`, so this is fully
 /// backward-compatible (the `fts_search_parity_with_inline_recipe` test keeps a `plainto_tsquery`
 /// oracle precisely to pin that equivalence).
 ///
@@ -2126,16 +2126,15 @@ pub(crate) async fn neighbors(
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct ExactHit {
     pub resource_id: ResourceId,
-    /// Each word's length-normalized `ts_rank`, weighted by how few of the matched resources carry
-    /// the word and rescaled as `s/(s+1)`, so it lies in `[0,1)`. Comparable only within one answer.
+    /// `ts_rank` with flag 33 — 32's `rank/(rank+1)` normalization plus flag 1's log-length
+    /// division — so it lies in `[0,1)`.
     pub fts_norm: f32,
 }
 
 /// One hit from the **wide** arm (`search_wide`).
 ///
-/// `vec_norm` rescales the nearest chunk's pgvector cosine DISTANCE (which spans `[0,2]`) as
-/// `1 - d/2` and takes off what the best of many chunks gains by chance (`shrunk_best_of_n`), landing
-/// in `[0,1]`. Note that `wayfind_region_scores.query_cos` rescales the SAME operator as `1 - d`,
+/// `vec_norm` rescales the pgvector cosine DISTANCE (which spans `[0,2]`) as `1 - d/2`, landing in
+/// `[0,1]`. Note that `wayfind_region_scores.query_cos` rescales the SAME operator as `1 - d`,
 /// spanning `[-1,1]` — the two are not one quantity and neither column name says so.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct WideHit {
@@ -2247,7 +2246,7 @@ pub const WIDE_DRAW_K: i32 = 400;
 /// than `wide_exhaustive_ceiling()` chunks and more resources than the page reaches; every other call
 /// scores all it may return and ignores it.
 /// [`ArmQuery::limit`] is a different unit — it bounds the answer in RESOURCES, after aggregation, on
-/// every path. Collapsing the two would change what the length correction is computed over.
+/// every path. Collapsing the two would change what the shrinkage factor is computed over.
 pub async fn search_wide(
     pool: &PgPool,
     embedding: Option<&[f32]>,

@@ -216,9 +216,8 @@ async fn typed_object_calls_drive_both_formerly_ref_carrying_instances_end_to_en
     );
 
     // Instance #2 (filed as `plan` stringification): run_query with a REAL OBJECT
-    // plan through the relay. An exact find for a word nothing carries returns
-    // zero rows — a success envelope, not a refusal. One unbroken word, because the
-    // arm matches any word asked for: a hyphenated probe would match on its parts.
+    // plan through the relay. An exact find for a title nothing carries returns
+    // zero rows — a success envelope, not a refusal.
     let params = CallToolRequestParams::new("run_query".to_owned()).with_arguments(
         json!({
             "plan": {
@@ -226,7 +225,7 @@ async fn typed_object_calls_drive_both_formerly_ref_carrying_instances_end_to_en
                     {
                         "name": "q",
                         "act": "find-exact",
-                        "intention": { "query": "zzqxnosuchword" }
+                        "intention": { "query": "zz-no-such-title-row-3-probe" }
                     }
                 ],
                 "outcome": { "returns": [ { "stage": "q" } ] }
