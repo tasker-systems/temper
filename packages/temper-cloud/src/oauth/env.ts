@@ -9,7 +9,9 @@
  * Every variable these modules read goes through here or `requireEnv`. The Rust surfaces read the
  * variables they share with this server the same way (`parse_auth_config` and `shared_secret` in
  * `crates/temper-auth/src/config.rs`, `DiscoveryConfig` in `crates/temper-mcp-server`), so a value
- * pasted with a trailing newline means one thing on both sides.
+ * pasted with a trailing newline means one thing on both sides. The one exception is
+ * `AUTH_PROVIDER_NAME`, which `ApiConfig` reads as written because stored links carry its value: a
+ * padded one there matches no connector's provider tag.
  */
 export function optionalEnv(name: string): string | undefined {
   return process.env[name]?.trim() || undefined;

@@ -404,7 +404,7 @@ the API's `/internal/principal/resolve` there. When the UI answers at the public
 UI's `API_BASE_URL`, because the UI does not forward `/internal`. The command refuses an API
 origin on the UI's host.
 
-Do the steps in this order:
+Register the upstream application first, as in step 1 above. Then do the steps in this order:
 
 1. While the instance still runs on its present provider, deploy a release that serves
    `temper admin oidc`, with its migrations applied and its settings unchanged. `AUTH_PROVIDER_NAME`
@@ -414,15 +414,26 @@ Do the steps in this order:
    not change yet. An instance that already runs this authorization server with SAML does read it,
    and its sign-in moves to the new provider at once: set `AS_OIDC_CLIENT_SECRET` and redeploy
    first.
-3. Set the rendered settings and the secrets, then promote the API with them.
+3. Issue the steward's and auditor's machine credentials with `temper admin machine issue`, if you
+   run them. They stay dormant until the instance runs its own authorization server. See
+   [Standing up a machine credential](./standing-up-a-machine-credential.md). Before replacing the
+   steward project's present secrets, make sure you can get them again for a rollback.
+4. Set the rendered settings and the secrets in every project, then promote the API, the UI and the
+   steward together. Until the UI and the steward are promoted, they present the previous provider's
+   tokens, which the API refuses.
+5. Sign in again with `temper auth login`. A CLI configuration with `discover = true` follows the
+   instance to its new sign-in server. Any other one names the sign-in server in `config.toml`:
+   change it to this instance's endpoints and CLI client id, or set `discover = true`. See
+   [Authenticate](./authenticate.md#if-the-instance-changes-its-sign-in-server).
 
 The connector has to come first. Once the API is promoted, sign-in fails until an active connector
 exists, and the token you hold from the previous provider is refused, so the command that would add
 it can no longer be run.
 
 To go back, make the changes under each project's *On rollback* heading in the renderer's output
-as well as restoring the previous settings: unset `AUTH_RETIRED_ISSUERS`, and put back the previous
-provider's `SLACK_LINK_CLIENT_ID`. Then run `temper auth login` through the previous provider before
+as well as restoring the previous settings: unset `AUTH_RETIRED_ISSUERS`, put back the previous
+provider's `MCP_CLIENT_ID` and `SLACK_LINK_CLIENT_ID`, put back or unset the UI's `OIDC_*` values, and
+put back the steward's machine settings. Undo any change step 5 made to `config.toml`. Then run `temper auth login` through the previous provider before
 any admin command, because the API refuses this authorization server's tokens from then on.
 
 ### What the upstream sign-in checks
@@ -473,8 +484,9 @@ answers `503` at sign-in rather than falling back to SAML.
 ### Authorization Server (temper-cloud / the API deployment)
 
 Whitespace around a value, such as a pasted trailing newline, is ignored, and a value that is only
-whitespace counts as unset. The authorization server and `temper-api` read the variables they share
-the same way.
+whitespace counts as unset. `temper-api` reads the variables it shares with the authorization server
+the same way, except `AUTH_PROVIDER_NAME`: it takes that one exactly as written, because account links
+are stored under it. Set it with no surrounding whitespace.
 
 Generate an Ed25519 signing key:
 

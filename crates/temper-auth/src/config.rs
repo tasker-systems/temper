@@ -133,7 +133,7 @@ pub enum AuthConfigError {
 
     #[error(
         "AS_ISSUER is set, but AUTH_ISSUER does not equal it — byte for byte. The AS mints `iss` \
-         from the raw AS_ISSUER and the API matches it exactly, so even a trailing-slash difference \
+         from AS_ISSUER as written and the API matches it exactly, so even a trailing-slash difference \
          means no token it mints will ever verify. Set AUTH_ISSUER to the same value as AS_ISSUER."
     )]
     AsIssuerMismatch,
@@ -592,8 +592,8 @@ mod tests {
         // slashes before comparing, so this config booted green — and then rejected every token
         // the AS minted.
         //
-        // The AS mints `iss` from the raw AS_ISSUER ("https://temper.acme.com/"), while the API
-        // validates against the raw AUTH_ISSUER ("https://temper.acme.com"), matched by exact
+        // The AS mints `iss` from AS_ISSUER as written ("https://temper.acme.com/"), while the API
+        // validates against AUTH_ISSUER as written ("https://temper.acme.com"), matched by exact
         // string. Tolerating the difference admits precisely the broken instance this module
         // exists to refuse.
         let e = with(temper_as(), "AS_ISSUER", "https://temper.acme.com/");

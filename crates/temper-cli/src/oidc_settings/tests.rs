@@ -3,8 +3,9 @@ use super::*;
 const BASE: &str = "https://temper.example.org/";
 const API: &str = "https://api.temper.example.org";
 
-/// A made-up instance shaped like a cutover: the website answers at the base URL and the API at
-/// its own origin, the issuer keeps its trailing slash, the Slack link has its own client id, and the CLI, UI and Slack link carry their own lifetimes.
+/// A made-up instance shaped like a cutover: the website answers at the base URL and the API at its
+/// own origin, the issuer keeps its trailing slash, the Slack link has its own client id, and the
+/// CLI, UI and Slack link carry their own lifetimes.
 fn sample() -> OidcSettingsConfig {
     OidcSettingsConfig {
         base_url: BASE.to_owned(),
@@ -603,6 +604,13 @@ fn a_resolve_door_on_the_websites_host_is_refused() {
     assert!(text.contains(
         "\nINTERNAL_RESOLVE_URL=https://temper.example.org/internal/principal/resolve\n"
     ));
+    // The website may answer there under a second name, which this run cannot see, so it says so.
+    assert!(
+        text.contains("# Confirm before setting:\n#   INTERNAL_RESOLVE_URL — "),
+        "{text}"
+    );
+    let text = render_checked(&sample()).expect("passes");
+    assert!(!text.contains("Confirm before setting"), "{text}");
 }
 
 #[test]
@@ -686,6 +694,7 @@ fn the_connector_command_comes_before_every_setting_and_says_why() {
     assert!(command < first_setting, "{text}");
     let section = &text[..command];
     assert!(section.contains("before the API is promoted"), "{section}");
+    assert!(section.contains("switches sign-in at once"), "{section}");
     assert!(!text.contains("once the API is deployed"));
 }
 
@@ -707,6 +716,7 @@ fn the_rollback_list_names_each_setting_to_change_and_the_sign_in() {
         rollback_names(&sample()),
         [
             "AUTH_RETIRED_ISSUERS",
+            "MCP_CLIENT_ID",
             "SLACK_LINK_CLIENT_ID",
             "temper auth login"
         ]
@@ -717,7 +727,17 @@ fn the_rollback_list_names_each_setting_to_change_and_the_sign_in() {
         lifetimes: vec![],
         ..sample()
     };
-    assert_eq!(rollback_names(&config), ["temper auth login"]);
+    assert_eq!(
+        rollback_names(&config),
+        ["MCP_CLIENT_ID", "temper auth login"]
+    );
+
+    let bundle = sample().derive();
+    assert_eq!(bundle.ui.on_rollback[0].name, "OIDC_*");
+    assert_eq!(
+        bundle.steward.on_rollback[0].name,
+        "TEMPER_M2M_*, TEMPER_AUDITOR_M2M_*"
+    );
 }
 
 #[test]

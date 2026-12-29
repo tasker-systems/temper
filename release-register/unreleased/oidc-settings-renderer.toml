@@ -9,8 +9,10 @@ It prints the `temper admin oidc set` command that writes the connector row, whi
 the API is promoted, then the settings for the API project, the UI project (`OIDC_DISCOVERY_URL`
 included) and the steward's machine settings, and what to change on a rollback.
 `INTERNAL_RESOLVE_URL` is built on the API's own origin, from the required `--api-origin`, because
-the website does not forward `/internal`. Secrets are listed by name only: no flag takes a secret, and none is read,
-generated or printed. It needs no sign-in and changes nothing.
+the website does not forward `/internal`; when that origin is also the public address, the output
+asks the operator to confirm the API itself answers there. Secrets are listed by name only: no
+flag takes a secret, and none is read, generated or printed. It needs no sign-in and changes
+nothing.
 
 Before printing, the bundle is held to the API's boot rules and to the authorization server's
 parsers of `AS_CLIENT_LIFETIMES` and `AS_POST_LOGOUT_REDIRECTS`; both those parsers and the
@@ -20,9 +22,8 @@ surrounding whitespace; an `MCP_CLIENT_ID`, lifetimes key or post-logout key tha
 does not register; a `SLACK_LINK_CLIENT_ID` equal to the UI's client id, or a Slack link entry
 holding anything but its callback; a connector provider tag that differs from
 `AUTH_PROVIDER_NAME`, or no `AUTH_PROVIDER_NAME`; a UI post-logout address other than its
-`APP_URL`; a missing `INTERNAL_RESOLVE_URL`, or one
-on the website's host; an `AUTH_RETIRED_ISSUERS` entry that is
-`AUTH_ISSUER`; and a set `AS_DCR_CONNECT_ENABLED`.
+`APP_URL`; a missing `INTERNAL_RESOLVE_URL`, or one on the website's host; an
+`AUTH_RETIRED_ISSUERS` entry that is `AUTH_ISSUER`; and a set `AS_DCR_CONNECT_ENABLED`.
 
 Who observes: operators who run the command. Nothing changes for an instance that does not.
 Release relevance: signal-only (a new operator command).

@@ -119,6 +119,8 @@ pub struct ProjectSettings {
     pub leave_unset: Vec<Named>,
     /// Settings already present that stay as they are.
     pub keep: Vec<Named>,
+    /// Values set above that this run cannot tell are right, with what to check.
+    pub confirm: Vec<Named>,
     /// What changes for this project on a rollback.
     pub on_rollback: Vec<Named>,
 }
@@ -416,6 +418,13 @@ impl OidcSettingsConfig {
             "INTERNAL_RESOLVE_URL",
             format!("{}{RESOLVE_DOOR}", self.api_origin.trim_end_matches('/')),
         );
+        if same_host(&self.api_origin, &self.base_url) {
+            api.confirm.push(Named {
+                name: "INTERNAL_RESOLVE_URL",
+                note: "is on the public address. The API itself must answer there: the website, \
+                       under any of its names, does not forward /internal",
+            });
+        }
         if !self.retired_issuers.is_empty() {
             api.push("AUTH_RETIRED_ISSUERS", self.retired_issuers.join(","));
             api.on_rollback.push(Named {
@@ -424,6 +433,10 @@ impl OidcSettingsConfig {
                        AUTH_ISSUER again, and a retired issuer is never the current one",
             });
         }
+        api.on_rollback.push(Named {
+            name: "MCP_CLIENT_ID",
+            note: "put back the client id registered with the previous provider, if it differs",
+        });
         if self.slack_link_client_id.is_some() {
             api.on_rollback.push(Named {
                 name: "SLACK_LINK_CLIENT_ID",
@@ -521,6 +534,11 @@ impl OidcSettingsConfig {
             name: "API_BASE_URL",
             note: "the API's own origin, the same one INTERNAL_RESOLVE_URL is built on",
         });
+        ui.on_rollback = vec![Named {
+            name: "OIDC_*",
+            note: "put back the previous values, or unset each one set above to fall back to \
+                   AUTH0_*: a set OIDC_* value takes precedence",
+        }];
 
         ui
     }
@@ -559,6 +577,11 @@ impl OidcSettingsConfig {
                 note: "may stay; the authorization server ignores it",
             })
             .collect();
+        steward.on_rollback = vec![Named {
+            name: "TEMPER_M2M_*, TEMPER_AUDITOR_M2M_*",
+            note: "put back the previous token URLs, client ids and secrets: keep a way to get \
+                   the previous secrets before replacing them",
+        }];
         steward
     }
 }
@@ -1004,6 +1027,7 @@ fn render_project(out: &mut String, heading: &str, project: &ProjectSettings) {
     for s in &project.set {
         out.push_str(&format!("{}={}\n", s.name, s.value));
     }
+    render_names(out, "Confirm before setting:", &project.confirm);
     render_names(
         out,
         "Secrets, by name only. Set each straight into the environment:",
@@ -1061,7 +1085,9 @@ fn render_connector(out: &mut String, row: &ConnectorRow) {
     out.push_str(
         "# Run this signed in through the present provider, before the API is promoted with the\n\
          # settings below. Once it is, sign-in fails until an active connector exists, and the\n\
-         # present provider's token is refused, so this command could no longer be run.\n",
+         # present provider's token is refused, so this command could no longer be run.\n\
+         # If AS_ISSUER is already set on the running API, this switches sign-in at once: set\n\
+         # AS_OIDC_CLIENT_SECRET there and redeploy first.\n",
     );
     out.push_str(&shell_words::join(args));
     out.push('\n');
