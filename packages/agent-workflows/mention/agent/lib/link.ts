@@ -2,6 +2,8 @@ import { createHmac, randomBytes } from "node:crypto";
 
 import { isLoopback, requireEndpoint } from "@tasker-systems/temper-ts";
 
+import type { SlackNames } from "./names.js";
+
 /** The link-state route as temper-api registers it (`internal_sig::DOOR_SLACK_LINK_STATE`). */
 export const LINK_STATE_DOOR = "/internal/slack/link-state";
 /** The mint route as temper-api registers it (`internal_sig::DOOR_SLACK_MINT`). */
@@ -86,7 +88,10 @@ function isLinkState(value: unknown): value is LinkState {
   return false;
 }
 
-export async function requestLinkState(principalId: string): Promise<LinkState> {
+export async function requestLinkState(
+  principalId: string,
+  names: SlackNames = {},
+): Promise<LinkState> {
   // Asserted on BOTH signed calls, not just the mint. link-state runs on every mention while the
   // mint runs only on the `linked` arm, so checking here is what makes a never-linked workspace's
   // collision visible at all — and the check is cheap enough that the earliest caller should carry
@@ -100,7 +105,9 @@ export async function requestLinkState(principalId: string): Promise<LinkState> 
   // `internal_sig` skew window is 30 seconds and a human clicks a Slack link minutes later, so
   // signing the user-facing URL would force that gate open. What the user gets is the IdP's own
   // authorize URL with an opaque, single-use, DB-backed state.
-  const body = JSON.stringify({ slack_principal_id: principalId });
+  // The names go to the confirmation page behind that URL. A temper-api that does not know them
+  // ignores them, and one that does treats each as optional.
+  const body = JSON.stringify({ slack_principal_id: principalId, ...names });
   const res = await fetch(`${baseUrl.replace(/\/$/, "")}${LINK_STATE_DOOR}`, {
     method: "POST",
     // Never follow a redirect. fetch strips `Authorization` on a cross-origin hop but resends

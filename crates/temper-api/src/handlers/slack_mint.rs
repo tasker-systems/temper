@@ -105,7 +105,7 @@ pub async fn slack_mint(
             slack_mint_service::refusal_for_mention(
                 &state.pool,
                 &state.config,
-                principal.id(),
+                &principal,
                 refusal,
             )
             .await?,

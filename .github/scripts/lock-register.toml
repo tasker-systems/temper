@@ -44,6 +44,15 @@ serializes  = "concurrent writes to the OIDC connector table, so the one-active 
 rank        = 20
 alternative = "relying on the kb_oidc_idp_one_active unique index alone: it still refuses a second active row, but as a 23505 error instead of the another_active answer naming the active key, and it does not order a noop check against a concurrent change. The table holds at most a handful of rows, written only by an operator, so a table lock costs nothing"
 
+[[site]]
+site        = "crates/temper-services/src/services/slack_link_service.rs :: linker_is_erased :: FOR SHARE on kb_profiles"
+count       = 1
+key         = "the kb_profiles row of the person confirming a Slack link"
+mode        = "FOR SHARE, no NOWAIT or lock_timeout; held to the end of the link's transaction"
+serializes  = "a confirmed Slack link against a person erasure of the same profile, whose tombstone update of the row waits for this lock or makes it wait; two links, and a refresh-token rotation, share it"
+rank        = 100
+alternative = "reading tombstoned_at without a lock, or leaving it to the link's foreign key: a plain read misses an erasure that has not committed, and the foreign key checks only that the row exists, so the link and its grant would land behind the act. Taken before the attempt's row, the order an erasure takes them in; taken after it, the two can deadlock"
+
 [baseline]
 "crates/temper-services/src/auth/mod.rs :: is_system_admin_locked_raw :: FOR KEY SHARE on kb_principal_governance" = 1
 "crates/temper-services/src/authz/team_membership.rs :: lock_team :: FOR NO KEY UPDATE on kb_teams" = 1

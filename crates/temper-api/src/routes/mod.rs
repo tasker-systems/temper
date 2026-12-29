@@ -290,8 +290,10 @@ fn route_table() -> Vec<Group> {
         Group { key: "slack_link_internal_routes", tier: Tier::InternalHmac(SignatureKind::SlackLink), build: Undocumented(slack_link_internal_routes), body_limit: None, serves: Serves::BothBuilders, preconditions: Preconditions::Refused, anonymous: Anonymous::Refused, rate_limit: None },
         Group { key: "slack_mint_internal_routes", tier: Tier::InternalHmac(SignatureKind::SlackMint), build: Undocumented(slack_mint_internal_routes), body_limit: None, serves: Serves::BothBuilders, preconditions: Preconditions::Refused, anonymous: Anonymous::Refused, rate_limit: None },
         // The IdP's PKCE redirect target — carries no bearer and no signature by
-        // design; its authentication is the code exchange plus the burned state nonce.
-        Group { key: "slack_link_public_routes", tier: Tier::SelfGated, build: Undocumented(slack_link_public_routes), body_limit: None, serves: Serves::AppOnly, preconditions: Preconditions::Exempt("the IdP PKCE redirect target: GET only, and the IdP sends no precondition"), anonymous: Anonymous::Public("IdP redirect target: a browser arrives unauthenticated; the URL is registered with Slack"), rate_limit: None },
+        // design; its authentication is the code exchange plus the burned state nonce. The POST on
+        // the same path answers the confirmation page it shows, authenticated by its Origin and the
+        // sealed form that page carries.
+        Group { key: "slack_link_public_routes", tier: Tier::SelfGated, build: Undocumented(slack_link_public_routes), body_limit: None, serves: Serves::AppOnly, preconditions: Preconditions::Exempt("the IdP PKCE redirect target and its confirmation form: a browser navigation and a form post, neither a client write to a resource"), anonymous: Anonymous::Public("IdP redirect target: a browser arrives unauthenticated; the URL is registered with Slack"), rate_limit: None },
         // Vercel crons — the CronSecret tier pins the host and checks EMBED_DISPATCH_SECRET as a
         // layer over the group, fail-closed when unset. Served by both builders so the internal
         // function keeps its longer maxDuration for the same paths.
@@ -748,14 +750,17 @@ mod tests {
     }
 
     // FAILS IF: the undocumented group that is not `Refused` and has no layer gate gains a method
-    // or a route without review: the Slack callback's exemption is for one GET, so a second route
-    // or a write would take a precondition unrefused.
+    // or a route without review: the Slack callback's exemption is for one GET and the form post
+    // that answers it, so a second route or another write would take a precondition unrefused.
     // (The cron group is pinned to its nine paths in `embed_internal`'s own tests.) The literals
     // name no full mount, so `check-openapi-routes.sh` does not read this test as one.
     #[test]
     fn preconditions_the_unpoliced_undocumented_doors_are_pinned() {
         let callback = route_code(include_str!("slack_link_public.rs"));
-        assert_eq!(mounted_methods(&callback), BTreeSet::from(["get("]));
+        assert_eq!(
+            mounted_methods(&callback),
+            BTreeSet::from(["get(", "post("])
+        );
         assert_eq!(callback.matches("route(").count(), 1);
     }
 

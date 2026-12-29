@@ -29,7 +29,7 @@
 #   internal_routes              InternalHmac(Reconcile)       Refused        Refused    require_internal_signature            HMAC (INTERNAL_RECONCILE_SECRET)
 #   slack_link_internal_routes   InternalHmac(SlackLink)       Refused        Refused    require_slack_link_signature          HMAC (SLACK_LINK_SECRET)
 #   slack_mint_internal_routes   InternalHmac(SlackMint)       Refused        Refused    require_slack_mint_signature          HMAC (SLACK_MINT_SECRET)
-#   slack_link_public_routes     SelfGated                     Exempt         Public     (none)                                by-design public: PKCE+state callback
+#   slack_link_public_routes     SelfGated                     Exempt         Public     (none)                                by-design public: PKCE+state callback, Origin+sealed form
 #   webhook_intake_routes        BrokerAttested                Refused        Refused    require_broker_attestation            broker RS256 attestation (headers only)
 #
 # ANONYMOUS is the row's `anonymous:` designation (routes::Anonymous): Refused means every answer to
@@ -150,6 +150,7 @@ public_routes	handlers::health::health_check
 slack_link_internal_routes	handlers::slack_link::slack_link_state
 slack_mint_internal_routes	handlers::slack_mint::slack_mint
 slack_link_public_routes	handlers::slack_link::callback
+slack_link_public_routes	handlers::slack_link::confirm
 webhook_intake_routes	handlers::webhook_intake::receive
 EOF
 
@@ -266,7 +267,7 @@ require_row 'resource_write_routes'    'Group { key: "resource_write_routes", ti
 require_row 'internal_routes'            'Group { key: "internal_routes", tier: Tier::InternalHmac(SignatureKind::Reconcile), build: Undocumented(internal_routes), body_limit: None, serves: Serves::BothBuilders, preconditions: Preconditions::Refused, anonymous: Anonymous::Refused, rate_limit: None },'
 require_row 'slack_link_internal_routes' 'Group { key: "slack_link_internal_routes", tier: Tier::InternalHmac(SignatureKind::SlackLink), build: Undocumented(slack_link_internal_routes), body_limit: None, serves: Serves::BothBuilders, preconditions: Preconditions::Refused, anonymous: Anonymous::Refused, rate_limit: None },'
 require_row 'slack_mint_internal_routes' 'Group { key: "slack_mint_internal_routes", tier: Tier::InternalHmac(SignatureKind::SlackMint), build: Undocumented(slack_mint_internal_routes), body_limit: None, serves: Serves::BothBuilders, preconditions: Preconditions::Refused, anonymous: Anonymous::Refused, rate_limit: None },'
-require_row 'slack_link_public_routes'   'Group { key: "slack_link_public_routes", tier: Tier::SelfGated, build: Undocumented(slack_link_public_routes), body_limit: None, serves: Serves::AppOnly, preconditions: Preconditions::Exempt("the IdP PKCE redirect target: GET only, and the IdP sends no precondition"), anonymous: Anonymous::Public("IdP redirect target: a browser arrives unauthenticated; the URL is registered with Slack"), rate_limit: None },'
+require_row 'slack_link_public_routes'   'Group { key: "slack_link_public_routes", tier: Tier::SelfGated, build: Undocumented(slack_link_public_routes), body_limit: None, serves: Serves::AppOnly, preconditions: Preconditions::Exempt("the IdP PKCE redirect target and its confirmation form: a browser navigation and a form post, neither a client write to a resource"), anonymous: Anonymous::Public("IdP redirect target: a browser arrives unauthenticated; the URL is registered with Slack"), rate_limit: None },'
 require_row 'embed_internal_routes'      'Group { key: "embed_internal_routes", tier: Tier::CronSecret, build: Undocumented(embed_internal_routes), body_limit: None, serves: Serves::BothBuilders, preconditions: Preconditions::Exempt("Vercel crons: none is a client write to a resource, and the scheduler sends no precondition"), anonymous: Anonymous::Refused, rate_limit: None },'
 require_row 'webhook_intake_routes'      'Group { key: "webhook_intake_routes", tier: Tier::BrokerAttested, build: Undocumented(webhook_intake_routes), body_limit: None, serves: Serves::AppOnly, preconditions: Preconditions::Refused, anonymous: Anonymous::Refused, rate_limit: None },'
 

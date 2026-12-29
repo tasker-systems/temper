@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        DELETE FROM kb_slack_link_intents\n         WHERE expires_at <= now()\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "0767812c0400e1a7c06c08c0ca24d2e8847712447637836c232b9625c7cd4ee3"
+}

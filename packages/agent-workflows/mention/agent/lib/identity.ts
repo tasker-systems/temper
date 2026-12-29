@@ -105,8 +105,8 @@ export function decideIdentity<T extends PrincipalLike>(auth: T | null): Identit
  *
  * Carries a one-time authorize URL, which is why it MUST be delivered
  * ephemerally (`postEphemeral`), never via a public `thread.post`: whoever
- * opens this URL binds their temper identity to the mentioning Slack
- * principal. See `agent/channels/slack.ts` for the delivery side.
+ * opens this URL is asked to connect their temper profile to the mentioning
+ * Slack principal. See `agent/channels/slack.ts` for the delivery side.
  *
  * One of exactly two replies that carry a URL. The other is {@link notVaultedPrompt}.
  */

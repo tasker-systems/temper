@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        DELETE FROM kb_slack_link_intents\n         WHERE state_nonce = $1\n           AND consumed_at IS NOT NULL\n           AND expires_at > now()\n        RETURNING slack_principal_id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "slack_principal_id",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "4dde7553b135922b6517402e7a12aeb5befb785b611c7bd23aabea0173da3b5d"
+}

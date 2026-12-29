@@ -7,7 +7,7 @@
 //!
 //! - `/api/embed/dispatch` — the async-embed drain (issue #299).
 //! - `/api/embed/warm` — cold-start warmup for server-side query embedding (issue #427).
-//! - `/api/slack/intents/reap` — hourly retention sweep for expired/consumed link intents (T4).
+//! - `/api/slack/intents/reap` — hourly retention sweep for expired link intents (T4).
 //! - `/api/as/reap` — daily retention sweep for the three Authorization Server tables
 //!   (TMPR-56), and — since 2026-09-05 — for abandoned staged blob uploads, which ride
 //!   the same cron by ruling (task 01a0715d).

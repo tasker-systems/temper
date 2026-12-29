@@ -54,7 +54,7 @@ use temper_core::types::slack::{LinkRefusal, SlackMintRefusal};
 
 use super::internal_sig_service::{self, SignedRequest};
 use super::slack_grant_vault_service::{self, MintOutcome};
-use super::slack_link_service::{issue_authorize_url, validate_slack_principal};
+use super::slack_link_service::{issue_authorize_url, validate_slack_principal, SlackDisplayNames};
 use crate::config::ApiConfig;
 use crate::error::{ApiError, ApiResult};
 use crate::link_provider;
@@ -73,6 +73,7 @@ use crate::link_provider;
 #[derive(Clone, Debug)]
 pub struct VerifiedSlackPrincipal {
     id: String,
+    names: SlackDisplayNames,
 }
 
 impl VerifiedSlackPrincipal {
@@ -80,6 +81,11 @@ impl VerifiedSlackPrincipal {
     /// split it.
     pub fn id(&self) -> &str {
         &self.id
+    }
+
+    /// What the agent says this account is called. Display text for a re-link's confirmation page.
+    pub fn names(&self) -> &SlackDisplayNames {
+        &self.names
     }
 }
 
@@ -89,6 +95,8 @@ impl VerifiedSlackPrincipal {
 #[derive(serde::Deserialize)]
 struct MintRequestBody {
     slack_principal_id: String,
+    #[serde(flatten)]
+    names: SlackDisplayNames,
 }
 
 /// Verify a mint request end to end and seal the principal — the **sole** constructor of
@@ -129,6 +137,7 @@ pub async fn verify_mint_request(
     internal_sig_service::spend(pool, request, now, "slack mint").await?;
     Ok(VerifiedSlackPrincipal {
         id: parsed.slack_principal_id,
+        names: parsed.names,
     })
 }
 
@@ -179,12 +188,12 @@ pub async fn mint_for_mention(
 /// A re-link URL for an already-linked principal is safe because the callback never rebinds: see
 /// [`super::slack_link_service::issue_authorize_url`].
 ///
-/// The same caveat as [`mint_for_mention`] applies: this authorizes nothing. Its caller must hold a
-/// [`VerifiedSlackPrincipal`] for `slack_principal_id`.
+/// The same caveat as [`mint_for_mention`] applies: this authorizes nothing. The
+/// [`VerifiedSlackPrincipal`] is what its caller had to hold.
 pub async fn refusal_for_mention(
     pool: &PgPool,
     config: &ApiConfig,
-    slack_principal_id: &str,
+    principal: &VerifiedSlackPrincipal,
     refusal: LinkRefusal,
 ) -> ApiResult<SlackMintRefusal> {
     Ok(match refusal {
@@ -194,16 +203,17 @@ pub async fn refusal_for_mention(
                 .slack_link
                 .as_ref()
                 .ok_or_else(|| ApiError::Unauthorized("slack link disabled".to_string()))?;
-            let authorize_url = issue_authorize_url(pool, &config.auth, cfg, slack_principal_id)
-                .await
-                .inspect_err(|e| {
-                    // The 500 this becomes tells the agent nothing about which step failed.
-                    tracing::error!(
-                        principal = %slack_principal_id,
-                        error = %e,
-                        "slack mint: issuing the not_vaulted re-link URL failed"
-                    );
-                })?;
+            let authorize_url =
+                issue_authorize_url(pool, &config.auth, cfg, principal.id(), principal.names())
+                    .await
+                    .inspect_err(|e| {
+                        // The 500 this becomes tells the agent nothing about which step failed.
+                        tracing::error!(
+                            principal = %principal.id(),
+                            error = %e,
+                            "slack mint: issuing the not_vaulted re-link URL failed"
+                        );
+                    })?;
             SlackMintRefusal::NotVaulted { authorize_url }
         }
         LinkRefusal::Standing { refusal } => SlackMintRefusal::Standing { refusal },

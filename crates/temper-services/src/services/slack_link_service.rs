@@ -89,11 +89,82 @@ mod validate_tests {
     }
 }
 
-/// What a successful consume yields: everything the callback needs to finish the exchange.
+/// What the mention agent says about the Slack account, for the confirmation page.
+///
+/// Every field is optional: the agent deploys separately from this API, and it can only send what
+/// Slack lets it read. The names are display text. `user_name` is chosen by the Slack
+/// user, so the page also shows the principal, which they cannot choose, and nothing may look a
+/// link up by any of these.
+///
+/// The wire keys are prefixed because the two signed request bodies carry them flat.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize)]
+pub struct SlackDisplayNames {
+    #[serde(default, rename = "slack_user_name")]
+    pub user_name: Option<String>,
+    #[serde(default, rename = "slack_workspace_name")]
+    pub workspace_name: Option<String>,
+    /// The workspace's own host, e.g. `acme.slack.com`.
+    #[serde(default, rename = "slack_workspace_host")]
+    pub workspace_host: Option<String>,
+    /// Whether the user belongs to a workspace other than the one named here, which is the one the
+    /// app is installed in. `None` when the agent could not tell.
+    #[serde(default, rename = "slack_user_from_other_workspace")]
+    pub user_from_other_workspace: Option<bool>,
+}
+
+/// The longest display name kept, in characters. Slack's own cap on a display name is 80.
+const MAX_DISPLAY_NAME_CHARS: usize = 80;
+
+impl SlackDisplayNames {
+    /// The same names, safe to store and to show on one line. See [`clean_display_name`].
+    fn cleaned(&self) -> Self {
+        let clean = |name: &Option<String>| name.as_deref().and_then(clean_display_name);
+        Self {
+            user_name: clean(&self.user_name),
+            workspace_name: clean(&self.workspace_name),
+            workspace_host: clean(&self.workspace_host),
+            user_from_other_workspace: self.user_from_other_workspace,
+        }
+    }
+}
+
+/// A display name as one [`visible_line`], at most 80 characters long.
+pub fn clean_display_name(raw: &str) -> Option<String> {
+    visible_line(raw, MAX_DISPLAY_NAME_CHARS)
+}
+
+/// One line of visible text, at most `max_chars` long, or `None` if nothing is left.
+///
+/// Drops control characters (Postgres refuses a NUL), letters that print as blanks, and the
+/// invisible formatting characters that reorder or hide the text around them, so a chosen name cannot rewrite the line it is shown on.
+/// It never refuses: a strange name must not stop someone linking.
+pub fn visible_line(raw: &str, max_chars: usize) -> Option<String> {
+    let invisible = |c: char| {
+        matches!(c,
+            '\u{00AD}' | '\u{061C}' | '\u{180E}' | '\u{FEFF}'
+            | '\u{115F}' | '\u{1160}' | '\u{2800}' | '\u{3164}' | '\u{FFA0}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{2028}'..='\u{202E}'
+            | '\u{2060}'..='\u{206F}'
+            | '\u{E0000}'..='\u{E007F}')
+    };
+    let visible: String = raw
+        .chars()
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
+        .filter(|c| !c.is_control() && !invisible(*c))
+        .collect();
+    let line = visible.split_whitespace().collect::<Vec<_>>().join(" ");
+    let capped: String = line.chars().take(max_chars).collect();
+    (!capped.is_empty()).then_some(capped)
+}
+
+/// What opening a link yields: what the callback needs to finish the exchange and to say which
+/// Slack account is asking.
 #[derive(Debug, Clone)]
 pub struct ConsumedIntent {
     pub code_verifier: String,
     pub slack_principal_id: String,
+    pub names: SlackDisplayNames,
 }
 
 /// Mint an intent and return its opaque `state_nonce`.
@@ -102,23 +173,31 @@ pub struct ConsumedIntent {
 pub async fn create_intent(
     pool: &PgPool,
     slack_principal_id: &str,
+    names: &SlackDisplayNames,
     code_verifier: &str,
     ttl: Duration,
 ) -> ApiResult<String> {
     let state_nonce = Uuid::now_v7().to_string();
     let ttl_secs = ttl.as_secs() as f64;
+    let names = names.cleaned();
 
     sqlx::query!(
         r#"
         INSERT INTO kb_slack_link_intents
-            (id, state_nonce, code_verifier, slack_principal_id, expires_at)
-        VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5))
+            (id, state_nonce, code_verifier, slack_principal_id, expires_at,
+             slack_user_name, slack_workspace_name, slack_workspace_host,
+             slack_user_from_other_workspace)
+        VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5), $6, $7, $8, $9)
         "#,
         Uuid::now_v7(),
         state_nonce,
         code_verifier,
         slack_principal_id,
         ttl_secs,
+        names.user_name,
+        names.workspace_name,
+        names.workspace_host,
+        names.user_from_other_workspace,
     )
     .execute(pool)
     .await?;
@@ -129,6 +208,10 @@ pub async fn create_intent(
 /// How long a link URL stays usable. Long enough for a human to notice the ephemeral
 /// message and finish a browser login; short enough to bound a stolen one.
 const INTENT_TTL: Duration = Duration::from_secs(15 * 60);
+
+/// How long the confirmation page can be answered, from the moment it is shown. It replaces what
+/// was left of the URL's own 15 minutes, so someone who signs in slowly still has time to read the page.
+pub const CONFIRM_TTL: Duration = Duration::from_secs(10 * 60);
 
 /// The scopes the link grant requests. `offline_access` is what makes the exchange return a
 /// refresh token — T2 obtains the grant; T3 vaults it.
@@ -154,6 +237,9 @@ const LINK_SCOPES: [&str; 4] = ["openid", "profile", "email", "offline_access"];
 /// link and `store_grant` replaces the dead grant, and completing it under any other login is
 /// refused before anything is vaulted. A stolen re-link URL therefore cannot move the principal.
 ///
+/// Opening the URL and signing in links nothing by itself. The callback shows a page naming this
+/// Slack account (`names`) and the profile, and the person's answer there decides.
+///
 /// The URL is a credential. It is single-use and expires after `INTENT_TTL`, and the intent row's
 /// state nonce is the only thing that ties it to this principal.
 pub async fn issue_authorize_url(
@@ -161,11 +247,12 @@ pub async fn issue_authorize_url(
     auth: &crate::auth_config::AuthConfig,
     cfg: &crate::config::SlackLinkConfig,
     slack_principal_id: &str,
+    names: &SlackDisplayNames,
 ) -> ApiResult<String> {
     let provider = crate::link_provider::derive(auth, cfg);
 
     let (verifier, challenge) = temper_auth::generate_pkce_pair();
-    let state_nonce = create_intent(pool, slack_principal_id, &verifier, INTENT_TTL).await?;
+    let state_nonce = create_intent(pool, slack_principal_id, names, &verifier, INTENT_TTL).await?;
 
     temper_auth::build_authorize_url(&temper_auth::AuthorizeParams {
         authorize_url: provider.authorize_url,
@@ -179,7 +266,8 @@ pub async fn issue_authorize_url(
     .map_err(|e| ApiError::Internal(e.to_string()))
 }
 
-/// Burn an intent and return its payload — atomically, exactly once.
+/// Open an intent and return its payload — atomically, exactly once. The row stays, waiting up to
+/// [`CONFIRM_TTL`] for the person's answer ([`settle_intent`]).
 ///
 /// The conditional UPDATE is the whole single-use mechanism: two concurrent callbacks race
 /// on the same row and exactly one sees `consumed_at IS NULL`. `None` means unknown, expired
@@ -189,13 +277,17 @@ pub async fn consume_intent(pool: &PgPool, state_nonce: &str) -> ApiResult<Optio
     let row = sqlx::query!(
         r#"
         UPDATE kb_slack_link_intents
-           SET consumed_at = now()
+           SET consumed_at = now(),
+               expires_at = now() + make_interval(secs => $2)
          WHERE state_nonce = $1
            AND consumed_at IS NULL
            AND expires_at > now()
-        RETURNING code_verifier, slack_principal_id
+        RETURNING code_verifier, slack_principal_id,
+                  slack_user_name, slack_workspace_name, slack_workspace_host,
+                  slack_user_from_other_workspace
         "#,
         state_nonce,
+        CONFIRM_TTL.as_secs() as f64,
     )
     .fetch_optional(pool)
     .await?;
@@ -203,7 +295,59 @@ pub async fn consume_intent(pool: &PgPool, state_nonce: &str) -> ApiResult<Optio
     Ok(row.map(|r| ConsumedIntent {
         code_verifier: r.code_verifier,
         slack_principal_id: r.slack_principal_id,
+        names: SlackDisplayNames {
+            user_name: r.slack_user_name,
+            workspace_name: r.slack_workspace_name,
+            workspace_host: r.slack_workspace_host,
+            user_from_other_workspace: r.slack_user_from_other_workspace,
+        },
     }))
+}
+
+/// End an attempt that is waiting for its answer, and return the principal it was for.
+///
+/// The conditional DELETE is what makes an answer count once, whether it is connect or cancel: two
+/// submissions race on one row and exactly one gets it back. `None` means never opened, already
+/// answered, expired, or swept by a disconnect, and the caller must not say which.
+///
+/// Run in a transaction, it holds the row until the commit, which is what orders a confirmation
+/// against a disconnect of the same principal (`slack_link_complete_service`).
+pub async fn settle_intent(
+    executor: impl sqlx::PgExecutor<'_>,
+    state_nonce: &str,
+) -> ApiResult<Option<String>> {
+    let row = sqlx::query!(
+        r#"
+        DELETE FROM kb_slack_link_intents
+         WHERE state_nonce = $1
+           AND consumed_at IS NOT NULL
+           AND expires_at > now()
+        RETURNING slack_principal_id
+        "#,
+        state_nonce,
+    )
+    .fetch_optional(executor)
+    .await?;
+
+    Ok(row.map(|r| r.slack_principal_id))
+}
+
+/// Lock the linker's profile row against a person erasure, and say whether one has already run.
+///
+/// The link's foreign key does not do this: it asks only that the profile's row exists, and an erased
+/// profile keeps its row. `FOR SHARE` waits for an erasure in flight and makes a later one wait,
+/// and a locking read returns the committed row, as `kb_oauth_refresh_tokens_refuse_erased` relies on.
+pub async fn linker_is_erased(
+    conn: &mut sqlx::PgConnection,
+    linker: &crate::auth::HumanPrincipal,
+) -> ApiResult<bool> {
+    let tombstoned_at = sqlx::query_scalar!(
+        "SELECT tombstoned_at FROM kb_profiles WHERE id = $1 FOR SHARE",
+        linker.profile().id,
+    )
+    .fetch_one(conn)
+    .await?;
+    Ok(tombstoned_at.is_some())
 }
 
 /// Look up the profile slug already bound to this Slack principal, if any.
@@ -322,10 +466,8 @@ pub enum SlackLinkOutcome {
 ///
 /// **Takes `&mut PgConnection`, not a pool.** The identity row and the sealed grant
 /// (`slack_grant_vault_service::store_grant`) are ONE fact — a link with no vaulted grant can
-/// never mint, and the state nonce that would let the user retry is already burned by the time
-/// either write runs. As two independent autocommits, a process death between them produced
-/// exactly that unrecoverable state with no page ever rendering. The executor type forces the
-/// callback to span both in one transaction.
+/// never mint. The executor type makes its caller span both in one transaction, together with the
+/// settled attempt (`slack_link_complete_service`).
 ///
 /// **Takes `&HumanPrincipal`.** Linking binds a credential grant to a profile, a person's act: a
 /// machine never links a Slack account.
