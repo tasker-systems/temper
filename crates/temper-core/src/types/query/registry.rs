@@ -197,7 +197,7 @@ pub fn search_family() -> Vec<ActDeclaration> {
             }),
             // How rare a word is comes from the visible set, so the frame is the caller's.
             visibility_profile: Some(VisibilityProfile::AgnosticInValueRelativeInDomain),
-            scoring_revision: 3, // any word, weighted by rarity, migration 20261229000010
+            scoring_revision: 3, // any word, weighted by rarity, migration 20261229000040
         },
         ActDeclaration {
             name: ActName::FindAboutAnywhere,
@@ -227,7 +227,7 @@ pub fn search_family() -> Vec<ActDeclaration> {
             door_coverage: unified_doors(vec![], vec![]),
             orders_by: Some(vec_norm_quantity()),
             visibility_profile: Some(VisibilityProfile::PrincipalRelative),
-            scoring_revision: 3, // best-of-N less its expected luck, migration 20261229000020
+            scoring_revision: 3, // best-of-N less its expected luck, migration 20261229000050
         },
         ActDeclaration {
             name: ActName::FindAboutWithin,
@@ -1488,7 +1488,7 @@ mod tests {
             })
             .map(|a| a.name)
             .collect();
-        // `find-exact` joined with 20261229000010, whose word weights count the visible set.
+        // `find-exact` joined with 20261229000040, whose word weights count the visible set.
         assert_eq!(
             relative,
             vec![ActName::FindExact, ActName::FollowFrom, ActName::Survey]
@@ -1717,7 +1717,7 @@ mod tests {
         // arm's order statistic is framed `GROUP BY resource_id` over that resource's own chunks
         // (0 differing over 93 shared resources). The `PrincipalRelative` declarations describe
         // the acts' result SETS, which is true and is not what this field asks. `find-exact` was
-        // here too, until its word weights began to count the visible set (20261229000010).
+        // here too, until its word weights began to count the visible set (20261229000040).
         //
         // So this test does NOT assert those declarations are wrong. It pins the fact that makes
         // them a judgment rather than an oversight, so a later reader re-deriving the

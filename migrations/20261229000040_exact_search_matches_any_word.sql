@@ -171,7 +171,7 @@ NOT a database permission: the application connects as the owning role, so anyon
 can call this directly.$c$;
 
 SELECT declare_migration(
-    20261229000010,
+    20261229000040,
     'additive',
     'Adds any_word_tsquery and replaces the body of __temper_ungated_find_exact at an identical '
     'signature and return columns: the exact arm matches any word asked for and weights each by how few '

@@ -38,7 +38,7 @@ won a place in the draw would undo the correction. p_avg is accepted and not use
 measured for the current embedding model.$c$;
 
 SELECT declare_migration(
-    20261229000020,
+    20261229000050,
     'additive',
     'Replaces the body of shrunk_best_of_n at an identical signature. Similarity search ranks by a new '
     'length correction. An older binary reads vec_norm on the same [0,1] scale, in a different order.'

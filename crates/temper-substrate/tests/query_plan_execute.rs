@@ -625,7 +625,7 @@ async fn a_stage_named_after_a_reserved_word_still_compiles_to_valid_sql(pool: s
 /// a combinator this surface offers, which makes it the whole witness.
 ///
 /// Bounding one stage changes its `fts_norm`, because a word's weight counts the resources in scope
-/// (`20261229000010`). So the shared resource carries two different scores here, and a whole-row
+/// (`20261229000040`). So the shared resource carries two different scores here, and a whole-row
 /// comparison would find nothing in common.
 #[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
 async fn intersect_across_stages_returns_the_true_intersection_not_the_empty_set(

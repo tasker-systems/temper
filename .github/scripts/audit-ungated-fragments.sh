@@ -351,7 +351,7 @@ PREFIX='__temper_ungated_'
 #   EMITTER: unchanged.
 #   RESIDUE: unchanged and accepted.
 #
-# REVIEWED 2026-12-29 (migration 20261229000010: the exact arm matches any word and weights it by
+# REVIEWED 2026-12-29 (migration 20261229000040: the exact arm matches any word and weights it by
 # rarity). The SQL-file set grows by one; the function-NAME set and the Rust half do not move.
 #   VERDICT: `__temper_ungated_find_exact` keeps its signature and every narrowing. `p_visible_ids` is
 #     still the only resource gate, joined through `unnest`, so a NULL set admits nothing. The
@@ -761,7 +761,7 @@ sql_relations_current() {
 #   byte-identical signature. The review is the SQL_BASELINE entry of the same date.
 # Reviewed 2026-12-29, migration 20261228000020: it REDEFINES `__temper_ungated_find_wide` at a
 #   byte-identical signature. The review is the SQL_BASELINE entry of the same date.
-# Reviewed 2026-12-29, migration 20261229000010: it REDEFINES `__temper_ungated_find_exact` at a
+# Reviewed 2026-12-29, migration 20261229000040: it REDEFINES `__temper_ungated_find_exact` at a
 #   byte-identical signature. The review is the SQL_BASELINE entry of the same date.
 read -r -d '' SQL_FILES_BASELINE <<'EOF' || true
 20260808000030_composable_find_family.sql
@@ -790,7 +790,7 @@ read -r -d '' SQL_FILES_BASELINE <<'EOF' || true
 20261227000010_wide_search_draws_from_what_the_caller_sees.sql
 20261228000010_wide_search_answers_a_page_past_the_end_at_once.sql
 20261228000020_wide_search_skips_a_draw_that_cannot_fill_the_page.sql
-20261229000010_exact_search_matches_any_word.sql
+20261229000040_exact_search_matches_any_word.sql
 EOF
 
 # ── THE RELATION WATCH — derived from what the cores READ, not what names them ──
