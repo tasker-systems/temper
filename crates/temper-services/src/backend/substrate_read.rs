@@ -114,8 +114,8 @@ struct ScannedRow {
 ///
 /// `SET LOCAL` inside the transaction, not a session setting and not `.persistent(false)`: behind a
 /// transaction-mode pooler only a transaction stays on one server connection. sqlx parses an
-/// unnamed statement and binds it in separate syncs, so outside a transaction the two can reach
-/// different servers.
+/// unnamed statement and binds it in separate syncs, so outside a transaction the bind can reach a
+/// server where that name is missing, or is another caller's statement.
 const BEGIN_PAGE_SCAN: &str =
     "BEGIN; SET LOCAL plan_cache_mode = force_custom_plan; SET LOCAL jit = off";
 
