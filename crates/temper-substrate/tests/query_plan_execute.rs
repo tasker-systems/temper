@@ -624,19 +624,9 @@ async fn a_stage_named_after_a_reserved_word_still_compiles_to_valid_sql(pool: s
 /// returned stage (its rows have no single act to score them). The tally is the only observation of
 /// a combinator this surface offers, which makes it the whole witness.
 ///
-/// **THIS TEST DOES NOT CATCH THE WHOLE-ROW BUG, and saying so is the point.** It was written
-/// believing that bounding one stage would change its `fts_norm` — it does not: `ts_rank` is a
-/// property of the document and the query, not of the candidate set, so both stages score every
-/// resource identically and the whole-row comparison still matches. Probed, and it did not fire.
-///
-/// What it IS: the first execution of a `StageNode::Combine` anywhere below `temper-core`, which
-/// had zero coverage at any layer. It witnesses that a combinator compiles to valid SQL, runs, and
-/// tallies its true set size. The whole-row defect itself is witnessed at the emission level by
-/// `a_combinator_projects_membership_only_and_never_a_quantity`, which fires.
-///
-/// An end-to-end witness needs two stages whose scores genuinely differ for one resource — i.e. a
-/// `find-exact` beside a `find-about-*` — and that needs embedded chunk fixtures. Named as a
-/// remainder rather than faked with a test that cannot fail.
+/// Bounding one stage changes its `fts_norm`, because a word's weight counts what that stage matched
+/// (`20261229000040`). So the shared resource carries two different scores here, and a whole-row
+/// comparison would find nothing in common.
 #[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
 async fn intersect_across_stages_returns_the_true_intersection_not_the_empty_set(
     pool: sqlx::PgPool,

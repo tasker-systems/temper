@@ -15,8 +15,8 @@
 //!
 //! The arm-level properties that outlived their functions were re-homed onto `search_exact` /
 //! `search_wide` in [`search_exact_and_wide.rs`](./search_exact_and_wide.rs), not deleted: the
-//! ts_rank flag-33 length normalization, `websearch_to_tsquery`'s phrase adjacency, the empty-query
-//! zero, the shrunk best-of-N `vec_norm` and its full-chunk-set aggregation, the post-ANN
+//! exact arm's length normalization, `websearch_to_tsquery`'s phrase adjacency, the empty-query
+//! zero, the best-of-N `vec_norm` and its full-chunk-set aggregation, the post-ANN
 //! visibility drop, the scoped branch's exhaustiveness, the HNSW index path, and the whole
 //! `hnsw.ef_search` pin block. What could NOT be re-homed is named in that file's header rather
 //! than left to be inferred from a shorter file.

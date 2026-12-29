@@ -17574,7 +17574,7 @@
         "anyOf": [
           {
             "type": "string",
-            "description": "*I can quote the exact words.*",
+            "description": "*I know some of the words it uses.*",
             "enum": [
               "find-exact"
             ]
@@ -22767,7 +22767,7 @@
       },
       "ExactHit": {
         "type": "object",
-        "description": "One hit from the **exact** arm: you could quote the words.\n\nOrdered by `fts_norm` and carrying no other quantity. A second number here would be something to\nrank it against, which is the category error this whole shape exists to make unrepresentable.",
+        "description": "One hit from the **exact** arm. It carries nothing under a leading minus, and every quoted phrase.\nWhen no phrase is quoted it carries at least one plain word, if the query has any. With `OR`, that\nholds for at least one side.\n\nOrdered by `fts_norm` and carrying no other quantity. A second number here would be something to\nrank it against, which is the category error this whole shape exists to make unrepresentable.",
         "required": [
           "resource",
           "fts_norm"
@@ -22776,7 +22776,7 @@
           "fts_norm": {
             "type": "number",
             "format": "float",
-            "description": "`ts_rank` flag 33 — `rank/(rank+1)` normalization plus log-length division — in `[0,1)`."
+            "description": "How well the resource matches the words, in `[0,1)`: each word's `ts_rank`, weighted by how\nfew of the resources this search matched carry that word. Comparable only within one answer,\nbecause the weights change with the caller, the scope and the other words asked for."
           },
           "resource": {
             "$ref": "#/components/schemas/ResourceView",
@@ -24071,7 +24071,7 @@
           },
           "query": {
             "type": "string",
-            "description": "The question, in the caller's own words.\n\nAt most [`MAX_INTENTION_QUERY_BYTES`] bytes of it, refused as\n[`super::disposition::RefusalReason::IntentionTooLong`].",
+            "description": "The question, in the caller's own words.\n\nAt most [`MAX_INTENTION_QUERY_BYTES`] bytes of it, refused as\n[`super::disposition::RefusalReason::IntentionTooLong`].\n\n`find-exact` finds and ranks by its first 64 distinct words, in the order given and counting\nthose inside quoted phrases. The phrases themselves, a leading minus and `OR` hold at any\nlength.",
             "maxLength": 4096
           }
         }
@@ -29772,14 +29772,14 @@
         "anyOf": [
           {
             "type": "string",
-            "description": "`ts_rank` flag 33 — `rank/(rank+1)` plus log-length division — in `[0,1)`. `find-exact`.",
+            "description": "Each word's `ts_rank`, weighted by how few of the resources the stage matched carry it, in\n`[0,1)`. Comparable only within one answer. `find-exact`.",
             "enum": [
               "fts_norm"
             ]
           },
           {
             "type": "string",
-            "description": "pgvector cosine distance rescaled as `1 - d/2`, in `[0,1]`. Both `find-about-*` acts.",
+            "description": "The nearest chunk's pgvector cosine distance rescaled as `1 - d/2`, less what the best of the\nresource's many chunks gains by chance, in `[0,1]`. Both `find-about-*` acts.",
             "enum": [
               "vec_norm"
             ]
@@ -29954,7 +29954,7 @@
               "string",
               "null"
             ],
-            "description": "Plain-text query for full-text search. At most 4096 bytes.",
+            "description": "Plain-text query for full-text search. At most 4096 bytes. The exact arm finds and ranks by\nthe first 64 distinct words, in the order given and counting those inside quoted phrases;\nthe phrases themselves, a leading minus and `OR` hold at any length.",
             "maxLength": 4096
           },
           "search_config": {
@@ -32321,7 +32321,7 @@
           "vec_norm": {
             "type": "number",
             "format": "float",
-            "description": "The pgvector cosine DISTANCE (span `[0,2]`) rescaled as `1 - d/2`, landing in `[0,1]`.\n\n**Not the same quantity as `wayfind_region_scores.query_cos`**, which rescales the identical\noperator as `1 - d` and therefore spans `[-1,1]`. Two rescales of one distance; neither\ncolumn name discloses which it is."
+            "description": "The pgvector cosine DISTANCE (span `[0,2]`) of the resource's nearest chunk, rescaled as\n`1 - d/2` less what the best of its many chunks gains by chance, landing in `[0,1]`. A\nresource of one chunk scores exactly `1 - d/2`.\n\n**Not the same quantity as `wayfind_region_scores.query_cos`**, which rescales the identical\noperator as `1 - d` and therefore spans `[-1,1]`. Two rescales of one distance; neither\ncolumn name discloses which it is."
           }
         }
       }

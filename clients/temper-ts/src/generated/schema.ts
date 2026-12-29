@@ -7396,7 +7396,9 @@ export interface components {
             truncated?: boolean;
         };
         /**
-         * @description One hit from the **exact** arm: you could quote the words.
+         * @description One hit from the **exact** arm. It carries nothing under a leading minus, and every quoted phrase.
+         *     When no phrase is quoted it carries at least one plain word, if the query has any. With `OR`, that
+         *     holds for at least one side.
          *
          *     Ordered by `fts_norm` and carrying no other quantity. A second number here would be something to
          *     rank it against, which is the category error this whole shape exists to make unrepresentable.
@@ -7404,7 +7406,9 @@ export interface components {
         ExactHit: {
             /**
              * Format: float
-             * @description `ts_rank` flag 33 — `rank/(rank+1)` normalization plus log-length division — in `[0,1)`.
+             * @description How well the resource matches the words, in `[0,1)`: each word's `ts_rank`, weighted by how
+             *     few of the resources this search matched carry that word. Comparable only within one answer,
+             *     because the weights change with the caller, the scope and the other words asked for.
              */
             fts_norm: number;
             /**
@@ -8208,6 +8212,10 @@ export interface components {
              *
              *     At most [`MAX_INTENTION_QUERY_BYTES`] bytes of it, refused as
              *     [`super::disposition::RefusalReason::IntentionTooLong`].
+             *
+             *     `find-exact` finds and ranks by its first 64 distinct words, in the order given and counting
+             *     those inside quoted phrases. The phrases themselves, a leading minus and `OR` hold at any
+             *     length.
              */
             query: string;
         };
@@ -11615,7 +11623,11 @@ export interface components {
              * @description Offset for pagination.
              */
             offset?: number | null;
-            /** @description Plain-text query for full-text search. At most 4096 bytes. */
+            /**
+             * @description Plain-text query for full-text search. At most 4096 bytes. The exact arm finds and ranks by
+             *     the first 64 distinct words, in the order given and counting those inside quoted phrases;
+             *     the phrases themselves, a leading minus and `OR` hold at any length.
+             */
             query?: string | null;
             /**
              * @description Postgres text-search configuration (default "english").
@@ -13283,7 +13295,9 @@ export interface components {
             resource: components["schemas"]["ResourceView"];
             /**
              * Format: float
-             * @description The pgvector cosine DISTANCE (span `[0,2]`) rescaled as `1 - d/2`, landing in `[0,1]`.
+             * @description The pgvector cosine DISTANCE (span `[0,2]`) of the resource's nearest chunk, rescaled as
+             *     `1 - d/2` less what the best of its many chunks gains by chance, landing in `[0,1]`. A
+             *     resource of one chunk scores exactly `1 - d/2`.
              *
              *     **Not the same quantity as `wayfind_region_scores.query_cos`**, which rescales the identical
              *     operator as `1 - d` and therefore spans `[-1,1]`. Two rescales of one distance; neither

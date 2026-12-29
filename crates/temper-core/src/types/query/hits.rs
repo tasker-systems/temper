@@ -59,10 +59,12 @@ use crate::types::resource_view::ResourceView;
 #[cfg_attr(feature = "typescript", ts(export, export_to = "query.ts"))]
 #[cfg_attr(feature = "mcp", derive(schemars::JsonSchema))]
 pub enum ScoreKind {
-    /// `ts_rank` flag 33 — `rank/(rank+1)` plus log-length division — in `[0,1)`. `find-exact`.
+    /// Each word's `ts_rank`, weighted by how few of the resources the stage matched carry it, in
+    /// `[0,1)`. Comparable only within one answer. `find-exact`.
     #[serde(rename = "fts_norm")]
     FtsNorm,
-    /// pgvector cosine distance rescaled as `1 - d/2`, in `[0,1]`. Both `find-about-*` acts.
+    /// The nearest chunk's pgvector cosine distance rescaled as `1 - d/2`, less what the best of the
+    /// resource's many chunks gains by chance, in `[0,1]`. Both `find-about-*` acts.
     #[serde(rename = "vec_norm")]
     VecNorm,
     /// Product of edge weights along the best path. UNBOUNDED. `follow-from`.
