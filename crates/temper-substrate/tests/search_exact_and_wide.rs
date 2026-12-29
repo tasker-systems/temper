@@ -1287,7 +1287,8 @@ async fn an_unscoped_wide_search_narrows_by_liveness_and_doc_type_before_it_rank
             bound_ids: None,
             anchor: None,
             doc_type: Some("decision"),
-            limit: Some(10),
+            // No page: one that reaches every eligible resource is scored without a draw.
+            limit: None,
             offset: 0,
         };
         let typed: Vec<Uuid> = readback::search_wide(&pool, Some(&unit(0)), k, arm)
@@ -1376,7 +1377,7 @@ async fn a_wide_draw_that_stops_short_falls_through_to_scoring_the_whole_eligibl
 /// One long resource cannot shorten a page.
 ///
 /// It owns more chunks nearer the query than the whole draw, so a full draw names one resource. The
-/// page asks for three and three are eligible, so the draw widens until it can fill it.
+/// page asks for three and more are eligible, so the draw widens until it can fill it.
 #[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
 async fn one_long_resource_owning_the_whole_draw_does_not_shorten_the_page(pool: sqlx::PgPool) {
     bootseed::seed_system(&pool).await.unwrap();
@@ -1385,6 +1386,8 @@ async fn one_long_resource_owning_the_whole_draw_does_not_shorten_the_page(pool:
     let long = mk_chunked(&pool, home, owner, emitter, "long", vec![Some(unit(0)); 30]).await;
     let mid = mk_embedded(&pool, home, owner, emitter, "mid", at_cos(0.6)).await;
     let far = mk_embedded(&pool, home, owner, emitter, "far", at_cos(0.3)).await;
+    // A page of three must stop short of the eligible set, or it is scored without a draw.
+    mk_embedded(&pool, home, owner, emitter, "farthest", at_cos(0.1)).await;
     set_exhaustive_ceiling(&pool, 0).await;
 
     let page = |limit| ArmQuery {
@@ -1406,8 +1409,79 @@ async fn one_long_resource_owning_the_whole_draw_does_not_shorten_the_page(pool:
     }
 }
 
+/// A page that reaches every eligible resource is scored without an index draw.
+///
+/// No draw can do better than name them all, so widening one until it gives up is wasted. The draw is
+/// replaced by one that raises, which makes "did it draw" an outcome rather than a timing. Pages whose
+/// limit plus offset is exactly the eligible count answer; pages one short of it, or with no limit,
+/// still draw. The count is read, not assumed: the seeded system resources are eligible too, and hold
+/// no vectors.
+#[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
+async fn a_page_reaching_every_eligible_resource_is_scored_without_a_draw(pool: sqlx::PgPool) {
+    bootseed::seed_system(&pool).await.unwrap();
+    let (owner, emitter) = system_actor(&pool).await;
+    let home = AnchorRef::context(ctx(&pool, owner, "no-draw").await);
+    let near = mk_embedded(&pool, home, owner, emitter, "near", unit(0)).await;
+    let mid = mk_embedded(&pool, home, owner, emitter, "mid", at_cos(0.6)).await;
+    let far = mk_embedded(&pool, home, owner, emitter, "far", at_cos(0.3)).await;
+    set_exhaustive_ceiling(&pool, 0).await;
+    sqlx::query(
+        "CREATE OR REPLACE FUNCTION __temper_ungated_wide_draw( \
+             p_eligible_ids uuid[], p_emb vector, p_k int) \
+         RETURNS TABLE (resource_id uuid) LANGUAGE plpgsql STABLE AS \
+         $$ BEGIN RAISE EXCEPTION 'the index was drawn from'; END; $$",
+    )
+    .execute(&pool)
+    .await
+    .expect("replace the draw");
+    let eligible: i32 = sqlx::query_scalar(
+        "SELECT count(*)::int FROM resources_visible_to($1) v \
+           JOIN kb_resources_live r ON r.id = v.resource_id",
+    )
+    .bind(owner.uuid())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    let page = |limit, offset| ArmQuery {
+        principal: owner,
+        bound_ids: None,
+        anchor: None,
+        doc_type: None,
+        limit,
+        offset,
+    };
+    for (limit, offset, expected) in [
+        (eligible, 0, vec![near, mid, far]),
+        (eligible - 1, 1, vec![mid, far]),
+        (i32::MAX, 1, vec![mid, far]),
+    ] {
+        let ids: Vec<Uuid> =
+            readback::search_wide(&pool, Some(&unit(0)), 1, page(Some(limit), offset))
+                .await
+                .unwrap_or_else(|e| panic!("limit {limit} offset {offset} must not draw: {e}"))
+                .iter()
+                .map(|h| h.resource_id.uuid())
+                .collect();
+        assert_eq!(ids, expected, "limit {limit} offset {offset}");
+    }
+
+    for (limit, offset) in [(Some(eligible - 1), 0), (Some(eligible - 2), 1), (None, 0)] {
+        let err = readback::search_wide(&pool, Some(&unit(0)), 1, page(limit, offset))
+            .await
+            .expect_err("a page short of the eligible set, or no page at all, is drawn for");
+        assert!(
+            format!("{err:?}").contains("the index was drawn from"),
+            "limit {limit:?} offset {offset} must fail by drawing, not otherwise: {err:?}"
+        );
+    }
+}
+
 /// A page past the caller's last resource is empty at any offset an `int` can carry, and the last
 /// page before it is still filled.
+///
+/// The page at offset 2 is what holds the offset in the draw's target: a draw sized by the limit alone
+/// stops at two owners, and that page comes back empty while six resources remain.
 ///
 /// The ceiling is lowered to 0 so the read ranks from a draw, whose size is reckoned from the offset:
 /// `i32::MAX` plus a limit does not fit in an `int`, and raised where the page is simply empty.
@@ -1416,15 +1490,20 @@ async fn a_drawn_page_past_the_last_resource_is_empty_at_any_offset(pool: sqlx::
     bootseed::seed_system(&pool).await.unwrap();
     let (owner, emitter) = system_actor(&pool).await;
     let home = AnchorRef::context(ctx(&pool, owner, "past-the-end").await);
-    let near = mk_embedded(&pool, home, owner, emitter, "near", unit(0)).await;
-    let mid = mk_embedded(&pool, home, owner, emitter, "mid", at_cos(0.6)).await;
-    let far = mk_embedded(&pool, home, owner, emitter, "far", at_cos(0.3)).await;
+    let mut ranked = Vec::new();
+    for (i, c) in [0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2]
+        .into_iter()
+        .enumerate()
+    {
+        ranked.push(mk_embedded(&pool, home, owner, emitter, &format!("r{i}"), at_cos(c)).await);
+    }
     set_exhaustive_ceiling(&pool, 0).await;
 
     for (offset, expected) in [
-        (0, vec![near, mid]),
-        (2, vec![far]),
-        (3, vec![]),
+        (0, ranked[..2].to_vec()),
+        (2, ranked[2..4].to_vec()),
+        (7, ranked[7..].to_vec()),
+        (8, vec![]),
         (i32::MAX, vec![]),
     ] {
         let page = ArmQuery {
@@ -1435,7 +1514,7 @@ async fn a_drawn_page_past_the_last_resource_is_empty_at_any_offset(pool: sqlx::
             limit: Some(2),
             offset,
         };
-        let ids: Vec<Uuid> = readback::search_wide(&pool, Some(&unit(0)), 1, page)
+        let ids: Vec<Uuid> = readback::search_wide(&pool, Some(&unit(0)), 2, page)
             .await
             .unwrap_or_else(|e| panic!("offset {offset} must answer, not raise: {e}"))
             .iter()

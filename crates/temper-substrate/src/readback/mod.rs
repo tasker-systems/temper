@@ -2243,7 +2243,8 @@ pub const WIDE_DRAW_K: i32 = 400;
 /// (module note).
 ///
 /// `k` bounds the index draw in CHUNKS, and only for an UNSCOPED call whose principal can see more
-/// than `wide_exhaustive_ceiling()` chunks; every other call scores all it may return and ignores it.
+/// than `wide_exhaustive_ceiling()` chunks and more resources than the page reaches; every other call
+/// scores all it may return and ignores it.
 /// [`ArmQuery::limit`] is a different unit — it bounds the answer in RESOURCES, after aggregation, on
 /// every path. Collapsing the two would change what the shrinkage factor is computed over.
 pub async fn search_wide(
