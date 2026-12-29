@@ -1808,14 +1808,22 @@ fn assert_request_ids_distinct(answers: &[(String, Answer)]) {
 }
 
 /// A public route answers for itself, by its own rules: `GET` and `HEAD` are served (health's JSON,
-/// the callback's HTML page), and every other method is the route's own 405 with `Allow`.
+/// the callback's HTML page), the callback refuses a `POST` that did not come from its own page, and
+/// every other method is the route's own 405 with `Allow`.
 fn assert_public_answers_for_itself(answers: &[(String, Answer)]) {
     for (what, answer) in answers {
         assert_request_id_format(what, answer);
-        let served = what.starts_with("GET ") || what.starts_with("HEAD ");
-        if served {
-            assert_eq!(answer.status, 200, "{what}: {answer:?}");
-            let expected = if what.contains("/api/health") {
+        let is_health = what.contains("/api/health");
+        let served = if what.starts_with("GET ") || what.starts_with("HEAD ") {
+            Some(200)
+        } else if what.starts_with("POST ") && !is_health {
+            Some(403)
+        } else {
+            None
+        };
+        if let Some(status) = served {
+            assert_eq!(answer.status, status, "{what}: {answer:?}");
+            let expected = if is_health {
                 "application/json"
             } else {
                 "text/html; charset=utf-8"
@@ -1829,7 +1837,11 @@ fn assert_public_answers_for_itself(answers: &[(String, Answer)]) {
             assert_eq!(answer.status, 405, "{what}: {answer:?}");
             assert_eq!(
                 answer.header("allow"),
-                Some("GET,HEAD"),
+                Some(if is_health {
+                    "GET,HEAD"
+                } else {
+                    "GET,HEAD,POST"
+                }),
                 "{what}: {answer:?}"
             );
         }

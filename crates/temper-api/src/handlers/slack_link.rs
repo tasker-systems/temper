@@ -5,8 +5,7 @@
 //! the sign-in and asks; `confirm` takes the answer, and is the only thing that links an account.
 
 use axum::body::Bytes;
-use axum::extract::rejection::BytesRejection;
-use axum::extract::{Query, State};
+use axum::extract::{FromRequest, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use axum::Json;
@@ -117,12 +116,8 @@ pub async fn callback(State(state): State<AppState>, Query(q): Query<CallbackQue
 ///
 /// The same path as the page, so an operator's rule on the callback covers the whole browser half of
 /// the flow. Public, like the GET, and authenticated by its `Origin` and what the form carries.
-pub async fn confirm(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    body: Result<Bytes, BytesRejection>,
-) -> Response {
-    match run_confirm(&state, &headers, body.ok().as_deref()).await {
+pub async fn confirm(State(state): State<AppState>, request: Request) -> Response {
+    match run_confirm(&state, request).await {
         Ok(ConfirmOutcome::Connected { slug }) => connected_page(&slug),
         Ok(ConfirmOutcome::ConnectedPending { slug, reason }) => {
             connected_pending_page(&slug, &reason)
@@ -313,11 +308,7 @@ fn is_from_own_origin(headers: &HeaderMap, public_base_url: &str) -> bool {
 ///    the transaction that writes the link.
 ///
 /// No cookie takes part: the website's reverse proxy forwards none.
-async fn run_confirm(
-    state: &AppState,
-    headers: &HeaderMap,
-    body: Option<&[u8]>,
-) -> Result<ConfirmOutcome, NotConfirmed> {
+async fn run_confirm(state: &AppState, request: Request) -> Result<ConfirmOutcome, NotConfirmed> {
     let refuse = |why: &'static str| {
         tracing::warn!(why, "slack link: answer refused");
         NotConfirmed::Refused
@@ -328,11 +319,14 @@ async fn run_confirm(
         .slack_link
         .as_ref()
         .ok_or_else(|| refuse("account linking is not configured on this instance"))?;
-    if !is_from_own_origin(headers, &cfg.public_base_url) {
+    if !is_from_own_origin(request.headers(), &cfg.public_base_url) {
         return Err(refuse("Origin is not PUBLIC_BASE_URL's"));
     }
-    let form: ConfirmForm = body
-        .and_then(|b| serde_urlencoded::from_bytes(b).ok())
+    // Read only now, so a post from anywhere else is refused without waiting for its body.
+    let form: ConfirmForm = Bytes::from_request(request, state)
+        .await
+        .ok()
+        .and_then(|b| serde_urlencoded::from_bytes(&b).ok())
         .ok_or_else(|| refuse("malformed form"))?;
     let pending = PendingLink::open(&cfg.vault_key, &form.pending)
         .ok_or_else(|| refuse("not a form this instance sealed"))?;

@@ -23,9 +23,9 @@
 # temper_services::MIGRATOR (so `_sqlx_migrations` is included). The complement is that set minus
 # every `table.column` declared in personal-data.toml.
 #
-# COUNT at `count_at`: 202 text/varchar columns; 20 declared in the sibling; `declared_count` declared here.
+# COUNT at `count_at`: 202 text/varchar columns; 19 declared in the sibling; `declared_count` declared here.
 count_at = "20261229000010"
-declared_count = 182
+declared_count = 183
 #
 # THERE IS NO `unadjudicated` CLASS. A class that means "we will decide later" is how a manifest
 # starts accumulating lines nobody reads. A new column is declared by the PR that adds it.
@@ -79,6 +79,7 @@ declared_count = 182
 "kb_subscription_deliveries.scope_reason"         = { disposition = "scan", note = "caller-supplied reason for a scope verdict" }
 "kb_connections.reach_affirmation"                = { disposition = "scan", note = "free-text rationale for binding a connection's reach" }
 "kb_erasure_retention_policies.basis"             = { disposition = "scan", note = "operator-typed legal basis for keeping a category" }
+"kb_slack_link_intents.slack_user_name"           = { disposition = "scan", note = "the display name the mention agent sent for the confirmation page, so a person's own name; deleted with the row by arm 8 and by the expiry sweep" }
 
 # ── content-addressed identities and digests ────────────────────────────────────────────────
 "kb_block_content.content_hash"                   = { disposition = "structural", note = "sha256" }
