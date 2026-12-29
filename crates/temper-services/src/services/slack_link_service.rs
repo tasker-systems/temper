@@ -128,7 +128,7 @@ impl SlackDisplayNames {
     }
 }
 
-/// A display name as one [`visible_line`] of at most [`MAX_DISPLAY_NAME_CHARS`].
+/// A display name as one [`visible_line`], at most 80 characters long.
 pub fn clean_display_name(raw: &str) -> Option<String> {
     visible_line(raw, MAX_DISPLAY_NAME_CHARS)
 }
