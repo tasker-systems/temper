@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { LinkState } from "../agent/lib/link.js";
 import type { MintOutcome } from "../agent/lib/mint.js";
+import { forgetNames } from "../agent/lib/names.js";
 
 /**
  * The dispatch fork in `onAppMention`: who gets a model turn, and who gets which sentence.
@@ -17,8 +18,8 @@ const { slackChannel, defineSlackRenderer, defaultSlackAuth, requestLinkState, r
     // The identity function in eve too; `lib/events.ts` builds its renderer with it at import.
     defineSlackRenderer: vi.fn((renderer: unknown) => renderer),
     defaultSlackAuth: vi.fn(),
-    requestLinkState: vi.fn<(p: string) => Promise<LinkState>>(),
-    requestMintedToken: vi.fn<(p: string) => Promise<MintOutcome>>(),
+    requestLinkState: vi.fn<(p: string, names?: unknown) => Promise<LinkState>>(),
+    requestMintedToken: vi.fn<(p: string, names?: unknown) => Promise<MintOutcome>>(),
   }));
 
 vi.mock("eve/channels/slack", () => ({ slackChannel, defineSlackRenderer, defaultSlackAuth }));
@@ -69,10 +70,11 @@ type AnyArgs = any;
  */
 async function mention(ctx: unknown) {
   const channel = (await import("../agent/channels/slack.js")).default as AnyArgs;
-  return channel.onAppMention(ctx as AnyArgs, {} as AnyArgs);
+  return channel.onAppMention(ctx as AnyArgs, { raw: { user_team: "T0PARTNER" } } as AnyArgs);
 }
 
 beforeEach(() => {
+  forgetNames();
   defaultSlackAuth.mockReturnValue(humanAuth());
   requestLinkState.mockReset();
   requestMintedToken.mockReset();
@@ -101,6 +103,30 @@ describe("onAppMention — the mint pre-flight", () => {
     // No ephemeral on the happy path: the model's answer is the reply, delivered by the
     // `content.completed` override.
     expect(ephemeralTexts(request)).toEqual([]);
+  });
+
+  // FAILS IF: either call stops carrying the names temper's confirmation page shows, or
+  // whether the user is from another workspace.
+  it("sends the user's and workspace's names with both calls", async () => {
+    requestLinkState.mockResolvedValue({ status: "linked", handle: "j-cole-taylor" });
+    requestMintedToken.mockResolvedValue(NOT_VAULTED);
+    const { ctx, request } = fakeCtx();
+    request.mockImplementation(async (operation) =>
+      operation === "auth.test"
+        ? { ok: true, team: "Acme", team_id: "T012AB3CD", url: "https://acme.slack.com/" }
+        : { ok: true, user: { profile: { display_name: "Dana" } } },
+    );
+
+    await mention(ctx);
+
+    const names = {
+      slack_user_name: "Dana",
+      slack_workspace_name: "Acme",
+      slack_workspace_host: "acme.slack.com",
+      slack_user_from_other_workspace: true,
+    };
+    expect(requestLinkState).toHaveBeenCalledWith(PRINCIPAL, names);
+    expect(requestMintedToken).toHaveBeenCalledWith(PRINCIPAL, names);
   });
 
   // FAILS IF: a not_vaulted user is DISPATCHED. That is the headline bug this fork exists to
@@ -200,7 +226,7 @@ describe("onAppMention — the mint pre-flight", () => {
 
     await mention(fakeCtx().ctx);
 
-    expect(requestMintedToken).toHaveBeenCalledWith(PRINCIPAL);
+    expect(requestMintedToken).toHaveBeenCalledWith(PRINCIPAL, {});
   });
 
   // FAILS IF: the unlinked arm starts minting. `link-state` already said there is no link, so

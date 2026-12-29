@@ -9,12 +9,18 @@
  * stashing the value in the PKCE cookie; `/auth/callback` calls it again before redirecting, so a
  * cookie written by an older build is not trusted to hold a checked value.
  *
+ * A path longer than `MAX_LENGTH` lands on `ARRIVAL` too: each sign-in in progress keeps its value in
+ * a cookie, and every request to the site carries those cookies.
+ *
  * The leading-character check and the parse are both required: the parse catches what a browser
  * would resolve off-site, and the normalised result is re-checked because dot-segment removal can
  * turn a harmless-looking path (`/.//host`) into a scheme-relative one.
  */
 
 import { ARRIVAL } from '$lib/first-view';
+
+/** The longest path honoured, in characters of its percent-encoded form, which is all ASCII. */
+const MAX_LENGTH = 1024;
 
 /** A same-origin path: one leading `/`, never followed by `/` or `\`. */
 const SITE_PATH = /^\/(?![/\\])/;
@@ -46,5 +52,5 @@ export function safeReturnTo(value: string | null | undefined, origin: string): 
 	}
 	if (parsed.origin !== new URL(origin).origin) return ARRIVAL;
 	const path = `${parsed.pathname}${parsed.search}${parsed.hash}`;
-	return SITE_PATH.test(path) ? path : ARRIVAL;
+	return path.length <= MAX_LENGTH && SITE_PATH.test(path) ? path : ARRIVAL;
 }

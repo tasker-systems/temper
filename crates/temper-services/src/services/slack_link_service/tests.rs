@@ -20,9 +20,15 @@ async fn link(pool: &PgPool, profile_id: Uuid, principal: &str) -> SlackLinkOutc
 
 #[sqlx::test(migrations = "../../migrations")]
 async fn consume_returns_the_verifier_and_principal_once(pool: PgPool) {
-    let nonce = create_intent(&pool, PRINCIPAL, "verifier-abc", Duration::from_secs(600))
-        .await
-        .unwrap();
+    let nonce = create_intent(
+        &pool,
+        PRINCIPAL,
+        &Default::default(),
+        "verifier-abc",
+        Duration::from_secs(600),
+    )
+    .await
+    .unwrap();
 
     let first = consume_intent(&pool, &nonce).await.unwrap().unwrap();
     assert_eq!(first.code_verifier, "verifier-abc");
@@ -32,20 +38,134 @@ async fn consume_returns_the_verifier_and_principal_once(pool: PgPool) {
 /// The single-use invariant. A replayed state must not resolve.
 #[sqlx::test(migrations = "../../migrations")]
 async fn a_second_consume_of_the_same_nonce_yields_none(pool: PgPool) {
-    let nonce = create_intent(&pool, PRINCIPAL, "verifier-abc", Duration::from_secs(600))
-        .await
-        .unwrap();
+    let nonce = create_intent(
+        &pool,
+        PRINCIPAL,
+        &Default::default(),
+        "verifier-abc",
+        Duration::from_secs(600),
+    )
+    .await
+    .unwrap();
 
     assert!(consume_intent(&pool, &nonce).await.unwrap().is_some());
     assert!(consume_intent(&pool, &nonce).await.unwrap().is_none());
 }
 
+/// The names go in with the intent and come out when it opens; any of them may be missing.
+#[sqlx::test(migrations = "../../migrations")]
+async fn an_intent_carries_its_display_names(pool: PgPool) {
+    let names = SlackDisplayNames {
+        user_name: Some("Dana".into()),
+        workspace_name: None,
+        workspace_host: Some("acme.slack.com".into()),
+        user_from_other_workspace: Some(true),
+    };
+    let nonce = create_intent(&pool, PRINCIPAL, &names, "v", Duration::from_secs(600))
+        .await
+        .unwrap();
+    let opened = consume_intent(&pool, &nonce).await.unwrap().unwrap();
+    assert_eq!(opened.names.user_name.as_deref(), Some("Dana"));
+    assert_eq!(opened.names.workspace_name, None);
+    assert_eq!(
+        opened.names.workspace_host.as_deref(),
+        Some("acme.slack.com")
+    );
+    assert_eq!(opened.names.user_from_other_workspace, Some(true));
+}
+
+/// An attempt is answered once, and only after it was opened.
+#[sqlx::test(migrations = "../../migrations")]
+async fn an_intent_settles_once_and_only_after_it_was_opened(pool: PgPool) {
+    let nonce = create_intent(
+        &pool,
+        PRINCIPAL,
+        &Default::default(),
+        "v",
+        Duration::from_secs(600),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        settle_intent(&pool, &nonce).await.unwrap(),
+        None,
+        "unopened"
+    );
+    assert!(consume_intent(&pool, &nonce).await.unwrap().is_some());
+    assert_eq!(
+        settle_intent(&pool, &nonce).await.unwrap().as_deref(),
+        Some(PRINCIPAL)
+    );
+    assert_eq!(settle_intent(&pool, &nonce).await.unwrap(), None, "twice");
+}
+
+/// Opening restarts the clock at `CONFIRM_TTL`: a link opened in its last seconds still leaves time
+/// to read the page, and one opened early does not wait longer than that.
+#[sqlx::test(migrations = "../../migrations")]
+async fn opening_an_intent_gives_the_page_its_own_expiry(pool: PgPool) {
+    for ttl in [5, 6000] {
+        let nonce = create_intent(
+            &pool,
+            PRINCIPAL,
+            &Default::default(),
+            "v",
+            Duration::from_secs(ttl),
+        )
+        .await
+        .unwrap();
+        consume_intent(&pool, &nonce).await.unwrap().unwrap();
+        let left: f64 = sqlx::query_scalar(
+            "SELECT extract(epoch FROM expires_at - now())::float8 \
+             FROM kb_slack_link_intents WHERE state_nonce = $1",
+        )
+        .bind(&nonce)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let confirm = CONFIRM_TTL.as_secs_f64();
+        assert!(left <= confirm && left > confirm - 60.0, "{ttl}: {left}");
+
+        sqlx::query("UPDATE kb_slack_link_intents SET expires_at = now() WHERE state_nonce = $1")
+            .bind(&nonce)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(settle_intent(&pool, &nonce).await.unwrap(), None);
+    }
+}
+
+/// A display name is somebody else's text on a page that asks for a decision, so nothing in it may
+/// be invisible, reorder what follows it, or crowd the page out.
+#[test]
+fn display_names_are_cleaned() {
+    let clean = |s: &str| {
+        SlackDisplayNames {
+            user_name: Some(s.to_string()),
+            ..Default::default()
+        }
+        .cleaned()
+        .user_name
+    };
+    assert_eq!(clean("  Dana\n\t Reed ").as_deref(), Some("Dana Reed"));
+    assert_eq!(clean("Da\u{202e}na\u{200b}\u{0}").as_deref(), Some("Dana"));
+    assert_eq!(clean("José 日本").as_deref(), Some("José 日本"));
+    assert_eq!(clean(" \u{200b} "), None);
+    assert_eq!(clean("\u{3164}\u{2800}\u{115f}"), None);
+    assert_eq!(clean(&"é".repeat(500)).unwrap().chars().count(), 80);
+}
+
 /// TTL. An expired intent is indistinguishable from an unknown one.
 #[sqlx::test(migrations = "../../migrations")]
 async fn an_expired_intent_yields_none(pool: PgPool) {
-    let nonce = create_intent(&pool, PRINCIPAL, "v", Duration::from_secs(0))
-        .await
-        .unwrap();
+    let nonce = create_intent(
+        &pool,
+        PRINCIPAL,
+        &Default::default(),
+        "v",
+        Duration::from_secs(0),
+    )
+    .await
+    .unwrap();
     // ttl=0 => expires_at == now(); the `expires_at > now()` predicate excludes it.
     assert!(consume_intent(&pool, &nonce).await.unwrap().is_none());
 }
@@ -60,12 +180,24 @@ async fn an_unknown_nonce_yields_none(pool: PgPool) {
 
 #[sqlx::test(migrations = "../../migrations")]
 async fn nonces_are_unique_across_intents(pool: PgPool) {
-    let a = create_intent(&pool, PRINCIPAL, "v", Duration::from_secs(600))
-        .await
-        .unwrap();
-    let b = create_intent(&pool, PRINCIPAL, "v", Duration::from_secs(600))
-        .await
-        .unwrap();
+    let a = create_intent(
+        &pool,
+        PRINCIPAL,
+        &Default::default(),
+        "v",
+        Duration::from_secs(600),
+    )
+    .await
+    .unwrap();
+    let b = create_intent(
+        &pool,
+        PRINCIPAL,
+        &Default::default(),
+        "v",
+        Duration::from_secs(600),
+    )
+    .await
+    .unwrap();
     assert_ne!(a, b);
 }
 

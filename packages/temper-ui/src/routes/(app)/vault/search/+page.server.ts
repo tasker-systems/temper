@@ -1,3 +1,4 @@
+import { requireToken } from '$lib/server/account';
 import { ApiError, apiGet } from '$lib/server/api';
 import type { ResourceListResponse } from '$lib/types';
 import { doorParams } from '$lib/vault-filters';
@@ -7,6 +8,7 @@ import type { PageServerLoad } from './$types';
 const DEFAULT_LIMIT = 50;
 
 export const load: PageServerLoad = async ({ url, locals }) => {
+	const accessToken = requireToken(locals, url);
 	const q = url.searchParams.get('q') ?? '';
 	// `doorParams`: an empty/whitespace-only filter param is dropped rather than forwarded, so
 	// the door and `parseFilters` agree about what is narrowing the set.
@@ -27,10 +29,7 @@ export const load: PageServerLoad = async ({ url, locals }) => {
 	let list: VaultList | null = null;
 	let loadError: string | null = null;
 	try {
-		const resources = await apiGet<ResourceListResponse>(
-			`/api/resources?${params}`,
-			locals.accessToken!,
-		);
+		const resources = await apiGet<ResourceListResponse>(`/api/resources?${params}`, accessToken);
 		list = toVaultList(resources);
 	} catch (err) {
 		loadError = searchFailureMessage(err instanceof ApiError ? err.status : null);

@@ -931,7 +931,7 @@ fn remove_admin_files(skill_dir: &Path, shipped: &[&str]) -> Result<Vec<String>>
 /// made by an earlier release is recognized as ours to retract. Editing `admin.md` fails
 /// `the_current_admin_revision_is_in_its_table` until its new hash is added here. Recompute a
 /// path's history with `git log --follow --name-only` and `git show <commit>:<path> | shasum -a 256`.
-const ADMIN_SHIPPED_REVISIONS: [&str; 17] = [
+const ADMIN_SHIPPED_REVISIONS: [&str; 18] = [
     "08954f96db388ac317a13874ba5bb83cddfc51c7fbae3cef5cb3b19b16772eaf",
     "0a71ed54922fc066678e2257d2f1d70d84b6b85a587954a2f1e453d2da743226",
     "1073ee05358c78b3f19b7adb62e1f5d808d8420ee870c698d98b26d0cf1c6d31",
@@ -945,6 +945,7 @@ const ADMIN_SHIPPED_REVISIONS: [&str; 17] = [
     "618cc78cc60ec8c5dd89b41bb150f78dc2749fe67dd57f23cc55a05b443b499c",
     "6c052656c1371c210607d53513c2500f0db838c5cee332da44379f612f90a51e",
     "71553a12e9f42b55d11e6672fea86fba75c97ba05fd0025a41fd882b66b0214b",
+    "bc989f03cf1c7865f546c7d54ea137278dec05ef975c656fadc627344de271d5",
     "d48ca0e83b611153ad9be970d4231c0afd3c890242b3a984869dd5f059b86f24",
     "ea83382bad6770ee03a1dc0bf4071227d0cd0e0690bc5c862ce5d7539ab87e91",
     "f7518d65d12d434604a7d72275cb2de2371bfaeb76d0cd7034b3cb85fb57613b",

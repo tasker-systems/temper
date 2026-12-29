@@ -891,3 +891,98 @@ async fn a_failed_machine_read_refuses_as_internal_never_human(pool: PgPool) {
         "got {err:?}"
     );
 }
+
+/// A human access token as temper's own authorization server mints it: with `email_verified` at a
+/// sign-in, and without the claim on a refresh (temper-cloud's `mintAccessToken`).
+fn as_minted(sub: &str, email: &str, email_verified: Option<bool>) -> RawJwtClaims {
+    let mut claims = serde_json::json!({ "sub": sub, "email": email, "exp": 9999, "iat": 1111 });
+    if let Some(verified) = email_verified {
+        claims["email_verified"] = verified.into();
+    }
+    serde_json::from_value(claims).expect("the token's claims decode")
+}
+
+/// The one auth link of `sub`: its profile, stored address and verified flag.
+async fn stored_link(pool: &PgPool, sub: &str) -> (uuid::Uuid, Option<String>, bool) {
+    sqlx::query_as(
+        "SELECT profile_id, email, email_verified FROM kb_profile_auth_links \
+          WHERE auth_provider = 'test-provider' AND auth_provider_user_id = $1",
+    )
+    .bind(sub)
+    .fetch_one(pool)
+    .await
+    .expect("read the link")
+}
+
+/// FAILS IF a refreshed token, which carries the address its session signed in with, writes that
+/// address over a newer one, or un-verifies the stored address. The sign-in that moves the address
+/// first is the control: it does write.
+#[sqlx::test(migrator = "crate::MIGRATOR")]
+async fn a_refreshed_token_leaves_the_stored_email_and_its_verification_alone(pool: PgPool) {
+    let state = state(pool.clone());
+    let profile = seed_linked_human(&pool, "sub-1", "old@example.test").await;
+
+    authenticate_token(
+        &state,
+        &as_minted("sub-1", "new@example.test", Some(true)),
+        "tok",
+    )
+    .await
+    .expect("a sign-in with the new address");
+    let current = (profile, Some("new@example.test".to_string()), true);
+    assert_eq!(stored_link(&pool, "sub-1").await, current);
+
+    for address in ["old@example.test", "new@example.test"] {
+        let authed = authenticate_token(&state, &as_minted("sub-1", address, None), "tok")
+            .await
+            .expect("a refreshed token still authenticates its person");
+        assert_eq!(authed.profile.id, profile);
+        assert_eq!(stored_link(&pool, "sub-1").await, current, "{address}");
+    }
+
+    // The authorization server's own resolve on a refresh, which sends the flag as null.
+    let resolved =
+        resolve_federated_human(&pool, "test-provider", "sub-1", "old@example.test", None)
+            .await
+            .expect("resolve");
+    assert_eq!(resolved.id, profile);
+    assert_eq!(stored_link(&pool, "sub-1").await, current);
+}
+
+/// FAILS IF a refreshed token whose subject has no link yet reaches the profile that holds its
+/// address, through either door. The same subject's sign-in is the control: it does match.
+#[sqlx::test(migrator = "crate::MIGRATOR")]
+async fn a_refreshed_token_never_matches_a_profile_by_email(pool: PgPool) {
+    let state = state(pool.clone());
+    let holder = seed_linked_human(&pool, "sub-holder", "shared@example.test").await;
+
+    let refreshed = authenticate_token(
+        &state,
+        &as_minted("sub-token", "shared@example.test", None),
+        "tok",
+    )
+    .await
+    .expect("authenticates as its own person");
+    assert_ne!(refreshed.profile.id, holder);
+    assert!(!stored_link(&pool, "sub-token").await.2);
+
+    let resolved = resolve_federated_human(
+        &pool,
+        "test-provider",
+        "sub-resolve",
+        "shared@example.test",
+        None,
+    )
+    .await
+    .expect("resolve");
+    assert_ne!(resolved.id, holder);
+
+    let signed_in = authenticate_token(
+        &state,
+        &as_minted("sub-sign-in", "shared@example.test", Some(true)),
+        "tok",
+    )
+    .await
+    .expect("a first sign-in");
+    assert_eq!(signed_in.profile.id, holder);
+}

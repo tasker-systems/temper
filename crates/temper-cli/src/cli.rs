@@ -2608,7 +2608,9 @@ pub enum AdminSamlAction {
         no_interactive: bool,
         #[arg(long)]
         instance_url: Option<String>,
-        /// API origin the AS calls for reconcile (defaults to --instance-url).
+        /// The API's own origin, which the AS calls for reconcile and principal resolve. Give it
+        /// whenever the website answers at --instance-url, because the website does not forward
+        /// those calls (defaults to --instance-url).
         #[arg(long)]
         api_origin: Option<String>,
         #[arg(long)]
@@ -2740,8 +2742,9 @@ pub enum AdminOidcAction {
         connector_key: String,
     },
     /// Print every non-secret setting for an instance on temper's own authorization server with
-    /// an OpenID Connect upstream, derived from one base URL: the API, UI and steward projects and
-    /// the connector row. Secrets are listed by name only. Refuses, naming the setting, a set the
+    /// an OpenID Connect upstream, derived from one base URL and the API's own origin: the
+    /// connector row, to be written before the API is promoted, then the API, UI and steward
+    /// projects. Secrets are listed by name only. Refuses, naming the setting, a set the
     /// deployment would refuse. Needs no sign-in and changes nothing. Prints `NAME=value` text
     /// whatever `--format` says.
     RenderEnv {
@@ -2756,6 +2759,10 @@ pub struct AdminOidcRenderEnvArgs {
     /// The instance's issuer, exactly as its tokens will carry `iss` (a trailing slash is kept).
     #[arg(long)]
     pub base_url: String,
+    /// The API's own origin, which INTERNAL_RESOLVE_URL is built on. When the website answers at
+    /// the base URL this is a different host: the value of the website's API_BASE_URL.
+    #[arg(long)]
+    pub api_origin: String,
     /// The UI's origin, when it is not the base URL (no trailing slash).
     #[arg(long)]
     pub app_url: Option<String>,

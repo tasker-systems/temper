@@ -71,6 +71,11 @@ subscriptions declared, Slack has nothing to verify and the app is created clean
    (`xoxb-…`).
 2. **Basic Information** → *App Credentials* → copy the **Signing Secret**.
 
+The `users:read` scope is optional. It lets the page where people confirm their connection show
+their Slack name, and lets the agent read which workspace they belong to; without it that page shows
+only the account's ID, and may say their workspace is not known. An app installed without it needs a
+**reinstall** after the scope is added.
+
 ### 4. Set the environment variables and redeploy
 
 ```bash
@@ -129,7 +134,7 @@ Invite the bot to a channel (`/invite @temper`) and mention it:
 > **@temper** hello
 
 It should reply with an **ephemeral** message (visible only to you) carrying a one-time connect
-link. Open it, complete the sign-in, then mention `@temper` again: the second reply should say
+link. Open it, complete the sign-in, check the two accounts on the page and press **Connect**, then mention `@temper` again: the second reply should say
 you're connected, **not** offer another link. That pair — challenge, then acknowledgement — is the
 acceptance. A second challenge after a successful link means the link-state lookup is not finding
 your row.

@@ -23,9 +23,9 @@
 # temper_services::MIGRATOR (so `_sqlx_migrations` is included). The complement is that set minus
 # every `table.column` declared in personal-data.toml.
 #
-# COUNT at `count_at`: 199 text/varchar columns; 19 declared in the sibling; `declared_count` declared here.
-count_at = "20261222000020"
-declared_count = 180
+# COUNT at `count_at`: 202 text/varchar columns; 19 declared in the sibling; `declared_count` declared here.
+count_at = "20261229000020"
+declared_count = 183
 #
 # THERE IS NO `unadjudicated` CLASS. A class that means "we will decide later" is how a manifest
 # starts accumulating lines nobody reads. A new column is declared by the PR that adds it.
@@ -230,6 +230,9 @@ declared_count = 180
 "kb_team_invitations.token"                       = { disposition = "credential", note = "invitation locator, plaintext, 7-day expiry; redeems only for the invitee's verified account, which reads it back from GET /api/invitations/mine" }
 
 # ── out of scope, each with its reason ──────────────────────────────────────────────────────
+"kb_slack_link_intents.slack_user_name"           = { disposition = "out-of-scope", note = "a person's own display name, held for the confirmation page and too short-lived to sweep; deleted with the row at its answer, by a disconnect or by the expiry sweep, and by arm 8 when the subject holds the account's link or grant" }
+"kb_slack_link_intents.slack_workspace_name"      = { disposition = "out-of-scope", note = "the workspace's own name, not the subject's words; deleted with the row, as slack_user_name is" }
+"kb_slack_link_intents.slack_workspace_host"      = { disposition = "out-of-scope", note = "the workspace's Slack hostname; deleted with the row, as slack_user_name is" }
 "kb_saml_idp.idp_cert"                            = { disposition = "out-of-scope", note = "a public X.509 certificate: not secret, not personal" }
 "kb_saml_idp.idp_cert_secondary"                  = { disposition = "out-of-scope", note = "a public X.509 certificate during rollover" }
 "kb_saml_group_mappings.group_value"              = { disposition = "out-of-scope", note = "IdP group names, admin-configured org structure" }

@@ -3,12 +3,12 @@
  *
  * A GET shows a sign-out button and signs nobody out, so a cross-site link, image or prefetch
  * cannot end a session. The POST runs behind the UI's origin guard (`hooks.server.ts`, see
- * `$lib/server/csrf`). It clears the session cookie whatever else happens, asks the provider to
- * end the session's refresh chain when the provider advertises that (`endRefreshChain`), and
- * hands the page the provider's RP-initiated logout address to continue to, which brings the
- * browser back to APP_URL — that address must be registered with the provider as a post-logout
- * redirect (`AS_POST_LOGOUT_REDIRECTS` on temper's own authorization server, Allowed Logout URLs
- * on Auth0).
+ * `$lib/server/csrf`). It signs the browser out whatever else happens (`signOut`), stops this
+ * instance reusing a refresh of the session (`forgetRefreshes`), asks the provider to end the
+ * session's refresh chain when the provider advertises that (`endRefreshChain`), and hands the page
+ * the provider's RP-initiated logout address to continue to, which brings the browser back to
+ * APP_URL — that address must be registered with the provider as a post-logout redirect
+ * (`AS_POST_LOGOUT_REDIRECTS` on temper's own authorization server, Allowed Logout URLs on Auth0).
  *
  * Everything sign-out asks of the provider, discovery included, shares one budget,
  * `PROVIDER_BUDGET_MS`, so a provider that never answers cannot hold the response — and with it
@@ -20,7 +20,8 @@
  */
 
 import { APP_BASE_URL, endRefreshChain, logoutUrl } from '$lib/server/oidc';
-import { clearSession, readSession } from '$lib/server/session';
+import { readSession, signOut } from '$lib/server/session';
+import { forgetRefreshes } from '$lib/server/session-refresh';
 import type { Actions, PageServerLoad } from './$types';
 
 /** The longest sign-out waits on the provider, all of its calls together. */
@@ -51,12 +52,16 @@ export const load: PageServerLoad = async () => ({});
 export const actions: Actions = {
 	default: async ({ cookies }) => {
 		const session = await readSession(cookies);
-		clearSession(cookies);
+		signOut(cookies, session);
+		const refreshToken = session?.refreshToken ?? null;
+		if (refreshToken) forgetRefreshes(refreshToken);
 		const budget = providerBudget();
 		try {
-			return { continueTo: await askProvider(session?.refreshToken ?? null, budget) };
+			return { continueTo: await askProvider(refreshToken, budget) };
 		} finally {
 			budget.close();
+			// Again, for a refresh that began before the provider had ended the chain.
+			if (refreshToken) forgetRefreshes(refreshToken);
 		}
 	},
 };

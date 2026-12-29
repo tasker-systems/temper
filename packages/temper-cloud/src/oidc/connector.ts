@@ -1,6 +1,7 @@
 // The active upstream OpenID Connect sign-in connector, read from `kb_oidc_idp`. The row is written
 // only through the operator door (`/api/admin/oidc/connectors`); this module only reads it.
 import type { NeonClient } from "../db.js";
+import { hasSurroundingWhitespace, optionalEnv } from "../oauth/env.js";
 
 /** The `kb_oidc_idp` columns sign-in reads. */
 export interface OidcConnector {
@@ -45,19 +46,23 @@ export interface ServableConnector {
  * Its `provider_tag` must equal this deployment's `AUTH_PROVIDER_NAME`, the provider label
  * temper-api resolves subjects under. A connector whose subjects would resolve under another
  * label would sign members in as new, empty principals, so it is refused rather than served. An
- * unset `AUTH_PROVIDER_NAME` is refused too: there is no default to fall back on.
+ * unset `AUTH_PROVIDER_NAME` is refused too: there is no default to fall back on. So is one written
+ * with surrounding whitespace, because temper-api resolves subjects under the value as written.
  */
 export function servableConnector(
   connector: OidcConnector,
 ): { servable: ServableConnector } | { refused: string } {
-  const provider = process.env.AUTH_PROVIDER_NAME?.trim();
+  if (hasSurroundingWhitespace("AUTH_PROVIDER_NAME")) {
+    return { refused: "AUTH_PROVIDER_NAME has surrounding whitespace" };
+  }
+  const provider = optionalEnv("AUTH_PROVIDER_NAME");
   if (!provider) {
     return { refused: "AUTH_PROVIDER_NAME is not set" };
   }
   if (provider !== connector.provider_tag) {
     return { refused: "the connector's provider_tag differs from AUTH_PROVIDER_NAME" };
   }
-  const clientSecret = process.env[CLIENT_SECRET_ENV];
+  const clientSecret = optionalEnv(CLIENT_SECRET_ENV);
   if (!clientSecret) {
     return { refused: `${CLIENT_SECRET_ENV} is not set` };
   }

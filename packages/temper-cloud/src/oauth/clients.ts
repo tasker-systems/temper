@@ -9,19 +9,21 @@
  * may use.
  */
 
+import { optionalEnv } from "./env.js";
+
 /** Maps a registered client_id to its allowlisted redirect_uris. */
 export interface ClientRegistry {
   [clientId: string]: string[];
 }
 
 /**
- * Parses `AS_CLIENTS` (JSON `Record<string, string[]>`) into a `ClientRegistry`. Unset or an empty
- * string deny-alls (returns `{}`, so every `isRedirectUriAllowed` check fails closed). Throws if
+ * Parses `AS_CLIENTS` (JSON `Record<string, string[]>`) into a `ClientRegistry`. Unset, empty
+ * or only whitespace deny-alls (returns `{}`, so every `isRedirectUriAllowed` check fails closed). Throws if
  * the value is set but isn't valid JSON, or isn't an object mapping client ids to string arrays --
  * a malformed allowlist should fail loudly at startup, not silently deny (or worse, silently allow).
  */
 export function loadClientRegistry(): ClientRegistry {
-  const raw = process.env.AS_CLIENTS;
+  const raw = optionalEnv("AS_CLIENTS");
   if (!raw) {
     return {};
   }
@@ -43,6 +45,23 @@ export function loadClientRegistry(): ClientRegistry {
   }
 
   return parsed as ClientRegistry;
+}
+
+/**
+ * The client id remote MCP connectors sign in with: `MCP_CLIENT_ID`, when `AS_CLIENTS` registers it.
+ * `undefined` when it is unset, when `AS_CLIENTS` does not register it, and when `AS_CLIENTS` cannot
+ * be read: no sign-in can then be told to be a remote connector's, or not to be.
+ */
+export function sharedMcpClientId(): string | undefined {
+  const clientId = optionalEnv("MCP_CLIENT_ID");
+  if (!clientId) {
+    return undefined;
+  }
+  try {
+    return Object.hasOwn(loadClientRegistry(), clientId) ? clientId : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**

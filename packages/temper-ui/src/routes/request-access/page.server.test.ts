@@ -23,7 +23,7 @@ vi.mock('$lib/server/api', () => ({
 	apiDelete: vi.fn(),
 }));
 
-const { load } = await import('./+page.server');
+const { actions, load } = await import('./+page.server');
 
 const SETTINGS = {
 	terms_version: 'v1',
@@ -36,7 +36,9 @@ const run = () =>
 		locals: {
 			user: { sub: 'user-1' },
 			accessToken: 'tok',
+			profile: { id: 'p1' },
 			entitlements: {},
+			signInProblem: null,
 		},
 		url: new URL('https://temperkb.io/request-access'),
 	});
@@ -82,5 +84,18 @@ describe('the settings read — the endpoint declares 200 and 401, so any failur
 		});
 
 		await expect(run()).rejects.toThrow('settings door down');
+	});
+});
+
+describe('submitting while the sign-in cannot be confirmed', () => {
+	it('hands the message back instead of losing it to a redirect', async () => {
+		const form = new FormData();
+		form.set('message', 'please let me in');
+		const event = {
+			request: new Request('https://temperkb.io/request-access', { method: 'POST', body: form }),
+			locals: { accessToken: null, signInProblem: 'unavailable' },
+		};
+		const result = await (actions.submit as (e: unknown) => Promise<unknown>)(event);
+		expect(result).toMatchObject({ status: 503, data: { message: 'please let me in' } });
 	});
 });

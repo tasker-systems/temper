@@ -28,7 +28,7 @@ const AT_REFRESH_SKEW: Duration = Duration::minutes(5);
 
 /// Fallback access-token lifetime when the IdP omits `expires_in`. Mirrors temper-client's
 /// refresh default; Auth0 always sends one, so this only guards a spec-legal omission.
-const DEFAULT_AT_TTL_SECS: u64 = 3600;
+pub(crate) const DEFAULT_AT_TTL_SECS: u64 = 3600;
 
 /// Ceiling on a provider-supplied `expires_in`, in seconds (24h). A CLAMP, not a validation.
 ///
@@ -368,8 +368,8 @@ async fn stamp_fingerprint(
     Ok(())
 }
 
-/// Seal a freshly obtained grant for its principal. Called at T2's callback seam once the
-/// directory row is written.
+/// Seal a freshly obtained grant for its principal. Called when a person confirms a link,
+/// once the directory row is written.
 ///
 /// Upsert on the principal: re-linking (a fresh consent) replaces the stored grant with the new
 /// one and **clears any prior revocation** — a new consent is a new, working grant, so a user who
@@ -377,10 +377,10 @@ async fn stamp_fingerprint(
 /// profile (T2's guarantee), so `profile_id` is re-stamped defensively but does not move.
 ///
 /// The overwritten refresh token's plaintext is gone after this write, so nothing can revoke it
-/// later. The link callback calls `slack_disconnect_service::revoke_superseded_grant` first, which
+/// later. `slack_link_complete_service` calls `slack_disconnect_service::revoke_superseded_grant` first, which
 /// revokes it in AS mode and deliberately leaves it in ExternalIdp mode (see that function).
 ///
-/// **Takes `&mut PgConnection`, not a pool, so the callback can run this in the SAME transaction
+/// **Takes `&mut PgConnection`, not a pool, so the confirmation can run this in the SAME transaction
 /// as [`slack_link_service::link_slack_principal`].** These two writes used to be independent
 /// autocommits, and the gap between them was not benign: process death after the directory row
 /// committed and before the vault row did left the user LINKED with a refresh token that existed
@@ -628,7 +628,7 @@ pub async fn mint_access_token(
             // could never revoke it. Kept, a config fix heals every user at once, and disconnect
             // still revokes before it deletes. The cost is that a truly dead RT is re-presented to
             // the IdP on each mention, which is harmless.
-            // A re-link overwrites the row (`store_grant` upserts); in AS mode the callback first
+            // A re-link overwrites the row (`store_grant` upserts); in AS mode the confirmation first
             // revokes the RT it overwrites (`slack_disconnect_service::revoke_superseded_grant`).
             tx.commit().await?;
             return Ok(MintOutcome::Refused(LinkRefusal::NotVaulted));

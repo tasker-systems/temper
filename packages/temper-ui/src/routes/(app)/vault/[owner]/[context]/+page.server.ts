@@ -1,4 +1,5 @@
 import { error } from '@sveltejs/kit';
+import { requireToken } from '$lib/server/account';
 import { ApiError, apiGet } from '$lib/server/api';
 import { bounded } from '$lib/server/bounded';
 import type { ContextRow, ResourceListResponse } from '$lib/types';
@@ -11,6 +12,7 @@ import type { PageServerLoad } from './$types';
 const DEFAULT_LIMIT = 50;
 
 export const load: PageServerLoad = async ({ locals, url, params: routeParams, parent }) => {
+	const accessToken = requireToken(locals, url);
 	// The whole query string rides through to the door, except `context_ref`, which this route
 	// pins from its own path — the browser mounts with the Context select suppressed to match.
 	// `doorParams`: an empty/whitespace-only filter param is dropped rather than forwarded, so
@@ -20,7 +22,7 @@ export const load: PageServerLoad = async ({ locals, url, params: routeParams, p
 	if (!params.has('limit')) params.set('limit', String(DEFAULT_LIMIT));
 	const resources = await apiGet<ResourceListResponse>(
 		`/api/resources?${params}`,
-		locals.accessToken!,
+		accessToken,
 	).catch((err: unknown) => {
 		if (err instanceof ApiError && (err.status === 404 || err.status === 403)) {
 			throw error(404, PLACE_NOT_AVAILABLE);
@@ -40,7 +42,7 @@ export const load: PageServerLoad = async ({ locals, url, params: routeParams, p
 	);
 	const shapes = context
 		? bounded(
-				apiGet<ShapeView[]>(`/api/contexts/${context.id}/shapes`, locals.accessToken!),
+				apiGet<ShapeView[]>(`/api/contexts/${context.id}/shapes`, accessToken),
 				'governed families',
 			)
 		: null;
@@ -49,7 +51,7 @@ export const load: PageServerLoad = async ({ locals, url, params: routeParams, p
 	// Only the route, never a team: the read names neither. A read that fails or is not asked
 	// answers `null`, and `null` renders no marker — the marker claims nothing it was not told.
 	const reach: Promise<ReachVia | null> | null = context
-		? apiGet<ContextRow>(`/api/contexts/${context.id}`, locals.accessToken!).then(
+		? apiGet<ContextRow>(`/api/contexts/${context.id}`, accessToken).then(
 				(c) => c.reach?.via ?? null,
 				() => null,
 			)
