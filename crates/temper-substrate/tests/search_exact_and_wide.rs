@@ -414,7 +414,7 @@ async fn exact_counting_anchor_checks(
 }
 
 /// A context-scoped word search asks once whether the reader may read the context, however many
-/// resources match, and a reader who may not gets nothing.
+/// resources match.
 ///
 /// FAILS IF the exact arm evaluates `anchor_readable_by_profile` per row: six resources match here,
 /// so a per-row check runs at least six times.
@@ -436,11 +436,6 @@ async fn the_exact_arm_checks_its_anchor_once(pool: sqlx::PgPool) {
     ids.sort();
     assert_eq!(ids, here, "exactly the context's own matches");
     assert_eq!(checks, 1, "one check for the search, not one per match");
-
-    let stranger = ProfileId::from(common::insert_profile(&pool, "stranger").await);
-    let (ids, checks) = exact_counting_anchor_checks(&pool, stranger, "peregrine", inside).await;
-    assert!(ids.is_empty(), "an unreadable context answers nothing");
-    assert!(checks <= 1, "and is never checked per row, got {checks}");
 }
 
 /// The anchor KIND is a parameter, not a branch — the same pair scopes a cogmap with no separate

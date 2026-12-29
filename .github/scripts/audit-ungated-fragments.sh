@@ -371,7 +371,8 @@ PREFIX='__temper_ungated_'
 # SQL-file set grows by one; the function-NAME set and the Rust half do not move.
 #   VERDICT: unchanged. `p_visible_ids` is still the only resource gate. The anchor guard is the same
 #     call with the same COALESCE(..., false), read through a subquery that names no column, so a NULL
-#     or unreadable anchor still admits nothing.
+#     reader, a NULL or unknown anchor kind, or an unreadable anchor still admits nothing. A NULL
+#     anchor id is still unscoped, over `p_visible_ids` alone.
 #   EMITTER: unchanged.
 #   RESIDUE: unchanged and accepted.
 read -r -d '' SQL_BASELINE <<'EOF' || true
