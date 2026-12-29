@@ -218,8 +218,9 @@ pub fn parse_auth_config(
 
             // BYTE-EXACT, deliberately — do NOT normalize trailing slashes here.
             //
-            // The AS mints `iss` from the RAW `AS_ISSUER` (`mint.ts`: `setIssuer(requireEnv(
-            // "AS_ISSUER"))`, no trimming), and we hand the RAW `AUTH_ISSUER` to
+            // The AS mints `iss` from `AS_ISSUER` as written (`mint.ts`: `setIssuer(requireEnv(
+            // "AS_ISSUER"))`, which trims surrounding whitespace as `get` does here and never a
+            // slash), and we hand `AUTH_ISSUER`, read the same way, to
             // `Validation::set_issuer`, which matches by exact string membership. So
             // `AS_ISSUER=https://x/` with `AUTH_ISSUER=https://x` is NOT a harmless cosmetic
             // difference: it would boot green and then reject every token the AS ever mints.
