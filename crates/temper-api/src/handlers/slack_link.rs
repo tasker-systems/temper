@@ -116,7 +116,7 @@ pub async fn callback(State(state): State<AppState>, Query(q): Query<CallbackQue
 /// `POST /api/auth/slack/callback` — the person's answer on the confirmation page.
 ///
 /// The same path as the page, so an operator's rule on the callback covers the whole browser half of
-/// the flow. Public, like the GET, and authenticated by what the form carries; see [`run_confirm`].
+/// the flow. Public, like the GET, and authenticated by its `Origin` and what the form carries.
 pub async fn confirm(
     State(state): State<AppState>,
     headers: HeaderMap,
