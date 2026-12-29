@@ -18,9 +18,10 @@ discovery document must name that same issuer. Discovery and the code exchange n
 redirect. The `id_token`'s `sub` passes through unchanged and an email is required. The
 callback then resolves the principal and issues the authorization code exactly as the SAML ACS does.
 
-Both OIDC routes answer 503 unless the deployment's `AUTH_PROVIDER_NAME` equals the connector's
-provider tag and `AS_OIDC_CLIENT_SECRET` holds the upstream client secret. A rejected `id_token`, an
-upstream error, or an unknown, expired or already-bound relay state answers 400 and binds no code.
+Neither OIDC route serves a sign-in unless the deployment's `AUTH_PROVIDER_NAME` equals the
+connector's provider tag and `AS_OIDC_CLIENT_SECRET` holds the upstream client secret. That, a
+rejected `id_token`, an upstream error, or an unknown, expired or already-bound relay state binds no
+code. The entry `oidc-sign-in-failures-are-answered` says how each is answered.
 
 Migration 20261222000020 adds the nullable `kb_oauth_flow.upstream_nonce` and
 `kb_oauth_flow.upstream_code_verifier` columns, cleared when a flow's code is bound, and the

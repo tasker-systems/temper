@@ -708,3 +708,30 @@ describe('an unverifiable description write is not attempted', () => {
 		expect(apiPatch).not.toHaveBeenCalled();
 	});
 });
+
+describe('acting without a usable sign-in', () => {
+	it.each([
+		['the sign-in could not be renewed', 'unavailable', { status: 503 }],
+		[
+			'the session is over',
+			null,
+			{ status: 303, location: '/auth/login?returnTo=%2Fvault%2Fr%2Fr1' },
+		],
+	])('answers as the page does and sends nothing when %s', async (_why, signInProblem, answer) => {
+		apiPatch.mockClear();
+		for (const [action, fields] of [
+			[actions.changeState, { field: 'temper-stage', value: 'done' }],
+			[actions.changeDescription, { name: 'note', value: 'x' }],
+			[actions.attachDescription, { name: 'note', value: 'x' }],
+		] as const) {
+			const acted = (action as (e: unknown) => Promise<unknown>)({
+				locals: { user: null, accessToken: null, signInProblem },
+				params: { ident: 'r1' },
+				url: new URL('https://app.test/vault/r/r1'),
+				request: { formData: async () => new Map(Object.entries(fields)) },
+			});
+			await expect(acted).rejects.toMatchObject(answer);
+		}
+		expect(apiPatch).not.toHaveBeenCalled();
+	});
+});

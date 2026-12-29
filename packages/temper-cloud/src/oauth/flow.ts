@@ -83,10 +83,13 @@ export interface BindCodeToFlowResult {
   oauthState: string;
 }
 
+/** There is no pending flow to bind, as opposed to the store failing to answer. */
+export class NoPendingFlow extends Error {}
+
 /**
  * Atomically binds a freshly-minted one-time authorization code to a pending
  * flow (found by `relayState`), moving it from `args.pendingStatus` to
- * `code_issued` and clearing any upstream nonce and verifier it held. Throws if
+ * `code_issued` and clearing any upstream nonce and verifier it held. Throws `NoPendingFlow` if
  * there is no matching pending flow (unknown relay_state, a flow awaiting the
  * other upstream, the flow was already bound, or the pending flow's
  * `expires_at` has already passed).
@@ -111,7 +114,7 @@ export async function bindCodeToFlow(
   `;
   const row = rows[0] as { redirect_uri: string; oauth_state: string } | undefined;
   if (!row) {
-    throw new Error("no pending OAuth flow for relay_state (unknown or already bound)");
+    throw new NoPendingFlow("no pending OAuth flow for relay_state (unknown or already bound)");
   }
   return { redirectUri: row.redirect_uri, oauthState: row.oauth_state };
 }

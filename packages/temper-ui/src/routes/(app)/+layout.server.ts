@@ -2,7 +2,8 @@
  * Server load for the authenticated `(app)` layout group.
  *
  * Two-step gate:
- *   1. No session → /auth/login?returnTo=<current-path>
+ *   1. `requireAccount`: no session → /auth/login?returnTo=<current-path>, and a session
+ *      that could not be confirmed → an error page with a way to try again
  *   2. Session exists but `entitlements.system_access === false`
  *      → /request-access (where the user submits a join request)
  *
@@ -11,6 +12,7 @@
  */
 
 import { redirect } from '@sveltejs/kit';
+import { requireAccount } from '$lib/server/account';
 import { apiGet } from '$lib/server/api';
 import { listTeams } from '$lib/server/graph-reads';
 import { decodePreference, THEME_COOKIE } from '$lib/theme';
@@ -18,18 +20,9 @@ import type { ContextRowWithCounts, PublicSystemSettings, TeamRow } from '$lib/t
 import type { LayoutServerLoad } from './$types';
 
 export const load: LayoutServerLoad = async ({ cookies, locals, url }) => {
-	if (!locals.user || !locals.accessToken) {
-		const returnTo = encodeURIComponent(url.pathname + url.search);
-		throw redirect(303, `/auth/login?returnTo=${returnTo}`);
-	}
+	const { user, accessToken, profile, entitlements } = requireAccount(locals, url);
 
-	if (!locals.profile || !locals.entitlements) {
-		// Auth succeeded but the API call to /api/profile failed in
-		// hooks.server.ts. Treat as a transient failure and bounce to login.
-		throw redirect(303, '/auth/login');
-	}
-
-	if (!locals.entitlements.system_access) {
+	if (!entitlements.system_access) {
 		throw redirect(303, '/request-access');
 	}
 
@@ -51,15 +44,15 @@ export const load: LayoutServerLoad = async ({ cookies, locals, url }) => {
 	// A failed teams read therefore degrades labels and drops empty groups; it
 	// can never drop a place.
 	const [contexts, settings, teams] = await Promise.all([
-		apiGet<ContextRowWithCounts[]>('/api/contexts', locals.accessToken!).catch(() => null),
-		apiGet<PublicSystemSettings>('/api/access/settings', locals.accessToken!).catch(() => null),
-		listTeams(locals.accessToken!).catch((): TeamRow[] | null => null),
+		apiGet<ContextRowWithCounts[]>('/api/contexts', accessToken).catch(() => null),
+		apiGet<PublicSystemSettings>('/api/access/settings', accessToken).catch(() => null),
+		listTeams(accessToken).catch((): TeamRow[] | null => null),
 	]);
 
 	return {
-		user: locals.user,
-		profile: locals.profile,
-		entitlements: locals.entitlements,
+		user,
+		profile,
+		entitlements,
 		contexts,
 		teams,
 		instanceName: settings?.instance_name ?? null,
