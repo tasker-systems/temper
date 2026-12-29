@@ -26,7 +26,7 @@ from pydantic_core import to_jsonable_python
 
 class WideDrawOneOf1(BaseModel):
     """
-    The `chunks` nearest chunks were drawn before anything else narrowed the answer.
+    About the `chunks` nearest chunks the caller can see were ranked, or all of them when there are fewer. The read may have ranked more.
     """ # noqa: E501
     chunks: Annotated[int, Field(strict=True, ge=0)]
     kind: StrictStr

@@ -32284,7 +32284,7 @@
           },
           {
             "type": "object",
-            "description": "The `chunks` nearest chunks were drawn before anything else narrowed the answer.",
+            "description": "About the `chunks` nearest chunks the caller can see were ranked, or all of them when there\nare fewer. The read may have ranked more.",
             "required": [
               "chunks",
               "kind"
@@ -32304,7 +32304,7 @@
             }
           }
         ],
-        "description": "What the wide arm ranked its answer from.\n\nA scoped read (a context, a cogmap, or a resource bound) scores every resource the scope admits,\nso an answer with nothing after it is the whole answer. An unscoped read first draws the nearest\nchunks across the corpus and only then applies visibility and doc type, so its answer is bounded\nby that draw however short the page is — and unscoped similarity has no membership threshold\nthat could make it whole."
+        "description": "What the wide arm ranked its answer from.\n\nA scoped read (a context, a cogmap, or a resource bound) scores every resource the scope admits,\nso an answer with nothing after it is the whole answer. An unscoped read ranks the resources that\nown the chunks nearest the query among those the caller can see, and more of them when that is\ncheap or the page needs it. The response does not say how far it went, so do not read an unscoped\nanswer as the whole one.\n\nDeep pages of an unscoped read may repeat or skip results. A later page that the first draw cannot\nfill is ranked from a wider one, and a resource the wider draw adds can rank above ones already\nreturned. A scoped read pages without either."
       },
       "WideHit": {
         "type": "object",
