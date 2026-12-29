@@ -559,7 +559,11 @@ new profile has no access until an administrator approves it, and an administrat
 has lost admin access. So make sure one administrator keeps theirs, in this order:
 
 1. Before the change, have them run `temper profile auth-links` and check that their address is listed
-   with `email_verified` true, and that the provider they will sign in through verifies it.
+   with `email_verified` true. Check too that their next sign-in will count as verified for that same
+   address. A SAML sign-in does. Through an OpenID Connect upstream, the provider must send
+   `email_verified: true`, and their `auth_provider_user_id` must start with one of the connector's
+   verified-email prefixes (`temper admin oidc list`). If it will not, choose another administrator, or
+   leave the padding in place for now.
 2. Have them sign out of every client they use: the CLI, the website, the desktop app and any MCP
    connector. A client left signed in can send a refreshed token first.
 3. Remove the padding and redeploy.
