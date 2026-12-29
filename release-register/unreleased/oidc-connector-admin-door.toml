@@ -23,7 +23,8 @@ values; a set that changes nothing records nothing. `temper admin oidc set` writ
 inactive unless `--active` is given. The erasure policy declares the table's text
 columns and the event's payload fields as configuration, outside personal-data scope.
 
-Who observes: system admins, through the new doors and the admin ledger. Nothing reads the table
-yet, so sign-in is unchanged on every install, with or without a row. Release relevance:
+Who observes: system admins, through the new doors and the admin ledger. An instance running its
+own authorization server signs people in through the active row (`oidc-connector-login`). With no
+active row, or on an instance without `AS_ISSUER`, sign-in is unchanged. Release relevance:
 signal-only (additive schema and doors).
 '''

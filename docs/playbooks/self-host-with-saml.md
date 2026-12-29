@@ -394,6 +394,39 @@ Browser ──▶ /oauth/authorize ──▶ /oauth/oidc/login ──(PKCE + non
    `temper admin oidc list` shows it, and `temper admin oidc remove upstream` removes it. Each
    change is recorded on the admin ledger as `oidc_connector_changed`.
 
+### Move an instance to this authorization server
+
+`temper admin oidc render-env` prints the non-secret settings for an instance whose own
+authorization server replaces an external provider that then becomes the upstream, and lists the
+secrets by name. It changes nothing and needs no sign-in. `--base-url` is the instance's public
+address. `--api-origin` is the API's own origin, and is required: the authorization server calls
+the API's `/internal/principal/resolve` there. When the UI answers at the public address, give the
+UI's `API_BASE_URL`, because the UI does not forward `/internal`. The command refuses an API
+origin on the UI's host.
+
+Do the steps in this order:
+
+1. While the instance still runs on its present provider, deploy a release that serves
+   `temper admin oidc`, with its migrations applied and its settings unchanged. `AUTH_PROVIDER_NAME`
+   must already hold the value the connector's provider tag names.
+2. Signed in through the present provider, run the `temper admin oidc set … --active` command the
+   renderer prints. An instance without `AS_ISSUER` does not read the connector, so its sign-in does
+   not change yet. An instance that already runs this authorization server with SAML does read it,
+   and its sign-in moves to the new provider at once: set `AS_OIDC_CLIENT_SECRET` and redeploy
+   first.
+3. Set the rendered settings and the secrets, then promote the API with them.
+
+The connector has to come first. Once the API is promoted, sign-in fails until an active connector
+exists, and the token you hold from the previous provider is refused, so the command that would add
+it can no longer be run.
+
+To go back, make the changes under each project's *On rollback* heading in the renderer's output
+as well as restoring the previous settings: unset `AUTH_RETIRED_ISSUERS`, and put back the previous
+provider's `SLACK_LINK_CLIENT_ID`. Then run `temper auth login` through the previous provider before
+any admin command, because the API refuses this authorization server's tokens from then on.
+
+### What the upstream sign-in checks
+
 A login started by the shared MCP client id (`MCP_CLIENT_ID`) on a redirect that is not an `http`
 loopback address, which is a remote MCP connector, sends the provider `prompt=login`: it asks the
 provider to have the person sign in rather than use a provider session already open in that
@@ -438,6 +471,10 @@ answers `503` at sign-in rather than falling back to SAML.
 ## Environment variables
 
 ### Authorization Server (temper-cloud / the API deployment)
+
+Whitespace around a value, such as a pasted trailing newline, is ignored, and a value that is only
+whitespace counts as unset. The authorization server and `temper-api` read the variables they share
+the same way.
 
 Generate an Ed25519 signing key:
 
@@ -533,8 +570,8 @@ provisioning occurs (authentication still works).
 | Variable | Where | Purpose |
 | --- | --- | --- |
 | `INTERNAL_RECONCILE_SECRET` | AS + API (shared) | Shared secret gating the internal reconcile call. Same value on both. Unset ⇒ reconcile disabled, no group provisioning. |
-| `INTERNAL_RECONCILE_URL` | AS | Full URL of the `temper-api` `/internal/saml/reconcile` endpoint the AS calls before minting (e.g. `https://<your-api-origin>/internal/saml/reconcile`). |
-| `INTERNAL_RESOLVE_URL` | AS | Full URL of the `temper-api` `/internal/principal/resolve` endpoint (e.g. `https://<your-api-origin>/internal/principal/resolve`). Gated by the same `INTERNAL_RECONCILE_SECRET`. The AS calls it to learn which profile a login belongs to, so an administrator's revoke or deactivation can end that principal's refresh chains. Unset ⇒ chains are minted without an owner and are bounded by `AS_REFRESH_CHAIN_MAX_SECONDS` alone, and the health check reports the `principal_resolve` channel as `sustained` (`config_missing`) until it is set. Its path must end with `/internal/principal/resolve` (a prefix a proxy strips is fine): any other path is refused before the call and reported the same way. `INTERNAL_RECONCILE_URL` has the same rule for `/internal/saml/reconcile`. |
+| `INTERNAL_RECONCILE_URL` | AS | Full URL of the `temper-api` `/internal/saml/reconcile` endpoint the AS calls before minting (e.g. `https://<your-api-origin>/internal/saml/reconcile`). Use the API's own origin: the UI does not forward `/internal`, so with the UI at the public address, that address answers `404`. |
+| `INTERNAL_RESOLVE_URL` | AS | Full URL of the `temper-api` `/internal/principal/resolve` endpoint (e.g. `https://<your-api-origin>/internal/principal/resolve`), on the API's own origin as above. Gated by the same `INTERNAL_RECONCILE_SECRET`. The AS calls it to learn which profile a login belongs to, so an administrator's revoke or deactivation can end that principal's refresh chains. Unset ⇒ chains are minted without an owner and are bounded by `AS_REFRESH_CHAIN_MAX_SECONDS` alone, and the health check reports the `principal_resolve` channel as `sustained` (`config_missing`) until it is set. Its path must end with `/internal/principal/resolve` (a prefix a proxy strips is fine): any other path is refused before the call and reported the same way. `INTERNAL_RECONCILE_URL` has the same rule for `/internal/saml/reconcile`. |
 
 ### Slack account link (optional)
 
