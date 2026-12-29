@@ -79,7 +79,6 @@ declared_count = 183
 "kb_subscription_deliveries.scope_reason"         = { disposition = "scan", note = "caller-supplied reason for a scope verdict" }
 "kb_connections.reach_affirmation"                = { disposition = "scan", note = "free-text rationale for binding a connection's reach" }
 "kb_erasure_retention_policies.basis"             = { disposition = "scan", note = "operator-typed legal basis for keeping a category" }
-"kb_slack_link_intents.slack_user_name"           = { disposition = "scan", note = "the display name the mention agent sent for the confirmation page, so a person's own name; deleted with the row by arm 8 and by the expiry sweep" }
 
 # ── content-addressed identities and digests ────────────────────────────────────────────────
 "kb_block_content.content_hash"                   = { disposition = "structural", note = "sha256" }
@@ -231,6 +230,7 @@ declared_count = 183
 "kb_team_invitations.token"                       = { disposition = "credential", note = "invitation locator, plaintext, 7-day expiry; redeems only for the invitee's verified account, which reads it back from GET /api/invitations/mine" }
 
 # ── out of scope, each with its reason ──────────────────────────────────────────────────────
+"kb_slack_link_intents.slack_user_name"           = { disposition = "out-of-scope", note = "a person's own display name, held for the confirmation page and too short-lived to sweep; deleted with the row by arm 8 and by the expiry sweep" }
 "kb_slack_link_intents.slack_workspace_name"      = { disposition = "out-of-scope", note = "the workspace's own name, not the subject's words; deleted with the row by arm 8 and by the expiry sweep" }
 "kb_slack_link_intents.slack_workspace_host"      = { disposition = "out-of-scope", note = "the workspace's Slack hostname; deleted with the row by arm 8 and by the expiry sweep" }
 "kb_saml_idp.idp_cert"                            = { disposition = "out-of-scope", note = "a public X.509 certificate: not secret, not personal" }
