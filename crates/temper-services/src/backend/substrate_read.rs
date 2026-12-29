@@ -104,22 +104,38 @@ struct ScannedRow {
     changed_at: Option<DateTime<Utc>>,
 }
 
+/// Opens the transaction [`filtered_visible_page`] runs its one statement in, as one round trip.
+///
+/// - `plan_cache_mode`: the statement's filters are optional binds, so the plan that suits one call
+///   is wrong for the next. sqlx keeps it prepared, and Postgres may otherwise settle on one plan
+///   for every call; this plans each call for its own binds.
+/// - `jit`: the estimated cost is many times the real one (see the note on `listed`), so the default
+///   thresholds would compile a query that is done sooner than its compilation.
+///
+/// `SET LOCAL` inside the transaction, not a session setting and not `.persistent(false)`: behind a
+/// transaction-mode pooler only a transaction stays on one server connection. sqlx parses an
+/// unnamed statement and binds it in separate syncs, so outside a transaction the two can reach
+/// different servers.
+const BEGIN_PAGE_SCAN: &str =
+    "BEGIN; SET LOCAL plan_cache_mode = force_custom_plan; SET LOCAL jit = off";
+
 /// The ORDER BY column expression for a sort field. Enum-controlled (no caller string
-/// reaches SQL) so it is injection-safe to interpolate. Columns ground against the
-/// substrate: `kb_resources` (updated/created/title), `kb_contexts.name`, the
-/// `kb_resource_workflow_props` pivot view (`stage`/`seq`), and the `doc_type` property.
+/// reaches SQL) so it is injection-safe to interpolate. Columns ground against the page
+/// query's `listed` CTE (`kb_resources` updated/created/title, `kb_contexts.name`, and the
+/// caller's own change time), the `kb_resource_workflow_props` pivot view (`stage`/`seq`), and
+/// the `doc_type` property.
 fn sort_column_sql(field: ResourceSortField) -> &'static str {
     match field {
-        ResourceSortField::Updated => "r.updated",
-        ResourceSortField::Created => "r.created",
-        ResourceSortField::Title => "r.title",
+        ResourceSortField::Updated => "l.updated",
+        ResourceSortField::Created => "l.created",
+        ResourceSortField::Title => "l.title",
         ResourceSortField::Stage => "wp.stage",
         ResourceSortField::Seq => "wp.seq::bigint",
-        ResourceSortField::ContextName => "c.name",
-        ResourceSortField::DocTypeName => "dt.property_value #>> '{}'",
+        ResourceSortField::ContextName => "l.context_name",
+        ResourceSortField::DocTypeName => "dt.doc_type_name",
         // The `mine` CTE exists only when `changed_by = "@me"`, which `filtered_visible_page`
         // requires for this sort, so every row it orders carries a time.
-        ResourceSortField::ChangedByMe => "mine.changed_at",
+        ResourceSortField::ChangedByMe => "l.changed_at",
     }
 }
 
@@ -333,9 +349,17 @@ async fn filtered_visible_page(
         SortOrder::Desc => "DESC",
     };
 
-    // INNER JOIN dt (every resource carries exactly one `doc_type` property, as in
-    // `readback::reconstruct`); LEFT JOIN the `kb_resource_workflow_props` pivot view
+    // Two steps: `listed` is the visible, filtered set, computed once; then each of its rows looks up
+    // its own properties. INNER JOIN dt (every resource carries exactly one `doc_type` property, as
+    // in `readback::reconstruct`); LEFT JOIN the `kb_resource_workflow_props` pivot view
     // (migration 20260709000002) for the optional workflow keys used by filters/sort.
+    //
+    // The planner expects several times more visible rows than a caller has. Joined directly, that
+    // makes it read every resource's properties, whoever asks. `MATERIALIZED` on `listed` and
+    // `OFFSET 0` in the two laterals hold the order: narrow first, then one probe per listed row
+    // of `idx_kb_properties_list_keys` (20261229000030), which carries exactly the keys read here.
+    // A key added to the view needs an index that carries it too; `list_property_index_test` says
+    // so.
     //
     // `stage`/`status` are SELECTED but not filtered on: they are the two columns whose predicates
     // moved to Rust, and their histograms need the values for rows the filter would have removed.
@@ -343,24 +367,24 @@ async fn filtered_visible_page(
     // `temper-status` yields NULL — which the passes below skip rather than counting under a
     // synthetic key.
     // The caller's own changes, only when `changed_by=@me` asked for them. Emitted conditionally,
-    // not guarded by a `$12 IS NOT NULL` inside one shared text: these are cached prepared
-    // statements, and once Postgres switches one to a generic plan the guard becomes a join filter
-    // and the change set is re-derived once per outer row (measured: 22 s for a plain 10k-resource
-    // list). So a list without the filter runs exactly the SQL it ran before this filter existed,
-    // with eleven binds. With it, the change set is a top-level MATERIALIZED CTE, computed once
+    // not guarded by a `$12 IS NOT NULL` inside one shared text: under a generic plan the guard
+    // becomes a join filter and the change set is re-derived once per outer row (measured: 22 s for
+    // a plain 10k-resource list). So a list without the filter carries none of its SQL, and has
+    // eleven binds. With it, the change set is a top-level MATERIALIZED CTE, computed once
     // whatever plan is chosen; `resources_changed_by` is gated inside by the caller's own predicate
     // (20261107000000), and the visibility join below gates the row again.
     // The inner JOIN is the narrowing: a resource the caller did not change has no `mine` row.
     // The time it selects is the one `sort=changed_by_me` orders by, so the row says the time its
     // place in the order stands on.
-    let (mine_cte, mine_col, mine_join) = if changed_by_self.is_some() {
+    let (mine_cte, mine_col, mine_join, listed_mine_col) = if changed_by_self.is_some() {
         (
             ", mine AS MATERIALIZED (SELECT * FROM resources_changed_by($12)) ",
             ", mine.changed_at AS changed_at",
             "JOIN mine ON mine.resource_id = r.id",
+            ", l.changed_at AS changed_at",
         )
     } else {
-        ("", "", "")
+        ("", "", "", "")
     };
     // The goal filter's edges, hoisted. A resource matches `goal` only through a live `advances`
     // edge the caller SEES as `edges_visible_to` defines it: live, home anchor readable, both
@@ -382,19 +406,15 @@ async fn filtered_visible_page(
                  AND ge.target_id = $6
                  AND ge.edge_kind = 'leads_to' AND ge.label = $7
                  AND NOT ge.is_folded
-         ){mine_cte}
-         SELECT r.id AS id, dt.property_value #>> '{{}}' AS doc_type_name,
-                wp.stage AS stage, wp.status AS status{mine_col}
+         ){mine_cte},
+         listed AS MATERIALIZED (
+         SELECT r.id, r.updated, r.created, r.title, c.name AS context_name{mine_col}
            FROM kb_resources r
            JOIN resources_visible_to($1) v ON v.resource_id = r.id
            JOIN kb_resource_homes h ON h.resource_id = r.id
            LEFT JOIN kb_contexts c
              ON c.id = h.anchor_id AND h.anchor_table = 'kb_contexts'
            JOIN kb_profiles p ON p.id = h.owner_profile_id
-           JOIN kb_properties dt
-             ON dt.owner_table = 'kb_resources' AND dt.owner_id = r.id
-            AND dt.property_key = 'doc_type' AND NOT dt.is_folded
-           LEFT JOIN kb_resource_workflow_props wp ON wp.resource_id = r.id
            {mine_join}
           WHERE r.is_active
             -- An interrupted segmented ingest is NOT a document. It is excluded from list (and from
@@ -472,7 +492,24 @@ async fn filtered_visible_page(
             -- filter here, so an id the caller cannot see, or an unfinished upload, is simply not
             -- a row — never a separate signal.
             AND ($11::uuid[] IS NULL OR r.id = ANY($11))
-          ORDER BY {sort_col} {dir}, r.id ASC",
+         )
+         SELECT l.id AS id, dt.doc_type_name AS doc_type_name,
+                wp.stage AS stage, wp.status AS status{listed_mine_col}
+           FROM listed l
+           JOIN LATERAL (
+                SELECT p.property_value #>> '{{}}' AS doc_type_name
+                  FROM kb_properties p
+                 WHERE p.owner_table = 'kb_resources' AND p.owner_id = l.id
+                   AND p.property_key = 'doc_type' AND NOT p.is_folded
+                OFFSET 0
+           ) dt ON true
+           LEFT JOIN LATERAL (
+                SELECT w.stage, w.status, w.seq
+                  FROM kb_resource_workflow_props w
+                 WHERE w.resource_id = l.id
+                OFFSET 0
+           ) wp ON true
+          ORDER BY {sort_col} {dir}, l.id ASC",
         sort_col = sort_column_sql(sort),
     );
 
@@ -502,7 +539,9 @@ async fn filtered_visible_page(
         Some(profile) => query.bind(profile),
         None => query,
     };
-    let rows = query.fetch_all(pool).await.map_err(api_err)?;
+    let mut tx = pool.begin_with(BEGIN_PAGE_SCAN).await.map_err(api_err)?;
+    let rows = query.fetch_all(&mut *tx).await.map_err(api_err)?;
+    tx.commit().await.map_err(api_err)?;
 
     // Decode once (see [`ScannedRow`]); the four passes below all read the same three columns.
     let scanned: Vec<ScannedRow> = rows
