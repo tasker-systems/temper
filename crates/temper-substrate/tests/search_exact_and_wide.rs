@@ -2082,7 +2082,9 @@ async fn words_between_two_excluded_phrases_still_rank(pool: sqlx::PgPool) {
     }
     assert!(!rows.iter().any(|(r, _)| *r == excluded));
 
-    // A doubled `!` inside a quoted URL is text, not a doubled minus.
+    // A doubled `!` inside a quoted URL is text, not a doubled minus, so the page is still required
+    // and another page on its host is not found.
+    mk(&pool, home, owner, emitter, "V", "osprey example.com/c").await;
     let rows = exact(&pool, owner, "merlin -\"example.com/a!!(b)\"", None).await;
     assert!(!rows.iter().any(|(r, _)| *r == url), "{rows:?}");
     let rows = exact(&pool, owner, "\"example.com/a!!(b)\"", None).await;
