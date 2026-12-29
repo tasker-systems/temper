@@ -170,8 +170,8 @@ $$;
 
 COMMENT ON FUNCTION exact_query_items(text) IS
 'The words and phrases of an exact-arm query, one row each in the order asked: which side of an OR '
-'(branch) it is in, whether a minus negates it, and whether the caller quoted it, or quoted the same '
-'text elsewhere in the query. A quote left open runs to the end of the query. A hyphenated word is one unquoted item of several lexemes.';
+'(branch) it is in, whether a minus negates it, and whether the caller quoted it, or quoted '
+'something with the same stems elsewhere in the query. A quote left open runs to the end of the query. A hyphenated word is one unquoted item of several lexemes.';
 
 COMMENT ON FUNCTION exact_query_words(text) IS
 'The words an exact-arm query is ranked by: its first 64 distinct lexemes, in the order asked. The '
@@ -182,7 +182,8 @@ COMMENT ON FUNCTION any_word_tsquery(text) IS
 'phrase, and nothing under a leading minus, within each side of an OR. Plain words count only among '
 'the first 64 distinct words (exact_query_words), except that each side of an OR keeps its first; '
 'phrases and minuses are kept however many there are. The words of a side that also quotes a phrase '
-'are left out, because they rank and do not admit. NULL or no indexable word gives NULL, which '
+'are left out, because they rank and do not admit. A plain word with the stem of a quoted one counts as '
+'quoted. NULL or no indexable word gives NULL, which '
 'matches nothing.';
 
 COMMENT ON FUNCTION __temper_ungated_find_exact(

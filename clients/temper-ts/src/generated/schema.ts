@@ -7396,8 +7396,9 @@ export interface components {
             truncated?: boolean;
         };
         /**
-         * @description One hit from the **exact** arm: it carries every quoted phrase, or any of the words when none is
-         *     quoted, and nothing under a leading minus. With `OR`, that holds for at least one side.
+         * @description One hit from the **exact** arm. It carries nothing under a leading minus, and every quoted phrase.
+         *     When no phrase is quoted it carries at least one plain word, if the query has any. With `OR`, that
+         *     holds for at least one side.
          *
          *     Ordered by `fts_norm` and carrying no other quantity. A second number here would be something to
          *     rank it against, which is the category error this whole shape exists to make unrepresentable.

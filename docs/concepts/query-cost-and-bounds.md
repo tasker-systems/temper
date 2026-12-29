@@ -84,8 +84,8 @@ each field that is over.
 One bound narrows instead of refusing. Exact search ranks each word against each resource it matched,
 so it finds and ranks by the first 64 distinct words of a query, in the order given and counting
 those inside quoted phrases. Every quoted
-phrase and every word under a leading minus still filters, and each side of an `OR` still finds what
-carries its first word.
+phrase and every word under a leading minus still filters, and each side of an `OR` that quotes no
+phrase still finds what carries its first word.
 
 ## A bound on waiting is not a bound on work
 

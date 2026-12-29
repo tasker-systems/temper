@@ -12,8 +12,8 @@ retyped.
 
 Only the first 64 distinct words of a query count, in the order given and counting those inside quoted
 phrases. A resource that carries every
-word is still returned, phrases and minuses hold at any length, and each side of an `OR` still finds
-what carries its first word.
+word is still returned, phrases and minuses hold at any length, and each side of an `OR` that
+quotes no phrase still finds what carries its first word.
 
 `fts_norm` is still in `[0,1)`, but it now moves with who is asking, the scope and the other words,
 so compare it only within one answer. Before, one resource scored the same for every caller.

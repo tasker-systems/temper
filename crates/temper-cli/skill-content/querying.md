@@ -23,7 +23,7 @@ returns the refusal material itself — a prefilter no phrasing of `search` repr
 
 As a prefilter, give `find-exact` one word or a quoted phrase. Several plain words return whatever
 carries any of them, with rare words counting more, so they rank well and narrow little. Only the
-first 64 distinct words count.
+first 64 distinct words count, those inside quoted phrases included.
 
 ## Writing a composition
 

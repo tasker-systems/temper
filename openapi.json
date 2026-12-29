@@ -22767,7 +22767,7 @@
       },
       "ExactHit": {
         "type": "object",
-        "description": "One hit from the **exact** arm: it carries every quoted phrase, or any of the words when none is\nquoted, and nothing under a leading minus. With `OR`, that holds for at least one side.\n\nOrdered by `fts_norm` and carrying no other quantity. A second number here would be something to\nrank it against, which is the category error this whole shape exists to make unrepresentable.",
+        "description": "One hit from the **exact** arm. It carries nothing under a leading minus, and every quoted phrase.\nWhen no phrase is quoted it carries at least one plain word, if the query has any. With `OR`, that\nholds for at least one side.\n\nOrdered by `fts_norm` and carrying no other quantity. A second number here would be something to\nrank it against, which is the category error this whole shape exists to make unrepresentable.",
         "required": [
           "resource",
           "fts_norm"

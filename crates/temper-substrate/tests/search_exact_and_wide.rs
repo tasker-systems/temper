@@ -473,8 +473,7 @@ async fn search_wide_scores_by_proximity_under_its_own_name(pool: sqlx::PgPool) 
     );
     assert!(
         (0.0..=1.0).contains(&n) && (0.0..=1.0).contains(&f),
-        "vec_norm rescales the cosine DISTANCE (which spans [0,2]) as 1 - d/2, so it lies in \
-         [0,1]: near={n} far={f}"
+        "vec_norm lies in [0,1]: near={n} far={f}"
     );
 }
 

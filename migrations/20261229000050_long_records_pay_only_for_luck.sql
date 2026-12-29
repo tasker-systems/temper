@@ -37,6 +37,13 @@ p_n must count the resource's full embedded chunk set, never a top-k draw: count
 won a place in the draw would undo the correction. p_avg is accepted and not used. The constants are
 measured for the current embedding model.$c$;
 
+COMMENT ON FUNCTION search_wide(uuid, vector, int, varchar, uuid, text, int, int) IS
+'The wide arm of /api/search: resources ordered by vec_norm alone, best first. vec_norm rescales the '
+'cosine DISTANCE of the nearest chunk, which spans [0,2], as 1 - d/2 less what the best of many chunks '
+'gains by chance (shrunk_best_of_n), so it lies in [0,1]; wayfind_region_scores.query_cos rescales the '
+'same operator as 1 - d. p_k is in CHUNKS and bounds only the index draw of a large unscoped read; '
+'p_limit is in RESOURCES and bounds every answer. Ranks only what the principal can see, scoped or not.';
+
 SELECT declare_migration(
     20261229000050,
     'additive',
