@@ -22,7 +22,9 @@
 -- invalid index behind. This build leaves nothing behind when it fails. It holds SHARE on
 -- kb_properties for one scan of the table, so property writes wait and reads do not. lock_timeout
 -- bounds the wait for that lock, during which later writers queue too. It is 5 s and not the usual
--- 500 ms because a running autovacuum gives way only after deadlock_timeout (1 s by default).
+-- 500 ms because a running autovacuum gives way only after deadlock_timeout (1 s by default). An
+-- autovacuum against transaction-id wraparound does not give way: the migration then fails whole,
+-- and applies on a later run.
 SET LOCAL lock_timeout = '5s';
 
 CREATE INDEX idx_kb_properties_list_keys

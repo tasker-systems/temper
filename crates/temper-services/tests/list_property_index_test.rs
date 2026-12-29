@@ -4,6 +4,7 @@
 #![cfg(feature = "test-db")]
 
 use std::collections::BTreeSet;
+use std::future::Future;
 
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::PgPool;
@@ -93,8 +94,10 @@ async fn the_list_index_covers_doc_type_and_every_workflow_key(pool: PgPool) {
 /// **Properties are looked up per listed resource, through the index.** Joined as whole sets
 /// instead, the list reads every resource's properties whoever asks.
 ///
-/// The statement's own text is explained, under the name sqlx prepared it by. Sequential and bitmap
-/// scans are priced out because Postgres prefers them on a table this small.
+/// The statement's own text is explained, under the name sqlx prepared it by. On a table this small
+/// Postgres picks among scans and indexes by accident of its statistics, so sequential and bitmap
+/// scans are priced out and the other indexes that could answer are dropped: what is left to see is
+/// whether the statement can use this one.
 ///
 /// FAILS IF either lookup is planned as anything but a probe of the index by the listed resource's
 /// id: the index is gone or lacks a key, or the joins let Postgres read the set first.
@@ -110,6 +113,13 @@ async fn the_list_probes_the_index_once_per_listed_resource(
     substrate_read::list_select(&pool, profile, ResourceListParams::default())
         .await
         .expect("list");
+    sqlx::raw_sql(
+        "DROP INDEX uq_kb_properties_active, idx_kb_properties_owner, idx_kb_properties_key;
+         ANALYZE kb_properties",
+    )
+    .execute(&pool)
+    .await
+    .expect("leave one index that can answer");
 
     let name: String = sqlx::query_scalar(
         "SELECT name FROM pg_prepared_statements WHERE statement LIKE '%listed AS MATERIALIZED%'
@@ -180,5 +190,67 @@ async fn the_list_statement_never_runs_on_a_reused_plan(
     assert_eq!(
         mode, "force_generic_plan",
         "the list's setting ends with its transaction"
+    );
+}
+
+/// **A list dropped at any point leaves its connection clean.** A caller who disconnects drops the
+/// read wherever it is waiting, its opening `BEGIN` included. A connection returned with that
+/// transaction still open would hold the next caller's writes uncommitted.
+///
+/// The list is dropped after its first wait, then its second, and so on until one runs to the end;
+/// the pool has one connection, so the next statement always meets whatever was left behind.
+///
+/// FAILS IF the transaction is opened by a future that can be dropped halfway.
+#[sqlx::test(migrator = "temper_services::MIGRATOR")]
+async fn a_list_dropped_midway_leaves_no_open_transaction(
+    _: PgPoolOptions,
+    connect: PgConnectOptions,
+) {
+    let pool = one_connection(connect).await;
+    let profile = seeded_profile(&pool, "list-dropped@example.com").await;
+
+    let mut waits = 0;
+    loop {
+        waits += 1;
+        let finished = {
+            let mut list = std::pin::pin!(substrate_read::list_select(
+                &pool,
+                profile,
+                ResourceListParams::default()
+            ));
+            let mut polls = 0;
+            std::future::poll_fn(|cx| {
+                polls += 1;
+                match list.as_mut().poll(cx) {
+                    std::task::Poll::Ready(page) => {
+                        page.expect("list");
+                        std::task::Poll::Ready(true)
+                    }
+                    std::task::Poll::Pending if polls == waits => std::task::Poll::Ready(false),
+                    std::task::Poll::Pending => std::task::Poll::Pending,
+                }
+            })
+            .await
+        };
+        // Outside a transaction each statement starts its own, so two never share a start time.
+        let first: chrono::DateTime<chrono::Utc> = sqlx::query_scalar("SELECT now()")
+            .fetch_one(&pool)
+            .await
+            .expect("the connection is usable");
+        let second: chrono::DateTime<chrono::Utc> = sqlx::query_scalar("SELECT now()")
+            .fetch_one(&pool)
+            .await
+            .expect("the connection is usable");
+        assert_ne!(
+            first, second,
+            "a transaction is still open after {waits} waits"
+        );
+        if finished {
+            break;
+        }
+    }
+    assert!(
+        waits > 3,
+        "precondition: the list waited, so some runs were dropped midway: {waits}"
     );
 }

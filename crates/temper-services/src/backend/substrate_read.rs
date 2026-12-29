@@ -119,6 +119,20 @@ struct ScannedRow {
 const BEGIN_PAGE_SCAN: &str =
     "BEGIN; SET LOCAL plan_cache_mode = force_custom_plan; SET LOCAL jit = off";
 
+/// Begins [`BEGIN_PAGE_SCAN`]'s transaction, on a task of its own so that it always finishes.
+///
+/// A list is dropped wherever it is waiting when its caller disconnects. sqlx counts a transaction
+/// as open only once `BEGIN` is answered, so a begin dropped before that is never rolled back and
+/// its connection returns to the pool inside it. The task outlives the drop: the begin completes,
+/// and the transaction it yields to nobody rolls back as any dropped transaction does.
+async fn begin_page_scan(pool: &PgPool) -> ApiResult<sqlx::Transaction<'static, sqlx::Postgres>> {
+    let pool = pool.clone();
+    tokio::spawn(async move { pool.begin_with(BEGIN_PAGE_SCAN).await })
+        .await
+        .map_err(api_err)?
+        .map_err(api_err)
+}
+
 /// The ORDER BY column expression for a sort field. Enum-controlled (no caller string
 /// reaches SQL) so it is injection-safe to interpolate. Columns ground against the page
 /// query's `listed` CTE (`kb_resources` updated/created/title, `kb_contexts.name`, and the
@@ -539,7 +553,7 @@ async fn filtered_visible_page(
         Some(profile) => query.bind(profile),
         None => query,
     };
-    let mut tx = pool.begin_with(BEGIN_PAGE_SCAN).await.map_err(api_err)?;
+    let mut tx = begin_page_scan(pool).await?;
     let rows = query.fetch_all(&mut *tx).await.map_err(api_err)?;
     tx.commit().await.map_err(api_err)?;
 
