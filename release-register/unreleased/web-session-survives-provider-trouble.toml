@@ -9,8 +9,8 @@ What changed, all in the web UI:
 - A token refresh that times out, fails, or is answered with a server error leaves the session as it
   is. A refresh the provider refuses leaves the access token in use until it expires; then the
   session is over and the person is asked to sign in.
-- Requests on one server instance share one refresh per refresh token, and reuse its answer for 30
-  seconds. No response deletes the session cookie except a sign-out. A session that is over is named
+- Requests on one server instance share one refresh per refresh token, and reuse its answer for 10
+  seconds, or until that session is signed out of on that instance. No response deletes the session cookie except a sign-out. A session that is over is named
   in `temper_session_ended`, and one signed out of in `temper_signed_out` (both `Secure`,
   `HttpOnly`, 31 days, holding a hash and no token), so a late response neither ends a renewed
   session nor undoes a sign-out. One that lands after the person has signed out and in again does
@@ -23,7 +23,8 @@ What changed, all in the web UI:
 - A sign-in that does not finish lands on the new `/auth/failed`, which says what happened in fixed
   words and offers the sign-in again. The provider's own error text goes to the log only.
 - Each sign-in in progress has a cookie of its own (`temper_pkce_<sign-in>`), so several tabs can
-  each finish. A browser keeps the newest five.
+  each finish. A browser keeps the newest five. A sign-in returns the person to a path of up to 1024
+  bytes; from a longer one they land on the first view.
 - Discovery, code exchange and refresh each give the provider ten seconds.
 
 Who observes it: everyone who signs in to the web UI, whether temper's own authorization server or an
