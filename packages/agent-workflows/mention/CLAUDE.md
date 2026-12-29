@@ -96,6 +96,15 @@ there it is correct, because the user genuinely IS unlinked by then.
 > (`revoke_superseded_grant`, pinned by `an_as_mode_relink_revokes_the_superseded_refresh_token`).
 > In ExternalIdp mode it is left alone, because Auth0 can revoke the replacement along with it.
 
+**The URL leads to a question, not to a link.** After the sign-in, temper-api shows a page naming the
+Slack account and the temper profile, and connects them only when the person presses Connect there
+(`crates/temper-api/src/handlers/slack_link.rs`). temper-api holds no Slack credential, so the names on
+that page come from here: `lookupNames` (`agent/lib/names.ts`) reads them with `users.info` and
+`auth.test`, and both signed calls carry them as optional fields. It is best effort. A missing scope,
+an error or a slow answer leaves a name out, and the page shows the principal id either way. The two
+sides deploy separately, in either order. Do not switch this to eve's `messageContext.users`: that
+puts the names into the model's context.
+
 **The endpoint answers "what do I say?", never "mint me a URL".** Asking for a URL unconditionally —
 which is what the first cut did — re-prompted an already-linked user to link again on **every**
 mention, forever, and minted a junk `kb_slack_link_intents` row each time. `agent/lib/link.ts`
@@ -301,7 +310,8 @@ which is why parsing is never necessary.
 - **DO NOT KEY ON EMAIL.** Attributes the Slack channel sets are exactly: `author_type`,
   `channel_id`, `thread_ts`, `user_id`, plus optional `user_name`, `full_name`, `team_id`, and —
   since eve 0.91 — `email`, set only when Slack's user lookup returns one (it needs the
-  `users:read.email` scope, which `slack-app-manifest.yml` does not request). It is a profile field
+  `users:read.email` scope, which `slack-app-manifest.yml` does not request; its `users:read` returns
+  no email). It is a profile field
   the workspace controls, not a verified identity, so any temper account link keys off the opaque
   `principalId`. Nothing in this agent reads `email`; keep it that way.
 - **Reject non-humans.** `principalType !== "user"` must not dispatch; bots surface as `"service"`.

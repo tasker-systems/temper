@@ -201,6 +201,17 @@ describe("requestLinkState", () => {
     );
   });
 
+  it("sends whichever names it was given beside the principal", async () => {
+    const fetchMock = stubFetch(200, { status: "linked", handle: "j-cole-taylor" });
+
+    await requestLinkState(PRINCIPAL, { slack_user_name: "Dana" });
+
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(init.body).toBe(
+      JSON.stringify({ slack_principal_id: PRINCIPAL, slack_user_name: "Dana" }),
+    );
+  });
+
   it("throws on a non-2xx so the channel can say something honest", async () => {
     // A 401 here means the shared secret drifted. Swallowing it would leave the user with
     // silence; the channel's catch turns this throw into a visible message.
