@@ -1488,7 +1488,7 @@ mod tests {
             })
             .map(|a| a.name)
             .collect();
-        // `find-exact` joined with 20261229000040, whose word weights count within the visible set.
+        // `find-exact` is here because its word weights count within the visible set.
         assert_eq!(
             relative,
             vec![ActName::FindExact, ActName::FollowFrom, ActName::Survey]
@@ -1716,8 +1716,8 @@ mod tests {
         // The other half of the same correction, and the half with no code change: the vector
         // arm's order statistic is framed `GROUP BY resource_id` over that resource's own chunks
         // (0 differing over 93 shared resources). The `PrincipalRelative` declarations describe
-        // the acts' result SETS, which is true and is not what this field asks. `find-exact` was
-        // here too, whose word weights count within the visible set (20261229000040).
+        // the acts' result SETS, which is true and is not what this field asks. `find-exact`
+        // is not here: its word weights count within the visible set (20261229000040).
         //
         // So this test does NOT assert those declarations are wrong. It pins the fact that makes
         // them a judgment rather than an oversight, so a later reader re-deriving the

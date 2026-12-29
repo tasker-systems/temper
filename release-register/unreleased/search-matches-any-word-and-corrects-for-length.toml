@@ -10,7 +10,8 @@ of the resources the search matched carry it. Quoted phrases, a leading minus an
 before; a quoted phrase is required, and plain words beside it only rank. No field is added, removed or
 retyped.
 
-Only the first 64 distinct words of a query count, in the order given. A resource that carries every
+Only the first 64 distinct words of a query count, in the order given and counting those inside quoted
+phrases. A resource that carries every
 word is still returned, phrases and minuses hold at any length, and each side of an `OR` still finds
 what carries its first word.
 

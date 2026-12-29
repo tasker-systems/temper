@@ -112,7 +112,7 @@
         },
         {
           "const": "vec_norm",
-          "description": "pgvector cosine distance rescaled as `1 - d/2`, in `[0,1]`. Both `find-about-*` acts.",
+          "description": "The nearest chunk's pgvector cosine distance rescaled as `1 - d/2`, less what the best of the\nresource's many chunks gains by chance, in `[0,1]`. Both `find-about-*` acts.",
           "type": "string"
         },
         {

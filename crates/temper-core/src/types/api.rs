@@ -109,8 +109,8 @@ pub struct SearchParams {
     #[cfg_attr(feature = "mcp", schemars(length(max = 768)))]
     pub embedding: Option<Vec<f32>>,
     /// Plain-text query for full-text search. At most 4096 bytes. The exact arm finds and ranks by
-    /// the first 64 distinct words, in the order given; quoted phrases, a leading minus and `OR`
-    /// hold at any length.
+    /// the first 64 distinct words, in the order given and counting those inside quoted phrases;
+    /// the phrases themselves, a leading minus and `OR` hold at any length.
     #[serde(default)]
     #[cfg_attr(feature = "web-api", schema(max_length = 4096))]
     #[cfg_attr(feature = "mcp", schemars(length(max = 4096)))]
@@ -262,7 +262,8 @@ pub enum SearchReason {
 // types are ts-rs-exported. So the nesting is on the wire too — `hit.resource.title`, not
 // `hit.title`.
 
-/// One hit from the **exact** arm: it carries at least one of the words, and every quoted phrase.
+/// One hit from the **exact** arm: it carries every quoted phrase, or any of the words when none is
+/// quoted, and nothing under a leading minus. With `OR`, that holds for at least one side.
 ///
 /// Ordered by `fts_norm` and carrying no other quantity. A second number here would be something to
 /// rank it against, which is the category error this whole shape exists to make unrepresentable.
@@ -291,7 +292,9 @@ pub struct WideHit {
     /// The resource this hit names — identical in shape to [`ExactHit::resource`] and to a list
     /// row. Only the quantity beside it differs, because only the quantity is arm-specific.
     pub resource: ResourceView,
-    /// The pgvector cosine DISTANCE (span `[0,2]`) rescaled as `1 - d/2`, landing in `[0,1]`.
+    /// The pgvector cosine DISTANCE (span `[0,2]`) of the resource's nearest chunk, rescaled as
+    /// `1 - d/2` less what the best of its many chunks gains by chance, landing in `[0,1]`. A
+    /// resource of one chunk scores exactly `1 - d/2`.
     ///
     /// **Not the same quantity as `wayfind_region_scores.query_cos`**, which rescales the identical
     /// operator as `1 - d` and therefore spans `[-1,1]`. Two rescales of one distance; neither

@@ -2133,8 +2133,9 @@ pub struct ExactHit {
 
 /// One hit from the **wide** arm (`search_wide`).
 ///
-/// `vec_norm` rescales the pgvector cosine DISTANCE (which spans `[0,2]`) as `1 - d/2`, landing in
-/// `[0,1]`. Note that `wayfind_region_scores.query_cos` rescales the SAME operator as `1 - d`,
+/// `vec_norm` rescales the nearest chunk's pgvector cosine DISTANCE (which spans `[0,2]`) as
+/// `1 - d/2` and takes off what the best of many chunks gains by chance (`shrunk_best_of_n`), landing
+/// in `[0,1]`. Note that `wayfind_region_scores.query_cos` rescales the SAME operator as `1 - d`,
 /// spanning `[-1,1]` — the two are not one quantity and neither column name says so.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct WideHit {

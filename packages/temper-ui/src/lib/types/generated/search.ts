@@ -21,7 +21,8 @@ hint?: string | null,
 truncated: boolean, };
 
 /**
- * One hit from the **exact** arm: it carries at least one of the words, and every quoted phrase.
+ * One hit from the **exact** arm: it carries every quoted phrase, or any of the words when none is
+ * quoted, and nothing under a leading minus. With `OR`, that holds for at least one side.
  *
  * Ordered by `fts_norm` and carrying no other quantity. A second number here would be something to
  * rank it against, which is the category error this whole shape exists to make unrepresentable.
@@ -155,7 +156,9 @@ export type WideHit = {
  */
 resource: ResourceView, 
 /**
- * The pgvector cosine DISTANCE (span `[0,2]`) rescaled as `1 - d/2`, landing in `[0,1]`.
+ * The pgvector cosine DISTANCE (span `[0,2]`) of the resource's nearest chunk, rescaled as
+ * `1 - d/2` less what the best of its many chunks gains by chance, landing in `[0,1]`. A
+ * resource of one chunk scores exactly `1 - d/2`.
  *
  * **Not the same quantity as `wayfind_region_scores.query_cos`**, which rescales the identical
  * operator as `1 - d` and therefore spans `[-1,1]`. Two rescales of one distance; neither

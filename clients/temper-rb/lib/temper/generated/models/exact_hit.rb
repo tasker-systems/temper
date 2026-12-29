@@ -14,7 +14,7 @@ require 'date'
 require 'time'
 
 module Temper::Generated
-  # One hit from the **exact** arm: it carries at least one of the words, and every quoted phrase.  Ordered by `fts_norm` and carrying no other quantity. A second number here would be something to rank it against, which is the category error this whole shape exists to make unrepresentable.
+  # One hit from the **exact** arm: it carries every quoted phrase, or any of the words when none is quoted, and nothing under a leading minus. With `OR`, that holds for at least one side.  Ordered by `fts_norm` and carrying no other quantity. A second number here would be something to rank it against, which is the category error this whole shape exists to make unrepresentable.
   class ExactHit < ApiModelBase
     # How well the resource matches the words, in `[0,1)`: each word's `ts_rank`, weighted by how few of the resources this search matched carry that word. Comparable only within one answer, because the weights change with the caller, the scope and the other words asked for.
     attr_accessor :fts_norm

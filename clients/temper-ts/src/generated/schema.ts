@@ -7396,7 +7396,8 @@ export interface components {
             truncated?: boolean;
         };
         /**
-         * @description One hit from the **exact** arm: it carries at least one of the words, and every quoted phrase.
+         * @description One hit from the **exact** arm: it carries every quoted phrase, or any of the words when none is
+         *     quoted, and nothing under a leading minus. With `OR`, that holds for at least one side.
          *
          *     Ordered by `fts_norm` and carrying no other quantity. A second number here would be something to
          *     rank it against, which is the category error this whole shape exists to make unrepresentable.
@@ -8211,8 +8212,9 @@ export interface components {
              *     At most [`MAX_INTENTION_QUERY_BYTES`] bytes of it, refused as
              *     [`super::disposition::RefusalReason::IntentionTooLong`].
              *
-             *     `find-exact` finds and ranks by its first 64 distinct words, in the order given. Quoted
-             *     phrases, a leading minus and `OR` hold at any length.
+             *     `find-exact` finds and ranks by its first 64 distinct words, in the order given and counting
+             *     those inside quoted phrases. The phrases themselves, a leading minus and `OR` hold at any
+             *     length.
              */
             query: string;
         };
@@ -11622,8 +11624,8 @@ export interface components {
             offset?: number | null;
             /**
              * @description Plain-text query for full-text search. At most 4096 bytes. The exact arm finds and ranks by
-             *     the first 64 distinct words, in the order given; quoted phrases, a leading minus and `OR`
-             *     hold at any length.
+             *     the first 64 distinct words, in the order given and counting those inside quoted phrases;
+             *     the phrases themselves, a leading minus and `OR` hold at any length.
              */
             query?: string | null;
             /**
@@ -13292,7 +13294,9 @@ export interface components {
             resource: components["schemas"]["ResourceView"];
             /**
              * Format: float
-             * @description The pgvector cosine DISTANCE (span `[0,2]`) rescaled as `1 - d/2`, landing in `[0,1]`.
+             * @description The pgvector cosine DISTANCE (span `[0,2]`) of the resource's nearest chunk, rescaled as
+             *     `1 - d/2` less what the best of its many chunks gains by chance, landing in `[0,1]`. A
+             *     resource of one chunk scores exactly `1 - d/2`.
              *
              *     **Not the same quantity as `wayfind_region_scores.query_cos`**, which rescales the identical
              *     operator as `1 - d` and therefore spans `[-1,1]`. Two rescales of one distance; neither
