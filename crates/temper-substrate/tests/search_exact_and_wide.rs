@@ -1913,7 +1913,7 @@ async fn search_exact_matches_any_word_and_ranks_more_words_higher(pool: sqlx::P
     assert_eq!(ids, vec![both, one]);
 }
 
-/// A word counts for more the fewer of the caller's resources carry it.
+/// A word counts for more the fewer of the matched resources carry it.
 #[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
 async fn a_rare_word_outranks_a_common_one(pool: sqlx::PgPool) {
     bootseed::seed_system(&pool).await.unwrap();
@@ -2008,6 +2008,13 @@ async fn search_exact_keeps_its_filters_beside_optional_words(pool: sqlx::PgPool
         ("long-winged missingword", vec![hyphen]),
         // A pasted flag is a word, not a double negation. Equally rare, so the shorter one leads.
         ("hawk --kestrel", vec![word, hyphen]),
+        // A phrase is required however it was quoted: with the quote left open, and after a doubled
+        // minus. `C` carries `stoops` and neither returns it.
+        ("stoops \"peregrine falcon", vec![phrase_and_word, phrase]),
+        (
+            "stoops --\"peregrine falcon\"",
+            vec![phrase_and_word, phrase],
+        ),
         ("the of and", vec![]),
     ];
     for (query, expected) in cases {
@@ -2028,6 +2035,82 @@ async fn search_exact_keeps_its_filters_beside_optional_words(pool: sqlx::PgPool
     let mut expected = vec![phrase, phrase_and_word, word];
     expected.sort();
     assert_eq!(either, expected, "OR takes either side");
+}
+
+/// Words that stand between two excluded phrases still rank.
+///
+/// The second phrase holds a word with a bracket in it, which must not end the phrase early.
+#[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
+async fn words_between_two_excluded_phrases_still_rank(pool: sqlx::PgPool) {
+    bootseed::seed_system(&pool).await.unwrap();
+    let (owner, emitter) = system_actor(&pool).await;
+    let home = ctx(&pool, owner, "between").await;
+    let merlin = mk(&pool, home, owner, emitter, "M", "the merlin rests").await;
+    let osprey = mk(&pool, home, owner, emitter, "O", "the osprey rests").await;
+    let excluded = mk(&pool, home, owner, emitter, "X", "merlin and red kite").await;
+
+    let query = "-\"red kite\" merlin -\"see example.com/a(b) now\" osprey";
+    let rows = exact(&pool, owner, query, None).await;
+    for id in [merlin, osprey] {
+        let score = rows.iter().find(|(r, _)| *r == id).map(|(_, s)| *s);
+        assert!(score > Some(0.0), "scored {score:?} in {rows:?}");
+    }
+    assert!(!rows.iter().any(|(r, _)| *r == excluded));
+}
+
+/// Only the first 64 distinct words find and rank, and the limit drops nothing else: what carries
+/// every word is still found, and phrases, minuses and each side of an OR still hold past it.
+#[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
+async fn search_exact_counts_the_first_64_distinct_words(pool: sqlx::PgPool) {
+    bootseed::seed_system(&pool).await.unwrap();
+    let (owner, emitter) = system_actor(&pool).await;
+    let home = ctx(&pool, owner, "limit").await;
+    // Asked for in descending order, so the order asked and the sorted order pick different words.
+    let words: Vec<String> = (100..163).rev().map(|i| format!("kite{i}")).collect();
+    let asked = words.join(" ");
+    let first = mk(&pool, home, owner, emitter, "F", "kite162 rests").await;
+    let last = mk(&pool, home, owner, emitter, "L", "merlin rests").await;
+    let past = mk(&pool, home, owner, emitter, "P", "osprey rests").await;
+    let every = format!("{asked} merlin osprey");
+    let all = mk(&pool, home, owner, emitter, "A", &every).await;
+
+    let cases = [
+        // 63 words, `merlin` the 64th and `osprey` the 65th. A repeated word takes one place.
+        (every.clone(), vec![all, first, last]),
+        (
+            format!("{asked} kite162 merlin osprey"),
+            vec![all, first, last],
+        ),
+        // Past the limit: a phrase is still required, and a minus still excludes.
+        (format!("{asked} merlin \"osprey rests\""), vec![past]),
+        (format!("{asked} merlin -kite100"), vec![first, last]),
+        // Each side of an OR keeps its first word, which finds and does not rank.
+        (
+            format!("{asked} merlin or osprey"),
+            vec![all, first, last, past],
+        ),
+        (
+            format!("{asked} merlin or osprey gyrfalcon"),
+            vec![all, first, last, past],
+        ),
+    ];
+    for (query, mut expected) in cases {
+        let mut ids: Vec<Uuid> = exact(&pool, owner, &query, None)
+            .await
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        ids.sort();
+        expected.sort();
+        assert_eq!(ids, expected, "query: {query}");
+    }
+
+    let rows = exact(&pool, owner, &format!("{asked} merlin or osprey"), None).await;
+    assert_eq!(
+        rows.last(),
+        Some(&(past, 0.0)),
+        "a word past the limit does not rank"
+    );
 }
 
 /// An empty query is a term-zero, not a match-everything.

@@ -1,55 +1,91 @@
 -- The exact arm matches a resource that carries ANY of the words asked for, and a word counts for
--- more the fewer of the caller's resources carry it. The body it replaces (20260810000010) needed
+-- more the fewer of the matched resources carry it. The body it replaces (20260810000010) needed
 -- every word, so one word a resource did not use hid it.
 --
 -- Quoted phrases, a leading minus and OR still decide what may match. A quoted phrase is required;
 -- plain words beside it then only rank.
 --
+-- Only the first 64 distinct words count, in the order asked. Each word is ranked against each matched
+-- resource, so without a limit the cost of a search grows with both.
+--
 -- What a later edit must not break:
 --   1. Rarity is counted over `allowed` and nothing wider. A count that reached past the caller's own
 --      resources would let a score disclose how common a word is in content they cannot see.
 --   2. So fts_norm is no longer a property of the document alone: the same resource scores
---      differently for another caller or another scope. Compare it only within one answer.
+--      differently for another caller, another scope, or beside other words. Compare it only within
+--      one answer.
 --   3. Rarity is taken before LIMIT, so every page of one search uses the same weights.
---   4. A resource the old body returned is still returned: any-word matching is a superset.
+--   4. A resource the old body returned is still returned. The limit on words drops no phrase, no
+--      minus and no side of an OR, and each side keeps its first plain word.
 --
--- Additive: one new helper, and one CREATE OR REPLACE at a byte-identical signature and return
+-- Additive: three new helpers, and one CREATE OR REPLACE at a byte-identical signature and return
 -- columns.
+
+CREATE FUNCTION exact_query_items(p_query text)
+RETURNS TABLE (branch bigint, place bigint, item text, negated boolean, quoted boolean)
+LANGUAGE sql STABLE AS $$
+  -- websearch_to_tsquery never nests: it is OR over branches, each an AND of items, and an item is a
+  -- word, a phrase, or either of those negated. No lexeme holds a space, so splitting its text on
+  -- those two operators is exact. A doubled minus negates twice, as in a pasted `--flag`, so the pair
+  -- is dropped, and with it the brackets a phrase had under it.
+  -- unnest of an array, not regexp_split_to_table: the planner takes the latter for 1,000 rows each,
+  -- and compiles the query for a product that is a handful of words.
+  SELECT b.n, i.n, w.item,
+         w.item LIKE '!%',
+         -- A phrase the caller quoted, as opposed to one the parser made of a hyphenated word. A quote
+         -- left open runs to the end of the query, as it does for the parser.
+         w.item IN (SELECT phraseto_tsquery('english', m.m[1])::text
+                      FROM regexp_matches(p_query, '"([^"]*)(?:"|$)', 'g') AS m(m))
+    FROM unnest(string_to_array(
+           regexp_replace(websearch_to_tsquery('english', p_query)::text, '(!!)+(?=[!''(])', '', 'g'),
+           ' | ')) WITH ORDINALITY AS b(t, n),
+         unnest(string_to_array(b.t, ' & ')) WITH ORDINALITY AS i(t, n),
+         LATERAL (SELECT regexp_replace(i.t, '^\( (.*) \)$', '\1') AS item) w
+$$;
+
+CREATE FUNCTION exact_query_words(p_query text)
+RETURNS TABLE (lexeme text)
+LANGUAGE sql STABLE AS $$
+  SELECT m.m[1]
+    FROM exact_query_items(p_query) i,
+         regexp_matches(i.item, '(''(?:[^'']|'''')*'')', 'g') WITH ORDINALITY AS m(m, n)
+   WHERE NOT i.negated
+   GROUP BY m.m[1]
+   ORDER BY min(ARRAY[i.branch, i.place, m.n])
+   LIMIT 64
+$$;
 
 CREATE FUNCTION any_word_tsquery(p_query text)
 RETURNS tsquery
 LANGUAGE sql STABLE AS $$
-  -- websearch_to_tsquery never nests: it is OR over branches, each an AND of items, and an item is a
-  -- word, a phrase, or either of those negated. Splitting its text on those two operators is exact.
-  -- A doubled minus negates twice, as in a pasted `--flag`, so the pair is dropped and it is a word.
-  WITH branch AS (
-    SELECT b.t, b.n
-      FROM regexp_split_to_table(
-             regexp_replace(websearch_to_tsquery('english', p_query)::text, '(!!)+(?=[!''(])', '', 'g'),
-             ' \| ')
-           WITH ORDINALITY AS b(t, n)
+  WITH item AS MATERIALIZED (
+    SELECT * FROM exact_query_items(p_query)
   ),
-  item AS (
-    SELECT b.n, i.i,
-           i.i LIKE '!%' AS negated,
-           -- A phrase the caller quoted, as opposed to one the parser made of a hyphenated word.
-           i.i IN (SELECT phraseto_tsquery('english', m.m[1])::text
-                     FROM regexp_matches(p_query, '"([^"]*)"', 'g') AS m(m)) AS quoted
-      FROM branch b, regexp_split_to_table(b.t, ' & ') AS i(i)
-     WHERE i.i <> ''
+  word AS (
+    SELECT i.branch, m.m[1] AS lexeme,
+           row_number() OVER (PARTITION BY i.branch ORDER BY i.place, m.n) AS nth
+      FROM item i,
+           regexp_matches(i.item, '(''(?:[^'']|'''')*'')', 'g') WITH ORDINALITY AS m(m, n)
+     WHERE NOT i.negated AND NOT i.quoted
   ),
-  part AS (
-    SELECT n,
-           string_agg(i, ' & ') FILTER (WHERE negated) AS negations,
-           string_agg(i, ' & ') FILTER (WHERE quoted)  AS phrases,
-           string_agg(regexp_replace(i, ' <[-0-9]+> ', ' | ', 'g'), ' | ')
-             FILTER (WHERE NOT negated AND NOT quoted)  AS words
+  -- A branch keeps its first plain word even past the limit. What carries all of a branch's words
+  -- carries that one, so the limit hides nothing that matching every word would have returned.
+  plain AS (
+    SELECT branch, string_agg(lexeme, ' | ') AS words
+      FROM word
+     WHERE nth = 1 OR lexeme IN (SELECT w.lexeme FROM exact_query_words(p_query) w)
+     GROUP BY branch
+  ),
+  strict AS (
+    SELECT branch,
+           string_agg(item, ' & ') FILTER (WHERE negated) AS negations,
+           string_agg(item, ' & ') FILTER (WHERE quoted)  AS phrases
       FROM item
-     GROUP BY n
+     GROUP BY branch
   )
   SELECT string_agg('(' || concat_ws(' & ', COALESCE(phrases, '(' || words || ')'), negations) || ')',
                     ' | ')::tsquery
-    FROM part
+    FROM strict LEFT JOIN plain USING (branch)
 $$;
 
 CREATE OR REPLACE FUNCTION __temper_ungated_find_exact(
@@ -65,18 +101,11 @@ CREATE OR REPLACE FUNCTION __temper_ungated_find_exact(
 RETURNS TABLE (resource_id uuid, fts_norm real)
 LANGUAGE sql STABLE AS $$
   WITH q AS MATERIALIZED (
-    SELECT any_word_tsquery(p_query) AS admits, websearch_to_tsquery('english', p_query) AS asked
+    SELECT any_word_tsquery(p_query) AS admits
      WHERE p_query <> ''
   ),
-  -- Every distinct word asked for that is not under a minus.
   term AS MATERIALIZED (
-    SELECT DISTINCT m.m[1] AS lexeme, m.m[1]::tsquery AS tq
-      FROM q,
-           regexp_matches(
-             regexp_replace(
-               regexp_replace(q.asked::text, '(!!)+(?=[!''(])', '', 'g'),
-               '!\( .*? \)|!''(?:[^'']|'''')*''', '', 'g'),
-             '(''(?:[^'']|'''')*'')', 'g') AS m(m)
+    SELECT w.lexeme, w.lexeme::tsquery AS tq FROM exact_query_words(p_query) w
   ),
   allowed AS MATERIALIZED (
     SELECT r.id
@@ -136,21 +165,34 @@ LANGUAGE sql STABLE AS $$
    LIMIT p_limit OFFSET p_offset;
 $$;
 
+COMMENT ON FUNCTION exact_query_items(text) IS
+'The words and phrases of an exact-arm query, one row each in the order asked: which side of an OR '
+'(branch) it is in, whether a minus negates it, and whether the caller quoted it. A quote left open '
+'runs to the end of the query. A hyphenated word is one unquoted item of several lexemes.';
+
+COMMENT ON FUNCTION exact_query_words(text) IS
+'The words an exact-arm query is ranked by: its first 64 distinct lexemes, in the order asked. The '
+'words of a quoted phrase are among them and use up places. What a minus negates is not.';
+
 COMMENT ON FUNCTION any_word_tsquery(text) IS
 'What a resource must match for the exact arm to return it: any of the plain words, every quoted '
-'phrase, and nothing under a leading minus, within each side of an OR. The words of a query that also '
-'quotes a phrase are left out, because they rank and do not admit. NULL or no indexable word gives '
-'NULL, which matches nothing.';
+'phrase, and nothing under a leading minus, within each side of an OR. Plain words count only among '
+'the first 64 distinct words (exact_query_words), except that each side of an OR keeps its first; '
+'phrases and minuses are kept however many there are. The words of a side that also quotes a phrase '
+'are left out, because they rank and do not admit. NULL or no indexable word gives NULL, which '
+'matches nothing.';
 
 COMMENT ON FUNCTION __temper_ungated_find_exact(
     uuid[], text, uuid[], varchar, uuid, uuid, text, int, int) IS
 $c$THE EXACT FIND BODY, WITH NO VISIBILITY GATE. Do not call this from anywhere that has not already
 established an RBAC verdict.
 
-Returns resources that match `any_word_tsquery(p_query)`. The score adds up each word's ts_rank,
-divided by the log of the document's length and weighted by how few eligible resources carry the word,
-then becomes s/(s+1), in [0,1). Eligible means visible, live, and inside the bound, anchor and doc type
-of this call, so a score is comparable only within one answer.
+Returns resources that match `any_word_tsquery(p_query)`. The score adds up the ts_rank of each word in
+`exact_query_words(p_query)`, divided by the log of the document's length and weighted by how few of the
+matched resources carry the word, then becomes s/(s+1), in [0,1). A matched resource is one this call
+would return without p_limit, so it is visible, live, and inside the bound, anchor and doc type. The
+weight sets that count against all resources eligible under those same limits. So a score is comparable
+only within one answer. A resource that carries none of the ranked words scores 0.
 
 `p_visible_ids` IS the verdict, handed in as a value because a CTE cannot be passed to a function. The
 caller is trusted absolutely for it. NULL admits NOTHING, the OPPOSITE of `p_bound_ids`, where NULL
@@ -173,8 +215,9 @@ can call this directly.$c$;
 SELECT declare_migration(
     20261229000040,
     'additive',
-    'Adds any_word_tsquery and replaces the body of __temper_ungated_find_exact at an identical '
-    'signature and return columns: the exact arm matches any word asked for and weights each by how few '
-    'of the caller''s eligible resources carry it. An older binary calls the same function with the '
+    'Adds exact_query_items, exact_query_words and any_word_tsquery, and replaces the body of '
+    '__temper_ungated_find_exact at an identical signature and return columns: the exact arm matches '
+    'any of the first 64 distinct words asked for and weights each by how few of the matched resources '
+    'carry it. An older binary calls the same function with the '
     'same arguments and gets rows of the same shape, in a different order and usually more of them.'
 );

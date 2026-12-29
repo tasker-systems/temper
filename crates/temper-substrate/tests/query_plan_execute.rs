@@ -624,7 +624,7 @@ async fn a_stage_named_after_a_reserved_word_still_compiles_to_valid_sql(pool: s
 /// returned stage (its rows have no single act to score them). The tally is the only observation of
 /// a combinator this surface offers, which makes it the whole witness.
 ///
-/// Bounding one stage changes its `fts_norm`, because a word's weight counts the resources in scope
+/// Bounding one stage changes its `fts_norm`, because a word's weight counts what that stage matched
 /// (`20261229000040`). So the shared resource carries two different scores here, and a whole-row
 /// comparison would find nothing in common.
 #[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
