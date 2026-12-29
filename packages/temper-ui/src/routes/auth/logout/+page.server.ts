@@ -3,7 +3,7 @@
  *
  * A GET shows a sign-out button and signs nobody out, so a cross-site link, image or prefetch
  * cannot end a session. The POST runs behind the UI's origin guard (`hooks.server.ts`, see
- * `$lib/server/csrf`). It clears the session cookie whatever else happens, asks the provider to
+ * `$lib/server/csrf`). It signs the browser out whatever else happens (`signOut`), asks the provider to
  * end the session's refresh chain when the provider advertises that (`endRefreshChain`), and
  * hands the page the provider's RP-initiated logout address to continue to, which brings the
  * browser back to APP_URL — that address must be registered with the provider as a post-logout
@@ -20,7 +20,7 @@
  */
 
 import { APP_BASE_URL, endRefreshChain, logoutUrl } from '$lib/server/oidc';
-import { clearSession, readSession } from '$lib/server/session';
+import { readSession, signOut } from '$lib/server/session';
 import type { Actions, PageServerLoad } from './$types';
 
 /** The longest sign-out waits on the provider, all of its calls together. */
@@ -51,7 +51,7 @@ export const load: PageServerLoad = async () => ({});
 export const actions: Actions = {
 	default: async ({ cookies }) => {
 		const session = await readSession(cookies);
-		clearSession(cookies);
+		signOut(cookies, session);
 		const budget = providerBudget();
 		try {
 			return { continueTo: await askProvider(session?.refreshToken ?? null, budget) };

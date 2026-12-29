@@ -12,12 +12,10 @@ import { describe, expect, it, vi } from 'vitest';
  */
 vi.mock('$lib/server/oidc', () => ({
 	REFRESH_THRESHOLD_SECONDS: 60,
-	refreshAccessToken: () => Promise.reject(new Error('not used here')),
 }));
 vi.mock('$lib/server/session', () => ({
 	readSession: () => Promise.resolve(null),
 	writeSession: () => Promise.resolve(),
-	clearSession: () => {},
 }));
 vi.mock('$lib/server/telemetry/register', () => ({}));
 vi.mock('$lib/server/telemetry/request-span', () => ({

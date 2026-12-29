@@ -8,10 +8,12 @@
  * fall through to session hydration below.
  *
  * Session hydration pipeline:
- *   1. Read the encrypted session cookie. No cookie → unauthenticated locals
- *      and return.
- *   2. If the access_token is within REFRESH_THRESHOLD_SECONDS of expiring,
- *      refresh it via the OIDC provider and persist the rotated tokens.
+ *   1. Read the encrypted session cookie. No cookie, or one the browser has signed
+ *      out of → unauthenticated locals and return.
+ *   2. If the access_token is within REFRESH_THRESHOLD_SECONDS of expiring, refresh
+ *      it (`$lib/server/session-refresh`) and persist the renewed tokens. A provider
+ *      that does not answer leaves the session as it is. A provider that refuses
+ *      leaves the access_token in use until it expires, and then the session is over.
  *   3. Populate `locals.user` from the cached id_token claims and
  *      `locals.accessToken` from the (possibly refreshed) access_token.
  *   4. Fetch the temper profile via `/api/profile`. This is the source of
@@ -20,23 +22,33 @@
  *      without requiring re-login. The call is cheap and the profile is
  *      hot in pgbouncer.
  *
- * On errors fetching the profile we log and leave `locals.profile` /
- * `locals.entitlements` null — downstream layout loads will redirect to
- * /auth/login or /request-access as appropriate.
+ * No step deletes the session cookie: a session that is over is recorded as such
+ * (`endSession`), because a deletion could land after a concurrent request's renewed cookie.
+ *
+ * A request whose sign-in could not be confirmed carries `locals.signInProblem`, which the
+ * loads that need an account turn into a page with a way to try again (`$lib/server/account`).
  */
 
 // Register OTLP span export before anything else runs. Side-effecting by design;
 // a no-op when no OTLP endpoint is configured (local dev, endpoint-less installs).
 import '$lib/server/telemetry/register';
 
-import { type Handle, type HandleServerError, text } from '@sveltejs/kit';
+import { type Cookies, type Handle, type HandleServerError, text } from '@sveltejs/kit';
 import { ApiError, apiGet } from '$lib/server/api';
 import { describeFailure } from '$lib/server/bounded';
 import { CSRF_FORBIDDEN_MESSAGE, isForbiddenCrossOriginFormPost } from '$lib/server/csrf';
-import { REFRESH_THRESHOLD_SECONDS, refreshAccessToken } from '$lib/server/oidc';
+import { REFRESH_THRESHOLD_SECONDS } from '$lib/server/oidc';
 import { isProxiedPath, proxyRequest } from '$lib/server/proxy';
 import { applySecurityHeaders } from '$lib/server/security-headers';
-import { clearSession, readSession, writeSession } from '$lib/server/session';
+import {
+	endSession,
+	isSignedOut,
+	readSession,
+	type SessionData,
+	sessionEnd,
+	writeSession,
+} from '$lib/server/session';
+import { refreshOnce } from '$lib/server/session-refresh';
 import { traceRequest } from '$lib/server/telemetry/request-span';
 import {
 	decodePreference,
@@ -143,6 +155,60 @@ const themedResolve =
 		});
 	};
 
+/** An access token with less than this left may expire before the API reads it. */
+const EXPIRY_MARGIN_SECONDS = 5;
+
+/**
+ * How long after a sign-in the API refusing its token is not answered with another sign-in. The
+ * provider would sign the person straight back in, and the API would refuse that token too.
+ */
+const FRESH_SIGN_IN_SECONDS = 5 * 60;
+
+/** What `/api/profile` answers, with status 401, while it cannot check any token at all. */
+const API_AUTH_UNAVAILABLE = 'Unauthorized: Authentication service unavailable';
+
+const nowSeconds = () => Math.floor(Date.now() / 1000);
+
+/** Whether the API refused this access token itself, rather than failing to check it. */
+function isTokenRefused(err: unknown): boolean {
+	if (!(err instanceof ApiError) || err.status !== 401) return false;
+	const body = err.body as { error?: { message?: unknown } } | null | undefined;
+	return body?.error?.message !== API_AUTH_UNAVAILABLE;
+}
+
+/**
+ * The session to serve this request with, refreshed when it is due: `null` when it is over, and
+ * `'unavailable'` when its access token has expired and the provider could not be asked for another.
+ */
+async function currentSession(
+	cookies: Cookies,
+	session: SessionData,
+): Promise<SessionData | 'unavailable' | null> {
+	const remaining = session.expiresAt - nowSeconds();
+	const usable = remaining > EXPIRY_MARGIN_SECONDS;
+	const end = sessionEnd(cookies, session);
+	if (end === 'access') return null;
+	if (remaining >= REFRESH_THRESHOLD_SECONDS) return session;
+	if (end === 'refresh' || !session.refreshToken) return usable ? session : null;
+
+	const refresh = await refreshOnce(session.refreshToken);
+	if (refresh.kind === 'refreshed') {
+		const renewed: SessionData = {
+			...session,
+			accessToken: refresh.tokens.access_token,
+			refreshToken: refresh.tokens.refresh_token ?? session.refreshToken,
+			expiresAt: refresh.expiresAt,
+		};
+		await writeSession(cookies, renewed);
+		return renewed;
+	}
+	if (refresh.kind === 'refused') {
+		endSession(cookies, session, 'refresh');
+		return usable ? session : null;
+	}
+	return usable ? session : 'unavailable';
+}
+
 const renderRequest = async ({ event, resolve }: Parameters<Handle>[0]): Promise<Response> => {
 	// SvelteKit's built-in `checkOrigin` is disabled (svelte.config.js) so the
 	// proxied ACS POST above isn't blocked pre-hook. Re-apply the equivalent
@@ -155,61 +221,57 @@ const renderRequest = async ({ event, resolve }: Parameters<Handle>[0]): Promise
 	event.locals.accessToken = null;
 	event.locals.profile = null;
 	event.locals.entitlements = null;
+	event.locals.signInProblem = null;
 
-	const session = await readSession(event.cookies);
+	// Signing out reads the session cookie itself, and needs no renewed one.
+	if (event.route.id === '/auth/logout') {
+		return resolve(event);
+	}
+
+	const stored = await readSession(event.cookies);
+	if (!stored || isSignedOut(event.cookies, stored)) {
+		return resolve(event);
+	}
+	const session = await currentSession(event.cookies, stored);
+	if (session === 'unavailable') {
+		event.locals.signInProblem = 'unavailable';
+		return resolve(event);
+	}
 	if (!session) {
 		return resolve(event);
 	}
 
-	let { accessToken, refreshToken, idTokenClaims, expiresAt } = session;
-
-	const nowSeconds = Math.floor(Date.now() / 1000);
-	if (expiresAt - nowSeconds < REFRESH_THRESHOLD_SECONDS) {
-		if (!refreshToken) {
-			// No refresh token — session is unrecoverable. Drop it.
-			clearSession(event.cookies);
+	try {
+		const profileResponse = await apiGet<ProfileWithEntitlements>(
+			'/api/profile',
+			session.accessToken,
+		);
+		const { entitlements, ...profile } = profileResponse;
+		event.locals.profile = profile;
+		event.locals.entitlements = entitlements;
+	} catch (err) {
+		if (isTokenRefused(err)) {
+			if (nowSeconds() - (session.signedInAt ?? 0) < FRESH_SIGN_IN_SECONDS) {
+				// Said, not retried: see FRESH_SIGN_IN_SECONDS. The session stays, so that it can be
+				// signed out of.
+				event.locals.signInProblem = 'rejected';
+			} else {
+				endSession(event.cookies, session, 'access');
+			}
 			return resolve(event);
 		}
-		try {
-			const tokens = await refreshAccessToken(refreshToken);
-			accessToken = tokens.access_token;
-			refreshToken = tokens.refresh_token ?? refreshToken;
-			expiresAt = Math.floor(Date.now() / 1000) + tokens.expires_in;
-			await writeSession(event.cookies, {
-				accessToken,
-				refreshToken,
-				idTokenClaims,
-				expiresAt,
-			});
-		} catch (err) {
-			console.error('OIDC token refresh failed; clearing session', err);
-			clearSession(event.cookies);
-			return resolve(event);
-		}
+		console.error('Failed to fetch /api/profile in hooks.server.ts', err);
+		event.locals.signInProblem = 'unavailable';
 	}
 
-	event.locals.accessToken = accessToken;
+	const { idTokenClaims } = session;
+	event.locals.accessToken = session.accessToken;
 	event.locals.user = {
 		sub: idTokenClaims.sub,
 		email: idTokenClaims.email ?? null,
 		name: idTokenClaims.name ?? null,
 		picture: idTokenClaims.picture ?? null,
 	};
-
-	try {
-		const profileResponse = await apiGet<ProfileWithEntitlements>('/api/profile', accessToken);
-		const { entitlements, ...profile } = profileResponse;
-		event.locals.profile = profile;
-		event.locals.entitlements = entitlements;
-	} catch (err) {
-		if (err instanceof ApiError && err.status === 401) {
-			// Token rejected by API — session is dead. Drop it and let the
-			// downstream load run unauthenticated; it will redirect to /auth/login.
-			clearSession(event.cookies);
-		} else {
-			console.error('Failed to fetch /api/profile in hooks.server.ts', err);
-		}
-	}
 
 	return resolve(event);
 };
