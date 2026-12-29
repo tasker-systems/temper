@@ -116,7 +116,8 @@ The public routes are:
 - the Slack link callback, `/api/auth/slack/callback`, a browser's redirect target from the identity
   provider. It answers a link it cannot honour (unknown, expired, replayed, a `state` that is not a nonce, or on an
   instance with no Slack linking configured) with one page, so its page does not say how the
-  instance is configured (its timing can; see the residues);
+  instance is configured (its timing can; see the residues). The page it shows after a sign-in posts
+  back to the same path, and a post it does not accept gets one `403` page whatever the reason;
 - the discovery and OAuth doors the Node and MCP functions serve: `/.well-known/*`, `/oauth/*`,
   `/mcp` and `/mcp/*`. Their answers are their own, not this page's refusal. The rest of that
   public, auth-establishing surface, stated so nobody has to rediscover it:
@@ -217,7 +218,8 @@ The residues, stated so nobody has to rediscover them:
   carrying a well-formed state looks it up in the database, and one without linking does not. So
   the two can be told apart by timing, and by the "Something went wrong" page a configured instance
   gives when its database cannot answer. Each such request costs the configured instance one
-  database round trip; the route has no rate limit of its own.
+  database round trip; the route has no rate limit of its own. A form posted to it reaches the
+  database only if it carries a page this instance sealed.
 - **Which function serves a path.** On a split deployment the cron doors and `/internal/*` are
   served by one function and everything else by another (`vercel.json`, which is public); each can
   also be reached at its own path, `/api/internal` and `/api/axum`. The two start cold separately

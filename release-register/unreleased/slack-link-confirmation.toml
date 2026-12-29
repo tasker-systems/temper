@@ -1,0 +1,35 @@
+title    = "Connecting a Slack account asks the signed-in person to confirm it, on a page naming the Slack account and the Temper profile"
+pr       = "self"
+classes  = ["additive", "behavioral"]
+surfaces = ["http", "internal", "schema", "erasure-policy"]
+status   = "signal-only"
+body = '''
+What changed: when a browser returns from the identity provider to `GET /api/auth/slack/callback`,
+the instance shows a confirmation page and links nothing. The page names the Slack workspace and
+user, the Slack account ID, and the Temper profile `@temper` would act as. The identity link and the
+encrypted grant are written only by `POST` to the same path, from that page's **Connect** button.
+**Cancel** links nothing and ends the attempt.
+
+The post is accepted only with an `Origin` equal to that of `PUBLIC_BASE_URL`, only with the sealed
+form the page carried, once, and within 10 minutes. Any other post gets one `403` page. The sign-in's
+tokens wait inside the sealed form and are not stored before the confirmation. The callback's pages
+are sent with `Cache-Control: no-store`.
+
+The link-state and mint calls the mention agent makes accept three optional fields:
+`slack_user_name`, `slack_workspace_name` and `slack_workspace_host`. The API and the agent can be
+upgraded in either order; without the names the page shows the account ID. The agent reads the user's
+name with the Slack scope `users:read`, now in the app manifest and optional.
+
+Migration `20261229000010` (additive) adds three nullable columns to `kb_slack_link_intents`, which
+hold those names until the attempt is answered or expires. Person erasure deletes them with the row.
+The intent sweep now deletes a row at its expiry only.
+
+Unchanged: accounts already linked, the refusal to move a Slack account to another profile, the
+rollback when the provider returns no refresh token, disconnect, and minting.
+
+Who observes: people connecting a Slack account, who press one more button. Operators: check that
+`PUBLIC_BASE_URL` is the origin browsers use and that any proxy of your own passes `Origin` through,
+or no confirmation is accepted. To show Slack names, add `users:read` to the Slack app and reinstall
+it. Release relevance: signal-only. The migration must be applied before a binary with this change
+serves.
+'''

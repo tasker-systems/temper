@@ -551,7 +551,7 @@ before temper sees the request.
 | --- | --- | --- |
 | `SLACK_LINK_CLIENT_ID` | API | The `client_id` the link flow authorizes as. Must be present in `AS_CLIENTS`, with `<PUBLIC_BASE_URL>/api/auth/slack/callback` among its redirect URIs. |
 | `SLACK_LINK_SECRET` | API + mention agent (shared) | Shared secret gating the agent's `/internal/slack/link-state` call. Same value on both. Unset ⇒ link endpoint disabled. |
-| `PUBLIC_BASE_URL` | API | This instance's public origin (e.g. `https://<instance>`). The callback `redirect_uri` is derived from it. |
+| `PUBLIC_BASE_URL` | API | This instance's public origin (e.g. `https://<instance>`). The callback `redirect_uri` is derived from it, and the page where a person confirms the link is accepted only from this origin, so it must be the one browsers use. |
 | `SLACK_VAULT_RETIRE_REVOKE_URLS` | API | Optional. Comma-separated revocation endpoints `temper admin slack retire-vault` may send stored refresh tokens to, matched exactly. Unset, or with any malformed entry, that command is refused. See [Slack mentions](./slack-mentions.md). |
 
 ## Configure the CLI

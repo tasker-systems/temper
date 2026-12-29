@@ -11,7 +11,7 @@ that watches Slack — asks Temper whether that Slack principal is linked to a
 Temper profile, and if so, mints an access token that acts as that human under
 their own reach: their contexts, their resources, nobody else's. Nothing is
 inferred, matched, or auto-provisioned. The link is established once, in a
-browser, by the human's own consent.
+browser, by the human's own [explicit confirmation](#linking-takes-an-explicit-confirmation).
 
 The trust boundary this crosses is the same two-gate boundary every Temper call
 crosses — see [the trust boundary](./trust-boundary.md). The Slack path adds
@@ -55,9 +55,10 @@ encrypted at rest.
 
 ## Why the link is keyed on the principal, not email
 
-Because there is no email on the Slack wire. The mention agent transmits exactly
-one field to Temper on both internal routes: `{"slack_principal_id": "..."}`.
-No email field exists to read. The link row records this by leaving `email`
+Because there is no email on the Slack wire. The mention agent sends Temper the
+principal and, when it can read them, three names: the user's, the workspace's,
+and the workspace's Slack hostname. The names are shown to the person linking and
+decide nothing. No email field exists to read. The link row records this by leaving `email`
 NULL.
 
 An email-based auto-link is therefore not merely undesirable — it is not
@@ -72,9 +73,42 @@ lookup-only path — it resolves an *existing* profile or refuses. It never
 auto-provisions one. Linking an existing identity is not a registration route:
 a stray click does not mint an account or confer team reach.
 
+## Linking takes an explicit confirmation
+
+Signing in does not link anything. When the browser returns from the identity
+provider, Temper shows a page that names both sides and asks:
+
+- the Slack workspace and user, by the names the agent sent. A Slack user chooses
+  their own display name, and the page says so;
+- the Slack account ID, the whole principal, which Slack assigns and nobody can
+  choose. Its last part is the member ID each person can copy from their own
+  Slack profile;
+- the Temper profile that `@temper` would act as.
+
+It also says plainly: if you did not just ask `@temper` for this link yourself,
+cancel. The identity row and the grant are written only when the person presses
+**Connect**. **Cancel** writes nothing and ends the attempt.
+
+The answer is a form post that Temper accepts only:
+
+- **from its own origin.** The `Origin` header must be that of `PUBLIC_BASE_URL`;
+  a missing one is refused;
+- **from the browser that was shown the page.** The page carries the finished
+  sign-in, sealed under the vault key. Knowing the callback URL or its `state` is
+  not enough, because each opens a page once;
+- **once, within 10 minutes.** Answering deletes the attempt, and a disconnect of
+  the same principal ends it too.
+
+The tokens from the sign-in wait only inside that sealed page. They are never in a
+URL, a log, or the database, so a page nobody answers leaves no credential
+behind. On Cancel, the Temper AS revokes the unused grant. Under an external
+identity provider Temper drops it without revoking, because a revocation there can
+take the person's other grants with it, including an existing Slack link; the
+unused grant lapses under the provider's own expiry.
+
 ## What credentials are retained
 
-When a human completes the browser link, Temper stores two things, deliberately
+When a human confirms the browser link, Temper stores two things, deliberately
 separated:
 
 1. **The identity row** — `auth_provider = 'slack'`, the opaque principal, the
@@ -213,7 +247,8 @@ fingerprint and those users are offered a reconnect.
 ## Reconnecting
 
 Just mention `@temper` again. The principal is unlinked, so the normal flow
-offers a fresh authorize URL — there is no special reconnect path.
+offers a fresh authorize URL, with the same confirmation — there is no special
+reconnect path.
 
 ## Further reading
 
