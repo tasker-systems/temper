@@ -415,15 +415,17 @@ Register the upstream application first, as in step 1 above. Then do the steps i
    and its sign-in moves to the new provider at once: set `AS_OIDC_CLIENT_SECRET` and redeploy
    first.
 3. Issue the steward's and auditor's machine credentials with `temper admin machine issue`, if you
-   run them. They stay dormant until the instance runs its own authorization server. See
+   run them. They stay dormant until the instance runs its own authorization server, and each needs
+   `temper admin access approve <profile_id>` before it is admitted. See
    [Standing up a machine credential](./standing-up-a-machine-credential.md). Before replacing the
    steward project's present secrets, make sure you can get them again for a rollback.
 4. Set the rendered settings and the secrets in every project, then promote the API, the UI and the
    steward together. Until the UI and the steward are promoted, they present the previous provider's
    tokens, which the API refuses.
-5. Sign in again with `temper auth login`. A CLI configuration with `discover = true` follows the
-   instance to its new sign-in server. Any other one names the sign-in server in `config.toml`:
-   change it to this instance's endpoints and CLI client id, or set `discover = true`. See
+5. Sign in again with `temper auth login`. In every CLI configuration, `client_id` must be the
+   rendered CLI client id, `audience` the rendered `AS_AUDIENCE`, and `callback_url`
+   `https://<instance>/api/auth/cli-callback`. With `discover = true` the CLI finds the new
+   endpoints itself; without it, set `authorize_url` and `token_url` to this instance's too. See
    [Authenticate](./authenticate.md#if-the-instance-changes-its-sign-in-server).
 
 The connector has to come first. Once the API is promoted, sign-in fails until an active connector
@@ -433,8 +435,10 @@ it can no longer be run.
 To go back, make the changes under each project's *On rollback* heading in the renderer's output
 as well as restoring the previous settings: unset `AUTH_RETIRED_ISSUERS`, put back the previous
 provider's `MCP_CLIENT_ID` and `SLACK_LINK_CLIENT_ID`, put back or unset the UI's `OIDC_*` values, and
-put back the steward's machine settings. Undo any change step 5 made to `config.toml`. Then run `temper auth login` through the previous provider before
-any admin command, because the API refuses this authorization server's tokens from then on.
+put back the steward's machine settings. Undo any change step 5 made to `config.toml`.
+
+Then run `temper auth login` through the previous provider before any admin command, because the API
+refuses this authorization server's tokens from then on.
 
 ### What the upstream sign-in checks
 
