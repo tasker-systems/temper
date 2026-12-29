@@ -24,7 +24,7 @@ profile holds the same verified address, and later sign-ins stay on it. After it
 sign-in two profiles hold the address, and an invitation to an address two profiles hold reaches
 neither until an operator resolves it. The `principal_resolve` health channel counts the failed
 resolve without naming the person; a single passing failure does not alert, and the next success
-clears it.
+ends the run of failures.
 
 A client that reads `email_verified` out of this server's access tokens finds it only on a
 sign-in's. Instances fronted by an external identity provider are unchanged.

@@ -88,9 +88,9 @@ pub async fn reconcile(
 /// profile the tokens minted from it will later resolve to. A second copy of that provider name in
 /// the AS's own environment is the thing this endpoint exists to avoid.
 ///
-/// At a sign-in it creates nothing the login was not already going to create: `reconcile` JITs the
-/// same profile moments later on any assertion carrying groups, and `authenticate_token` JITs it on
-/// the first API call otherwise.
+/// At a sign-in it creates nothing the login was not already going to create: a SAML sign-in with
+/// group provisioning has already resolved the same profile through `reconcile`, and otherwise
+/// `authenticate_token` JITs it on the first API call.
 ///
 /// The AS also calls it on a refresh whose chain has no recorded owner, with `email_verified` null. A
 /// subject with no link then gets a profile of its own, never the one holding its address: only a

@@ -128,15 +128,14 @@ Temper's.
 > sign-in to be refused a new one.**
 > `temper admin saml provision` emits it only into a freshly generated bundle, so a SAML deployment
 > upgraded from before it existed will not have it. Logins and refreshes keep returning `200`
-> without it, and `/api/internal-calls/health` reports the `principal_resolve` channel as
-> `sustained` (`config_missing`).
-> After deactivating, read the API's
-> `standing terminal ended no refresh chains` warning: a **non-zero** `ownerless_live_chains`
-> means the variable is missing. Point it at your API origin's `/internal/principal/resolve`,
-> and redeploy or restart the authorization server so it reads the change. It then resolves each ownerless chain's owner at its next refresh, and the
-> person's chain is refused there; running `deactivate` again is refused, since they are already
-> deactivated. See
-> [the upgrade note in the SAML playbook](./self-host-with-saml.md#limitations).
+> without it, and `/api/internal-calls/health` reports the `principal_resolve` channel, while people
+> are signing in, as `sustained` (`config_missing`). After deactivating, read the API's
+> `standing terminal ended no refresh chains` warning: a **non-zero** `ownerless_live_chains` means the
+> variable is missing. Point it at your API origin's `/internal/principal/resolve`, and redeploy or
+> restart the authorization server so it reads the change. It then resolves each ownerless chain's
+> owner at its next refresh, and the person's chain is refused there; running `deactivate` again is
+> refused, since they are already deactivated. See [the upgrade note in the SAML
+> playbook](./self-host-with-saml.md#limitations).
 
 **Confirm it landed** — the ledger is the record, and reads back by subject:
 
