@@ -19,7 +19,6 @@ import { GaveUp } from '$lib/server/bounded';
  */
 vi.mock('$lib/server/oidc', () => ({
 	REFRESH_THRESHOLD_SECONDS: 60,
-	refreshAccessToken: () => Promise.reject(new Error('not used by handleError')),
 }));
 
 /**
@@ -32,7 +31,6 @@ vi.mock('$lib/server/oidc', () => ({
 vi.mock('$lib/server/session', () => ({
 	readSession: () => Promise.resolve(null),
 	writeSession: () => Promise.resolve(),
-	clearSession: () => {},
 }));
 
 import { handleError } from './hooks.server';

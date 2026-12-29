@@ -1,5 +1,5 @@
 #![cfg(feature = "test-db")]
-//! The Slack account-link flow, end to end: intent → IdP → callback → link row.
+//! The Slack account-link flow, end to end: intent → IdP → callback → confirmation → link row.
 //!
 //! `test-db` green is a false signal for access-semantics changes, and this is squarely
 //! one — the callback authenticates a human against a token minted by an external IdP and
@@ -55,6 +55,18 @@ const MINT_SECRET: &str = "slack-mint-e2e-secret";
 
 const CLIENT_ID: &str = "slack-link-client";
 
+/// The instance's public origin (`PUBLIC_BASE_URL`), where the confirmation page is served. The
+/// listener's own address is different, as the API's is behind the website's proxy.
+const ORIGIN: &str = "https://temper.test";
+
+/// The sealed form field a confirmation page carries.
+fn sealed_in(page: &str) -> &str {
+    page.split_once("name=\"pending\" value=\"")
+        .and_then(|(_, rest)| rest.split_once('"'))
+        .map(|(sealed, _)| sealed)
+        .unwrap_or_else(|| panic!("not a confirmation page: {page}"))
+}
+
 /// A fixed 32-byte vault key (base64), so the grant vault can seal the RT the stub hands back.
 /// `AQEB…` decodes to 32 bytes of `0x01` — enough for XChaCha20-Poly1305; the value is
 /// irrelevant, only that it parses.
@@ -109,6 +121,42 @@ impl SlackLinkApp {
             "http://{}/api/auth/slack/callback?code={AUTH_CODE}&state={state_nonce}",
             self.addr
         )
+    }
+
+    /// Open the callback as the browser returning from the IdP does, and return the page.
+    async fn open(&self, url: &str) -> String {
+        let res = self.http.get(url).send().await.expect("GET callback");
+        assert_eq!(res.status(), 200, "the callback always renders a page");
+        res.text().await.expect("callback body")
+    }
+
+    /// Post `form` to the callback path, as the confirmation page's form does.
+    async fn post_form(&self, form: &[(&str, &str)], origin: Option<&str>) -> reqwest::Response {
+        let mut req = self
+            .http
+            .post(format!("http://{}/api/auth/slack/callback", self.addr))
+            .form(form);
+        if let Some(origin) = origin {
+            req = req.header("origin", origin);
+        }
+        req.send().await.expect("POST answer")
+    }
+
+    /// Answer a confirmation page from the instance's own origin.
+    async fn answer(&self, page: &str, decision: &str) -> reqwest::Response {
+        self.post_form(
+            &[("pending", sealed_in(page)), ("decision", decision)],
+            Some(ORIGIN),
+        )
+        .await
+    }
+
+    /// The whole browser half: open the callback, press Connect, and return the page that follows.
+    async fn connect(&self, url: &str) -> String {
+        let page = self.open(url).await;
+        let res = self.answer(&page, "connect").await;
+        assert_eq!(res.status(), 200, "an answer that counts renders a page");
+        res.text().await.expect("answer body")
     }
 
     /// Materialize a minimal global CLI config pointed at this app's server, mirroring what
@@ -199,9 +247,11 @@ async fn setup_slack_app_with(
         slack_link: Some(SlackLinkConfig {
             client_id: CLIENT_ID.to_string(),
             hmac_secret: SLACK_SECRET.to_string(),
-            public_base_url: "https://temper.test".to_string(),
+            public_base_url: ORIGIN.to_string(),
             vault_key: vault_key(),
             retired_vault_keys: Default::default(),
+            vault_retire_revoke_urls:
+                temper_services::services::slack_vault_retire_service::ApprovedRevokeUrls::parse(""),
         }),
         slack_mint_secret: mint_secret.map(str::to_owned),
         rate_limit: None,
@@ -337,8 +387,17 @@ async fn post_link_state(
     principal: &str,
     forge_with: Option<&[u8]>,
 ) -> reqwest::Response {
-    let body = format!(r#"{{"slack_principal_id":"{principal}"}}"#);
-    let secret = forge_with.unwrap_or(SLACK_SECRET.as_bytes());
+    let body = serde_json::json!({ "slack_principal_id": principal });
+    post_link_state_body(app, &body, forge_with.unwrap_or(SLACK_SECRET.as_bytes())).await
+}
+
+/// [`post_link_state`] with a chosen body, for an agent that also sends names.
+async fn post_link_state_body(
+    app: &SlackLinkApp,
+    body: &serde_json::Value,
+    secret: &[u8],
+) -> reqwest::Response {
+    let body = body.to_string();
     signed_now(
         app.http
             .post(format!("http://{}/internal/slack/link-state", app.addr))
@@ -363,7 +422,13 @@ async fn mint_state_nonce(app: &SlackLinkApp) -> String {
 /// Mint an intent for an arbitrary principal. Needed by the two-workspaces test, where one human
 /// legitimately holds a distinct principal per Slack workspace.
 async fn mint_state_nonce_for(app: &SlackLinkApp, principal: &str) -> String {
-    let res = post_link_state(app, principal, None).await;
+    let body = serde_json::json!({ "slack_principal_id": principal });
+    mint_state_nonce_from(app, &body).await
+}
+
+/// Mint an intent from a whole link-state body.
+async fn mint_state_nonce_from(app: &SlackLinkApp, body: &serde_json::Value) -> String {
+    let res = post_link_state_body(app, body, SLACK_SECRET.as_bytes()).await;
     assert_eq!(
         res.status(),
         200,
@@ -585,14 +650,8 @@ async fn a_callback_whose_login_is_a_machine_is_refused_before_any_link(pool: Pg
     )
     .await;
     let body = app
-        .http
-        .get(app.callback_url(&mint_state_nonce(&app).await))
-        .send()
-        .await
-        .expect("GET callback")
-        .text()
-        .await
-        .expect("callback body");
+        .connect(&app.callback_url(&mint_state_nonce(&app).await))
+        .await;
     assert!(
         body.contains("Linked as"),
         "the control login links: {body}"
@@ -636,58 +695,472 @@ async fn a_callback_whose_login_is_a_machine_is_refused_before_any_link(pool: Pg
     );
 }
 
-/// **D6, the single-use invariant, end to end.**
-///
-/// The intent burn is an atomic conditional UPDATE, so the second callback with the SAME URL
-/// must find nothing — even though its code and state are byte-identical to the first's.
+/// **D6, the single-use invariant, end to end.** The callback URL opens once and its page is
+/// answered once, even though a replay is byte-identical to the first request.
 #[sqlx::test(migrator = "temper_api::MIGRATOR")]
-async fn a_replayed_state_is_rejected(pool: PgPool) {
+async fn a_replayed_state_or_answer_is_rejected(pool: PgPool) {
     let app = setup_slack_app(&pool).await;
+    let url = a_link_ready_to_open(&app, "replay-7f21a4").await;
 
-    let sub = "idp-sub-with-a-temper-profile";
-    let email = "linker-7f21a4@example.invalid";
-    provision_profile(&app, sub, email).await;
-    stub_token_endpoint(&app, sign_idp_access_token(&app.issuer(), sub, email)).await;
+    let page = app.open(&url).await;
+    let again = app.open(&url).await;
+    assert!(
+        again.contains("expired or was already used"),
+        "a replayed state must be refused: {again}"
+    );
+    assert_eq!(count_slack_links(&pool).await, 0, "neither GET links");
 
-    let url = app.callback_url(&mint_state_nonce(&app).await);
+    // The refused replay must not have cost the first browser its page.
+    let first = app.answer(&page, "connect").await;
+    assert_eq!(first.status(), 200);
+    assert!(first.text().await.expect("body").contains("Linked as"));
+    let linked = linked_state(&pool).await;
 
-    let first = app
-        .http
-        .get(&url)
-        .send()
+    assert_over(app.answer(&page, "connect").await).await;
+    assert_over(app.answer(&page, "cancel").await).await;
+    assert_eq!(
+        linked_state(&pool).await,
+        linked,
+        "a replayed answer changes nothing"
+    );
+}
+
+/// Provision a login, have the stub IdP return it, and return a callback URL for
+/// [`SLACK_PRINCIPAL`] that has not been opened.
+async fn a_link_ready_to_open(app: &SlackLinkApp, name: &str) -> String {
+    let sub = format!("idp-sub-{name}");
+    let email = format!("{name}@example.invalid");
+    provision_profile(app, &sub, &email).await;
+    stub_token_endpoint(app, sign_idp_access_token(&app.issuer(), &sub, &email)).await;
+    app.callback_url(&mint_state_nonce(app).await)
+}
+
+/// What linking writes: the directory rows, and the vault row's ciphertext.
+async fn linked_state(pool: &PgPool) -> (i64, Vec<Vec<u8>>) {
+    let grants = sqlx::query_scalar("SELECT rt_ciphertext FROM kb_slack_grant_vault")
+        .fetch_all(pool)
         .await
-        .expect("first callback")
+        .expect("read the vault");
+    (count_slack_links(pool).await, grants)
+}
+
+/// The answer to a page of this instance's own whose attempt is over. It must not claim the account
+/// is unconnected: an earlier answer may have connected it.
+async fn assert_over(res: reqwest::Response) {
+    assert_eq!(res.status(), 409);
+    let body = res.text().await.expect("page");
+    assert!(
+        body.contains("This page is no longer <em>open</em>."),
+        "{body}"
+    );
+    assert!(!body.contains("Not <em>connected</em>."), "{body}");
+}
+
+/// The one answer to a POST that did not come from this instance's own page.
+async fn assert_refused(res: reqwest::Response) {
+    assert_eq!(res.status(), 403);
+    let body = res.text().await.expect("refusal body");
+    assert!(body.contains("expired or was already used"), "{body}");
+}
+
+/// **Nothing is linked and no grant is stored before the person confirms.** The callback GET, which
+/// finishes the sign-in, writes neither row; the POST from its page writes both.
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn the_callback_links_nothing_until_the_person_confirms(pool: PgPool) {
+    let app = setup_slack_app(&pool).await;
+    let url = a_link_ready_to_open(&app, "confirms-51ab02").await;
+
+    let page = app.open(&url).await;
+    assert!(
+        page.contains("Connect this <em>Slack account</em>?"),
+        "{page}"
+    );
+    assert_eq!(linked_state(&pool).await, (0, vec![]));
+
+    let body = app
+        .answer(&page, "connect")
+        .await
         .text()
         .await
-        .expect("first body");
-    assert!(
-        first.contains("Linked as"),
-        "the first callback must link: {first}"
-    );
-    assert_eq!(
-        count_slack_links(&pool).await,
-        1,
-        "the link is written once"
-    );
+        .expect("body");
+    assert!(body.contains("Linked as"), "{body}");
+    let (links, grants) = linked_state(&pool).await;
+    assert_eq!((links, grants.len()), (1, 1));
+    assert_eq!(count_intents(&pool).await, 0, "the attempt is over");
+}
 
-    let second = app
+/// The page says which Slack account and which Temper profile, from what the agent sent and what
+/// the sign-in resolved, escaped, and holds no token a reader could use.
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn the_confirmation_page_names_both_accounts(pool: PgPool) {
+    let app = setup_slack_app(&pool).await;
+    a_link_ready_to_open(&app, "named-1d8e77").await;
+    let slug: String = sqlx::query_scalar(
+        "SELECT p.handle FROM kb_profile_auth_links l JOIN kb_profiles p ON p.id = l.profile_id \
+         WHERE l.auth_provider_user_id = 'idp-sub-named-1d8e77'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("the profile's handle");
+
+    let nonce = mint_state_nonce_from(
+        &app,
+        &serde_json::json!({
+            "slack_principal_id": SLACK_PRINCIPAL,
+            "slack_user_name": "Dana <b>Reed</b>",
+            "slack_workspace_name": "Acme & Co",
+            "slack_workspace_host": "acme.slack.com",
+            "slack_user_from_other_workspace": true,
+        }),
+    )
+    .await;
+    let res = app
         .http
-        .get(&url)
+        .get(app.callback_url(&nonce))
         .send()
         .await
-        .expect("second callback")
+        .expect("GET callback");
+    let header = |name: &str| {
+        let values: Vec<_> = res.headers().get_all(name).iter().collect();
+        assert_eq!(values.len(), 1, "exactly one {name}");
+        values[0].to_str().expect("ascii").to_string()
+    };
+    assert!(header("content-security-policy").contains("frame-ancestors 'none'"));
+    assert_eq!(header("x-frame-options"), "DENY");
+    assert_eq!(header("cache-control"), "no-store");
+    assert_eq!(header("referrer-policy"), "strict-origin");
+
+    let page = res.text().await.expect("page");
+    for shown in [
+        "Acme &amp; Co (acme.slack.com)",
+        "Dana &lt;b&gt;Reed&lt;/b&gt;",
+        SLACK_PRINCIPAL,
+        "This Slack user is from a different workspace, not this one.",
+        "<bdi>named-1d8e77@example.invalid</bdi>",
+        &format!("@{slug}"),
+        "If you did not just ask @temper for this link yourself, cancel.",
+    ] {
+        assert!(page.contains(shown), "missing {shown}: {page}");
+    }
+    for secret in [STUB_REFRESH_TOKEN, AUTH_CODE, &nonce, "eyJ"] {
+        assert!(!page.contains(secret), "the page shows {secret}: {page}");
+    }
+}
+
+/// Only the instance's own page may answer. Each refused attempt leaves the page answerable, which
+/// is also the control: the same form links once it comes from the right origin.
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn an_answer_from_another_origin_or_none_is_refused(pool: PgPool) {
+    let app = setup_slack_app(&pool).await;
+    let page = app
+        .open(&a_link_ready_to_open(&app, "origin-c04e19").await)
+        .await;
+    let form = [("pending", sealed_in(&page)), ("decision", "connect")];
+
+    let own_address = format!("http://{}", app.addr);
+    for origin in [
+        None,
+        Some("null"),
+        Some("https://elsewhere.example"),
+        Some("http://temper.test"),
+        // What `Host` says. The API's own address is not where the page is served.
+        Some(own_address.as_str()),
+    ] {
+        assert_refused(app.post_form(&form, origin).await).await;
+        assert_eq!(linked_state(&pool).await, (0, vec![]), "{origin:?}");
+    }
+
+    let res = app.post_form(&form, Some(ORIGIN)).await;
+    assert!(res.text().await.expect("body").contains("Linked as"));
+}
+
+/// Knowing the callback URL, the state or the code is not enough to answer: the form's sealed field
+/// is, and only the browser shown the page has it.
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn an_answer_needs_what_only_the_page_carries(pool: PgPool) {
+    let app = setup_slack_app(&pool).await;
+    a_link_ready_to_open(&app, "sealed-93f6d5").await;
+    let nonce = mint_state_nonce(&app).await;
+    let page = app.open(&app.callback_url(&nonce)).await;
+
+    for form in [
+        vec![("decision", "connect")],
+        vec![("pending", nonce.as_str()), ("decision", "connect")],
+        vec![
+            ("state", nonce.as_str()),
+            ("code", AUTH_CODE),
+            ("decision", "connect"),
+        ],
+        vec![("pending", sealed_in(&page))],
+        vec![("pending", sealed_in(&page)), ("decision", "perhaps")],
+    ] {
+        assert_refused(app.post_form(&form, Some(ORIGIN)).await).await;
+    }
+    assert_eq!(linked_state(&pool).await, (0, vec![]));
+    assert!(app
+        .answer(&page, "connect")
+        .await
         .text()
         .await
-        .expect("second body");
-    assert!(
-        second.contains("expired or was already used"),
-        "a replayed state must be refused: {second}"
+        .expect("body")
+        .contains("Linked as"));
+}
+
+/// A page left open past its expiry links nothing.
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn an_expired_confirmation_links_nothing(pool: PgPool) {
+    let app = setup_slack_app(&pool).await;
+    let page = app
+        .open(&a_link_ready_to_open(&app, "expired-2b70ce").await)
+        .await;
+    sqlx::query("UPDATE kb_slack_link_intents SET expires_at = now() - interval '1 second'")
+        .execute(&pool)
+        .await
+        .expect("expire the attempt");
+    assert_over(app.answer(&page, "connect").await).await;
+    assert_eq!(linked_state(&pool).await, (0, vec![]));
+}
+
+/// A disconnect ends an open page's attempt, even one still running when Connect is pressed: the
+/// answer waits for it and then finds nothing to settle.
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn a_disconnect_ends_an_open_confirmation(pool: PgPool) {
+    let app = setup_slack_app(&pool).await;
+    let page = app
+        .open(&a_link_ready_to_open(&app, "disconnects-77d1e0").await)
+        .await;
+
+    // The disconnect's own first statement, held open.
+    let mut disconnecting = pool.begin().await.expect("begin");
+    sqlx::query("DELETE FROM kb_slack_link_intents WHERE slack_principal_id = $1")
+        .bind(SLACK_PRINCIPAL)
+        .execute(&mut *disconnecting)
+        .await
+        .expect("sweep");
+    let (res, ()) = tokio::join!(app.answer(&page, "connect"), async {
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        disconnecting.commit().await.expect("commit");
+    });
+    assert_over(res).await;
+    assert_eq!(linked_state(&pool).await, (0, vec![]));
+}
+
+/// A failed write changes nothing, the attempt included, so the same page can be answered again.
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn a_failed_write_leaves_the_page_answerable(pool: PgPool) {
+    let app = setup_slack_app(&pool).await;
+    let page = app
+        .open(&a_link_ready_to_open(&app, "retries-b13f60").await)
+        .await;
+    let refuse_grants = |sql: &'static str| sqlx::query(sql).execute(&pool);
+    refuse_grants("ALTER TABLE kb_slack_grant_vault ADD CONSTRAINT refuse CHECK (false)")
+        .await
+        .expect("refuse every grant");
+    let failed = app.answer(&page, "connect").await;
+    let failed = failed.text().await.expect("body");
+    assert!(failed.contains("Something went wrong"), "{failed}");
+    assert_eq!(linked_state(&pool).await, (0, vec![]));
+
+    refuse_grants("ALTER TABLE kb_slack_grant_vault DROP CONSTRAINT refuse")
+        .await
+        .expect("accept grants");
+    let res = app.answer(&page, "connect").await;
+    assert!(res.text().await.expect("body").contains("Linked as"));
+}
+
+/// Wait until some backend is blocked on a lock: the other side of the race is waiting.
+async fn until_a_backend_waits(pool: &PgPool) {
+    for _ in 0..200 {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity \
+              WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .fetch_one(pool)
+        .await
+        .expect("pg_stat_activity");
+        if waiting > 0 {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    panic!("the answer never waited on a lock");
+}
+
+/// A person erasure running when Connect is pressed: the answer has already verified the sign-in,
+/// waits for the act, and then links nothing and stores no grant.
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn an_erasure_during_the_answer_leaves_no_link(pool: PgPool) {
+    let app = setup_slack_app(&pool).await;
+    let page = app
+        .open(&a_link_ready_to_open(&app, "erased-61b3d9").await)
+        .await;
+    let subject = profile_id_for_sub(&pool, "idp-sub-erased-61b3d9").await;
+    provision_profile(&app, "idp-sub-operator", "operator-61b3d9@example.invalid").await;
+    let operator = profile_id_for_sub(&pool, "idp-sub-operator").await;
+    let emitter: uuid::Uuid =
+        sqlx::query_scalar("SELECT id FROM kb_entities WHERE profile_id = $1 LIMIT 1")
+            .bind(operator)
+            .fetch_one(&pool)
+            .await
+            .expect("the operator's entity");
+
+    let mut act = pool.begin().await.expect("begin");
+    sqlx::query("SELECT principal_erasure_execute($1, $2, $3, $4)")
+        .bind(subject)
+        .bind(operator)
+        .bind(emitter)
+        .bind(uuid::Uuid::now_v7())
+        .execute(&mut *act)
+        .await
+        .expect("the act runs");
+    let (res, ()) = tokio::join!(app.answer(&page, "connect"), async {
+        until_a_backend_waits(&pool).await;
+        act.commit().await.expect("commit");
+    });
+    let body = res.text().await.expect("body");
+    assert!(body.contains("Your sign-in is no longer valid"), "{body}");
+    assert_eq!(linked_state(&pool).await, (0, vec![]));
+    assert_eq!(count_intents(&pool).await, 0, "the attempt is over");
+}
+
+/// The answer takes the profile row before the attempt's, the order a person erasure takes them in,
+/// so neither can hold what the other waits for.
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn an_answer_waiting_for_an_erasure_holds_nothing_the_erasure_needs(pool: PgPool) {
+    let app = setup_slack_app(&pool).await;
+    let page = app
+        .open(&a_link_ready_to_open(&app, "ordered-8c20fa").await)
+        .await;
+    let subject = profile_id_for_sub(&pool, "idp-sub-ordered-8c20fa").await;
+
+    // An erasure's tombstone on the profile, then its sweep of the attempts.
+    let mut act = pool.begin().await.expect("begin");
+    sqlx::query("SET LOCAL lock_timeout = '2s'")
+        .execute(&mut *act)
+        .await
+        .expect("bound the wait");
+    sqlx::query("UPDATE kb_profiles SET tombstoned_at = now() WHERE id = $1")
+        .bind(subject)
+        .execute(&mut *act)
+        .await
+        .expect("tombstone");
+    let (res, ()) = tokio::join!(app.answer(&page, "connect"), async {
+        until_a_backend_waits(&pool).await;
+        sqlx::query("DELETE FROM kb_slack_link_intents WHERE slack_principal_id = $1")
+            .bind(SLACK_PRINCIPAL)
+            .execute(&mut *act)
+            .await
+            .expect("the sweep must not wait for the answer");
+        act.commit().await.expect("commit");
+    });
+    assert_over(res).await;
+    assert_eq!(linked_state(&pool).await, (0, vec![]));
+}
+
+/// Answers sent at the same moment: exactly one counts, whatever they say.
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn simultaneous_answers_count_once(pool: PgPool) {
+    let app = setup_slack_app(&pool).await;
+    let page = app
+        .open(&a_link_ready_to_open(&app, "double-0ac4b9").await)
+        .await;
+    let (a, b, c) = tokio::join!(
+        app.answer(&page, "connect"),
+        app.answer(&page, "connect"),
+        app.answer(&page, "cancel"),
     );
-    assert_eq!(
-        count_slack_links(&pool).await,
-        1,
-        "the replay must not write a second row"
-    );
+    let mut statuses = [a.status(), b.status(), c.status()].map(|s| s.as_u16());
+    statuses.sort_unstable();
+    assert_eq!(statuses, [200, 409, 409]);
+    let linked = i64::from(c.status() != 200);
+    assert_eq!(count_slack_links(&pool).await, linked);
+}
+
+/// The sign-in is verified again when the person answers: a profile deactivated while its page was
+/// open links nothing.
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn a_profile_deactivated_while_the_page_is_open_links_nothing(pool: PgPool) {
+    let app = setup_slack_app(&pool).await;
+    let page = app
+        .open(&a_link_ready_to_open(&app, "gone-4e52c8").await)
+        .await;
+    sqlx::query(
+        "INSERT INTO kb_principal_standing (profile_id, state) VALUES ($1, 'deactivated') \
+         ON CONFLICT (profile_id) DO UPDATE SET state = 'deactivated'",
+    )
+    .bind(profile_id_for_sub(&pool, "idp-sub-gone-4e52c8").await)
+    .execute(&pool)
+    .await
+    .expect("deactivate");
+
+    let body = app
+        .answer(&page, "connect")
+        .await
+        .text()
+        .await
+        .expect("body");
+    assert!(body.contains("Your sign-in is no longer valid"), "{body}");
+    assert_eq!(linked_state(&pool).await, (0, vec![]));
+    assert_eq!(count_intents(&pool).await, 0, "it told them to start again");
+
+    // Once the attempt is over, a sign-in that no longer resolves does not change the answer: the
+    // page must not suggest an account is unconnected when an earlier answer connected it.
+    assert_over(app.answer(&page, "connect").await).await;
+}
+
+/// Cancel links nothing, says so, and ends the attempt: neither the page nor the URL works after.
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn cancelling_links_nothing_and_ends_the_attempt(pool: PgPool) {
+    let app = setup_slack_app(&pool).await;
+    let url = a_link_ready_to_open(&app, "cancels-e8841f").await;
+    let page = app.open(&url).await;
+
+    let res = app.answer(&page, "cancel").await;
+    assert_eq!(res.status(), 200);
+    let body = res.text().await.expect("body");
+    assert!(body.contains("Nothing was <em>connected</em>."), "{body}");
+    assert_eq!(count_intents(&pool).await, 0, "the attempt is over");
+
+    assert_over(app.answer(&page, "connect").await).await;
+    assert!(app.open(&url).await.contains("already used"));
+    assert_eq!(linked_state(&pool).await, (0, vec![]));
+}
+
+/// Under Temper's own authorization server the whole flow works the same, and cancelling also
+/// revokes the grant the sign-in obtained: nothing was vaulted, so nothing else could.
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn as_mode_confirms_and_cancelling_revokes_the_unused_grant(pool: PgPool) {
+    use sha2::{Digest, Sha256};
+
+    let app = setup_slack_app_with(&pool, Some(MINT_SECRET), AuthMode::TemperAs).await;
+    let page = app
+        .open(&a_link_ready_to_open(&app, "as-mode-60fb3a").await)
+        .await;
+    let hash = hex::encode(Sha256::digest(STUB_REFRESH_TOKEN.as_bytes()));
+    sqlx::query(
+        "INSERT INTO kb_oauth_refresh_tokens (token_hash, client_id, claims, expires_at) \
+         VALUES ($1, $2, '{}'::jsonb, now() + interval '30 days')",
+    )
+    .bind(&hash)
+    .bind(CLIENT_ID)
+    .execute(&pool)
+    .await
+    .expect("seed the AS refresh-token row");
+
+    assert_eq!(app.answer(&page, "cancel").await.status(), 200);
+    let revoked: bool = sqlx::query_scalar(
+        "SELECT revoked_at IS NOT NULL FROM kb_oauth_refresh_tokens WHERE token_hash = $1",
+    )
+    .bind(&hash)
+    .fetch_one(&pool)
+    .await
+    .expect("read the AS row back");
+    assert!(revoked, "a cancelled grant must not stay live");
+
+    let body = app
+        .connect(&app.callback_url(&mint_state_nonce(&app).await))
+        .await;
+    assert!(body.contains("Linked as"), "{body}");
 }
 
 /// Re-linking the same Slack user is idempotent — two whole intents + callbacks for the SAME
@@ -721,15 +1194,7 @@ async fn relinking_the_same_principal_is_idempotent(pool: PgPool) {
     let second_url = app.callback_url(&mint_state_nonce(&app).await);
 
     for (attempt, url) in [(1, &first_url), (2, &second_url)] {
-        let body = app
-            .http
-            .get(url)
-            .send()
-            .await
-            .expect("callback")
-            .text()
-            .await
-            .expect("body");
+        let body = app.connect(url).await;
         assert!(
             body.contains("Linked as"),
             "link attempt {attempt} must succeed: {body}"
@@ -781,15 +1246,7 @@ async fn a_callback_for_a_principal_linked_to_another_profile_is_refused(pool: P
         sign_idp_access_token(&app.issuer(), victim_sub, victim_email),
     )
     .await;
-    let first = app
-        .http
-        .get(&victim_url)
-        .send()
-        .await
-        .expect("victim callback")
-        .text()
-        .await
-        .expect("victim body");
+    let first = app.connect(&victim_url).await;
     assert!(first.contains("Linked as"), "the victim must link: {first}");
 
     let victim_profile_id: uuid::Uuid = sqlx::query_scalar(
@@ -815,18 +1272,7 @@ async fn a_callback_for_a_principal_linked_to_another_profile_is_refused(pool: P
         sign_idp_access_token(&app.issuer(), attacker_sub, attacker_email),
     )
     .await;
-    let res = app
-        .http
-        .get(&attacker_url)
-        .send()
-        .await
-        .expect("attacker callback");
-    assert_eq!(
-        res.status(),
-        200,
-        "the callback always renders a page — a human is looking at it"
-    );
-    let second = res.text().await.expect("attacker body");
+    let second = app.connect(&attacker_url).await;
 
     assert!(
         second.contains("already connected to a different temper account"),
@@ -842,6 +1288,7 @@ async fn a_callback_for_a_principal_linked_to_another_profile_is_refused(pool: P
         1,
         "the refusal must not add a row"
     );
+    assert_eq!(count_intents(&pool).await, 0, "a refusal ends the attempt");
     let after: uuid::Uuid = sqlx::query_scalar(
         "SELECT profile_id FROM kb_profile_auth_links \
          WHERE auth_provider = 'slack' AND auth_provider_user_id = $1",
@@ -881,14 +1328,8 @@ async fn a_linked_principal_gets_its_handle_and_mints_no_intent(pool: PgPool) {
     stub_token_endpoint(&app, sign_idp_access_token(&app.issuer(), sub, email)).await;
 
     let first = app
-        .http
-        .get(app.callback_url(&mint_state_nonce(&app).await))
-        .send()
-        .await
-        .expect("callback")
-        .text()
-        .await
-        .expect("callback body");
+        .connect(&app.callback_url(&mint_state_nonce(&app).await))
+        .await;
     assert!(first.contains("Linked as"), "setup must link: {first}");
 
     let intents_after_linking = count_intents(&pool).await;
@@ -990,14 +1431,8 @@ async fn a_successful_link_vaults_an_encrypted_grant_that_mints_a_token(pool: Pg
     stub_token_endpoint(&app, sign_idp_access_token(&app.issuer(), sub, email)).await;
 
     let body = app
-        .http
-        .get(app.callback_url(&mint_state_nonce(&app).await))
-        .send()
-        .await
-        .expect("callback")
-        .text()
-        .await
-        .expect("callback body");
+        .connect(&app.callback_url(&mint_state_nonce(&app).await))
+        .await;
     assert!(body.contains("Linked as"), "the link must succeed: {body}");
 
     // D-A: the mint gate is `standing = 'approved'`, and the callback births `Denied` — approve so
@@ -1100,14 +1535,8 @@ async fn a_grant_the_idp_rejects_mints_a_not_vaulted_refusal_and_is_kept(pool: P
     stub_token_endpoint(&app, sign_idp_access_token(&app.issuer(), sub, email)).await;
 
     let body = app
-        .http
-        .get(app.callback_url(&mint_state_nonce(&app).await))
-        .send()
-        .await
-        .expect("callback")
-        .text()
-        .await
-        .expect("callback body");
+        .connect(&app.callback_url(&mint_state_nonce(&app).await))
+        .await;
     assert!(body.contains("Linked as"), "the link must succeed: {body}");
     approve_standing(&pool, profile_id_for_sub(&pool, sub).await).await;
 
@@ -1191,14 +1620,8 @@ async fn a_non_invalid_grant_idp_refusal_stays_an_error_and_keeps_the_grant(pool
     stub_token_endpoint(&app, sign_idp_access_token(&app.issuer(), sub, email)).await;
 
     let body = app
-        .http
-        .get(app.callback_url(&mint_state_nonce(&app).await))
-        .send()
-        .await
-        .expect("callback")
-        .text()
-        .await
-        .expect("callback body");
+        .connect(&app.callback_url(&mint_state_nonce(&app).await))
+        .await;
     assert!(body.contains("Linked as"), "the link must succeed: {body}");
     approve_standing(&pool, profile_id_for_sub(&pool, sub).await).await;
 
@@ -1278,14 +1701,8 @@ async fn disconnect_unbinds_the_principal_and_the_next_mention_prompts_to_link(p
 
     // Link.
     let body = app
-        .http
-        .get(app.callback_url(&mint_state_nonce(&app).await))
-        .send()
-        .await
-        .expect("callback")
-        .text()
-        .await
-        .expect("callback body");
+        .connect(&app.callback_url(&mint_state_nonce(&app).await))
+        .await;
     assert!(body.contains("Linked as"), "the link must succeed: {body}");
     assert_eq!(count_slack_links(&pool).await, 1);
 
@@ -1358,14 +1775,8 @@ async fn disconnect_leaves_the_profile_and_is_idempotent(pool: PgPool) {
     stub_token_endpoint(&app, sign_idp_access_token(&app.issuer(), sub, email)).await;
 
     let body = app
-        .http
-        .get(app.callback_url(&mint_state_nonce(&app).await))
-        .send()
-        .await
-        .expect("callback")
-        .text()
-        .await
-        .expect("callback body");
+        .connect(&app.callback_url(&mint_state_nonce(&app).await))
+        .await;
     assert!(body.contains("Linked as"), "the link must succeed: {body}");
 
     let profiles_before = count_profiles(&pool).await;
@@ -1444,14 +1855,8 @@ async fn admin_disconnect_refuses_a_non_admin_and_leaves_the_link_intact(pool: P
     )
     .await;
     let body = app
-        .http
-        .get(app.callback_url(&mint_state_nonce(&app).await))
-        .send()
-        .await
-        .expect("callback")
-        .text()
-        .await
-        .expect("callback body");
+        .connect(&app.callback_url(&mint_state_nonce(&app).await))
+        .await;
     assert!(body.contains("Linked as"), "the victim must link: {body}");
     assert!(slack_link_exists(&pool, SLACK_PRINCIPAL).await);
 
@@ -1509,14 +1914,8 @@ async fn admin_disconnect_unbinds_the_named_principal(pool: PgPool) {
     )
     .await;
     let body = app
-        .http
-        .get(app.callback_url(&mint_state_nonce(&app).await))
-        .send()
-        .await
-        .expect("callback")
-        .text()
-        .await
-        .expect("callback body");
+        .connect(&app.callback_url(&mint_state_nonce(&app).await))
+        .await;
     assert!(body.contains("Linked as"), "the target must link: {body}");
 
     // The operator: a separate profile, promoted to OWNER of the gating team.
@@ -1587,7 +1986,7 @@ async fn admin_disconnect_rejects_a_malformed_principal(pool: PgPool) {
 ///
 /// `/api/slack/intents/reap` is mounted on the bare internal router with NO auth middleware —
 /// the bearer-secret check inside the handler is all there is. An unauthenticated caller could
-/// otherwise delete every consumed and expired link intent in the instance on demand.
+/// otherwise delete every expired link intent in the instance on demand.
 ///
 /// **Why this bites:** the harness sets `embed_dispatch_secret`, so the endpoint is genuinely
 /// ENABLED. Deleting `require_dispatch_secret` from the handler turns the first two arms into
@@ -1667,15 +2066,7 @@ async fn disconnect_unbinds_every_principal_the_profile_holds(pool: PgPool) {
     // Link both principals to the SAME profile, each through the real flow.
     for principal in [SLACK_PRINCIPAL, SECOND_PRINCIPAL] {
         let nonce = mint_state_nonce_for(&app, principal).await;
-        let body = app
-            .http
-            .get(app.callback_url(&nonce))
-            .send()
-            .await
-            .expect("callback")
-            .text()
-            .await
-            .expect("callback body");
+        let body = app.connect(&app.callback_url(&nonce)).await;
         assert!(body.contains("Linked as"), "{principal} must link: {body}");
     }
     assert_eq!(
@@ -1775,6 +2166,17 @@ async fn post_mint_as(
     ts: i64,
 ) -> reqwest::Response {
     let body = format!(r#"{{"slack_principal_id":"{principal}"}}"#);
+    post_mint_body(app, body, secret, nonce, ts).await
+}
+
+/// [`post_mint_as`] with a chosen body.
+async fn post_mint_body(
+    app: &SlackLinkApp,
+    body: String,
+    secret: &[u8],
+    nonce: &str,
+    ts: i64,
+) -> reqwest::Response {
     signed_now(
         app.http
             .post(format!("http://{}/internal/slack/mint", app.addr))
@@ -1805,14 +2207,8 @@ async fn link_a_vaulted_principal(app: &SlackLinkApp, pool: &PgPool) {
     stub_token_endpoint(app, sign_idp_access_token(&app.issuer(), sub, email)).await;
 
     let body = app
-        .http
-        .get(app.callback_url(&mint_state_nonce(app).await))
-        .send()
-        .await
-        .expect("callback")
-        .text()
-        .await
-        .expect("callback body");
+        .connect(&app.callback_url(&mint_state_nonce(app).await))
+        .await;
     assert!(body.contains("Linked as"), "the link must succeed: {body}");
 
     approve_standing(pool, profile_id_for_sub(pool, sub).await).await;
@@ -1901,14 +2297,8 @@ async fn an_unapproved_principal_links_but_cannot_mint_until_approved(pool: PgPo
     provision_profile(&app, sub, email).await;
     stub_token_endpoint(&app, sign_idp_access_token(&app.issuer(), sub, email)).await;
     let body = app
-        .http
-        .get(app.callback_url(&mint_state_nonce(&app).await))
-        .send()
-        .await
-        .expect("callback")
-        .text()
-        .await
-        .expect("callback body");
+        .connect(&app.callback_url(&mint_state_nonce(&app).await))
+        .await;
 
     // The callback is honest: the link is saved, but it is NOT the bare success page, and it says
     // why the human cannot act yet.
@@ -2045,18 +2435,9 @@ async fn callback_without_a_refresh_token_does_not_report_success(pool: PgPool) 
     )
     .await;
 
-    let res = app
-        .http
-        .get(app.callback_url(&mint_state_nonce(&app).await))
-        .send()
-        .await
-        .expect("GET callback");
-    assert_eq!(
-        res.status(),
-        200,
-        "the callback always renders a page — a human is looking at it"
-    );
-    let body = res.text().await.expect("callback body");
+    let body = app
+        .connect(&app.callback_url(&mint_state_nonce(&app).await))
+        .await;
 
     assert!(
         !body.contains("Account <em>connected</em>."),
@@ -2189,6 +2570,11 @@ async fn mint_relink_state_nonce(app: &SlackLinkApp) -> String {
     let body: serde_json::Value = res.json().await.expect("mint body");
     assert_eq!(body["status"], "refused", "{body}");
     assert_eq!(body["reason"], "not_vaulted", "{body}");
+    state_in(&body)
+}
+
+/// The opaque `state` in the re-link URL of a `not_vaulted` refusal.
+fn state_in(body: &serde_json::Value) -> String {
     let authorize_url = body["authorize_url"]
         .as_str()
         .unwrap_or_else(|| panic!("not_vaulted must carry a re-link URL: {body}"));
@@ -2232,15 +2618,7 @@ async fn a_dead_grant_mints_a_relink_url_that_restores_minting(pool: PgPool) {
         }))
         .mount(&app.idp)
         .await;
-    let page = app
-        .http
-        .get(app.callback_url(&state_nonce))
-        .send()
-        .await
-        .expect("re-link callback")
-        .text()
-        .await
-        .expect("re-link body");
+    let page = app.connect(&app.callback_url(&state_nonce)).await;
     assert!(
         page.contains("Linked as"),
         "the re-link must succeed: {page}"
@@ -2260,10 +2638,40 @@ async fn a_dead_grant_mints_a_relink_url_that_restores_minting(pool: PgPool) {
     );
 }
 
+/// The re-link URL a mint issues leads to the same page, naming the account from what the mint call
+/// carried.
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn a_relink_page_shows_the_names_the_mint_call_sent(pool: PgPool) {
+    let app = setup_slack_app(&pool).await;
+    link_a_vaulted_principal(&app, &pool).await;
+    sqlx::query("DELETE FROM kb_slack_grant_vault")
+        .execute(&pool)
+        .await
+        .expect("lose the grant");
+
+    let body = serde_json::json!({
+        "slack_principal_id": SLACK_PRINCIPAL,
+        "slack_user_name": "Dana Reed",
+        "slack_workspace_host": "acme.slack.com",
+    });
+    let res = post_mint_body(
+        &app,
+        body.to_string(),
+        MINT_SECRET.as_bytes(),
+        &fresh_nonce(),
+        now_unix(),
+    )
+    .await;
+    let mint: serde_json::Value = res.json().await.expect("mint body");
+    let page = app.open(&app.callback_url(&state_in(&mint))).await;
+    assert!(page.contains("Dana Reed"), "{page}");
+    assert!(page.contains("acme.slack.com"), "{page}");
+}
+
 /// **In AS mode, a re-link revokes the grant it overwrites — at the real call site.** The token a
 /// re-link overwrites may be live (a user who completes two outstanding link URLs supersedes the
-/// grant the first one stored), and once overwritten nothing could revoke it. The callback revokes it, in its own transaction,
-/// before `store_grant`.
+/// grant the first one stored), and once overwritten nothing could revoke it. The confirmation revokes it, in its own
+/// transaction, before `store_grant`.
 ///
 /// Why this bites where the unit test cannot: the unit test calls `revoke_superseded_grant` alone.
 /// This one fails if the call is deleted, if it is passed the wrong mode, or if it is moved after
@@ -2306,15 +2714,7 @@ async fn an_as_mode_relink_revokes_the_superseded_refresh_token(pool: PgPool) {
         }))
         .mount(&app.idp)
         .await;
-    let page = app
-        .http
-        .get(app.callback_url(&state_nonce))
-        .send()
-        .await
-        .expect("re-link callback")
-        .text()
-        .await
-        .expect("re-link body");
+    let page = app.connect(&app.callback_url(&state_nonce)).await;
     assert!(
         page.contains("Linked as"),
         "the re-link must succeed: {page}"
@@ -2385,15 +2785,7 @@ async fn a_stolen_relink_url_cannot_move_the_principal(pool: PgPool) {
         sign_idp_access_token(&app.issuer(), attacker_sub, attacker_email),
     )
     .await;
-    let page = app
-        .http
-        .get(app.callback_url(&state_nonce))
-        .send()
-        .await
-        .expect("thief callback")
-        .text()
-        .await
-        .expect("thief body");
+    let page = app.connect(&app.callback_url(&state_nonce)).await;
     assert!(
         page.contains("already connected to a different temper account"),
         "the rebind must be refused: {page}"

@@ -461,7 +461,8 @@ pub enum Commands {
 
     /// Search the knowledge base
     Search {
-        /// Search query text
+        /// Search query text. Word matching uses its first 64 distinct words, those inside quoted
+        /// phrases included; the phrases and `-word` hold at any length
         query: String,
         /// Filter by context ref (UUID or @owner/slug, e.g. @me/temper or +team/general)
         #[arg(long)]
@@ -2416,6 +2417,36 @@ pub enum AdminTeamAction {
 pub enum AdminSlackAction {
     /// Disconnect a Slack principal from its temper profile. Idempotent.
     Disconnect { principal: String },
+    /// Retire vaulted Slack grants after the identity provider they came from is replaced.
+    ///
+    /// Each refresh token last sealed before --sealed-before is revoked at --revoke-url under
+    /// --client-id, then its vault row is deleted. The Slack identity links are kept, so each
+    /// person stays linked and authorizes again on their next mention. --revoke-url must be one of
+    /// the endpoints the operator approved in the server's SLACK_VAULT_RETIRE_REVOKE_URLS; any
+    /// other is refused, on a dry run too, with nothing sent or recorded. A dry run unless
+    /// --execute is given: it prints the counts and changes nothing. An executed run records the
+    /// endpoint, client id and cutoff on the admin ledger before it sends any token. A revocation
+    /// the endpoint does not answer with success keeps its grant, and a run stops starting
+    /// revocations before the request time limit, so running again finishes the job. A success
+    /// answer is all the run can see: an endpoint that did not issue a token may answer success for
+    /// it too, and the grant is then deleted while its token stays live. Name only the provider
+    /// that issued the grants. Never prints a token.
+    RetireVault {
+        /// The identity provider's revocation endpoint, exactly as the server's
+        /// SLACK_VAULT_RETIRE_REVOKE_URLS spells it. Redirects are not followed, and an HTML page
+        /// in answer is a failed revocation.
+        #[arg(long)]
+        revoke_url: String,
+        /// The client id the tokens were issued to.
+        #[arg(long)]
+        client_id: String,
+        /// RFC 3339 cutoff, no later than now: only grants last sealed before it are retired.
+        #[arg(long)]
+        sealed_before: chrono::DateTime<chrono::Utc>,
+        /// Revoke and delete. Without it, nothing changes.
+        #[arg(long)]
+        execute: bool,
+    },
 }
 
 #[derive(Debug, clap::Subcommand)]
@@ -2578,7 +2609,9 @@ pub enum AdminSamlAction {
         no_interactive: bool,
         #[arg(long)]
         instance_url: Option<String>,
-        /// API origin the AS calls for reconcile (defaults to --instance-url).
+        /// The API's own origin, which the AS calls for reconcile and principal resolve. Give it
+        /// whenever the website answers at --instance-url, because the website does not forward
+        /// those calls (defaults to --instance-url).
         #[arg(long)]
         api_origin: Option<String>,
         #[arg(long)]
@@ -2710,8 +2743,9 @@ pub enum AdminOidcAction {
         connector_key: String,
     },
     /// Print every non-secret setting for an instance on temper's own authorization server with
-    /// an OpenID Connect upstream, derived from one base URL: the API, UI and steward projects and
-    /// the connector row. Secrets are listed by name only. Refuses, naming the setting, a set the
+    /// an OpenID Connect upstream, derived from one base URL and the API's own origin: the
+    /// connector row, to be written before the API is promoted, then the API, UI and steward
+    /// projects. Secrets are listed by name only. Refuses, naming the setting, a set the
     /// deployment would refuse. Needs no sign-in and changes nothing. Prints `NAME=value` text
     /// whatever `--format` says.
     RenderEnv {
@@ -2726,6 +2760,10 @@ pub struct AdminOidcRenderEnvArgs {
     /// The instance's issuer, exactly as its tokens will carry `iss` (a trailing slash is kept).
     #[arg(long)]
     pub base_url: String,
+    /// The API's own origin, which INTERNAL_RESOLVE_URL is built on. When the website answers at
+    /// the base URL this is a different host: the value of the website's API_BASE_URL.
+    #[arg(long)]
+    pub api_origin: String,
     /// The UI's origin, when it is not the base URL (no trailing slash).
     #[arg(long)]
     pub app_url: Option<String>,

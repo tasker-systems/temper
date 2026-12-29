@@ -51,8 +51,8 @@ make_bundle "$WORK/a" "temper-knowledge-base" "temper-knowledge-base"
 out="$WORK/a-out"
 if VERSION=9.9.9 SKILL_BUNDLE_ROOT="$WORK/a" bash "$PACKAGER" "$out" >/dev/null 2>&1; then
     listing="$(unzip -Z1 "$out/temper-skill-v9.9.9.zip")"
-    if printf '%s\n' "$listing" | grep -qx "temper-knowledge-base/SKILL.md" &&
-        ! printf '%s\n' "$listing" | grep -qx "SKILL.md"; then
+    if grep -qx "temper-knowledge-base/SKILL.md" <<<"$listing" &&
+        ! grep -qx "SKILL.md" <<<"$listing"; then
         ok "the skill folder is the archive root, not the files"
     else
         bad "the skill folder is the archive root, not the files" "listing: $listing"

@@ -212,6 +212,51 @@ impl HttpClient {
     }
 }
 
+/// Renews the stored grant once when the API refuses the token this client holds.
+///
+/// Shared by every clone of the client, so requests refused together renew once between them and
+/// a later request starts from the renewed token.
+struct Renewal {
+    store: Arc<dyn TokenStore>,
+    oauth: crate::login::OAuthConfig,
+    /// How the one renewal ended, once it has: the token it produced, or `None`.
+    outcome: std::sync::OnceLock<Option<String>>,
+    /// Held across a renewal, so one task at a time reaches the store's blocking refresh lock:
+    /// two on one runtime thread would leave the holder unable to finish.
+    gate: tokio::sync::Mutex<()>,
+}
+
+impl Renewal {
+    /// The token to send in place of `refused`, or `None` when the refusal stands.
+    ///
+    /// Tried once, whatever comes of it. A renewed token refused in turn says the refusal is not
+    /// about the token, and a renewal that failed may have spent the refresh token, which must
+    /// not be presented twice.
+    async fn renew(&self, refused: &str) -> Result<Option<String>> {
+        let _gate = self.gate.lock().await;
+        if let Some(outcome) = self.outcome.get() {
+            return Ok(outcome.clone().filter(|renewed| renewed != refused));
+        }
+        let renewed = crate::auth::renew_refused(&*self.store, &self.oauth, refused).await;
+        let _ = self.outcome.set(renewed.as_ref().ok().cloned().flatten());
+        match renewed {
+            // Signing in again is the remedy, and this names why.
+            Err(e @ ClientError::SignInServerChanged) => Err(e),
+            // The API's refusal is the answer; why the renewal failed is detail.
+            Err(e) => {
+                tracing::debug!("renewing a refused token failed: {e}");
+                Ok(None)
+            }
+            ok => ok,
+        }
+    }
+
+    /// The renewed token, once there is one.
+    fn token(&self) -> Option<String> {
+        self.outcome.get().cloned().flatten()
+    }
+}
+
 /// Wraps a `reqwest::Client` with base URL and optional device identity.
 ///
 /// All request methods prepend `base_url` to the given path, inject the
@@ -230,6 +275,8 @@ pub struct HttpClient {
     surface: Surface,
     token_override: Option<String>,
     token_store: Option<Arc<dyn TokenStore>>,
+    /// Set by [`HttpClient::renewing_refused_tokens`]; `None` means a refused token stands.
+    renewal: Option<Arc<Renewal>>,
     /// The credential is held outside this process and attached in transit
     /// (`TEMPER_AUTH=ambient`; see [`crate::auth::AmbientAuth`]). Requests go out with no
     /// `Authorization` header, and a `401` is rewritten to [`ClientError::AmbientRefused`] —
@@ -273,6 +320,7 @@ impl fmt::Debug for HttpClient {
             .field("surface", &self.surface)
             .field("has_token_override", &self.token_override.is_some())
             .field("has_token_store", &self.token_store.is_some())
+            .field("renews_refused_tokens", &self.renewal.is_some())
             .field("ambient", &self.ambient)
             .field("default_headers", &self.default_headers.len())
             .field("non_idempotent_attempts", &self.non_idempotent_attempts)
@@ -361,6 +409,7 @@ impl HttpClient {
             surface,
             token_override: None,
             token_store,
+            renewal: None,
             ambient: false,
             default_headers: reqwest::header::HeaderMap::new(),
             non_idempotent_attempts: 1,
@@ -398,6 +447,7 @@ impl HttpClient {
             surface,
             token_override: None,
             token_store,
+            renewal: None,
             ambient: false,
             default_headers: reqwest::header::HeaderMap::new(),
             non_idempotent_attempts: 1,
@@ -452,6 +502,32 @@ impl HttpClient {
             ambient: true,
             ..Self::new(base_url, auth.device_id().map(str::to_owned), surface, None)?
         })
+    }
+
+    /// Renew the grant in `store` once when the API answers a request `401`, and send that
+    /// request again with the renewed token.
+    ///
+    /// For a client whose token was read from a stored grant with a refresh token: an access
+    /// token can stop being accepted before it expires, as when the instance changes its signing
+    /// key, and its expiry alone would never call for a refresh.
+    pub(crate) fn renewing_refused_tokens(
+        mut self,
+        store: Arc<dyn TokenStore>,
+        oauth: crate::login::OAuthConfig,
+    ) -> Self {
+        self.renewal = Some(Arc::new(Renewal {
+            store,
+            oauth,
+            outcome: std::sync::OnceLock::new(),
+            gate: tokio::sync::Mutex::new(()),
+        }));
+        self
+    }
+
+    /// Undo [`Self::renewing_refused_tokens`]: a refused token stands.
+    pub(crate) fn without_renewal(mut self) -> Self {
+        self.renewal = None;
+        self
     }
 
     /// Whether this client's credential is held outside the process.
@@ -526,6 +602,9 @@ impl HttpClient {
     /// when there is no override, no store, and the client is not ambient: `None` means
     /// "attached elsewhere", never "missing".
     pub fn resolve_token(&self) -> Result<Option<String>> {
+        if let Some(renewed) = self.renewal.as_ref().and_then(|r| r.token()) {
+            return Ok(Some(renewed));
+        }
         if let Some(tok) = &self.token_override {
             return Ok(Some(tok.clone()));
         }
@@ -606,7 +685,8 @@ impl HttpClient {
 
     /// Send a request, injecting `Bearer` auth if `token` is provided. Over a store that mints,
     /// a retry carries the token the store holds then, and a `401` is sent once more with a
-    /// fresh one when the body can be sent again.
+    /// fresh one when the body can be sent again. A client that renews its stored grant does the
+    /// same with the renewed token, when the body can be sent again.
     ///
     /// Transient failures retry only for **safe** methods (GET/HEAD); a write is
     /// never replayed on this path, because it could double-apply. Callers with a
@@ -717,6 +797,7 @@ impl HttpClient {
             let minting = self.minting_store().filter(|_| token.is_some());
             let mut token = token.map(str::to_owned);
             let mut reminted = false;
+            let mut renewed = false;
 
             // W3C trace context, so the receiving surface can link its own root span back to this
             // one. Must be *inside* the instrumented body: `inject_trace_context` reads
@@ -760,9 +841,9 @@ impl HttpClient {
                         return Ok(err);
                     };
                     let err = machine_refusal(err);
-                    // A refusal of the principal is not the token's fault: it is kept.
+                    // A refusal of the credential itself is not the token's fault: it is kept.
                     if let ClientError::MachineTokenRefused { message } = &err {
-                        if !names_the_principal(message.as_deref()) {
+                        if !outlasts_a_fresh_token(message.as_deref()) {
                             store.clear()?;
                         }
                     }
@@ -785,16 +866,28 @@ impl HttpClient {
                     Err(Err(store_err)) => return Err(store_err),
                     // A minted token the API refuses is minted once more and the request sent
                     // again, write or read: the refusal applied nothing. A second refusal stands,
-                    // and so does one that names the machine principal itself, which a fresh token
-                    // from the same credential would meet again.
+                    // and so does one that names the machine credential itself, which a fresh token
+                    // from it would meet again.
                     Err(Ok(ClientError::MachineTokenRefused { message }))
-                        if !reminted && !names_the_principal(message.as_deref()) =>
+                        if !reminted && !outlasts_a_fresh_token(message.as_deref()) =>
                     {
                         reminted = true;
                         tracing::debug!(attempt, "minted token refused, minting again");
                         continue;
                     }
                     Err(Ok(err)) => {
+                        // A refused token is renewed once and the request sent again, write or
+                        // read: the refusal applied nothing.
+                        if let (Some(renewal), Some(refused), false, true) =
+                            (&self.renewal, &token, renewed, is_unauthorized(&err))
+                        {
+                            renewed = true;
+                            if let Some(next) = renewal.renew(refused).await? {
+                                tracing::debug!(attempt, "token refused, sending again renewed");
+                                token = Some(next);
+                                continue;
+                            }
+                        }
                         if self.may_retry(method, &err, idempotent, attempt) {
                             let delay = retry_wait(&err, attempt);
                             tracing::warn!(
@@ -874,13 +967,17 @@ async fn send_attempt(
     }
 }
 
-/// Whether an API refusal names the machine principal rather than its token, so a freshly minted
-/// token would meet it again: the registration gate's `machine client '…' …` (not registered,
+/// Whether a freshly minted token would meet an API refusal again, because it names the machine
+/// credential rather than the token: a retired issuer's, which mints only tokens this instance
+/// refuses, the registration gate's `machine client '…' …` (not registered,
 /// revoked, an issuer this instance does not trust) and the identity gate's
 /// `machine credential refused: …`. The API's envelope carries each as `ApiError::Unauthorized`
 /// displays it, after `Unauthorized: `.
-fn names_the_principal(message: Option<&str>) -> bool {
+fn outlasts_a_fresh_token(message: Option<&str>) -> bool {
     message.is_some_and(|m| {
+        if crate::error::names_retired_issuer(m) {
+            return true;
+        }
         let cause = m.strip_prefix("Unauthorized: ").unwrap_or(m);
         cause.starts_with("machine client '") || cause.starts_with("machine credential refused:")
     })
@@ -895,6 +992,14 @@ fn with_bearer(req: RequestBuilder, token: Option<&str>) -> Result<RequestBuilde
         .map_err(|e| ClientError::Other(format!("invalid token header: {e}")))?;
     value.set_sensitive(true);
     Ok(req.header(AUTHORIZATION, value))
+}
+
+/// Whether the API answered `401`, with or without its error envelope.
+fn is_unauthorized(err: &ClientError) -> bool {
+    matches!(
+        err,
+        ClientError::NotAuthenticated | ClientError::UnauthorizedDetails { .. }
+    )
 }
 
 /// Rewrite a `401` for a client over a store that mints (`TEMPER_M2M_*`): the token came from the

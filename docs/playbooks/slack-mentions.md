@@ -7,7 +7,8 @@ deployment.
 
 By the end of this playbook you will have a Slack bot that responds to `@temper`
 mentions. A user who mentions the bot for the first time receives a private
-connect link; completing it links their Slack identity to their Temper profile.
+connect link. After signing in, they see which Slack account and which Temper
+profile are about to be connected, and pressing **Connect** links the two.
 A linked user who mentions the bot gets a real answer: the bot dispatches a full
 model turn under that user's Temper identity, so every lookup runs as them.
 
@@ -37,7 +38,7 @@ Three pieces are tied together by one shared secret:
 
 | Piece | What it is | Where it lives |
 |---|---|---|
-| **Temper API** | Serves the OAuth callback, resolves the user, holds the encrypted grant vault. | Your Temper deployment. |
+| **Temper API** | Serves the OAuth callback and its confirmation page, resolves the user, holds the encrypted grant vault. | Your Temper deployment. |
 | **The mention agent** | An eve app that watches Slack, asks Temper "what do I say to this user?", and posts the connect link. | Its own Vercel project. |
 | **The Slack app** | The bot users mention. Created from the manifest below. | api.slack.com, one app per workspace. |
 
@@ -81,7 +82,7 @@ There is no half-on state.
 |---|---|
 | `SLACK_LINK_CLIENT_ID` | The public client from the previous step. |
 | `SLACK_LINK_SECRET` | Shared HMAC secret gating the link-state endpoint. Generate with `openssl rand -hex 32`. **Must match the agent's copy.** |
-| `PUBLIC_BASE_URL` | This instance's public origin, e.g. `https://temperkb.io`. The callback is `<PUBLIC_BASE_URL>/api/auth/slack/callback`. |
+| `PUBLIC_BASE_URL` | This instance's public origin, e.g. `https://temperkb.io`. The callback is `<PUBLIC_BASE_URL>/api/auth/slack/callback`. The confirmation is accepted only from this origin, so it must be the one browsers use: scheme, host and port. |
 | `SLACK_VAULT_ENC_KEY` | AEAD key encrypting each stored refresh token. **32 bytes, base64** — `openssl rand -base64 32`. |
 
 One optional variable names vault keys you have **deliberately retired**. It is
@@ -90,6 +91,15 @@ not secret and is not part of the four:
 | Variable | What it is |
 |---|---|
 | `SLACK_VAULT_RETIRED_KEY_FINGERPRINTS` | Comma-separated fingerprints (16 hex characters each) of previous `SLACK_VAULT_ENC_KEY`s, plus optionally `unstamped`. A stored grant sealed under one of them is answered with a reconnect link instead of an error. Copy each fingerprint from the boot log line `slack vault key fingerprint: …` **before** you rotate the key. A malformed list is ignored, with an error in the log. See [After a vault key rotation](../concepts/slack-identity-and-revocation.md#after-a-vault-key-rotation). |
+
+Another optional variable approves the revocation endpoints
+[`temper admin slack retire-vault`](../reference/cli/admin.md#temper-admin-slack-retire-vault)
+may send stored refresh tokens to. Set it before you retire the grants of an
+identity provider you have replaced. It can be set only here, never through the API:
+
+| Variable | What it is |
+|---|---|
+| `SLACK_VAULT_RETIRE_REVOKE_URLS` | Comma-separated revocation endpoints, each a full URL, e.g. `https://old-idp.example.com/oauth/revoke`: `https` (or `http` on a loopback host), with no credentials, query or fragment. `--revoke-url` must equal one of them exactly. Unset, every run is refused, a dry run included, and nothing is sent or recorded. One malformed entry refuses every run too, with an error in the boot log. List only the provider that issued the stored grants: another provider may answer success for a token it never issued, and the grant is then deleted while its token stays live. Not secret. Remove it when you are done. |
 
 A fifth secret gates the **mint** (vending an access token acting as the
 mentioning human) and is deliberately *not* part of the all-or-nothing four, so
@@ -159,6 +169,7 @@ oauth_config:
       - im:history
       - im:write
       - channels:history
+      - users:read
 
 settings:
   socket_mode_enabled: false
@@ -168,6 +179,12 @@ settings:
 
 With no event subscriptions declared, Slack has nothing to verify and the app is
 created cleanly.
+
+`users:read` is optional. The agent uses it to send the mentioning user's Slack
+name, which the confirmation page shows, and to read which workspace the user
+belongs to. Without it the page shows only the account's ID, and may say that the
+user's workspace is not known. If your app was installed without it, add the scope and
+**reinstall** the app; nothing else changes.
 
 ## Install to the workspace and copy credentials
 
@@ -235,8 +252,18 @@ bot token if it changed.
    You should get an **ephemeral** message (visible only to you) with a one-time
    connect link. Nothing at all → check the agent's `TEMPER_API_URL` and
    `SLACK_LINK_SECRET`.
-3. **Complete the link.** Click the link, sign in at your IdP. You should land
-   on a Temper-branded "Account connected — Linked as @your-handle" page.
+3. **Complete the link.** Click the link and sign in at your IdP. You should
+   land on a Temper-branded page, "Connect this Slack account?", naming the
+   Slack workspace and user, the Slack account ID, the email you signed in with,
+   and your Temper profile. The workspace is the one the app is installed in.
+   Under it the page says whether the Slack user is from that workspace, from a
+   different one (someone in a channel shared through Slack Connect), or not
+   known. A guest invited into the workspace counts as from it. Someone from a
+   different workspace can still connect their own account. Check that the ID
+   ends in your own Slack member ID, then press **Connect**. You should see
+   "Account connected — Linked as @your-handle". Nothing is linked or stored
+   until you press it. **Cancel** links nothing and ends the attempt. The page
+   can be answered once, within 10 minutes.
 4. **Linked mention.** Mention `@temper` again. You should get an answer to the
    question — or, if your Temper access isn't approved yet, a reply that says so
    and names who can fix it. The tell that the link resolved: the bot addresses
@@ -249,6 +276,11 @@ bot token if it changed.
 |---|---|
 | Slack says the request URL didn't verify | `SLACK_SIGNING_SECRET` unset or wrong, or you declared the URL before the signing secret was deployed. The eve runtime returns `401`; Slack reports it as a failed handshake. |
 | Bot never responds, no error | The mention was dropped (bot-authored or authorless events are silent by design), or a `SLACK_LINK_SECRET` mismatch is `401`ing every mention. Check the agent function logs. |
+| Pressing **Connect** answers "That link has expired or was already used", and temper-api logs `slack link: answer refused` with `Origin is not PUBLIC_BASE_URL's` | `PUBLIC_BASE_URL` is not the origin the browser shows on the confirmation page, or a proxy in front of the API drops or rewrites the `Origin` header. Set the variable to the browser's origin, and pass `Origin` through unchanged. |
+| The confirmation page says "Name not available" | The Slack app lacks the `users:read` scope, or the agent is older than the API. The account ID on the page is always there. Add the scope and reinstall the app, or deploy the agent. An agent that was refused a name asks again after five minutes. |
+| The confirmation page says it is not known whether the Slack user is from this workspace | Slack did not say which workspace the user belongs to: the event did not carry it and the app lacks the `users:read` scope. It also says so when the app is installed across a whole organization, when Slack's answers disagree, when the user belongs to several workspaces of one organization including this one, or when the agent is older than the API. Connecting still works. |
+| Pressing **Connect** answers "Your sign-in is no longer valid" | The sign-in's access token expired while the page was open, or the profile was deactivated or erased. The page waits 10 minutes, so give the link client an access-token lifetime of at least that (under the Temper AS, `AS_ACCESS_TTL_SECONDS` or the client's own value; the default is 15 minutes). |
+| Pressing **Connect** answers "This page is no longer open" | The page was answered before, for example by a double press, or it expired, or the account was disconnected meanwhile. Mention `@temper` to see whether the link was made. |
 | "Sign-in could not be completed" on the callback | The IdP client is confidential; make it a public/PKCE client. |
 | "No temper account is linked to this login" | The user has no Temper account yet — the link is lookup-only; sign in at the Temper UI first. |
 | "That link has expired or was already used" on every attempt, and temper-api logs `slack link: rejected (account linking is not configured on this instance)` | One of the four Temper API vars is missing or malformed. The callback is a public route, so its page does not say how the instance is configured; the log line does. |

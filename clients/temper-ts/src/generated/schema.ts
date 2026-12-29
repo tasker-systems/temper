@@ -839,6 +839,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/slack/vault/retire": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The calling surface, for event-ledger attribution. Accepted values are `cli` and `sdk`; an absent or unrecognized value attributes the write to `web`. This is provenance, never authorization — an unrecognized value degrades, it never rejects. */
+                "X-Temper-Surface"?: "cli" | "sdk";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retire vaulted Slack grants
+         * @description Revokes each vaulted Slack refresh token last sealed before `sealed_before` at the named revocation endpoint, under the named client id, then deletes its vault row. The endpoint must be one the operator approved in the server's `SLACK_VAULT_RETIRE_REVOKE_URLS`, matching the whole URL exactly; any other is refused with 400, on a dry run too, with nothing sent or recorded. An unset or invalid list approves none. The Slack identity bindings are kept, so each person stays linked and authorizes again on their next mention. A dry run (the default) counts and changes nothing. An executed run first records the endpoint, client id and cutoff on the admin ledger, then sends tokens; each deleted grant is recorded too. A revocation the endpoint does not answer with success, or answers with an HTML page, keeps its grant, and a run stops starting revocations before the request time limit, so a rerun finishes the job. The call to the endpoint follows no redirect. Success means only that the endpoint answered success: an endpoint that did not issue a token may answer success for it too (RFC 7009), and the vaulted copy is then deleted while the token stays live. Approve and name only the provider that issued the grants. `sealed_before` may not be later than now. A system admin may run it; a person with system access who is not one, sending a well-formed body, gets 404.
+         */
+        post: operations["admin_retire_slack_vault"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auditor/dispatch": {
         parameters: {
             query?: never;
@@ -7373,7 +7396,9 @@ export interface components {
             truncated?: boolean;
         };
         /**
-         * @description One hit from the **exact** arm: you could quote the words.
+         * @description One hit from the **exact** arm. It carries nothing under a leading minus, and every quoted phrase.
+         *     When no phrase is quoted it carries at least one plain word, if the query has any. With `OR`, that
+         *     holds for at least one side.
          *
          *     Ordered by `fts_norm` and carrying no other quantity. A second number here would be something to
          *     rank it against, which is the category error this whole shape exists to make unrepresentable.
@@ -7381,7 +7406,9 @@ export interface components {
         ExactHit: {
             /**
              * Format: float
-             * @description `ts_rank` flag 33 — `rank/(rank+1)` normalization plus log-length division — in `[0,1)`.
+             * @description How well the resource matches the words, in `[0,1)`: each word's `ts_rank`, weighted by how
+             *     few of the resources this search matched carry that word. Comparable only within one answer,
+             *     because the weights change with the caller, the scope and the other words asked for.
              */
             fts_norm: number;
             /**
@@ -8185,6 +8212,10 @@ export interface components {
              *
              *     At most [`MAX_INTENTION_QUERY_BYTES`] bytes of it, refused as
              *     [`super::disposition::RefusalReason::IntentionTooLong`].
+             *
+             *     `find-exact` finds and ranks by its first 64 distinct words, in the order given and counting
+             *     those inside quoted phrases. The phrases themselves, a leading minus and `OR` hold at any
+             *     length.
              */
             query: string;
         };
@@ -11592,7 +11623,11 @@ export interface components {
              * @description Offset for pagination.
              */
             offset?: number | null;
-            /** @description Plain-text query for full-text search. At most 4096 bytes. */
+            /**
+             * @description Plain-text query for full-text search. At most 4096 bytes. The exact arm finds and ranks by
+             *     the first 64 distinct words, in the order given and counting those inside quoted phrases;
+             *     the phrases themselves, a leading minus and `OR` hold at any length.
+             */
             query?: string | null;
             /**
              * @description Postgres text-search configuration (default "english").
@@ -12027,6 +12062,98 @@ export interface components {
              * @description Grants Slack (or the AS) confirmed revoked.
              */
             revoked: number;
+        };
+        /**
+         * @description Request body for the admin door that retires vaulted Slack grants: each refresh token last
+         *     sealed before `sealed_before` is revoked at `revoke_url` under `client_id`, then its vault row
+         *     is deleted. The identity bindings are kept. A dry run (`execute: false`, the default) counts
+         *     and changes nothing. An unknown field is refused, so a misspelt field never reads as a dry run.
+         */
+        SlackVaultRetireRequest: {
+            /** @description The client id the tokens were issued to, sent with each revocation. */
+            client_id: string;
+            /** @description Revoke and delete. Absent or false is a dry run. */
+            execute?: boolean;
+            /**
+             * @description The identity provider's revocation endpoint. It must equal, character for character, one
+             *     the operator approved in the server's `SLACK_VAULT_RETIRE_REVOKE_URLS`; any other is
+             *     refused, on a dry run too. The call follows no redirect.
+             */
+            revoke_url: string;
+            /**
+             * Format: date-time
+             * @description Only grants last sealed before this instant are retired. Refused when it is later than
+             *     now: a grant sealed since the identity provider was replaced came from the new one.
+             */
+            sealed_before: string;
+        };
+        /** @description What a vault retirement found and did. Counts only; no token and no Slack principal. */
+        SlackVaultRetireResponse: {
+            /**
+             * Format: int32
+             * @description The endpoint answered success, but the grant was resealed or removed since it was read, or
+             *     a lock its delete needed was held too long; this run did not delete it.
+             */
+            changed: number;
+            /** @description The client id, as the run used it. */
+            client_id: string;
+            /**
+             * Format: uuid
+             * @description The correlation id of this run's ledger records. Absent on a dry run.
+             */
+            correlation?: string | null;
+            /**
+             * Format: int32
+             * @description Grants last sealed before the cutoff, including those marked revoked locally.
+             */
+            eligible: number;
+            /**
+             * Format: date-time
+             * @description The earliest last-sealed time among the eligible grants. Absent when none is eligible.
+             */
+            eligible_sealed_from?: string | null;
+            /**
+             * Format: date-time
+             * @description The latest last-sealed time among the eligible grants. Absent when none is eligible.
+             */
+            eligible_sealed_to?: string | null;
+            /** @description Whether this run revoked and deleted (`false`: a dry run that changed nothing). */
+            executed: boolean;
+            /**
+             * Format: int32
+             * @description Openable eligible grants this run did not reach before its deadline; a rerun
+             *     reaches them.
+             */
+            remaining: number;
+            /**
+             * Format: int32
+             * @description The revocation endpoint answered success, and the grant was deleted.
+             */
+            retired: number;
+            /**
+             * Format: int32
+             * @description The revocation endpoint did not answer success, or answered with an HTML page; kept, so a
+             *     rerun retries them.
+             */
+            revoke_failed: number;
+            /** @description The revocation endpoint, as the run used it. */
+            revoke_url: string;
+            /**
+             * Format: date-time
+             * @description The run's cutoff.
+             */
+            sealed_before: string;
+            /**
+             * Format: int32
+             * @description Grants sealed at or after the cutoff, left untouched.
+             */
+            skipped_newer: number;
+            /**
+             * Format: int32
+             * @description Eligible grants that will not open under the configured vault key: nothing to revoke, so
+             *     they are kept.
+             */
+            unopenable: number;
         };
         /**
          * @description R4 request: focus seeds (required, non-empty), BFS depth, and an optional
@@ -13141,10 +13268,14 @@ export interface components {
          * @description What the wide arm ranked its answer from.
          *
          *     A scoped read (a context, a cogmap, or a resource bound) scores every resource the scope admits,
-         *     so an answer with nothing after it is the whole answer. An unscoped read first draws the nearest
-         *     chunks across the corpus and only then applies visibility and doc type, so its answer is bounded
-         *     by that draw however short the page is — and unscoped similarity has no membership threshold
-         *     that could make it whole.
+         *     so an answer with nothing after it is the whole answer. An unscoped read ranks the resources that
+         *     own the chunks nearest the query among those the caller can see, and more of them when that is
+         *     cheap or the page needs it. The response does not say how far it went, so do not read an unscoped
+         *     answer as the whole one.
+         *
+         *     Deep pages of an unscoped read may repeat or skip results. A later page that the first draw cannot
+         *     fill is ranked from a wider one, and a resource the wider draw adds can rank above ones already
+         *     returned. A scoped read pages without either.
          */
         WideDraw: {
             /** @enum {string} */
@@ -13164,7 +13295,9 @@ export interface components {
             resource: components["schemas"]["ResourceView"];
             /**
              * Format: float
-             * @description The pgvector cosine DISTANCE (span `[0,2]`) rescaled as `1 - d/2`, landing in `[0,1]`.
+             * @description The pgvector cosine DISTANCE (span `[0,2]`) of the resource's nearest chunk, rescaled as
+             *     `1 - d/2` less what the best of its many chunks gains by chance, landing in `[0,1]`. A
+             *     resource of one chunk scores exactly `1 - d/2`.
              *
              *     **Not the same quantity as `wayfind_region_scores.query_cos`**, which rescales the identical
              *     operator as `1 - d` and therefore spans `[-1,1]`. Two rescales of one distance; neither
@@ -15563,6 +15696,83 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
+            };
+        };
+    };
+    admin_retire_slack_vault: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The calling surface, for event-ledger attribution. Accepted values are `cli` and `sdk`; an absent or unrecognized value attributes the write to `web`. This is provenance, never authorization — an unrecognized value degrades, it never rejects. */
+                "X-Temper-Surface"?: "cli" | "sdk";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SlackVaultRetireRequest"];
+            };
+        };
+        responses: {
+            /** @description The run's counts; `executed: false` for a dry run */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlackVaultRetireResponse"];
+                };
+            };
+            /** @description The revocation endpoint is not approved in the server's `SLACK_VAULT_RETIRE_REVOKE_URLS` (or that list is unset or invalid), the client id or cutoff is refused, or Slack linking is not configured on this instance; or the body is not JSON (a plain-text rejection, not an ErrorBody) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Caller lacks system access (`SYSTEM_ACCESS_REQUIRED`), answered by the access gate before the admin check; or the caller is a machine principal (`FORBIDDEN_DETAIL`: this action is not available to a machine principal) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Caller is not a system admin */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The body is not sent as `application/json` (a plain-text rejection, not an ErrorBody) */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The body is JSON but not the expected shape, e.g. a missing or unknown field (a plain-text rejection, not an ErrorBody) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

@@ -65,7 +65,7 @@ if [ "$rc" -eq 0 ] \
     && [ -f "$R/v1.2.3/shipped-a.toml" ] && [ -f "$R/v1.2.3/shipped-b.toml" ] \
     && [ ! -e "$R/unreleased/shipped-a.toml" ] && [ ! -e "$R/unreleased/shipped-b.toml" ] \
     && [ -f "$R/unreleased/after-tag.toml" ] && [ ! -e "$R/v1.2.3/after-tag.toml" ] \
-    && printf '%s' "$out" | grep -q 'Rolled 2 entries'; then
+    && grep -q 'Rolled 2 entries' <<<"$out"; then
   ok "the tag's entries move to v1.2.3/; the entry merged after the tag stays open"
 else bad "the roll moves exactly the tag's entries" "exit=$rc" "$out" "$(cd "$R" && find . -name '*.toml' | sort)"; fi
 
@@ -76,19 +76,19 @@ else bad "the moves are staged as renames" "$(sg diff --cached --name-status -M)
 
 # ── 3. A second run is a no-op ──────────────────────────────────────────────────────────────────
 out="$(bash "$ROLL" v1.2.3 2>&1)"; rc=$?
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'Nothing to roll' && [ -f "$R/unreleased/after-tag.toml" ]; then
+if [ "$rc" -eq 0 ] && grep -q 'Nothing to roll' <<<"$out" && [ -f "$R/unreleased/after-tag.toml" ]; then
   ok "a second run moves nothing"
 else bad "a second run moves nothing" "exit=$rc" "$out"; fi
 
 # ── 4. A tag that is not present refuses, rather than rolling nothing silently ──────────────────
 out="$(bash "$ROLL" v9.9.9 2>&1)"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'not present locally'; then
+if [ "$rc" -ne 0 ] && grep -q 'not present locally' <<<"$out"; then
   ok "an absent tag refuses"
 else bad "an absent tag refuses" "exit=$rc" "$out"; fi
 
 # ── 5. A malformed tag argument refuses ─────────────────────────────────────────────────────────
 out="$(bash "$ROLL" 1.2.3 2>&1)"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'Usage'; then
+if [ "$rc" -ne 0 ] && grep -q 'Usage' <<<"$out"; then
   ok "a tag argument without the v<x.y.z> shape refuses"
 else bad "a malformed tag argument refuses" "exit=$rc" "$out"; fi
 

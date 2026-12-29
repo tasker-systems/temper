@@ -153,7 +153,7 @@ if [[ -z "$SUBJECTS" ]]; then
 fi
 
 # (b) The archive half.
-if ! printf '%s\n' "$SUBJECTS" | grep -qE '\.(tar\.gz|zip)$'; then
+if ! grep -qE '\.(tar\.gz|zip)$' <<<"$SUBJECTS"; then
   echo "audit-attest-subject-path: FAIL — no \`subject-path\` entry names a release archive." >&2
   echo "  Expected an entry ending in .tar.gz or .zip. The archive is what gets installed;" >&2
   echo "  \`temper update\` verifies its attestation before handing it to install.sh." >&2

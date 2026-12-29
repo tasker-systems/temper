@@ -81,6 +81,12 @@ fits the platform's cap under any encoder that escapes per character.
 `/api/search` holds the matching fields to the same numbers, and answers `400 BAD_REQUEST` naming
 each field that is over.
 
+One bound narrows instead of refusing. Exact search ranks each word against each resource it matched,
+so it finds and ranks by the first 64 distinct words of a query, in the order given and counting
+those inside quoted phrases. Every quoted
+phrase and every word under a leading minus still filters, and each side of an `OR` that quotes no
+phrase still finds what carries its first word.
+
 ## A bound on waiting is not a bound on work
 
 This is the distinction worth carrying past this page, because it generalizes to every guard you
@@ -145,7 +151,7 @@ Operators own the execution layer, and it is the one place a genuinely runaway s
 stopped. Postgres offers [`statement_timeout`](https://www.postgresql.org/docs/current/runtime-config-client.html) for this, and it can be attached at several grains:
 per-transaction with `SET LOCAL`, per-role with `ALTER ROLE … SET`, or per-function with
 `ALTER FUNCTION … SET`. Temper already uses the per-function grain to pin `hnsw.ef_search`
-(migration `20260808000030`), and it
+(migration `20261227000010`), and it
 is usually the right instrument here too, because it lets a read-heavy function carry a different
 budget from a long-running maintenance write without splitting pools or paths.
 

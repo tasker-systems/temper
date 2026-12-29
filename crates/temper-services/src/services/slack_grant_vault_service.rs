@@ -28,7 +28,7 @@ const AT_REFRESH_SKEW: Duration = Duration::minutes(5);
 
 /// Fallback access-token lifetime when the IdP omits `expires_in`. Mirrors temper-client's
 /// refresh default; Auth0 always sends one, so this only guards a spec-legal omission.
-const DEFAULT_AT_TTL_SECS: u64 = 3600;
+pub(crate) const DEFAULT_AT_TTL_SECS: u64 = 3600;
 
 /// Ceiling on a provider-supplied `expires_in`, in seconds (24h). A CLAMP, not a validation.
 ///
@@ -368,8 +368,8 @@ async fn stamp_fingerprint(
     Ok(())
 }
 
-/// Seal a freshly obtained grant for its principal. Called at T2's callback seam once the
-/// directory row is written.
+/// Seal a freshly obtained grant for its principal. Called when a person confirms a link,
+/// once the directory row is written.
 ///
 /// Upsert on the principal: re-linking (a fresh consent) replaces the stored grant with the new
 /// one and **clears any prior revocation** — a new consent is a new, working grant, so a user who
@@ -377,10 +377,10 @@ async fn stamp_fingerprint(
 /// profile (T2's guarantee), so `profile_id` is re-stamped defensively but does not move.
 ///
 /// The overwritten refresh token's plaintext is gone after this write, so nothing can revoke it
-/// later. The link callback calls `slack_disconnect_service::revoke_superseded_grant` first, which
+/// later. `slack_link_complete_service` calls `slack_disconnect_service::revoke_superseded_grant` first, which
 /// revokes it in AS mode and deliberately leaves it in ExternalIdp mode (see that function).
 ///
-/// **Takes `&mut PgConnection`, not a pool, so the callback can run this in the SAME transaction
+/// **Takes `&mut PgConnection`, not a pool, so the confirmation can run this in the SAME transaction
 /// as [`slack_link_service::link_slack_principal`].** These two writes used to be independent
 /// autocommits, and the gap between them was not benign: process death after the directory row
 /// committed and before the vault row did left the user LINKED with a refresh token that existed
@@ -628,7 +628,7 @@ pub async fn mint_access_token(
             // could never revoke it. Kept, a config fix heals every user at once, and disconnect
             // still revokes before it deletes. The cost is that a truly dead RT is re-presented to
             // the IdP on each mention, which is harmless.
-            // A re-link overwrites the row (`store_grant` upserts); in AS mode the callback first
+            // A re-link overwrites the row (`store_grant` upserts); in AS mode the confirmation first
             // revokes the RT it overwrites (`slack_disconnect_service::revoke_superseded_grant`).
             tx.commit().await?;
             return Ok(MintOutcome::Refused(LinkRefusal::NotVaulted));
@@ -929,6 +929,97 @@ pub async fn grants_for_erasure(
             }
         })
         .collect())
+}
+
+/// A vault grant last sealed before a cutoff, read for retirement. `refresh_token` is `None` when
+/// the row will not open under the configured key: there is nothing usable to revoke, so the row
+/// is kept. `rt_ciphertext` is what the retiring delete is held to, so a row resealed since this
+/// read is never deleted on the strength of revoking its earlier token.
+pub struct RetirableGrant {
+    pub id: Uuid,
+    pub rt_ciphertext: Vec<u8>,
+    pub refresh_token: Option<String>,
+}
+
+impl std::fmt::Debug for RetirableGrant {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RetirableGrant")
+            .field("id", &self.id)
+            .field(
+                "refresh_token",
+                &self.refresh_token.as_ref().map(|_| "redacted"),
+            )
+            .finish_non_exhaustive()
+    }
+}
+
+/// The vault's grants split at a cutoff, read in one snapshot.
+pub struct RetirementSnapshot {
+    /// The grants last sealed before the cutoff, in random order, opened for retirement.
+    pub grants: Vec<RetirableGrant>,
+    /// How many grants were sealed at or after the cutoff.
+    pub newer: u64,
+    /// The earliest and latest last-sealed times among `grants`.
+    pub sealed_range: Option<(DateTime<Utc>, DateTime<Utc>)>,
+}
+
+/// The vault's grants split at a cutoff. `updated_at` moves only when a refresh token is sealed
+/// (`store_grant`, and the mint's reseal after a refresh), so it is when the row's token was last
+/// sealed. A row marked `revoked_at` is included: the mark is local, and the token may still be
+/// live at the identity provider. Random order, so a rerun cut short by its time budget reaches
+/// rows a previous run did not.
+pub async fn grants_sealed_before(
+    pool: &PgPool,
+    key: &VaultKey,
+    cutoff: DateTime<Utc>,
+) -> ApiResult<RetirementSnapshot> {
+    let mut tx = pool.begin().await?;
+    sqlx::query!("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        .execute(&mut *tx)
+        .await?;
+    let rows = sqlx::query!(
+        r#"
+        SELECT id, slack_principal_id, rt_nonce, rt_ciphertext, updated_at
+          FROM kb_slack_grant_vault
+         WHERE updated_at < $1
+         ORDER BY random()
+        "#,
+        cutoff
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    let newer = sqlx::query_scalar!(
+        r#"SELECT count(*) AS "n!" FROM kb_slack_grant_vault WHERE updated_at >= $1"#,
+        cutoff
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    let sealed_range = rows
+        .iter()
+        .map(|r| r.updated_at)
+        .min()
+        .zip(rows.iter().map(|r| r.updated_at).max());
+    let grants = rows
+        .into_iter()
+        .map(|r| RetirableGrant {
+            id: r.id,
+            refresh_token: open_secret(
+                key,
+                &r.rt_nonce,
+                &r.rt_ciphertext,
+                &aad(&r.slack_principal_id, FIELD_RT),
+            )
+            .ok(),
+            rt_ciphertext: r.rt_ciphertext,
+        })
+        .collect();
+    Ok(RetirementSnapshot {
+        grants,
+        newer: u64::try_from(newer).unwrap_or(0),
+        sealed_range,
+    })
 }
 
 /// Associated data for a token queued for revocation after an erasure: bound to the queue row's

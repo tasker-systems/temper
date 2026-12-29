@@ -1025,6 +1025,8 @@ async fn the_startup_check_flags_a_key_that_sealed_none_of_the_recent_rows(pool:
             public_base_url: "https://temper.test".to_string(),
             vault_key,
             retired_vault_keys,
+            vault_retire_revoke_urls:
+                crate::services::slack_vault_retire_service::ApprovedRevokeUrls::parse(""),
         };
 
     let wrong = check_configured_key(&pool, &cfg(other_key(), RetiredKeys::default()))

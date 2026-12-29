@@ -34,7 +34,7 @@ run_test() {
     echo "    output: ${output}"
     FAIL=$((FAIL + 1)); return
   fi
-  if [[ -n "$expected_substr" ]] && ! printf '%s' "$output" | grep -qF -- "$expected_substr"; then
+  if [[ -n "$expected_substr" ]] && ! grep -qF -- "$expected_substr" <<<"$output"; then
     echo "  FAIL: ${test_name} (message not found: ${expected_substr})"
     echo "    output: ${output}"
     FAIL=$((FAIL + 1)); return

@@ -93,8 +93,8 @@ pub(crate) async fn disconnect_slack_principal(
 /// admin arm was decided on the pool (the proof), so it is asked again first on the transaction,
 /// under the governance lock and before the vault row is locked, the token revoked or anything
 /// deleted: an admin demoted since (or while this runs) disconnects nothing, and is refused `403`,
-/// what a non-admin gets at the admin door. Lock order: governance, then the vault row, then the
-/// refresh-token rows (AS mode) and the link rows. A demotion takes its subject's standing and
+/// what a non-admin gets at the admin door. Lock order: governance, then the intents, then the vault
+/// row, then the refresh-token rows (AS mode) and the link rows. A demotion takes its subject's standing and
 /// governance rows, then that subject's refresh tokens; it waits at the governance row for this
 /// transaction before it reaches any token row.
 async fn disconnect_as(
@@ -144,7 +144,21 @@ async fn disconnect_as(
         return Err(ApiError::Forbidden);
     }
 
-    // 1. Read + decrypt the RT while it still exists (locks the vault row).
+    // 1. Sweep intents.
+    //
+    // Load-bearing, and NOT hygiene. The link design closes URL-theft with two
+    // guarantees: D9 never issues a URL to a linked user, and rebind is refused.
+    // A disconnect removes BOTH at once — so any intent minted before it and
+    // still inside its TTL becomes a live, consumable *first-link* URL for a
+    // now-unlinked principal. Leaving these rows reopens the hole disconnect is
+    // supposed to be safe against.
+    //
+    // First, because it is also the lock that orders this against a confirmation in progress. That
+    // one takes its intent row before it writes the link (`slack_link_complete_service`). If it got
+    // there first, this waits for its commit and the statements below then see what it wrote.
+    let swept_first = sweep_intents(&mut tx, req.slack_principal_id).await?;
+
+    // 2. Read + decrypt the RT while it still exists (locks the vault row).
     let refresh_token = slack_grant_vault_service::take_refresh_token_locked(
         &mut tx,
         req.key,
@@ -152,7 +166,7 @@ async fn disconnect_as(
     )
     .await?;
 
-    // 2. Revoke. Best-effort in ExternalIdp mode; real and atomic in AS mode.
+    // 3. Revoke. Best-effort in ExternalIdp mode; real and atomic in AS mode.
     let idp_revocation = match &refresh_token {
         // No grant on file (or one we could not open — see
         // `take_refresh_token_locked`), so nothing was attempted.
@@ -172,7 +186,7 @@ async fn disconnect_as(
         }
     };
 
-    // 3. Destroy the secret.
+    // 4. Destroy the secret.
     let grant_deleted = sqlx::query!(
         "DELETE FROM kb_slack_grant_vault WHERE slack_principal_id = $1",
         req.slack_principal_id
@@ -182,7 +196,7 @@ async fn disconnect_as(
     .rows_affected()
         > 0;
 
-    // 4. Destroy the identity binding.
+    // 5. Destroy the identity binding.
     //
     // The DELETE and its `slack_principal_disconnected` event ride ONE
     // transaction — this one — via the SQL chokepoint `_admin_slack_disconnected`
@@ -206,7 +220,7 @@ async fn disconnect_as(
     //
     // Correlation self-roots: there is no sibling event for this act to fuse
     // with, and the SQL fn's `p_correlation` defaults NULL.
-    // `idp_revocation` is step 2's outcome, carried into the record on purpose. The unbind commits
+    // `idp_revocation` is step 3's outcome, carried into the record on purpose. The unbind commits
     // whatever Slack said (the revoke is best-effort by design), so without it a disconnect
     // performed while Slack was unreachable would be indistinguishable, on the ledger, from a clean
     // one — and "is the token actually dead?" is the question an offboarding auditor most needs
@@ -221,21 +235,9 @@ async fn disconnect_as(
     .fetch_one(&mut *tx)
     .await?;
 
-    // 5. Sweep intents.
-    //
-    // Load-bearing, and NOT hygiene. The link design closes URL-theft with two
-    // guarantees: D9 never issues a URL to a linked user, and rebind is refused.
-    // A disconnect removes BOTH at once — so any intent minted before it and
-    // still inside its TTL becomes a live, consumable *first-link* URL for a
-    // now-unlinked principal. Leaving these rows reopens the hole disconnect is
-    // supposed to be safe against.
-    let intents_deleted = sqlx::query!(
-        "DELETE FROM kb_slack_link_intents WHERE slack_principal_id = $1",
-        req.slack_principal_id
-    )
-    .execute(&mut *tx)
-    .await?
-    .rows_affected() as i64;
+    // 6. Sweep again. A mint already past its own checks can issue a re-link URL while the steps
+    // above wait on the vault row or on the IdP, and that URL must not outlive this either.
+    let intents_deleted = swept_first + sweep_intents(&mut tx, req.slack_principal_id).await?;
 
     tx.commit().await?;
 
@@ -254,6 +256,18 @@ async fn disconnect_as(
         intents_deleted,
         idp_revocation,
     })
+}
+
+/// Delete every link attempt for one principal, opened or not, and return how many there were.
+async fn sweep_intents(conn: &mut sqlx::PgConnection, slack_principal_id: &str) -> ApiResult<i64> {
+    let swept = sqlx::query!(
+        "DELETE FROM kb_slack_link_intents WHERE slack_principal_id = $1",
+        slack_principal_id
+    )
+    .execute(conn)
+    .await?
+    .rows_affected();
+    Ok(swept as i64)
 }
 
 /// Where a Slack refresh token is revoked, and as which client.
@@ -369,7 +383,7 @@ pub async fn admin_disconnect_slack_principal(
     disconnect_as(pool, admin.actor(), true, req).await
 }
 
-/// Revoke the stored grant a re-link is about to overwrite. Call it in the callback's transaction,
+/// Revoke the stored grant a re-link is about to overwrite. Call it in the confirmation's transaction,
 /// after the link row is confirmed and before `store_grant`. **It revokes in AS mode only.**
 ///
 /// A re-link replaces the vaulted refresh token (`store_grant` upserts on the principal), and the
@@ -385,7 +399,7 @@ pub async fn admin_disconnect_slack_principal(
 /// - **ExternalIdp mode: deliberately NOT revoked, even though it may be live.** A revoke call is
 ///   not safe after the new consent. With Auth0's "Refresh Token Revocation Deletes Grant" enabled,
 ///   revoking one refresh token revokes every token for the same user, application and audience,
-///   and that includes the replacement this callback just obtained, so a re-link would brick
+///   and that includes the replacement this sign-in just obtained, so a re-link would brick
 ///   itself. The overwrite still destroys temper's only copy of the old token, so temper can never
 ///   present it again. The supersede is logged so the orphaned grant is at least visible.
 ///
@@ -436,6 +450,25 @@ pub async fn revoke_superseded_grant(
     Ok(())
 }
 
+/// Drop the grant obtained by a sign-in whose link the person then cancelled. Nothing was vaulted,
+/// so the caller holds the only copy.
+///
+/// The same asymmetry as [`revoke_superseded_grant`], for the same reason. In AS mode the token's
+/// own row is revoked. In ExternalIdp mode it is not, because a revoke there can take every grant
+/// the same person has with it, and cancelling one link must not break a Slack account they already
+/// connected; the unheld token lapses at the IdP.
+pub async fn revoke_cancelled_grant(
+    pool: &PgPool,
+    mode: AuthMode,
+    refresh_token: &str,
+) -> ApiResult<()> {
+    if mode == AuthMode::TemperAs {
+        let mut conn = pool.acquire().await?;
+        revoke_as_refresh_token(&mut conn, refresh_token).await?;
+    }
+    Ok(())
+}
+
 /// Revoke a temper-AS refresh token locally, in the caller's transaction.
 ///
 /// The AS stores only `sha256(token)` as lowercase hex (`packages/temper-cloud/
@@ -469,19 +502,15 @@ async fn revoke_as_refresh_token(
 
 /// Sweep link intents that can no longer serve a purpose.
 ///
-/// An intent is dead once it has expired or been consumed — a consumed row's
-/// nonce is single-use and already burnt. Until this existed nothing ever
-/// deleted from `kb_slack_link_intents`, so every principal that ever linked
-/// left its PKCE verifier on disk indefinitely.
-///
-/// Live rows (unconsumed and unexpired) are spared: they are challenges a user
-/// may still be about to click.
+/// Expiry is the whole test. An unexpired row is a link someone may still be about
+/// to open, or, once `consumed_at` is set, a confirmation page someone is reading.
+/// An answered attempt needs no sweep: answering deletes its row
+/// (`slack_link_service::settle_intent`).
 pub async fn reap_expired_intents(pool: &PgPool) -> ApiResult<i64> {
     let swept = sqlx::query!(
         r#"
         DELETE FROM kb_slack_link_intents
-         WHERE consumed_at IS NOT NULL
-            OR expires_at <= now()
+         WHERE expires_at <= now()
         "#
     )
     .execute(pool)

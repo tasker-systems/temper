@@ -84,7 +84,7 @@ WHEEL="temperkb_py-${VERSION}-py3-none-any.whl"
 # failure reads as not complete, and the publish itself is then the check.
 PUBLISHED_FILES="$(curl -sf "https://pypi.org/pypi/${DIST_NAME}/${VERSION}/json" \
     | python3 -c 'import json,sys; print("\n".join(u["filename"] for u in json.load(sys.stdin)["urls"]))' 2>/dev/null || true)"
-if printf '%s\n' "$PUBLISHED_FILES" | grep -qxF "$SDIST" && printf '%s\n' "$PUBLISHED_FILES" | grep -qxF "$WHEEL"; then
+if grep -qxF "$SDIST" <<<"$PUBLISHED_FILES" && grep -qxF "$WHEEL" <<<"$PUBLISHED_FILES"; then
     echo "==> ${DIST_NAME} ${VERSION} is already published (sdist and wheel) — nothing to do."
     exit 0
 fi

@@ -99,7 +99,7 @@ echo
 # ── 1. No wire paths changed: nothing to check, even with the register in hand ──────────────────
 reset_fixtures
 out="$(run_check unchanged)"; rc=$?
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'no wire paths changed'; then
+if [ "$rc" -eq 0 ] && grep -q 'no wire paths changed' <<<"$out"; then
   ok "no wire paths: passes, saying why"
 else bad "no wire paths: passes, saying why" "exit=$rc" "$out"; fi
 
@@ -109,8 +109,8 @@ printf '%s\n' "openapi.json" "clients/temper-rb/lib/temper/generated.rb" > "$WIR
 add_own_row 867 behavioral   # a row lands in this diff — but it names ANOTHER PR
 out="$(run_check unchanged)"; rc=$?
 if [ "$rc" -ne 0 ] \
-    && printf '%s' "$out" | grep -q 'adds no register entry for this PR' \
-    && printf '%s' "$out" | grep -q 'openapi.json'; then
+    && grep -q 'adds no register entry for this PR' <<<"$out" \
+    && grep -q 'openapi.json' <<<"$out"; then
   ok "presence: wire-touched with no own row fails, naming the wire files"
 else bad "presence: wire-touched with no own row fails, naming the wire files" "exit=$rc" "$out"; fi
 
@@ -119,7 +119,7 @@ reset_fixtures
 printf '%s\n' "openapi.json" > "$WIRE"
 add_own_row self additive
 out="$(run_check unchanged)"; rc=$?
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -qi 'D-S3 baseline'; then
+if [ "$rc" -eq 0 ] && grep -qi 'D-S3 baseline' <<<"$out"; then
   ok "pr: self + additive + info.version-only diff: passes as the D-S3 baseline"
 else bad "pr: self + additive + info.version-only diff: passes as the D-S3 baseline" "exit=$rc" "$out"; fi
 
@@ -132,7 +132,7 @@ if [ "$rc" -eq 0 ]; then
   ok "pr: <real number> satisfies presence when --pr matches"
 else bad "pr: <real number> satisfies presence when --pr matches" "exit=$rc" "$out"; fi
 out="$(run_check unchanged --pr 502)"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'adds no register entry for this PR'; then
+if [ "$rc" -ne 0 ] && grep -q 'adds no register entry for this PR' <<<"$out"; then
   ok "--pr naming a different number than the row: still fails presence"
 else bad "--pr naming a different number than the row: still fails presence" "exit=$rc" "$out"; fi
 
@@ -142,8 +142,8 @@ printf '%s\n' "crates/temper-mcp/src/lib.rs" > "$WIRE"
 sed_inplace 's/^classes  = \["behavioral"\]$/classes  = ["breaking"]/' "${REG}/unreleased/prior-row.toml"
 out="$(run_check unchanged)"; rc=$?
 if [ "$rc" -ne 0 ] \
-    && printf '%s' "$out" | grep -q "classes: 'breaking' is not one of" \
-    && printf '%s' "$out" | grep -q 'prior-row.toml: classes:'; then
+    && grep -q "classes: 'breaking' is not one of" <<<"$out" \
+    && grep -q 'prior-row.toml: classes:' <<<"$out"; then
   ok "parse: 'breaking' fails, naming the file and key"
 else bad "parse: 'breaking' fails, naming the file and key" "exit=$rc" "$out"; fi
 
@@ -153,7 +153,7 @@ printf '%s\n' "crates/temper-mcp/src/lib.rs" > "$WIRE"
 sed_inplace 's/^classes  = \["behavioral"\]$/classes  = ["additive", "retirement-train"]/' "${REG}/unreleased/prior-row.toml"
 out="$(run_check unchanged)"; rc=$?
 if [ "$rc" -ne 0 ] \
-    && printf '%s' "$out" | grep -q "a routing, never a class on its own"; then
+    && grep -q "a routing, never a class on its own" <<<"$out"; then
   ok "parse: 'retirement-train' without 'shape-breaking' fails the co-occurrence rule"
 else bad "parse: 'retirement-train' without 'shape-breaking' fails the co-occurrence rule" "exit=$rc" "$out"; fi
 
@@ -163,7 +163,7 @@ printf '%s\n' "crates/temper-mcp/src/lib.rs" > "$WIRE"
 sed_inplace 's/^classes  = \["behavioral"\]$/classes  = ["shape-breaking", "spec-correction"]/' "${REG}/unreleased/prior-row.toml"
 out="$(run_check unchanged)"; rc=$?
 if [ "$rc" -ne 0 ] \
-    && printf '%s' "$out" | grep -q "'spec-correction' and 'shape-breaking' contradict"; then
+    && grep -q "'spec-correction' and 'shape-breaking' contradict" <<<"$out"; then
   ok "parse: 'spec-correction' with 'shape-breaking' fails the contradiction rule"
 else bad "parse: 'spec-correction' with 'shape-breaking' fails the contradiction rule" "exit=$rc" "$out"; fi
 
@@ -172,7 +172,7 @@ reset_fixtures
 printf '%s\n' "crates/temper-mcp/src/lib.rs" > "$WIRE"
 sed_inplace 's/^status   = "open"$/status   = "blocked:"/' "${REG}/unreleased/prior-row.toml"
 out="$(run_check unchanged)"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q "names no release class"; then
+if [ "$rc" -ne 0 ] && grep -q "names no release class" <<<"$out"; then
   ok "parse: 'blocked:' with no class name fails"
 else bad "parse: 'blocked:' with no class name fails" "exit=$rc" "$out"; fi
 
@@ -181,7 +181,7 @@ reset_fixtures
 printf '%s\n' "crates/temper-mcp/src/lib.rs" > "$WIRE"
 sed_inplace 's/^pr       = 867$/pr       = "867a"/' "${REG}/unreleased/prior-row.toml"
 out="$(run_check unchanged)"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q "pr: '867a'"; then
+if [ "$rc" -ne 0 ] && grep -q "pr: '867a'" <<<"$out"; then
   ok "parse: 'pr: 867a' fails the pr vocabulary"
 else bad "parse: 'pr: 867a' fails the pr vocabulary" "exit=$rc" "$out"; fi
 
@@ -192,8 +192,8 @@ printf '%s\n' "openapi.json" > "$WIRE"
 add_own_row self additive
 out="$(run_check moved)"; rc=$?
 if [ "$rc" -ne 0 ] \
-    && printf '%s' "$out" | grep -q 'beyond .info.version' \
-    && printf '%s' "$out" | grep -q 'shape-breaking'; then
+    && grep -q 'beyond .info.version' <<<"$out" \
+    && grep -q 'shape-breaking' <<<"$out"; then
   ok "shape moved + only additive declared: fails (the #858 class)"
 else bad "shape moved + only additive declared: fails (the #858 class)" "exit=$rc" "$out"; fi
 
@@ -203,7 +203,7 @@ reset_fixtures
 printf '%s\n' "openapi.json" > "$WIRE"
 add_own_row self behavioral
 out="$(run_check moved)"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'beyond .info.version'; then
+if [ "$rc" -ne 0 ] && grep -q 'beyond .info.version' <<<"$out"; then
   ok "shape moved + behavioral-only row: fails"
 else bad "shape moved + behavioral-only row: fails" "exit=$rc" "$out"; fi
 
@@ -216,8 +216,8 @@ printf '%s\n' "openapi.json" > "$WIRE"
 add_own_row self shape-breaking
 out="$(run_check moved)"; rc=$?
 if [ "$rc" -ne 0 ] \
-    && printf '%s' "$out" | grep -q 'refusal, not a schedule' \
-    && printf '%s' "$out" | grep -q 'deprecation path'; then
+    && grep -q 'refusal, not a schedule' <<<"$out" \
+    && grep -q 'deprecation path' <<<"$out"; then
   ok "shape moved + unrouted shape-breaking declared: fails (D-C2's refusal)"
 else bad "shape moved + unrouted shape-breaking declared: fails (D-C2's refusal)" "exit=$rc" "$out"; fi
 
@@ -227,7 +227,7 @@ reset_fixtures
 printf '%s\n' "openapi.json" > "$WIRE"
 add_own_row self "shape-breaking, retirement-train"
 out="$(run_check moved)"; rc=$?
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'retirement train'; then
+if [ "$rc" -eq 0 ] && grep -q 'retirement train' <<<"$out"; then
   ok "shape moved + shape-breaking routed to the retirement train: passes (the era release's own movement)"
 else bad "shape moved + shape-breaking routed to the retirement train: passes (the era release's own movement)" "exit=$rc" "$out"; fi
 
@@ -238,7 +238,7 @@ reset_fixtures
 printf '%s\n' "openapi.json" > "$WIRE"
 add_own_row self "behavioral, spec-correction"
 out="$(run_check moved)"; rc=$?
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'declares spec-correction: PASS, NOTED'; then
+if [ "$rc" -eq 0 ] && grep -q 'declares spec-correction: PASS, NOTED' <<<"$out"; then
   ok "shape moved + spec-correction declared: passes, noted as review-owned"
 else bad "shape moved + spec-correction declared: passes, noted as review-owned" "exit=$rc" "$out"; fi
 
@@ -247,7 +247,7 @@ reset_fixtures
 printf '%s\n' "openapi.json" > "$WIRE"
 add_own_row self "behavioral, spec-correction"
 out="$(run_check grew)"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'declare neither additive nor'; then
+if [ "$rc" -ne 0 ] && grep -q 'declare neither additive nor' <<<"$out"; then
   ok "shape grew + spec-correction without additive: fails (growth is still additive's question)"
 else bad "shape grew + spec-correction without additive: fails (growth is still additive's question)" "exit=$rc" "$out"; fi
 
@@ -258,7 +258,7 @@ reset_fixtures
 printf '%s\n' "openapi.json" > "$WIRE"
 add_own_row self shape-breaking
 out="$(run_check unchanged)"; rc=$?
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -qi 'noted'; then
+if [ "$rc" -eq 0 ] && grep -qi 'noted' <<<"$out"; then
   ok "no shape movement + shape-breaking declared: passes AND is noted"
 else bad "no shape movement + shape-breaking declared: passes AND is noted" "exit=$rc" "$out"; fi
 
@@ -268,7 +268,7 @@ reset_fixtures
 printf '%s\n' "openapi.json" > "$WIRE"
 add_own_row self additive
 out="$(run_check undeterminable)"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -qi 'could not'; then
+if [ "$rc" -ne 0 ] && grep -qi 'could not' <<<"$out"; then
   ok "undeterminable shape + openapi.json touched: fails loudly"
 else bad "undeterminable shape + openapi.json touched: fails loudly" "exit=$rc" "$out"; fi
 
@@ -280,7 +280,7 @@ reset_fixtures
 printf '%s\n' "crates/temper-mcp/src/lib.rs" > "$WIRE"
 add_own_row self behavioral
 out="$(run_check unchanged)"; rc=$?
-if [ "$rc" -eq 0 ] && ! printf '%s' "$out" | grep -qi 'shape (openapi.json'; then
+if [ "$rc" -eq 0 ] && ! grep -qi 'shape (openapi.json' <<<"$out"; then
   ok "non-openapi wire path: presence-only, no shape ruling invented"
 else bad "non-openapi wire path: presence-only, no shape ruling invented" "exit=$rc" "$out"; fi
 
@@ -292,8 +292,8 @@ reset_fixtures
 printf '%s\n' "crates/temper-api/src/routes.rs" "crates/temper-api/src/handlers/erasure.rs" > "$WIRE"
 out="$(run_check unchanged)"; rc=$?
 if [ "$rc" -ne 0 ] \
-    && printf '%s' "$out" | grep -q 'adds no register entry for this PR' \
-    && printf '%s' "$out" | grep -q 'crates/temper-api/'; then
+    && grep -q 'adds no register entry for this PR' <<<"$out" \
+    && grep -q 'crates/temper-api/' <<<"$out"; then
   ok "temper-api wire paths with no own row: fails, naming them (the #871 class)"
 else bad "temper-api wire paths with no own row: fails, naming them (the #871 class)" "exit=$rc" "$out"; fi
 
@@ -301,7 +301,7 @@ reset_fixtures
 printf '%s\n' "crates/temper-api/src/routes.rs" > "$WIRE"
 add_own_row self additive
 out="$(run_check unchanged)"; rc=$?
-if [ "$rc" -eq 0 ] && ! printf '%s' "$out" | grep -qi 'shape (openapi.json'; then
+if [ "$rc" -eq 0 ] && ! grep -qi 'shape (openapi.json' <<<"$out"; then
   ok "temper-api wire paths + own row: passes, presence-only, no shape ruling invented"
 else bad "temper-api wire paths + own row: passes, presence-only, no shape ruling invented" "exit=$rc" "$out"; fi
 
@@ -602,8 +602,8 @@ reset_fixtures
 printf '%s\n' "clients/temper-ts/package.json" "clients/temper-ts/package-lock.json" > "$WIRE"
 cp "$WIRE" "$DEPS"
 out="$(run_check unchanged --dependency-only "$DEPS")"; rc=$?
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'every wire-tree change is dependency-only' \
-    && printf '%s' "$out" | grep -q 'behavioral class'; then
+if [ "$rc" -eq 0 ] && grep -q 'every wire-tree change is dependency-only' <<<"$out" \
+    && grep -q 'behavioral class' <<<"$out"; then
   ok "dependency-only seam: all wire paths set aside passes, naming the behavioral bar"
 else bad "dependency-only seam: all wire paths set aside passes, naming the behavioral bar" "exit=$rc" "$out"; fi
 
@@ -611,8 +611,8 @@ reset_fixtures
 printf '%s\n' "clients/temper-ts/package.json" "clients/temper-ts/src/index.ts" > "$WIRE"
 printf '%s\n' "clients/temper-ts/package.json" > "$DEPS"
 out="$(run_check unchanged --dependency-only "$DEPS")"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'adds no register entry for this PR' \
-    && printf '%s' "$out" | grep -q 'clients/ (1 file(s))'; then
+if [ "$rc" -ne 0 ] && grep -q 'adds no register entry for this PR' <<<"$out" \
+    && grep -q 'clients/ (1 file(s))' <<<"$out"; then
   ok "dependency-only seam: a bump beside a code edit still owes the row for the code"
 else bad "dependency-only seam: a bump beside a code edit still owes the row for the code" "exit=$rc" "$out"; fi
 
@@ -628,7 +628,7 @@ classify_probe() { # $1 = path, $2 = base content, $3 = head content ("" = file 
   git -C "$repo" add -A
   local out rc
   out="$(cd "$repo" && bash "$CHECK" --base HEAD 2>&1)"; rc=$?
-  if { [ "$4" = pass ] && [ "$rc" -eq 0 ]; } || { [ "$4" = fail ] && [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'adds no register entry'; }; then
+  if { [ "$4" = pass ] && [ "$rc" -eq 0 ]; } || { [ "$4" = fail ] && [ "$rc" -ne 0 ] && grep -q 'adds no register entry' <<<"$out"; }; then
     ok "$5"
   else bad "$5" "exit=$rc" "$out"; fi
 }
@@ -687,8 +687,8 @@ add_own_row self additive
 printf '# Release-verdict register\n' > "$LEGACY"
 out="$(run_check unchanged)"; rc=$?
 if [ "$rc" -ne 0 ] \
-    && printf '%s' "$out" | grep -q 'RELEASE_REGISTER.md exists' \
-    && printf '%s' "$out" | grep -q 'release-register/unreleased/<id>.toml'; then
+    && grep -q 'RELEASE_REGISTER.md exists' <<<"$out" \
+    && grep -q 'release-register/unreleased/<id>.toml' <<<"$out"; then
   ok "W9: RELEASE_REGISTER.md existing fails, naming the new location — even beside a valid entry"
 else bad "W9: RELEASE_REGISTER.md existing fails, naming the new location" "exit=$rc" "$out"; fi
 
@@ -700,16 +700,16 @@ printf '%s\n' "policy/erasure/estate.toml" > "$WIRE"
 add_own_row self additive "internal"   # an own row, but it does not list erasure-policy
 out="$(run_check unchanged)"; rc=$?
 if [ "$rc" -ne 0 ] \
-    && printf '%s' "$out" | grep -q 'lists' \
-    && printf '%s' "$out" | grep -q '"erasure-policy" in surfaces' \
-    && printf '%s' "$out" | grep -q 'policy/erasure/estate.toml'; then
+    && grep -q 'lists' <<<"$out" \
+    && grep -q '"erasure-policy" in surfaces' <<<"$out" \
+    && grep -q 'policy/erasure/estate.toml' <<<"$out"; then
   ok "erasure policy: a policy edit without the erasure-policy surface fails, naming the files"
 else bad "erasure policy: a policy edit without the erasure-policy surface fails, naming the files" "exit=$rc" "$out"; fi
 
 reset_fixtures
 printf '%s\n' "policy/erasure/estate.toml" > "$WIRE"
 out="$(run_check unchanged)"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q '"erasure-policy" in surfaces'; then
+if [ "$rc" -ne 0 ] && grep -q '"erasure-policy" in surfaces' <<<"$out"; then
   ok "erasure policy: a policy edit with no added entry at all fails"
 else bad "erasure policy: a policy edit with no added entry at all fails" "exit=$rc" "$out"; fi
 
@@ -717,8 +717,8 @@ reset_fixtures
 printf '%s\n' "policy/erasure/estate.toml" "policy/erasure/manifest.toml" > "$WIRE"
 add_own_row self additive "erasure-policy, internal"
 out="$(run_check unchanged)"; rc=$?
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'wire-class-crosscheck: PASS' \
-    && ! printf '%s' "$out" | grep -q 'wire paths ──'; then
+if [ "$rc" -eq 0 ] && grep -q 'wire-class-crosscheck: PASS' <<<"$out" \
+    && ! grep -q 'wire paths ──' <<<"$out"; then
   ok "erasure policy: an added entry listing erasure-policy passes, and the policy is not a wire path"
 else bad "erasure policy: an added entry listing erasure-policy passes, and the policy is not a wire path" "exit=$rc" "$out"; fi
 
@@ -746,7 +746,7 @@ sed_inplace 's/^status   = "open"$/status   = "satisfied"/' "${GITBOX}/release-r
 sed_inplace 's/^pr       = 867$/pr       = "self"/' "${GITBOX}/release-register/unreleased/prior-row.toml"
 gb commit -q -am "edit someone else's entry into pr = self"
 out="$(git_mode_check)"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'adds no register entry for this PR'; then
+if [ "$rc" -ne 0 ] && grep -q 'adds no register entry for this PR' <<<"$out"; then
   ok "W2: editing another PR's entry (even into pr = self) is not a declaration"
 else bad "W2: editing another PR's entry is not a declaration" "exit=$rc" "$out"; fi
 
@@ -758,7 +758,7 @@ gb mv release-register/unreleased/prior-row.toml release-register/unreleased/min
 sed_inplace 's/^pr       = 867$/pr       = "self"/' "${GITBOX}/release-register/unreleased/mine-now.toml"
 gb commit -q -am "rename someone else's entry and re-point it at this PR"
 out="$(git_mode_check)"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'adds no register entry for this PR'; then
+if [ "$rc" -ne 0 ] && grep -q 'adds no register entry for this PR' <<<"$out"; then
   ok "W2: renaming another PR's entry (and re-pointing it at this PR) is not a declaration"
 else bad "W2: renaming another PR's entry is not a declaration" "exit=$rc" "$out"; fi
 
@@ -770,7 +770,7 @@ ADDED="$ADDED_SAVE"
 gb add -A
 gb commit -q -m "add this PR's own entry"
 out="$(git_mode_check)"; rc=$?
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'found — declared classes: behavioral'; then
+if [ "$rc" -eq 0 ] && grep -q 'found — declared classes: behavioral' <<<"$out"; then
   ok "W2: adding this PR's own entry declares it"
 else bad "W2: adding this PR's own entry declares it" "exit=$rc" "$out"; fi
 
@@ -780,7 +780,7 @@ printf 'title = "x"\n' > "${GITBOX}/release-register/unreleased/half-written.tom
 gb add -A
 gb commit -q -m "add a malformed entry"
 out="$(git_mode_check)"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'half-written.toml: pr: missing'; then
+if [ "$rc" -ne 0 ] && grep -q 'half-written.toml: pr: missing' <<<"$out"; then
   ok "W2: a malformed added entry fails as itself, naming the file and key"
 else bad "W2: a malformed added entry fails as itself" "exit=$rc" "$out"; fi
 
@@ -833,12 +833,12 @@ compat_check() { # $1 = release (a fixture name, or `none`), $2 = base, $3 = hea
       --base-contract "${CDIR}/$2.json" --head-contract "${CDIR}/$3.json" 2>&1
 }
 expect_pass() { # $1 = label, $2 = output, $3 = rc
-  if [ "$3" -eq 0 ] && printf '%s' "$2" | grep -q 'release-relative verdict'; then ok "$1"
+  if [ "$3" -eq 0 ] && grep -q 'release-relative verdict' <<<"$2"; then ok "$1"
   else bad "$1" "exit=$3" "$2"; fi
 }
 expect_charged() { # $1 = label, $2 = output, $3 = rc, $4 = the key the gate must name
-  if [ "$3" -ne 0 ] && printf '%s' "$2" | grep -q 'charged — release → head breaks it' \
-      && printf '%s' "$2" | grep -qF "    $4"; then ok "$1"
+  if [ "$3" -ne 0 ] && grep -q 'charged — release → head breaks it' <<<"$2" \
+      && grep -qF "    $4" <<<"$2"; then ok "$1"
   else bad "$1" "exit=$3" "$2"; fi
 }
 
@@ -849,15 +849,15 @@ derive_contract release born '.components.schemas.Item.properties.extra = {"$ref
   | .components.schemas.Extra = {"type":"object","properties":{"a":{"type":"string"}}}'
 derive_contract born born-moved '.components.schemas.Extra.required = ["a"]'
 out="$(compat_check release born born-moved)"; rc=$?
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'release-relative verdict' \
-    && printf '%s' "$out" | grep -q 'reclassified as growth' \
-    && printf '%s' "$out" | grep -qF '    op GET /items/{}'; then
+if [ "$rc" -eq 0 ] && grep -q 'release-relative verdict' <<<"$out" \
+    && grep -q 'reclassified as growth' <<<"$out" \
+    && grep -qF '    op GET /items/{}' <<<"$out"; then
   ok "COMPAT-1 bite 1: a moved window-born node passes as additive, its operations named as reclassified"
 else bad "COMPAT-1 bite 1: a moved window-born node passes as additive" "exit=$rc" "$out"; fi
 
 # Bite 3: the release reference removed (the fix reverted) — bite 1 fails, base-only.
 out="$(compat_check none born born-moved)"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'base-only verdict'; then
+if [ "$rc" -ne 0 ] && grep -q 'base-only verdict' <<<"$out"; then
   ok "COMPAT-1 bite 3: with no release, the same diff fails base-only"
 else bad "COMPAT-1 bite 3: with no release, the same diff fails base-only" "exit=$rc" "$out"; fi
 
@@ -877,8 +877,8 @@ derive_contract release name-gone 'del(.components.schemas.Item.properties.name)
 derive_contract name-gone name-reborn-differs '.components.schemas.Item.properties.name = {"type":"integer"}'
 derive_contract name-gone name-reborn-same '.components.schemas.Item.properties.name = {"type":"string"}'
 out="$(compat_check release name-gone name-reborn-differs)"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'reclassified as a break' \
-    && printf '%s' "$out" | grep -qF '    op GET /items/{}'; then
+if [ "$rc" -ne 0 ] && grep -q 'reclassified as a break' <<<"$out" \
+    && grep -qF '    op GET /items/{}' <<<"$out"; then
   ok "COMPAT-1 bite 4: a differing re-birth of a property fails, named as reclassified"
 else bad "COMPAT-1 bite 4: a differing re-birth of a property fails" "exit=$rc" "$out"; fi
 out="$(compat_check release name-gone name-reborn-same)"; rc=$?
@@ -923,7 +923,7 @@ derive_contract release renamed '.paths."/items/{item_id}" = (.paths."/items/{id
     | (.get.parameters, .delete.parameters) |= map(.name = "item_id"))
   | del(.paths."/items/{id}")'
 out="$(compat_check release release renamed)"; rc=$?
-if [ "$rc" -eq 0 ] && ! printf '%s' "$out" | grep -q 'charged'; then
+if [ "$rc" -eq 0 ] && ! grep -q 'charged' <<<"$out"; then
   ok "COMPAT-1 bite 7: a renamed path template is the released operation (rename alone passes)"
 else bad "COMPAT-1 bite 7: a renamed path template is the released operation" "exit=$rc" "$out"; fi
 derive_contract renamed renamed-moved '.paths."/items/{item_id}".get.parameters[0].schema.type = "integer"'
@@ -974,8 +974,8 @@ out="$(compat_check release max5 max5-enum)"; rc=$?
 expect_charged "COMPAT-1 bite 6: a further break at an earlier declared break's place fails" "$out" "$rc" "op POST /items"
 derive_contract max5 max5-elsewhere '.components.schemas.Orphan.properties.b = {"type":"string"}'
 out="$(compat_check release max5 max5-elsewhere)"; rc=$?
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'release-relative verdict' \
-    && ! printf '%s' "$out" | grep -q 'charged —'; then
+if [ "$rc" -eq 0 ] && grep -q 'release-relative verdict' <<<"$out" \
+    && ! grep -q 'charged —' <<<"$out"; then
   ok "COMPAT-1 bite 6: an earlier declared break on an operation this PR leaves alone is not charged"
 else bad "COMPAT-1 bite 6: an earlier declared break this PR leaves alone is not charged" "exit=$rc" "$out"; fi
 
@@ -1009,7 +1009,7 @@ expect_charged "COMPAT-1: enum growth in a released callback payload fails" "$ou
 # made required, with no release to measure against, still fails.
 derive_contract param-born param-born-req '.components.parameters.Verbose.required = true'
 out="$(compat_check none param-born param-born-req)"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'base-only verdict'; then
+if [ "$rc" -ne 0 ] && grep -q 'base-only verdict' <<<"$out"; then
   ok "COMPAT-2: base-only also judges resolved operations (a parameter component made required fails)"
 else bad "COMPAT-2: base-only also judges resolved operations" "exit=$rc" "$out"; fi
 
@@ -1093,7 +1093,7 @@ expect_pass "COMPAT-1: examples beside a \$ref are prose, not a break" "$out" "$
 # A resolver that cannot resolve is "could not look": a dangling $ref fails, never passes.
 derive_contract release dangling '.components.schemas.Item.properties.name = {"$ref":"#/components/schemas/Nowhere"}'
 out="$(compat_check release release dangling)"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'verdict: undeterminable'; then
+if [ "$rc" -ne 0 ] && grep -q 'verdict: undeterminable' <<<"$out"; then
   ok "COMPAT-1: an unresolvable \$ref is undeterminable and fails"
 else bad "COMPAT-1: an unresolvable \$ref is undeterminable and fails" "exit=$rc" "$out"; fi
 
@@ -1142,7 +1142,7 @@ derived_check() { # $1 = clone; the gate in git mode against the window base
 FULL="${WORK}/clone-full"
 clone_of "$FULL"
 out="$(derived_check "$FULL")"; rc=$?
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'release: v1.0.0 — release-relative verdict'; then
+if [ "$rc" -eq 0 ] && grep -q 'release: v1.0.0 — release-relative verdict' <<<"$out"; then
   ok "COMPAT-2: a full clone with tags measures against the derived release v1.0.0"
 else bad "COMPAT-2: a full clone with tags measures against the derived release" "exit=$rc" "$out"; fi
 
@@ -1153,29 +1153,29 @@ SHALLOW="${WORK}/clone-shallow"
 clone_of "$SHALLOW" --depth 2 --no-tags
 git -C "$SHALLOW" fetch -q --depth=1 origin "$UP_BASE" 2>/dev/null
 out="$(derived_check "$SHALLOW")"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'base-only verdict (COMPAT-2): the clone is shallow'; then
+if [ "$rc" -ne 0 ] && grep -q 'base-only verdict (COMPAT-2): the clone is shallow' <<<"$out"; then
   ok "COMPAT-2 bite 15: a shallow clone with no tags gives the base-only verdict"
 else bad "COMPAT-2 bite 15: a shallow clone with no tags gives the base-only verdict" "exit=$rc" "$out"; fi
 DETECT_OUT="$(cd "$SHALLOW" && bash tools/scripts/release/detect-changes.sh 2>/dev/null)"
-if printf '%s' "$DETECT_OUT" | grep -qx 'CHANGES_BASE_IS_FALLBACK=true'; then
+if grep -qx 'CHANGES_BASE_IS_FALLBACK=true' <<<"$DETECT_OUT"; then
   ok "COMPAT-2: detect-changes reports the shallow clone's base as a fallback, machine-readably"
 else bad "COMPAT-2: detect-changes reports the fallback machine-readably" "$DETECT_OUT"; fi
 # Unshallowed with tags, the same clone becomes a provable one.
 git -C "$SHALLOW" fetch -q --unshallow --tags origin 2>/dev/null
 out="$(derived_check "$SHALLOW")"; rc=$?
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'release: v1.0.0 — release-relative verdict'; then
+if [ "$rc" -eq 0 ] && grep -q 'release: v1.0.0 — release-relative verdict' <<<"$out"; then
   ok "COMPAT-2: after an unshallow-and-tags fetch, the same clone measures against v1.0.0"
 else bad "COMPAT-2: after an unshallow-and-tags fetch, the clone measures against v1.0.0" "exit=$rc" "$out"; fi
 # The guard-tests checkout: full history, tags, blobs on demand (fetch-depth 0, filter blob:none).
 BLOBLESS="${WORK}/clone-blobless"
 clone_of "$BLOBLESS" --filter=blob:none
 out="$(derived_check "$BLOBLESS")"; rc=$?
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'release: v1.0.0 — release-relative verdict'; then
+if [ "$rc" -eq 0 ] && grep -q 'release: v1.0.0 — release-relative verdict' <<<"$out"; then
   ok "COMPAT-2: the guard-tests checkout shape (blobless, full history, tags) measures against v1.0.0"
 else bad "COMPAT-2: the guard-tests checkout shape measures against v1.0.0" "exit=$rc" "$out"; fi
 DETECT_OUT="$(cd "$SHALLOW" && bash tools/scripts/release/detect-changes.sh 2>/dev/null)"
-if printf '%s' "$DETECT_OUT" | grep -qx 'CHANGES_BASE_REF=v1.0.0' \
-    && printf '%s' "$DETECT_OUT" | grep -qx 'CHANGES_BASE_IS_FALLBACK=false'; then
+if grep -qx 'CHANGES_BASE_REF=v1.0.0' <<<"$DETECT_OUT" \
+    && grep -qx 'CHANGES_BASE_IS_FALLBACK=false' <<<"$DETECT_OUT"; then
   ok "COMPAT-2: detect-changes and the gate derive the same release"
 else bad "COMPAT-2: detect-changes and the gate derive the same release" "$DETECT_OUT"; fi
 
@@ -1183,7 +1183,7 @@ else bad "COMPAT-2: detect-changes and the gate derive the same release" "$DETEC
 up tag v9.9.9 pr
 clone_of "$FULL"
 out="$(derived_check "$FULL")"; rc=$?
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'release: v1.0.0 — release-relative verdict'; then
+if [ "$rc" -eq 0 ] && grep -q 'release: v1.0.0 — release-relative verdict' <<<"$out"; then
   ok "COMPAT-2 bite 16: a release-form tag on a PR-only commit is not taken as the release"
 else bad "COMPAT-2 bite 16: a release-form tag on a PR-only commit is not the release" "exit=$rc" "$out"; fi
 up tag -d v9.9.9 >/dev/null
@@ -1193,7 +1193,7 @@ up tag -d v9.9.9 >/dev/null
 up tag v1.1.0-rc1 "$UP_BASE"
 clone_of "$FULL"
 out="$(derived_check "$FULL")"; rc=$?
-if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'release: v1.0.0 — release-relative verdict'; then
+if [ "$rc" -eq 0 ] && grep -q 'release: v1.0.0 — release-relative verdict' <<<"$out"; then
   ok "COMPAT-2: a nearer pre-release tag is skipped, not taken and not a fallback"
 else bad "COMPAT-2: a nearer pre-release tag is skipped" "exit=$rc" "$out"; fi
 up tag -d v1.1.0-rc1 >/dev/null
@@ -1210,7 +1210,7 @@ up merge -q --no-edit -m "merge maint" maint >/dev/null 2>&1
 MAINT_BASE="$(up rev-parse HEAD)"
 clone_of "$FULL"
 out="$( (cd "$FULL" && source tools/scripts/release/lib/common.sh && last_release "$MAINT_BASE") 2>&1)"
-if printf '%s' "$out" | grep -qx 'LAST_RELEASE_REF=v1.1.0' && printf '%s' "$out" | grep -qx 'LAST_RELEASE_IS_FALLBACK=false'; then
+if grep -qx 'LAST_RELEASE_REF=v1.1.0' <<<"$out" && grep -qx 'LAST_RELEASE_IS_FALLBACK=false' <<<"$out"; then
   ok "COMPAT-2: the newest release by version wins over a nearer maintenance-line tag"
 else bad "COMPAT-2: the newest release by version wins over a nearer maintenance tag" "$out"; fi
 up tag -d v1.0.9 v1.1.0 >/dev/null
@@ -1220,7 +1220,7 @@ up reset -q --hard "$UP_BASE"
 clone_of "$FULL"
 git -C "$FULL" tag v1.0.1 "$UP_BASE"
 out="$(derived_check "$FULL")"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'does not list v1.0.1'; then
+if [ "$rc" -ne 0 ] && grep -q 'does not list v1.0.1' <<<"$out"; then
   ok "COMPAT-2: a release-form tag the remote does not hold gives the base-only verdict"
 else bad "COMPAT-2: a local-only release-form tag gives the base-only verdict" "exit=$rc" "$out"; fi
 
@@ -1228,7 +1228,7 @@ else bad "COMPAT-2: a local-only release-form tag gives the base-only verdict" "
 clone_of "$FULL"
 up tag v1.0.2 "$UP_BASE"
 out="$(derived_check "$FULL")"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'lists v1.0.2, a newer release than v1.0.0'; then
+if [ "$rc" -ne 0 ] && grep -q 'lists v1.0.2, a newer release than v1.0.0' <<<"$out"; then
   ok "COMPAT-2 bite 17: an older local tag, with a newer one on the remote, gives the base-only verdict"
 else bad "COMPAT-2 bite 17: an older local tag with a newer remote one gives base-only" "exit=$rc" "$out"; fi
 up tag -d v1.0.2 >/dev/null
@@ -1236,7 +1236,7 @@ up tag -d v1.0.2 >/dev/null
 clone_of "$FULL"
 git -C "$FULL" remote set-url origin "file://${WORK}/no-such-remote"
 out="$(derived_check "$FULL")"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'could not be listed'; then
+if [ "$rc" -ne 0 ] && grep -q 'could not be listed' <<<"$out"; then
   ok "COMPAT-2 bite 17: a remote whose tags cannot be listed gives the base-only verdict"
 else bad "COMPAT-2 bite 17: an unlistable remote gives the base-only verdict" "exit=$rc" "$out"; fi
 
@@ -1245,7 +1245,7 @@ clone_of "$FULL"
 up tag -d v1.0.0 >/dev/null
 git -C "$FULL" tag -d v1.0.0 >/dev/null
 out="$(derived_check "$FULL")"; rc=$?
-if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'base-only verdict (COMPAT-2): no v<MAJOR>.<MINOR>.<PATCH> tag'; then
+if [ "$rc" -ne 0 ] && grep -q 'base-only verdict (COMPAT-2): no v<MAJOR>.<MINOR>.<PATCH> tag' <<<"$out"; then
   ok "COMPAT-2 bite 14: with no release ref resolvable, the gate gives the base-only verdict"
 else bad "COMPAT-2 bite 14: with no release ref, base-only" "exit=$rc" "$out"; fi
 

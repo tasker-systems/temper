@@ -1,0 +1,27 @@
+title    = "A failed OIDC sign-in is answered with an OAuth error to the app that started it, or with a page that says how to start again"
+pr       = "self"
+classes  = ["additive", "behavioral"]
+surfaces = ["http"]
+status   = "signal-only"
+body = '''
+What changed:
+
+- When `/oauth/oidc/login` or `/oauth/oidc/callback` fails for a known sign-in, the browser is
+  redirected to the client's `redirect_uri` with `error`, a fixed `error_description` and the
+  client's `state`. The error is `access_denied` when the provider refused the person or its answer
+  was not accepted, and `temporarily_unavailable` when the provider timed out or failed or the
+  connector cannot be used. The callback does this only in the browser that started the sign-in, and
+  either route only when `AS_CLIENTS` still registers that address for that client.
+- Otherwise the person gets a short page: 400, or 503 with wording of its own when the provider or
+  this server failed. It links to the website's sign-in when `AS_CLIENTS` names exactly one website.
+- A failure leaves the sign-in as it was. No failure shows the provider's own error text.
+- Each call to the upstream provider is given four seconds.
+- `/api/auth/cli-callback` passes an error on to the port in `state`, at a bounded length, as it does
+  a code. Without a usable port it answers 400 as text, as before. This applies to instances fronted
+  by an external identity provider too.
+
+Who observes it: people signing in to an instance with an active OIDC connector, and anyone whose
+`temper auth login` is refused: the command reports it at once rather than waiting for its timeout.
+SAML sign-ins are unchanged.
+Release relevance: signal-only.
+'''

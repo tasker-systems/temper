@@ -3,7 +3,7 @@
   "anyOf": [
     {
       "const": "find-exact",
-      "description": "*I can quote the exact words.*",
+      "description": "*I know some of the words it uses.*",
       "type": "string"
     },
     {

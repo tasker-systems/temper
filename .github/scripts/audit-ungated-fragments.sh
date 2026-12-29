@@ -319,6 +319,51 @@ PREFIX='__temper_ungated_'
 #     input. The stage's `total` is a `count(*)` over this call's output, so it counts only rows
 #     that passed the verdict.
 #   RESIDUE: unchanged and accepted.
+#
+# REVIEWED 2026-12-27 (`__temper_ungated_wide_draw`, migration 20261227000010: an unscoped wide
+# search ranks from what its caller can see). The function-NAME set grows by one and the SQL-file set
+# by one. The Rust half does not move: no compiler arm and no Rust names the draw.
+#   VERDICT: `__temper_ungated_find_wide` still takes `p_visible_ids` and computes no visible set of
+#     its own. It now narrows that set by liveness, bound, anchor and doc type BEFORE anything is
+#     ranked, and hands only the narrowed set to the draw. Both reach it through `unnest`, so a NULL
+#     set admits nothing. The anchor-readability guard is unchanged: COALESCE(..., false).
+#   EMITTER: the core is the draw's only caller. `emit_ungated_core_call` is untouched.
+#   RESIDUE: unchanged and accepted.
+#
+#   THE DRAW WALKS THE INSTANCE'S INDEX AND DISCARDS, and that is the thing to check: it returns an
+#   owning resource id only after testing it against `p_eligible_ids`. A later edit that returned a
+#   distance, a count of what it discarded, or a row before that test, or that gave the draw a second
+#   caller passing an unnarrowed set, is the shape to refuse.
+#
+# REVIEWED 2026-12-28 (migration 20261228000010: a wide page past the end is empty before anything is
+# scored). The SQL-file set grows by one; the function-NAME set and the Rust half do not move.
+#   VERDICT: `__temper_ungated_find_wide` keeps its signature and every narrowing. The new return
+#     compares the offset with the size of the set already narrowed to the verdict, so it depends on
+#     nothing outside it. The anchor-readability guard still runs first.
+#   EMITTER: unchanged.
+#   RESIDUE: unchanged and accepted.
+#
+# REVIEWED 2026-12-29 (migration 20261228000020: a wide search skips a draw that cannot fill the
+# page). The SQL-file set grows by one; the function-NAME set and the Rust half do not move.
+#   VERDICT: `__temper_ungated_find_wide` keeps its signature and every narrowing. The new condition
+#     compares the page with the size of the set already narrowed to the verdict, and only chooses
+#     between drawing from that set and scoring all of it.
+#   EMITTER: unchanged.
+#   RESIDUE: unchanged and accepted.
+#
+# REVIEWED 2026-12-29 (migration 20261229000040: the exact arm matches any word and weights it by
+# rarity). The SQL-file set grows by one; the function-NAME set and the Rust half do not move.
+#   VERDICT: `__temper_ungated_find_exact` keeps its signature and every narrowing. `p_visible_ids` is
+#     still the only resource gate, joined through `unnest`, so a NULL set admits nothing. The
+#     anchor-readability guard is unchanged: COALESCE(..., false).
+#   EMITTER: unchanged.
+#   RESIDUE: unchanged and accepted.
+#
+#   THE SCORE NOW COUNTS RESOURCES, and that is the thing to check: both counts, how many are eligible
+#   and how many of the matched ones carry the word, are taken over the set already narrowed to the
+#   verdict. A
+#   later edit that counted over the instance would let a score tell a caller how common a word is in
+#   content they cannot see. `word_rarity_never_counts_what_the_caller_cannot_see` fails on it.
 read -r -d '' SQL_BASELINE <<'EOF' || true
 __temper_ungated_artifact_ask_counts
 __temper_ungated_artifact_ask_population
@@ -334,6 +379,7 @@ __temper_ungated_governed_artifacts
 __temper_ungated_governed_artifacts_in
 __temper_ungated_list_resources_with
 __temper_ungated_survey
+__temper_ungated_wide_draw
 EOF
 
 # The reviewed Rust baseline: <count> <path>, sorted by path. Every production file that NAMES an
@@ -709,6 +755,15 @@ sql_relations_current() {
 #   moves is the stage anchor check, now an uncorrelated scalar subquery over the same
 #   `anchor_readable_by_profile(p_anchor_reader, …)`, COALESCEd to false, beside the same home match.
 #   No emitter or Rust call shape changed.
+# Reviewed 2026-12-27, migration 20261227000010: it DEFINES the wide draw and REDEFINES
+#   `__temper_ungated_find_wide` at a byte-identical signature. The review is the SQL_BASELINE entry
+#   of the same date.
+# Reviewed 2026-12-28, migration 20261228000010: it REDEFINES `__temper_ungated_find_wide` at a
+#   byte-identical signature. The review is the SQL_BASELINE entry of the same date.
+# Reviewed 2026-12-29, migration 20261228000020: it REDEFINES `__temper_ungated_find_wide` at a
+#   byte-identical signature. The review is the SQL_BASELINE entry of the same date.
+# Reviewed 2026-12-29, migration 20261229000040: it REDEFINES `__temper_ungated_find_exact` at a
+#   byte-identical signature. The review is the SQL_BASELINE entry of the same date.
 read -r -d '' SQL_FILES_BASELINE <<'EOF' || true
 20260808000030_composable_find_family.sql
 20260810000010_anchor_readability_both_kinds.sql
@@ -733,6 +788,10 @@ read -r -d '' SQL_FILES_BASELINE <<'EOF' || true
 20261128000010_list_resources_with.sql
 20261203000040_selection_time_ranges.sql
 20261206000020_find_resources_with_anchor_checked_once.sql
+20261227000010_wide_search_draws_from_what_the_caller_sees.sql
+20261228000010_wide_search_answers_a_page_past_the_end_at_once.sql
+20261228000020_wide_search_skips_a_draw_that_cannot_fill_the_page.sql
+20261229000040_exact_search_matches_any_word.sql
 EOF
 
 # ── THE RELATION WATCH — derived from what the cores READ, not what names them ──

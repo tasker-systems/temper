@@ -2,27 +2,45 @@
  * GET /auth/callback — the OIDC provider redirects here after the user
  * completes login.
  *
- * Validates the CSRF `state` parameter against the value stashed in the PKCE
- * cookie, exchanges the authorization code for tokens, and writes an
- * encrypted session cookie before redirecting to the user's original
- * destination (or the first view, `ARRIVAL`).
+ * Finds the sign-in the CSRF `state` parameter names among the ones this browser
+ * started (each has its own PKCE cookie, so several tabs can sign in at once),
+ * exchanges the authorization code for tokens, and writes an encrypted session
+ * cookie before redirecting to the user's original destination (or the first
+ * view, `ARRIVAL`).
  *
- * On any error in the exchange (state mismatch, expired code, provider down),
- * we send the user to /?error=auth_failed rather than throwing — the user
- * shouldn't see a stack trace just because they took too long on the login
- * page.
+ * On any error (unknown state, expired code, provider down) the user lands on
+ * /auth/failed, which says what happened in our own words and offers the sign-in
+ * again.
  */
 
 import { redirect } from '@sveltejs/kit';
-import { exchangeCode, identityClaimsFromTokens } from '$lib/server/oidc';
+import { exchangeCode, identityClaimsFromTokens, isGrantRefused } from '$lib/server/oidc';
 import { safeReturnTo } from '$lib/server/return-to';
 import { clearPkce, readPkce, writeSession } from '$lib/server/session';
+import { type SignInFailure, signInFailedPath } from '$lib/sign-in-failure';
 import type { RequestHandler } from './$types';
+
+/** The OAuth errors that say the provider failed, rather than turned the person away. */
+const PROVIDER_FAILURES = new Set(['temporarily_unavailable', 'server_error']);
+
+function failureOf(error: string): SignInFailure {
+	if (PROVIDER_FAILURES.has(error)) return 'unavailable';
+	return error === 'access_denied' ? 'refused' : 'failed';
+}
 
 export const GET: RequestHandler = async ({ url, cookies }) => {
 	const code = url.searchParams.get('code');
 	const state = url.searchParams.get('state');
 	const error = url.searchParams.get('error');
+
+	const pkce = state ? await readPkce(cookies, state) : null;
+	// Checked again here rather than trusted from the cookie: a cookie written by an older build
+	// may carry a value that was never checked.
+	const returnTo = pkce ? safeReturnTo(pkce.returnTo, url.origin) : undefined;
+	const fail = (reason: SignInFailure): never => {
+		if (pkce) clearPkce(cookies, pkce.state);
+		throw redirect(303, signInFailedPath(reason, returnTo));
+	};
 
 	if (error) {
 		// All three values ride the request URL — caller-chosen content at
@@ -31,29 +49,19 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
 			error: error.slice(0, 128),
 			description: url.searchParams.get('error_description')?.slice(0, 512),
 		});
-		clearPkce(cookies);
-		throw redirect(303, '/?error=auth_failed');
+		return fail(failureOf(error));
 	}
 
 	if (!code || !state) {
-		clearPkce(cookies);
-		throw redirect(303, '/?error=auth_missing_params');
+		return fail('failed');
 	}
 
-	const pkce = await readPkce(cookies);
 	if (!pkce) {
-		throw redirect(303, '/?error=auth_state_lost');
-	}
-
-	if (pkce.state !== state) {
-		console.warn('OIDC callback state mismatch — possible CSRF', {
-			// Both are nonce material: bounded, and identified by shape rather than
-			// logged whole.
-			expectedLen: pkce.state.length,
-			received: state.slice(0, 128),
+		// The state is nonce material: identified by shape rather than logged whole.
+		console.warn('OIDC callback names no sign-in this browser started', {
+			receivedLen: state.length,
 		});
-		clearPkce(cookies);
-		throw redirect(303, '/?error=auth_state_mismatch');
+		return fail('lost');
 	}
 
 	let tokens: Awaited<ReturnType<typeof exchangeCode>>;
@@ -61,8 +69,7 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
 		tokens = await exchangeCode(code, pkce.verifier);
 	} catch (err) {
 		console.error('OIDC token exchange failed', err);
-		clearPkce(cookies);
-		throw redirect(303, '/?error=auth_exchange_failed');
+		return fail(isGrantRefused(err) ? 'lost' : 'unavailable');
 	}
 
 	let idTokenClaims: ReturnType<typeof identityClaimsFromTokens>;
@@ -70,21 +77,19 @@ export const GET: RequestHandler = async ({ url, cookies }) => {
 		idTokenClaims = identityClaimsFromTokens(tokens);
 	} catch (err) {
 		console.error('OIDC identity decode failed', err);
-		clearPkce(cookies);
-		throw redirect(303, '/?error=auth_exchange_failed');
+		return fail('failed');
 	}
 
+	const now = Math.floor(Date.now() / 1000);
 	await writeSession(cookies, {
 		accessToken: tokens.access_token,
 		refreshToken: tokens.refresh_token ?? null,
 		idTokenClaims,
-		expiresAt: Math.floor(Date.now() / 1000) + tokens.expires_in,
+		expiresAt: now + tokens.expires_in,
+		signedInAt: now,
 	});
 
-	clearPkce(cookies);
+	clearPkce(cookies, pkce.state);
 
-	// Checked again here rather than trusted from the cookie: a cookie written by an older build
-	// may carry a value that was never checked. SvelteKit's `redirect` throws — must be outside
-	// the try/catch above.
-	throw redirect(303, safeReturnTo(pkce.returnTo, url.origin));
+	throw redirect(303, returnTo ?? safeReturnTo(null, url.origin));
 };

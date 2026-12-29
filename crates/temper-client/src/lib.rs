@@ -55,6 +55,7 @@ use error::{ClientError, Result};
 /// Cloud sessions bind `MemoryTokenStore`; local sessions bind
 /// `DiskTokenStore`. There is no "default disk path" fallback at this
 /// layer — a missing store is a programming error.
+#[derive(Clone)]
 pub struct TemperClient {
     http: http::HttpClient,
     oauth_config: Option<login::OAuthConfig>,
@@ -178,6 +179,24 @@ impl TemperClient {
     /// Attach OAuth configuration for login and token refresh.
     pub fn with_oauth(mut self, config: login::OAuthConfig) -> Self {
         self.oauth_config = Some(config);
+        self
+    }
+
+    /// Renew the stored grant once when the API refuses its access token. Does nothing without
+    /// OAuth config, which says where a refresh goes.
+    pub(crate) fn renewing_refused_tokens(mut self) -> Self {
+        if let Some(oauth) = self.oauth_config.clone() {
+            self.http = self.http.renewing_refused_tokens(self.store.clone(), oauth);
+        }
+        self
+    }
+
+    /// This client with a refused token left to stand, never renewed.
+    ///
+    /// For a request that may be abandoned part-way, such as one under a deadline: a renewal cut
+    /// off after the sign-in server has rotated the refresh token loses the replacement.
+    pub fn without_renewal(mut self) -> Self {
+        self.http = self.http.without_renewal();
         self
     }
 

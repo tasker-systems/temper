@@ -62,7 +62,7 @@ run_case() {
         echo "        output: ${out}"
         FAIL=$((FAIL + 1)); return 0
     fi
-    if [ -n "$needle" ] && ! echo "$out" | grep -qF "$needle"; then
+    if [ -n "$needle" ] && ! grep -qF "$needle" <<<"$out"; then
         echo "  FAIL: ${name} — exit ${actual} was right but the message did not mention '${needle}'"
         echo "        output: ${out}"
         FAIL=$((FAIL + 1)); return 0
@@ -167,7 +167,7 @@ fi
 # through --stdin: without it the detector diffs against the base ref, i.e. the real branch.
 verdict="$(echo 'internal/superpowers/specs/2026-08-27-x.md' \
     | bash "${REPO_ROOT}/.github/scripts/detect-ci-scope.sh" --stdin 2>/dev/null || true)"
-if echo "$verdict" | grep -qE '^RUN_TEST_RUST=false'; then
+if grep -qE '^RUN_TEST_RUST=false' <<<"$verdict"; then
     echo "  PASS: reaching it does not conscript the Rust pipeline"
     PASS=$((PASS + 1))
 else

@@ -1,0 +1,37 @@
+title    = "The CLI renews its sign-in once when the API refuses an unexpired access token"
+pr       = "self"
+classes  = ["behavioral"]
+surfaces = ["clients"]
+status   = "signal-only"
+body = '''
+What changed: when the API answers `401` to a command using a stored sign-in that holds a refresh
+token, the CLI renews that sign-in and sends the request again with the new token. Before, a
+stored sign-in was renewed only when its access token was within five minutes of expiry, so an
+instance that changed its signing key left the CLI answering "not authenticated" until the token
+expired or `temper auth login` was run.
+
+- One renewal per command, whether or not it succeeds. A renewed token that is refused in turn is
+  not renewed again.
+- Reads and writes are both sent again: a `401` applied nothing. A single-request blob
+  upload is not.
+- A sign-in another command has already renewed is used as it is, without a second renewal, when
+  it is the same person's.
+- The refresh token goes only to the origin the access token names as its issuer; a sign-in from any
+  other server sends nothing. When the instance's own sign-in document shows the change, the answer
+  is "the sign-in server for this instance has changed — run `temper auth login` to sign in again".
+- Any other renewal that fails leaves the API's refusal as the answer and the stored sign-in as
+  it was.
+
+`temper auth status` reports a sign-in from a server the instance no longer uses as
+`unauthenticated` when that document shows the change. `temper auth login` reads the profile it prints
+with the sign-in it just stored, not the one it replaced, and does not renew it.
+
+Unchanged: `TEMPER_TOKEN` (no refresh token), `TEMPER_AUTH=ambient` and `TEMPER_M2M_*`.
+
+Rust client: `config::build_client_from` builds clients that do this. A `TemperClient` from any
+other constructor does not.
+
+Witnesses: `crates/temper-client/tests/renew_refused_token_test.rs`.
+
+Who observes: people signed in with `temper auth login`. Release relevance: signal-only.
+'''

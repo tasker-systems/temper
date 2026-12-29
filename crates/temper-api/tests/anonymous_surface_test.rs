@@ -336,6 +336,8 @@ fn slack_link_config() -> temper_services::config::SlackLinkConfig {
         )
         .expect("a 32-byte key"),
         retired_vault_keys: Default::default(),
+        vault_retire_revoke_urls:
+            temper_services::services::slack_vault_retire_service::ApprovedRevokeUrls::parse(""),
     }
 }
 
@@ -1806,14 +1808,22 @@ fn assert_request_ids_distinct(answers: &[(String, Answer)]) {
 }
 
 /// A public route answers for itself, by its own rules: `GET` and `HEAD` are served (health's JSON,
-/// the callback's HTML page), and every other method is the route's own 405 with `Allow`.
+/// the callback's HTML page), the callback refuses a `POST` that did not come from its own page, and
+/// every other method is the route's own 405 with `Allow`.
 fn assert_public_answers_for_itself(answers: &[(String, Answer)]) {
     for (what, answer) in answers {
         assert_request_id_format(what, answer);
-        let served = what.starts_with("GET ") || what.starts_with("HEAD ");
-        if served {
-            assert_eq!(answer.status, 200, "{what}: {answer:?}");
-            let expected = if what.contains("/api/health") {
+        let is_health = what.contains("/api/health");
+        let served = if what.starts_with("GET ") || what.starts_with("HEAD ") {
+            Some(200)
+        } else if what.starts_with("POST ") && !is_health {
+            Some(403)
+        } else {
+            None
+        };
+        if let Some(status) = served {
+            assert_eq!(answer.status, status, "{what}: {answer:?}");
+            let expected = if is_health {
                 "application/json"
             } else {
                 "text/html; charset=utf-8"
@@ -1827,7 +1837,11 @@ fn assert_public_answers_for_itself(answers: &[(String, Answer)]) {
             assert_eq!(answer.status, 405, "{what}: {answer:?}");
             assert_eq!(
                 answer.header("allow"),
-                Some("GET,HEAD"),
+                Some(if is_health {
+                    "GET,HEAD"
+                } else {
+                    "GET,HEAD,POST"
+                }),
                 "{what}: {answer:?}"
             );
         }
@@ -2282,6 +2296,38 @@ async fn the_slack_callback_does_not_say_how_it_is_configured(pool: PgPool) {
                 "state {}",
                 &state[..state.len().min(40)]
             );
+        }
+    }
+
+    // The form post on the same path. One refusal for every cause, from any origin and none.
+    let base_url = slack_link_config().public_base_url;
+    let mut refused = None;
+    for app in [&configured, &unconfigured] {
+        for origin in [
+            None,
+            Some(base_url.as_str()),
+            Some("https://elsewhere.example"),
+        ] {
+            for body in [
+                "",
+                "pending=AAAA&decision=connect",
+                "decision=cancel",
+                "%00=%ff",
+            ] {
+                let mut request = app
+                    .client
+                    .post(app.url("/api/auth/slack/callback"))
+                    .header("content-type", "application/x-www-form-urlencoded")
+                    .body(body);
+                if let Some(origin) = origin {
+                    request = request.header("origin", origin);
+                }
+                let answer = request.send().await.expect("sent");
+                let seen = (answer.status().as_u16(), answer.text().await.expect("page"));
+                assert_eq!(seen.0, 403, "{origin:?} {body:?}");
+                assert!(seen.1.contains("That link has expired"), "{}", seen.1);
+                assert_eq!(refused.get_or_insert_with(|| seen.clone()), &seen);
+            }
         }
     }
 }

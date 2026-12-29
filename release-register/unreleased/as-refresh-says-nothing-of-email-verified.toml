@@ -1,0 +1,32 @@
+title    = "A token temper's authorization server issues on a refresh carries no email_verified, so only a sign-in changes a stored address or matches a profile by one"
+pr       = "self"
+classes  = ["behavioral"]
+surfaces = ["http"]
+status   = "signal-only"
+body = '''
+What changed: on an instance running temper's own authorization server, the access token returned by
+`grant_type=refresh_token` carries `sub` and `email` as before and no `email_verified` claim. The
+principal resolve that a refresh makes for a session with no recorded owner sends `email_verified` as
+null. temper-api reads both as unknown: the token authenticates its subject, and it neither changes
+the address stored on the subject's link, nor changes whether that address is verified, nor joins the
+subject to a profile that holds the address. Tokens issued at a sign-in are unchanged.
+
+It applies to SAML and OpenID Connect sign-ins alike, and to sessions that began before the upgrade
+from their next refresh on. No migration.
+
+Who observes: nobody in ordinary use, since a stored address and its verified mark are left as the
+last sign-in to reach the API set them. The exception is a sign-in that never reached the API: its
+principal resolve failed, and its own access token was never used before the first refresh.
+
+For a person already linked, the stored address and mark stay as they were until a verified sign-in
+reaches the API. For a new subject, that refresh gives it a profile of its own even when another
+profile holds the same verified address, and later sign-ins stay on it. After its next verified
+sign-in two profiles hold the address, and an invitation to an address two profiles hold reaches
+neither until an operator resolves it. The `principal_resolve` health channel counts the failed
+resolve without naming the person; a single passing failure does not alert, and the next success
+ends the run of failures.
+
+A client that reads `email_verified` out of this server's access tokens finds it only on a
+sign-in's. Instances fronted by an external identity provider are unchanged.
+Release relevance: signal-only.
+'''

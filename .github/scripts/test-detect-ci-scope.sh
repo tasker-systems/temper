@@ -73,6 +73,15 @@ CLAUDE.md" \
     "RUN_TEST_RUBY=false" \
     "SCOPE_SUMMARY=docs-only: skipping code-quality, test-rust, test-typescript, test-ruby, test-python, test-agents-ts and quality-gate's rust-gate; guard-tests still runs (the docs/ and internal/ gates)"
 
+# --- a long list: a match near its start still counts ---
+# More than a pipe buffer holds, so a pipeline into `grep -q` would close on the writer and,
+# under `pipefail`, read the match as a miss.
+run_test "a gem change followed by 4,000 docs files: the gem's tests still run" \
+    "clients/temper-rb/lib/temper.rb
+$(seq -f 'docs/guides/a-long-enough-page-name-%g.md' 4000)" \
+    "DOCS_ONLY=false" \
+    "RUN_TEST_RUBY=true"
+
 # --- per-crate doc files are still docs-only ---
 run_test "crate-dir docs only: docs-only scope" \
     "crates/temper-core/README.md
@@ -454,6 +463,13 @@ run_test "temper-ui ts-rs generated tree: VETO, rust corpus runs" \
     "RUN_RUST_QUALITY=true" \
     "RUN_TEST_RUST=true"
 
+# The website's proxy: temper-cli's settings-renderer tests read its PROXIED_ROOTS.
+run_test "temper-ui proxy.ts: VETO, rust corpus runs" \
+    "packages/temper-ui/src/lib/server/proxy.ts" \
+    "RUST_INERT=false" \
+    "RUN_RUST_QUALITY=true" \
+    "RUN_TEST_RUST=true"
+
 # The mention agent's ts-rs generated tree: same veto.
 run_test "mention-agent ts-rs generated tree: VETO, rust corpus runs" \
     "packages/agent-workflows/mention/agent/generated/LinkRefusal.ts" \
@@ -815,7 +831,7 @@ assert_every_compiled_in_doc_is_vetoed() {
 
         # Ask the detector directly: would a lone edit to this file skip CI?
         out="$(printf '%s\n' "$resolved" | bash "$DETECT_SCRIPT" --stdin 2>/dev/null)"
-        if echo "$out" | grep -q '^SKIP_ALL=true'; then
+        if grep -q '^SKIP_ALL=true' <<<"$out"; then
             unresolved="${unresolved}    ${resolved} (compiled into ${src}, yet SKIP_ALL=true)
 "
         fi
@@ -948,8 +964,8 @@ assert_quality_gate_is_unconditional_and_first() {
             fail "${job} does not need quality-gate — it starts before the gate answers"
         fi
         iff="$(job_if "$ci" "$range")"
-        if echo "$iff" | grep -qF "needs.quality-gate.result == 'success'" \
-           && ! echo "$iff" | grep -qE "skipped|always\(\)"; then
+        if grep -qF "needs.quality-gate.result == 'success'" <<<"$iff" \
+           && ! grep -qE "skipped|always\(\)" <<<"$iff"; then
             pass "${job} runs only on a successful gate"
         else
             fail "${job}'s \`if:\` does not require needs.quality-gate.result == 'success'," \

@@ -38,7 +38,7 @@ run_test() {
         FAIL=$((FAIL + 1))
         return
     fi
-    if [ -n "$expected_substr" ] && ! printf '%s' "$output" | grep -qF -- "$expected_substr"; then
+    if [ -n "$expected_substr" ] && ! grep -qF -- "$expected_substr" <<<"$output"; then
         echo "  FAIL: ${test_name}"
         echo "    exit matched but expected message missing: ${expected_substr}"
         echo "    output: ${output}"

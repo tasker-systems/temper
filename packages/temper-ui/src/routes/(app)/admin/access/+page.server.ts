@@ -1,8 +1,8 @@
 /**
  * /admin/access — admin queue for system access join requests.
  *
- * Sits inside the (app) layout group, so the parent layout's load already
- * enforced session + system_access. Here we additionally require
+ * Sits inside the (app) layout group, whose layout load gates session and
+ * system_access. Here we additionally require
  * `entitlements.is_admin` (owner-role member of the temper-system team).
  *
  * Calls `/api/access/admin/requests` (gated; the API also checks is_admin
@@ -14,18 +14,20 @@
  */
 
 import { error, fail, redirect } from '@sveltejs/kit';
+import { requireAccount, signInProblem } from '$lib/server/account';
 import { ApiError, apiGet, apiPatch } from '$lib/server/api';
 import type { JoinRequest, JoinRequestWithProfile } from '$lib/types';
 import type { Actions, PageServerLoad } from './$types';
 
-export const load: PageServerLoad = async ({ locals }) => {
-	if (!locals.entitlements?.is_admin) {
+export const load: PageServerLoad = async ({ locals, url }) => {
+	const { accessToken, entitlements } = requireAccount(locals, url);
+	if (!entitlements.is_admin) {
 		throw error(404, 'Not found');
 	}
 
 	const requests = await apiGet<JoinRequestWithProfile[]>(
 		'/api/access/admin/requests',
-		locals.accessToken!,
+		accessToken,
 	);
 
 	return { requests };
@@ -52,6 +54,8 @@ export const actions: Actions = {
 		const form = await request.formData();
 		const id = (form.get('id') ?? '').toString();
 		if (!id) return fail(400, { error: 'Missing request id' });
+		const problem = !locals.accessToken && signInProblem(locals);
+		if (problem) return fail(problem.status, { error: problem.message });
 
 		try {
 			await review(locals.accessToken, id, 'approved', null);
@@ -68,6 +72,8 @@ export const actions: Actions = {
 		const id = (form.get('id') ?? '').toString();
 		const note = (form.get('decision_note') ?? '').toString().trim();
 		if (!id) return fail(400, { error: 'Missing request id' });
+		const problem = !locals.accessToken && signInProblem(locals);
+		if (problem) return fail(problem.status, { error: problem.message });
 
 		try {
 			await review(locals.accessToken, id, 'rejected', note || null);

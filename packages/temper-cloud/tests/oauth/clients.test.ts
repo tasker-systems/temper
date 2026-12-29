@@ -1,5 +1,27 @@
-import { describe, expect, it } from "vitest";
-import { type ClientRegistry, isRedirectUriAllowed } from "../../src/oauth/clients.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  type ClientRegistry,
+  isRedirectUriAllowed,
+  sharedMcpClientId,
+} from "../../src/oauth/clients.js";
+
+describe("sharedMcpClientId", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  const REGISTRY = JSON.stringify({ mcp: ["https://connector.example.net/callback"] });
+  it.each<[string, string | undefined, string | undefined, string | undefined]>([
+    ["registered", "mcp", REGISTRY, "mcp"],
+    ["unset", undefined, REGISTRY, undefined],
+    ["not registered", "mpc", REGISTRY, undefined],
+    ["the name of an inherited property", "constructor", REGISTRY, undefined],
+    ["set while AS_CLIENTS is unset", "mcp", undefined, undefined],
+    ["set while AS_CLIENTS cannot be read", "mcp", "{not json", undefined],
+  ])("when MCP_CLIENT_ID is %s", (_why, clientId, registry, expected) => {
+    vi.stubEnv("MCP_CLIENT_ID", clientId as unknown as string);
+    vi.stubEnv("AS_CLIENTS", registry as unknown as string);
+    expect(sharedMcpClientId()).toBe(expected);
+  });
+});
 
 describe("isRedirectUriAllowed", () => {
   it("rejects an unregistered client_id", () => {

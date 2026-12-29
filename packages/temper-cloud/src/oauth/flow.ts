@@ -1,6 +1,6 @@
 import type { NeonClient } from "../db.js";
 import { servedAudiences } from "./env.js";
-import type { MintedClaims } from "./mint.js";
+import type { MintedClaims, RefreshedClaims } from "./mint.js";
 import { hashToken } from "./mint.js";
 import { verifyPkceS256 } from "./pkce.js";
 
@@ -83,10 +83,13 @@ export interface BindCodeToFlowResult {
   oauthState: string;
 }
 
+/** There is no pending flow to bind, as opposed to the store failing to answer. */
+export class NoPendingFlow extends Error {}
+
 /**
  * Atomically binds a freshly-minted one-time authorization code to a pending
  * flow (found by `relayState`), moving it from `args.pendingStatus` to
- * `code_issued` and clearing any upstream nonce and verifier it held. Throws if
+ * `code_issued` and clearing any upstream nonce and verifier it held. Throws `NoPendingFlow` if
  * there is no matching pending flow (unknown relay_state, a flow awaiting the
  * other upstream, the flow was already bound, or the pending flow's
  * `expires_at` has already passed).
@@ -111,7 +114,7 @@ export async function bindCodeToFlow(
   `;
   const row = rows[0] as { redirect_uri: string; oauth_state: string } | undefined;
   if (!row) {
-    throw new Error("no pending OAuth flow for relay_state (unknown or already bound)");
+    throw new NoPendingFlow("no pending OAuth flow for relay_state (unknown or already bound)");
   }
   return { redirectUri: row.redirect_uri, oauthState: row.oauth_state };
 }
@@ -191,7 +194,7 @@ export async function consumeCode(
 export interface StoreRefreshTokenArgs {
   token: string;
   clientId: string;
-  claims: MintedClaims;
+  claims: MintedClaims | RefreshedClaims;
   expiresAt: Date;
   /**
    * End of the CHAIN this token belongs to. Stamped once at the chain's first token and passed
@@ -307,7 +310,8 @@ export async function storeRefreshToken(
 export interface RotateRefreshTokenResult {
   /** The row that was just spent, so a caller that mints no successor can withdraw its mark. */
   tokenId: string;
-  claims: MintedClaims;
+  /** Who the chain is for. Never `email_verified`, whatever the stored row says. */
+  claims: RefreshedClaims;
   // The token endpoint needs the original client_id to store the successor
   // refresh token, since a public client's refresh-token request carries no
   // client_id of its own — it's recovered from the token being rotated.
@@ -376,9 +380,10 @@ export async function rotateRefreshToken(
   if (!row) {
     return null;
   }
+  const { sub, email } = normalizeClaims(row.claims);
   return {
     tokenId: row.id,
-    claims: normalizeClaims(row.claims),
+    claims: { sub, email },
     clientId: row.client_id,
     chainExpiresAt: normalizeTimestamp(row.chain_expires_at),
     chainId: row.chain_id,

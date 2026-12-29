@@ -48,7 +48,7 @@
  */
 
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from "node:crypto";
-import { isTemperAsMode } from "./env.js";
+import { isTemperAsMode, optionalEnv, requireEnv } from "./env.js";
 
 /** The relay URL that Auth0 redirects to after login. */
 const RELAY_PATH = "/api/auth/mcp-callback";
@@ -77,12 +77,6 @@ const SCRYPT_SALT = "temper-mcp-proxy-v1";
  */
 const MIN_PROXY_SECRET_LEN = 32;
 
-function requireEnv(name: string): string {
-  const v = process.env[name];
-  if (!v) throw new Error(`Missing required environment variable: ${name}`);
-  return v;
-}
-
 /**
  * The derived key, held for the life of the process so the KDF cost is paid once
  * at cold start rather than per request. Only a success is cached: a deployment
@@ -110,7 +104,7 @@ let cachedKey: Buffer | undefined;
 export function stateKey(): Buffer | undefined {
   if (cachedKey) return cachedKey;
 
-  const secret = process.env.MCP_PROXY_SECRET;
+  const secret = optionalEnv("MCP_PROXY_SECRET");
   if (!secret || secret.length < MIN_PROXY_SECRET_LEN) return undefined;
 
   cachedKey = scryptSync(secret, SCRYPT_SALT, KEY_LEN);

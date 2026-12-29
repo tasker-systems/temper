@@ -47,7 +47,7 @@ keep their signatures, never read the instance, and are deprecated. `ClientError
 code that builds an `AuthProvider` literal must add it.
 
 The CLI's pre-command refresh prints either outcome as a warning on stderr and the command goes
-on with the token it has; an expired one is then refused as expired. `temper auth login` runs no
+on with the token it has, which the API refuses if it has expired. `temper auth login` runs no
 refresh of the grant it replaces.
 
 Witnesses: `crates/temper-client/tests/sign_in_server_test.rs` (before and after the change, an
@@ -57,6 +57,12 @@ cross-origin redirect, an unreadable document), the `config` tests (the old host
 marker at another `api_url`, other configurations), the CLI bootstrap tests in
 `actions::runtime`, and the `temper-cloud` metadata test that pins the externally-fronted document
 as having no `jwks_uri`.
+
+The hosted preset keeps its client id, `mWp8znLw2MUJNCiZNl8wwBv6SPJI2mfF`, whichever server the
+document names. An authorization server refuses a client id that `AS_CLIENTS` does not list, so
+before temperkb.io moves to its own, its `AS_CLIENTS` must list that id with the redirect
+`https://temperkb.io/api/auth/cli-callback`. Any other instance making that move lists the client id
+its users' CLI configurations already carry, with their `callback_url`.
 
 Who observes: people using the hosted instance's CLI configuration. Release relevance:
 signal-only.

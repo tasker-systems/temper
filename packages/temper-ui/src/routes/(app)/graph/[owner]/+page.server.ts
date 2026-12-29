@@ -11,6 +11,7 @@ import {
 } from '$lib/graph/model';
 import { buildReadout, disclosedRegionIds } from '$lib/graph/readout';
 import type { GraphViewData } from '$lib/graph/view';
+import { requireToken } from '$lib/server/account';
 import { ApiError } from '$lib/server/api';
 import { bounded, derive } from '$lib/server/bounded';
 import {
@@ -210,7 +211,7 @@ const homesOf = (
  * region. Everything downstream of the plan streams.
  */
 export const load: PageServerLoad = async (event): Promise<GraphViewData> => {
-	const token = event.locals.accessToken!;
+	const token = requireToken(event.locals, event.url);
 	const address = parseGraphAddress(event.url);
 	const read = await readFor(token, address);
 	return {

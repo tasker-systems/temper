@@ -255,7 +255,7 @@ async function frontChannel(params: URLSearchParams | FormData, db: NeonClient):
   leg.searchParams.set("client_id", upstream.clientId);
   leg.searchParams.set(
     "post_logout_redirect_uri",
-    `${requireEnv("AS_ISSUER").trim().replace(/\/+$/, "")}${UPSTREAM_LOGOUT_RETURN_PATH}`,
+    `${requireEnv("AS_ISSUER").replace(/\/+$/, "")}${UPSTREAM_LOGOUT_RETURN_PATH}`,
   );
   const carried = destination ? encodeCarried(destination) : null;
   if (carried) {

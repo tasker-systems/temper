@@ -187,7 +187,7 @@ pub struct ReapSummary {
     pub swept: i64,
 }
 
-/// Cron: sweep expired and consumed Slack link intents.
+/// Cron: sweep expired Slack link intents.
 ///
 /// Undocumented (no `#[utoipa::path]`) and mounted on the bare internal router, matching the embed
 /// crons. Vercel Cron invokes with GET; POST exists for manual ops. Gated by the shared

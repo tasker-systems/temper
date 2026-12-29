@@ -16,10 +16,10 @@ vi.mock('$lib/server/oidc', () => ({
 }));
 
 let session: { refreshToken: string | null } | null = null;
-const clearSession = vi.fn((_cookies: unknown) => {});
+const endBrowserSession = vi.fn((_cookies: unknown, _session: unknown) => {});
 vi.mock('$lib/server/session', () => ({
 	readSession: async () => session,
-	clearSession: (cookies: unknown) => clearSession(cookies),
+	signOut: (cookies: unknown, ended: unknown) => endBrowserSession(cookies, ended),
 }));
 
 const { actions, load } = await import('./+page.server');
@@ -36,13 +36,13 @@ beforeEach(() => {
 	endRefreshChain.mockImplementation(async () => {});
 	logoutUrl.mockReset();
 	logoutUrl.mockImplementation(async () => LOGOUT_URL);
-	clearSession.mockClear();
+	endBrowserSession.mockClear();
 });
 
 describe('GET /auth/logout', () => {
 	it('signs nobody out', async () => {
 		await (load as unknown as () => Promise<unknown>)();
-		expect(clearSession).not.toHaveBeenCalled();
+		expect(endBrowserSession).not.toHaveBeenCalled();
 		expect(endRefreshChain).not.toHaveBeenCalled();
 	});
 });
@@ -50,7 +50,9 @@ describe('GET /auth/logout', () => {
 describe('POST /auth/logout', () => {
 	it('clears the session, ends the refresh chain it held, and continues to the end-session address', async () => {
 		const result = await signOut();
-		expect(clearSession).toHaveBeenCalledTimes(1);
+		expect(endBrowserSession).toHaveBeenCalledTimes(1);
+		// Named, so that a refresh still in flight cannot bring it back.
+		expect(endBrowserSession.mock.calls[0][1]).toBe(session);
 		expect(endRefreshChain).toHaveBeenCalledWith(TOKEN);
 		expect(logoutUrl).toHaveBeenCalledWith('https://app.test');
 		expect(result).toEqual({ continueTo: LOGOUT_URL });
@@ -58,7 +60,7 @@ describe('POST /auth/logout', () => {
 
 	it('clears the session before asking the provider anything', async () => {
 		await signOut();
-		const cleared = clearSession.mock.invocationCallOrder[0];
+		const cleared = endBrowserSession.mock.invocationCallOrder[0];
 		expect(cleared).toBeLessThan(endRefreshChain.mock.invocationCallOrder[0]);
 		expect(cleared).toBeLessThan(logoutUrl.mock.invocationCallOrder[0]);
 	});
@@ -68,7 +70,7 @@ describe('POST /auth/logout', () => {
 		endRefreshChain.mockRejectedValue(new Error('The operation was aborted due to timeout'));
 		try {
 			const result = await signOut();
-			expect(clearSession).toHaveBeenCalledTimes(1);
+			expect(endBrowserSession).toHaveBeenCalledTimes(1);
 			expect(result).toEqual({ continueTo: LOGOUT_URL });
 			expect(logged).toHaveBeenCalled();
 			expect(JSON.stringify(logged.mock.calls)).not.toContain(TOKEN);
@@ -83,7 +85,7 @@ describe('POST /auth/logout', () => {
 		session = null;
 		await signOut();
 		expect(endRefreshChain).not.toHaveBeenCalled();
-		expect(clearSession).toHaveBeenCalledTimes(2);
+		expect(endBrowserSession).toHaveBeenCalledTimes(2);
 	});
 
 	it('finishes signing out within one 5 s budget when the provider never answers', async () => {
@@ -103,7 +105,7 @@ describe('POST /auth/logout', () => {
 			expect(settled).toEqual({ continueTo: 'https://app.test' });
 			await pending;
 			expect(settled).toEqual({ continueTo: 'https://app.test' });
-			expect(clearSession).toHaveBeenCalledTimes(1);
+			expect(endBrowserSession).toHaveBeenCalledTimes(1);
 			expect(JSON.stringify(logged.mock.calls)).not.toContain(TOKEN);
 		} finally {
 			vi.useRealTimers();
@@ -116,7 +118,7 @@ describe('POST /auth/logout', () => {
 		logoutUrl.mockRejectedValueOnce(new Error('OIDC discovery failed (503)'));
 		try {
 			expect(await signOut()).toEqual({ continueTo: 'https://app.test' });
-			expect(clearSession).toHaveBeenCalledTimes(1);
+			expect(endBrowserSession).toHaveBeenCalledTimes(1);
 		} finally {
 			logged.mockRestore();
 		}

@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SlackVaultRetire",
+  "description": "`slack_vault_retire` — a system admin retiring the Slack link's vaulted grants after the\nidentity provider they came from was replaced. Each refresh token is revoked at the revocation\nendpoint the admin names, and its vault row is then deleted; the identity bindings are kept.\n\n`act` says which record this is. A `run_started` record is appended before the run sends any\ntoken anywhere, so the ledger names the endpoint before the endpoint receives anything; it has\nno subject. A `grant_retired` record is written by the same statement that deletes one vault\nrow, after the endpoint answered success for its token; its subject is the profile that held\nthe grant. Every record of one run shares the run's correlation id. No record carries a token\nor a Slack principal.",
+  "type": "object",
+  "properties": {
+    "act": {
+      "$ref": "#/$defs/SlackVaultRetireAct"
+    },
+    "actor": {
+      "description": "The system admin running the retirement.",
+      "$ref": "#/$defs/ProfileId"
+    },
+    "client_id": {
+      "description": "The client id the revocations are made under.",
+      "type": "string"
+    },
+    "eligible": {
+      "description": "On `run_started`: how many grants were last sealed before the cutoff.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint32",
+      "minimum": 0
+    },
+    "revoke_url": {
+      "description": "The revocation endpoint the tokens are sent to.",
+      "type": "string"
+    },
+    "sealed_before": {
+      "description": "The run's cutoff, RFC 3339: only grants last sealed before it are retired.",
+      "type": "string"
+    },
+    "subject_id": {
+      "description": "The profile that held the grant, on a `grant_retired` record; absent on `run_started`.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "uuid"
+    },
+    "subject_table": {
+      "description": "`kb_profiles` on a `grant_retired` record; absent on `run_started`.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AnchorTable"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "act",
+    "actor",
+    "revoke_url",
+    "client_id",
+    "sealed_before"
+  ],
+  "$defs": {
+    "AnchorTable": {
+      "description": "A polymorphic anchor/endpoint reference. Serializes table names exactly as the DDL spells them.",
+      "type": "string",
+      "enum": [
+        "kb_contexts",
+        "kb_cogmaps",
+        "kb_resources",
+        "kb_edges",
+        "kb_content_blocks",
+        "kb_teams",
+        "kb_profiles",
+        "kb_connections",
+        "kb_machine_clients",
+        "kb_blobs",
+        "kb_events"
+      ]
+    },
+    "ProfileId": {
+      "description": "A `kb_profiles.id` value.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "SlackVaultRetireAct": {
+      "description": "Which record of a vault retirement a [`SlackVaultRetire`] is.",
+      "oneOf": [
+        {
+          "description": "The run is about to send tokens to the endpoint.",
+          "type": "string",
+          "const": "run_started"
+        },
+        {
+          "description": "One grant's token was revoked and its vault row deleted.",
+          "type": "string",
+          "const": "grant_retired"
+        }
+      ]
+    }
+  }
+}

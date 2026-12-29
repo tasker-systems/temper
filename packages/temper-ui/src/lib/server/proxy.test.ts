@@ -8,6 +8,7 @@ import {
 	forwardRequest,
 	isProxiedPath,
 	isSelfReferentialUpstream,
+	signInCookies,
 } from './proxy';
 
 describe('isProxiedPath', () => {
@@ -58,6 +59,27 @@ describe('buildUpstreamUrl', () => {
 	});
 });
 
+describe('signInCookies', () => {
+	const CALLBACK = '/oauth/oidc/callback';
+
+	it('keeps the sign-in cookies, secure or loopback, and nothing else', () => {
+		expect(
+			signInCookies(
+				CALLBACK,
+				'temper_session=sealed; __Host-temper_oidc_a-1=1.x; temper_pkce=sealed; temper_oidc_b=2.y; x__Host-temper_oidc_c=3',
+			),
+		).toBe('__Host-temper_oidc_a-1=1.x; temper_oidc_b=2.y');
+		expect(signInCookies(CALLBACK, 'temper_session=__Host-temper_oidc_a')).toBeNull();
+		expect(signInCookies(CALLBACK, null)).toBeNull();
+	});
+
+	it('keeps none on any other path', () => {
+		for (const path of ['/oauth/oidc/login', '/oauth/token', '/api/profile', '/mcp']) {
+			expect(signInCookies(path, '__Host-temper_oidc_a=1.x')).toBeNull();
+		}
+	});
+});
+
 describe('isSelfReferentialUpstream', () => {
 	it('flags an upstream whose host equals the UI origin (the self-proxy loop)', () => {
 		expect(isSelfReferentialUpstream('https://temperkb.io', 'temperkb.io')).toBe(true);
@@ -87,6 +109,7 @@ describe('forwardRequest (passthrough)', () => {
 		traceparent: string | undefined;
 		edgeProxy: string | undefined;
 		cookie: string | undefined;
+		origin: string | undefined;
 	};
 
 	beforeAll(async () => {
@@ -102,10 +125,19 @@ describe('forwardRequest (passthrough)', () => {
 					traceparent: req.headers.traceparent as string | undefined,
 					edgeProxy: req.headers[EDGE_PROXY_HEADER] as string | undefined,
 					cookie: req.headers.cookie,
+					origin: req.headers.origin,
 				};
 
 				if (req.url?.startsWith('/redirect')) {
 					res.writeHead(302, { location: '/landed' });
+					res.end();
+					return;
+				}
+				if (req.url?.startsWith('/oauth/oidc/login')) {
+					res.writeHead(302, {
+						location: 'https://idp.example.com/authorize',
+						'set-cookie': ['__Host-temper_oidc_a=1.x; Path=/; Secure', 'second=2; Path=/'],
+					});
 					res.end();
 					return;
 				}
@@ -130,6 +162,31 @@ describe('forwardRequest (passthrough)', () => {
 
 	afterAll(() => {
 		server.close();
+	});
+
+	/**
+	 * The Slack confirmation page is served and posted through here. temper-api accepts the post only
+	 * with the browser's own `Origin`, and it cannot use a cookie, which this proxy never forwards.
+	 */
+	it('forwards a form post with the Origin the browser sent', async () => {
+		await forwardRequest(
+			base,
+			'/api/auth/slack/callback',
+			'',
+			new Request('http://ui.local/api/auth/slack/callback', {
+				method: 'POST',
+				headers: {
+					origin: 'https://ui.example',
+					cookie: 'session=x',
+					'content-type': 'application/x-www-form-urlencoded',
+				},
+				body: 'pending=abc&decision=connect',
+			}),
+		);
+		expect(lastRequest.method).toBe('POST');
+		expect(lastRequest.origin).toBe('https://ui.example');
+		expect(lastRequest.cookie).toBeUndefined();
+		expect(lastRequest.body).toBe('pending=abc&decision=connect');
 	});
 
 	it('forwards method, body, and authorization to the upstream, relaying the response', async () => {
@@ -241,6 +298,30 @@ describe('forwardRequest (passthrough)', () => {
 		);
 		expect(lastRequest.cookie).toBeUndefined();
 		expect(lastRequest.auth).toBe('Bearer tok');
+	});
+
+	it("relays the sign-in cookie to the browser at login and back upstream at the callback, without the UI's own", async () => {
+		const login = await forwardRequest(
+			base,
+			'/oauth/oidc/login',
+			'?rs=a',
+			new Request('http://ui.local/oauth/oidc/login?rs=a'),
+		);
+		expect(login.status).toBe(302);
+		expect(login.headers.getSetCookie()).toEqual([
+			'__Host-temper_oidc_a=1.x; Path=/; Secure',
+			'second=2; Path=/',
+		]);
+
+		await forwardRequest(
+			base,
+			'/oauth/oidc/callback',
+			'?code=c&state=a',
+			new Request('http://ui.local/oauth/oidc/callback?code=c&state=a', {
+				headers: { cookie: 'temper_session=sealed; __Host-temper_oidc_a=1.x' },
+			}),
+		);
+		expect(lastRequest.cookie).toBe('__Host-temper_oidc_a=1.x');
 	});
 
 	it("does not forward the browser's cookies on a buffered (keyed) write", async () => {

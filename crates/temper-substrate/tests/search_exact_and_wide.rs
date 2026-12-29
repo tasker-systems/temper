@@ -1,5 +1,5 @@
 #![cfg(feature = "artifact-tests")]
-//! Phase 1 — `/api/search` as two arms that are never combined: `search_exact` (you can quote the
+//! Phase 1 — `/api/search` as two arms that are never combined: `search_exact` (you know some of the
 //! words) and `search_wide` (you have the idea, not the words). Each returns its own quantity under
 //! its own name and nothing sums them.
 //!
@@ -9,20 +9,17 @@
 //! ## Re-homed from `search_graph_expand.rs`
 //!
 //! `unified_search`, `search_fts_candidates` and `search_vector_candidates` are dropped by the
-//! commit that retires the blend. Their witnesses did not all die with them: the arms carry
-//! `search_fts_candidates`' `websearch_to_tsquery` + ts_rank flag 33 and `search_vector_candidates`'
-//! shrunk best-of-N, both branches and the `hnsw.ef_search` pin, VERBATIM (migration
-//! `20260805000020` header: "Body derived from `search_fts_candidates`' live definition, INCLUDING
-//! `websearch_to_tsquery` and ts_rank flag 33 … Re-deriving from an older migration silently reverts
-//! both"). Those properties are re-asserted below against `search_exact` / `search_wide` rather than
-//! deleted along with the function that used to carry them.
+//! commit that retires the blend. Their witnesses did not all die with them: `websearch_to_tsquery`'s
+//! operators, length normalization, a correction for chunk count over both branches of the wide arm,
+//! and the `hnsw.ef_search` pin are properties of `search_exact` / `search_wide`, asserted below.
 //!
 //! One of them was a TRAP, not merely a move. `pinned_ef_search_covers_unified_search_vector_k`
 //! read `SELECT prosrc FROM pg_proc WHERE proname='unified_search'` with `fetch_one(…).unwrap()`.
 //! Once that function is dropped the read yields `RowNotFound` and the test PANICS instead of
 //! failing its assertion — the invariant would have died by crash while still looking like a test.
-//! `search_wide_pins_ef_search_at_or_above_the_k_it_is_asked_for` (below) is its re-homing and
-//! predates this commit; what was still missing, and is added here, is the pin's SCOPE.
+//! `every_ann_drawing_function_pins_ef_search_at_or_above_its_k` (below) carries the invariant now,
+//! derived from the catalog; `the_ef_search_pin_on_the_draw_does_not_leak_to_the_session` carries
+//! the pin's SCOPE.
 //!
 //! ## Declared coverage loss
 //!
@@ -240,6 +237,42 @@ async fn wide(
         .collect()
 }
 
+/// Lower `wide_exhaustive_ceiling()` in this test's own database, so a fixture of a few chunks takes
+/// the path a caller with tens of thousands takes.
+async fn set_exhaustive_ceiling(pool: &sqlx::PgPool, chunks: u32) {
+    sqlx::query(&format!(
+        "CREATE OR REPLACE FUNCTION wide_exhaustive_ceiling() RETURNS int \
+         LANGUAGE sql IMMUTABLE AS $$ SELECT {chunks} $$"
+    ))
+    .execute(pool)
+    .await
+    .expect("lower the ceiling");
+}
+
+/// A second principal with a context of their own, holding one resource of `chunks` chunks that all
+/// sit exactly on `unit(0)`: nearer to that query than anything else in the instance.
+async fn mk_crowding_stranger(pool: &sqlx::PgPool, chunks: usize) -> Uuid {
+    let stranger = ProfileId::from(common::insert_profile(pool, "crowding-stranger").await);
+    let entity: Uuid = sqlx::query_scalar(
+        "INSERT INTO kb_entities (profile_id, name, metadata) \
+         VALUES ($1, 'crowding-stranger', '{}'::jsonb) RETURNING id",
+    )
+    .bind(stranger.uuid())
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let home = ctx(pool, stranger, "crowding").await;
+    mk_chunked(
+        pool,
+        AnchorRef::context(home),
+        stranger,
+        EntityId::from(entity),
+        "crowd",
+        vec![Some(unit(0)); chunks],
+    )
+    .await
+}
+
 /// The exact arm's whole job: a resource whose body carries the queried term comes back with a
 /// quantity named `fts_norm`, and one that does not carry it does not come back at all.
 #[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
@@ -279,7 +312,7 @@ async fn search_exact_scores_a_term_match_and_omits_a_non_match(pool: sqlx::PgPo
     let (_, score) = rows.iter().find(|(id, _)| *id == hit).unwrap();
     assert!(
         *score > 0.0 && *score < 1.0,
-        "fts_norm is a ts_rank flag-33 quantity in [0,1): got {score}"
+        "fts_norm lies in [0,1): got {score}"
     );
 }
 
@@ -440,61 +473,7 @@ async fn search_wide_scores_by_proximity_under_its_own_name(pool: sqlx::PgPool) 
     );
     assert!(
         (0.0..=1.0).contains(&n) && (0.0..=1.0).contains(&f),
-        "vec_norm rescales the cosine DISTANCE (which spans [0,2]) as 1 - d/2, so it lies in \
-         [0,1]: near={n} far={f}"
-    );
-}
-
-/// `hnsw.ef_search` must be pinned on THE FUNCTION `/api/search` ENTERS THE FAMILY THROUGH.
-///
-/// `pg_proc.proconfig` binds to a signature, so the pin 20260804000030 put on
-/// `search_vector_candidates` does not reach a new function. Without its own pin that entry point
-/// runs at the server default of 40, which sits below any k a caller passes — `LIMIT p_k` becomes
-/// unreachable and the draw truncates with no error and no symptom. Measured on prod before the
-/// original fix: 33.4 chunks and 24.3 admitted resources per query against an exact scan's 66.2.
-/// (A pin on an outer function DOES reach a nested call, which is why one pin per entry point is
-/// enough rather than one per level.)
-///
-/// **The subject is `query_find_wide`, not `search_wide`, and it moved for the same reason the
-/// name in `served_by` did.** `[moved — 2026-08-12]` `readback::search_wide` was repointed off the
-/// bound-less incumbent, so `search_wide` is no longer on any live path and a pin asserted there
-/// guards a door nobody stands at. Note what this test is FOR: escalation 1 of the resource-bound
-/// task turned on `query_find_wide` already carrying `{hnsw.ef_search=200}` from
-/// `20260808000030:414`, which a `CREATE OR REPLACE` would have silently discarded. This is the
-/// tripwire for that hazard, so it has to be aimed at the function actually exposed to it.
-///
-/// The sibling `every_ann_drawing_function_pins_ef_search_at_or_above_its_k` does NOT cover this:
-/// its derivation matches bodies containing `<=>` under a `LIMIT p_k`, which selects the ANN
-/// *cores* and never a delegating wrapper. Bodies and entry points are two different claims.
-///
-/// Asserted as `pin >= k`, never as `pin == 200`: a value assertion pins a number nobody may tune,
-/// while the invariant is that the candidate list is at least as large as what the caller asks for.
-#[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
-async fn search_wide_pins_ef_search_at_or_above_the_k_it_is_asked_for(pool: sqlx::PgPool) {
-    let cfg: Option<Vec<String>> =
-        sqlx::query_scalar("SELECT proconfig FROM pg_proc WHERE proname = 'query_find_wide'")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    let pinned: i64 = cfg
-        .unwrap_or_default()
-        .iter()
-        .find_map(|e| e.strip_prefix("hnsw.ef_search=").map(str::to_owned))
-        .expect(
-            "query_find_wide must pin hnsw.ef_search on the function itself — it is what \
-             `readback::search_wide` calls, and proconfig binds to a signature, so neither the pin \
-             on `search_wide` nor the one on the ungated core reaches it",
-        )
-        .parse()
-        .expect("ef_search pin is numeric");
-
-    // The k the read path asks for, carried over from `unified_search`'s `vector_k` — the one
-    // constant this phase keeps, because it is an admission parameter rather than a ranking one.
-    let asked_for: i64 = 100;
-    assert!(
-        pinned >= asked_for,
-        "hnsw.ef_search ({pinned}) must be >= the k query_find_wide is called with ({asked_for}); \
-         below it the ANN cannot return the k rows requested and admission truncates silently"
+        "vec_norm lies in [0,1]: near={n} far={f}"
     );
 }
 
@@ -663,23 +642,22 @@ async fn a_resource_whose_chunks_are_not_embedded_yet_is_absent_from_the_wide_ar
 /// A partially embedded resource is scored on its embedded chunks ALONE.
 ///
 /// The second, quieter half of the same flaw. `MIN`/`AVG` skip NULLs but `count(*)` does not, so an
-/// unembedded chunk left in the final aggregate inflates the shrinkage denominator
-/// `1 - 1/sqrt(count(*))` and drags the score toward a mean the chunk never contributed to. That is
+/// unembedded chunk left in the final aggregate inflates the length correction
+/// and lowers the score for a chunk that never had a chance to be nearest. That is
 /// a wrong NUMBER rather than a NULL — no error, no symptom — so a guard placed only on the `ann`
 /// draw would fix the 500 and leave this behind.
 ///
 /// Asserted against the twin that carries the SAME two embedded chunks and nothing else, rather
 /// than against a hardcoded constant: the claim is "the unembedded chunks did not count", which is
 /// an equality between two resources, not a particular float. That also keeps the test honest if
-/// the shrinkage formula is ever retuned.
+/// the correction is ever retuned.
 #[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
 async fn unembedded_chunks_do_not_dilute_a_partially_embedded_resources_score(pool: sqlx::PgPool) {
     bootseed::seed_system(&pool).await.unwrap();
     let (owner, emitter) = system_actor(&pool).await;
     let home = ctx(&pool, owner, "partial-embed").await;
 
-    // Two chunks embedded on orthogonal axes, so MIN and AVG genuinely differ and the shrinkage
-    // term is not multiplied by zero — with MIN == AVG the dilution would be unobservable.
+    // Two chunks embedded on orthogonal axes, so the resource's count is what a wrong read changes.
     let drained = mk_chunked(
         &pool,
         AnchorRef::context(home),
@@ -712,7 +690,7 @@ async fn unembedded_chunks_do_not_dilute_a_partially_embedded_resources_score(po
         d, p,
         "a resource with two embedded chunks and two unembedded ones must score exactly as one \
          with the same two embedded chunks and nothing else; a difference means the unembedded \
-         chunks entered count(*) and diluted the score toward a mean they never contributed to"
+         chunks entered count(*)"
     );
 }
 
@@ -1031,7 +1009,7 @@ async fn search_wide_returns_nothing_through_an_unreadable_cogmap_anchor(pool: s
 
 /// The `ef_search` pin is FUNCTION-scoped, not a session or database default.
 ///
-/// The sibling half of `search_wide_pins_ef_search_at_or_above_the_k_it_is_asked_for`: that one says
+/// The sibling half of `every_ann_drawing_function_pins_ef_search_at_or_above_its_k`: that one says
 /// the pin is big enough, this one says it is contained. A pin that leaked to the session would
 /// re-plan every other ANN caller in the same backend — including ones written after this decision —
 /// which is the reason migration `20260805000020` uses `ALTER FUNCTION … SET` rather than
@@ -1039,7 +1017,7 @@ async fn search_wide_returns_nothing_through_an_unreadable_cogmap_anchor(pool: s
 /// `ef_search_pin_is_function_scoped_not_session_wide`, which read the pin off
 /// `search_vector_candidates`.
 #[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
-async fn the_ef_search_pin_on_search_wide_does_not_leak_to_the_session(pool: sqlx::PgPool) {
+async fn the_ef_search_pin_on_the_draw_does_not_leak_to_the_session(pool: sqlx::PgPool) {
     // BOTH statements must run on ONE connection. pgvector registers its GUCs in `_PG_init`, which
     // runs per backend on first use of a vector type, so `current_setting` raises "unrecognized
     // configuration parameter" on any connection that has not yet touched a vector. Against the pool
@@ -1062,16 +1040,17 @@ async fn the_ef_search_pin_on_search_wide_does_not_leak_to_the_session(pool: sql
          silently re-plan every other ANN caller"
     );
 
-    let cfg: Option<Vec<String>> =
-        sqlx::query_scalar("SELECT proconfig FROM pg_proc WHERE proname = 'search_wide'")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let cfg: Option<Vec<String>> = sqlx::query_scalar(
+        "SELECT proconfig FROM pg_proc WHERE proname = '__temper_ungated_wide_draw'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
     let pinned: i64 = cfg
         .unwrap_or_default()
         .iter()
         .find_map(|e| e.strip_prefix("hnsw.ef_search=").map(str::to_owned))
-        .expect("hnsw.ef_search must be pinned on search_wide")
+        .expect("hnsw.ef_search must be pinned on the draw")
         .parse()
         .expect("ef_search pin is numeric");
     assert!(
@@ -1145,17 +1124,12 @@ async fn the_wide_arms_ann_draw_uses_the_hnsw_index(pool: sqlx::PgPool) {
     );
 }
 
-/// Visibility is a POST-ANN filter on the unscoped branch, and the over-fetch survives it.
+/// A nearer resource the principal cannot see never takes the place of a farther one they can.
 ///
-/// The nearest chunk may belong to a resource the principal cannot see. With `k = 100 » limit` it
-/// sits inside the draw, gets pulled by the index `ORDER BY`, and is then dropped by the `admitted`
-/// CTE's `resources_visible_to` join — while a farther-but-visible resource still survives. This is
-/// the asymmetry the migration carries forward deliberately ("the unscoped branch applies `LIMIT
-/// p_k` inside `ann` and lands visibility/active/complete AFTER it, because applying them inside
-/// forces a seq-scan and defeats idx_kb_chunks_embedding"). Re-homed from
-/// `vector_over_fetch_survives_visibility_drop`.
+/// The nearest chunk belongs to a stranger and sits exactly on the query. It is outside the eligible
+/// set, so it is not ranked, not returned and not counted against the page.
 #[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
-async fn the_wide_arm_drops_a_nearer_invisible_resource_after_the_ann(pool: sqlx::PgPool) {
+async fn the_wide_arm_never_ranks_a_nearer_resource_the_principal_cannot_see(pool: sqlx::PgPool) {
     bootseed::seed_system(&pool).await.unwrap();
     let (owner, emitter) = system_actor(&pool).await;
     let home = ctx(&pool, owner, "postann").await;
@@ -1203,32 +1177,356 @@ async fn the_wide_arm_drops_a_nearer_invisible_resource_after_the_ann(pool: sqlx
         .collect();
     assert!(
         ids.contains(&visible),
-        "the farther-but-visible resource survives the post-ANN visibility join"
+        "the farther-but-visible resource is found"
     );
     assert!(
         !ids.contains(&hidden),
-        "the nearer non-visible resource (the top ANN hit) is dropped by the post-ANN visibility \
-         join"
+        "the nearer non-visible resource is outside the eligible set"
     );
 }
 
-/// An ANCHOR-SCOPED wide search is exhaustive where an unscoped one is approximate.
+/// Other people's content cannot empty an answer.
 ///
-/// The scoped branch carries no top-k at all — it pre-filters into `scoped_res` and aggregates over
-/// every current embedded chunk of every scoped resource — so a resource that a global top-k starves
-/// is recovered by naming its anchor. `k = 1` is the sharpest form of the production `k = 100`
-/// starvation: the globally-nearest resource lives in another context, so the global top-1 excludes
-/// the target the scoped caller actually wants.
-///
-/// The migration names this as a change of ALGORITHM rather than of filter ("scoped is exhaustive,
-/// unscoped is approximate — so adding a scope can surface resources an unscoped search structurally
-/// cannot. Carried forward deliberately and unchanged"), which is exactly why it needs a witness on
-/// the new function and not just a comment. Re-homed from
-/// `vector_candidates_scope_beats_global_topk_starvation`, whose scoping used `p_context_id` and the
-/// now-absent `p_scope_ids` allowlist.
+/// A stranger holds more chunks nearer the query than the whole draw, so a search that ranks the
+/// instance first and applies visibility second returns nothing. The caller's own resource must come
+/// back, alone, on both paths: scored outright, and drawn from the index (ceiling lowered to 0).
 #[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
-async fn an_anchor_scoped_wide_search_recovers_what_the_global_top_k_starves(pool: sqlx::PgPool) {
+async fn an_unscoped_wide_search_is_never_emptied_by_what_the_caller_cannot_see(
+    pool: sqlx::PgPool,
+) {
     bootseed::seed_system(&pool).await.unwrap();
+    let (owner, emitter) = system_actor(&pool).await;
+    let k = readback::WIDE_DRAW_K;
+    let hidden = mk_crowding_stranger(&pool, usize::try_from(k).unwrap() + 20).await;
+    let home = ctx(&pool, owner, "crowded").await;
+    let mine = mk_embedded(
+        &pool,
+        AnchorRef::context(home),
+        owner,
+        emitter,
+        "mine",
+        at_cos(0.5),
+    )
+    .await;
+
+    for ceiling in [None, Some(0)] {
+        if let Some(chunks) = ceiling {
+            set_exhaustive_ceiling(&pool, chunks).await;
+        }
+        let ids: Vec<Uuid> = wide(&pool, owner, &unit(0), k, None)
+            .await
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(
+            ids,
+            vec![mine],
+            "ceiling {ceiling:?}: the caller's one resource is the whole answer, and the \
+             stranger's {hidden} is no part of it"
+        );
+    }
+}
+
+/// The caller's own deleted and differently-typed resources cannot empty an answer either: liveness
+/// and doc type narrow before anything is ranked, exactly as visibility does.
+#[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
+async fn an_unscoped_wide_search_narrows_by_liveness_and_doc_type_before_it_ranks(
+    pool: sqlx::PgPool,
+) {
+    bootseed::seed_system(&pool).await.unwrap();
+    let (owner, emitter) = system_actor(&pool).await;
+    let home = AnchorRef::context(ctx(&pool, owner, "narrowing").await);
+    let k = readback::WIDE_DRAW_K;
+    let over = usize::try_from(k).unwrap() + 20;
+
+    let deleted = mk_chunked(
+        &pool,
+        home,
+        owner,
+        emitter,
+        "deleted",
+        vec![Some(unit(0)); over],
+    )
+    .await;
+    sqlx::query("UPDATE kb_resources SET is_active = false WHERE id = $1")
+        .bind(deleted)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let other_type = mk_chunked(
+        &pool,
+        home,
+        owner,
+        emitter,
+        "other-type",
+        vec![Some(unit(0)); over],
+    )
+    .await;
+    let wanted = mk_embedded(&pool, home, owner, emitter, "wanted", at_cos(0.5)).await;
+    sqlx::query(
+        "UPDATE kb_properties SET property_value = '\"decision\"'::jsonb \
+          WHERE owner_table = 'kb_resources' AND owner_id = $1 AND property_key = 'doc_type'",
+    )
+    .bind(wanted)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    for ceiling in [None, Some(0)] {
+        if let Some(chunks) = ceiling {
+            set_exhaustive_ceiling(&pool, chunks).await;
+        }
+        let mut arm = ArmQuery {
+            principal: owner,
+            bound_ids: None,
+            anchor: None,
+            doc_type: Some("decision"),
+            // No page: one that reaches every eligible resource is scored without a draw.
+            limit: None,
+            offset: 0,
+        };
+        let typed: Vec<Uuid> = readback::search_wide(&pool, Some(&unit(0)), k, arm)
+            .await
+            .unwrap()
+            .iter()
+            .map(|h| h.resource_id.uuid())
+            .collect();
+        assert_eq!(
+            typed,
+            vec![wanted],
+            "ceiling {ceiling:?}: the only live decision is the whole typed answer"
+        );
+
+        arm.doc_type = None;
+        let untyped: Vec<Uuid> = readback::search_wide(&pool, Some(&unit(0)), k, arm)
+            .await
+            .unwrap()
+            .iter()
+            .map(|h| h.resource_id.uuid())
+            .collect();
+        assert!(
+            untyped.contains(&other_type) && !untyped.contains(&deleted),
+            "ceiling {ceiling:?}: a deleted resource takes no part, got {untyped:?}"
+        );
+    }
+}
+
+/// An index scan that gives up early is not an answer.
+///
+/// The iterative scan stops at `hnsw.max_scan_tuples`. Pinned to 1 here, with the ceiling at 0, the
+/// draw cannot reach the caller's resources behind the stranger's nearer chunks, so the search must
+/// fall through to scoring everything the caller can see.
+#[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
+async fn a_wide_draw_that_stops_short_falls_through_to_scoring_the_whole_eligible_set(
+    pool: sqlx::PgPool,
+) {
+    bootseed::seed_system(&pool).await.unwrap();
+    let (owner, emitter) = system_actor(&pool).await;
+    let k = 5;
+    mk_crowding_stranger(&pool, 1_000).await;
+    let home = AnchorRef::context(ctx(&pool, owner, "short-draw").await);
+    let mut mine = Vec::new();
+    for (i, c) in [0.9, 0.7, 0.5, 0.3, 0.1].into_iter().enumerate() {
+        mine.push(mk_embedded(&pool, home, owner, emitter, &format!("m{i}"), at_cos(c)).await);
+    }
+    set_exhaustive_ceiling(&pool, 0).await;
+
+    // One connection throughout: an `hnsw.*` setting is unknown to a backend until it has touched a
+    // vector, so the ALTER needs the library already loaded.
+    let mut conn = pool.acquire().await.unwrap();
+    let _: f64 = sqlx::query_scalar("SELECT '[1,2]'::vector <=> '[1,3]'::vector")
+        .fetch_one(&mut *conn)
+        .await
+        .unwrap();
+    for setting in ["hnsw.max_scan_tuples = 1", "hnsw.ef_search = 10"] {
+        sqlx::query(&format!(
+            "ALTER FUNCTION __temper_ungated_wide_draw(uuid[], vector, int) SET {setting}"
+        ))
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    }
+    let drawn: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM __temper_ungated_wide_draw($1, $2::vector, $3)")
+            .bind(&mine)
+            .bind(vlit(&unit(0)))
+            .bind(k)
+            .fetch_one(&mut *conn)
+            .await
+            .unwrap();
+    assert!(
+        drawn < i64::from(k),
+        "precondition: the draw stops short, or this proves nothing; it found {drawn}"
+    );
+    drop(conn);
+
+    let ids: Vec<Uuid> = wide(&pool, owner, &unit(0), k, None)
+        .await
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(ids, mine, "every eligible resource, nearest first");
+}
+
+/// One long resource cannot shorten a page.
+///
+/// It owns more chunks nearer the query than the whole draw, so a full draw names one resource. The
+/// page asks for three and more are eligible, so the draw widens until it can fill it.
+#[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
+async fn one_long_resource_owning_the_whole_draw_does_not_shorten_the_page(pool: sqlx::PgPool) {
+    bootseed::seed_system(&pool).await.unwrap();
+    let (owner, emitter) = system_actor(&pool).await;
+    let home = AnchorRef::context(ctx(&pool, owner, "long-resource").await);
+    let long = mk_chunked(&pool, home, owner, emitter, "long", vec![Some(unit(0)); 30]).await;
+    let mid = mk_embedded(&pool, home, owner, emitter, "mid", at_cos(0.6)).await;
+    let far = mk_embedded(&pool, home, owner, emitter, "far", at_cos(0.3)).await;
+    // A page of three must stop short of the eligible set, or it is scored without a draw.
+    mk_embedded(&pool, home, owner, emitter, "farthest", at_cos(0.1)).await;
+    set_exhaustive_ceiling(&pool, 0).await;
+
+    let page = |limit| ArmQuery {
+        principal: owner,
+        bound_ids: None,
+        anchor: None,
+        doc_type: None,
+        limit: Some(limit),
+        offset: 0,
+    };
+    for (limit, expected) in [(3, vec![long, mid, far]), (1, vec![long])] {
+        let ids: Vec<Uuid> = readback::search_wide(&pool, Some(&unit(0)), 5, page(limit))
+            .await
+            .unwrap()
+            .iter()
+            .map(|h| h.resource_id.uuid())
+            .collect();
+        assert_eq!(ids, expected, "a page of {limit} from a five-chunk draw");
+    }
+}
+
+/// A page that reaches every eligible resource is scored without an index draw.
+///
+/// No draw can do better than name them all, so widening one until it gives up is wasted. The draw is
+/// replaced by one that raises, which makes "did it draw" an outcome rather than a timing. Pages whose
+/// limit plus offset is exactly the eligible count answer; pages one short of it, or with no limit,
+/// still draw. The count is read, not assumed: the seeded system resources are eligible too, and hold
+/// no vectors.
+#[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
+async fn a_page_reaching_every_eligible_resource_is_scored_without_a_draw(pool: sqlx::PgPool) {
+    bootseed::seed_system(&pool).await.unwrap();
+    let (owner, emitter) = system_actor(&pool).await;
+    let home = AnchorRef::context(ctx(&pool, owner, "no-draw").await);
+    let near = mk_embedded(&pool, home, owner, emitter, "near", unit(0)).await;
+    let mid = mk_embedded(&pool, home, owner, emitter, "mid", at_cos(0.6)).await;
+    let far = mk_embedded(&pool, home, owner, emitter, "far", at_cos(0.3)).await;
+    set_exhaustive_ceiling(&pool, 0).await;
+    sqlx::query(
+        "CREATE OR REPLACE FUNCTION __temper_ungated_wide_draw( \
+             p_eligible_ids uuid[], p_emb vector, p_k int) \
+         RETURNS TABLE (resource_id uuid) LANGUAGE plpgsql STABLE AS \
+         $$ BEGIN RAISE EXCEPTION 'the index was drawn from'; END; $$",
+    )
+    .execute(&pool)
+    .await
+    .expect("replace the draw");
+    let eligible: i32 = sqlx::query_scalar(
+        "SELECT count(*)::int FROM resources_visible_to($1) v \
+           JOIN kb_resources_live r ON r.id = v.resource_id",
+    )
+    .bind(owner.uuid())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    let page = |limit, offset| ArmQuery {
+        principal: owner,
+        bound_ids: None,
+        anchor: None,
+        doc_type: None,
+        limit,
+        offset,
+    };
+    for (limit, offset, expected) in [
+        (eligible, 0, vec![near, mid, far]),
+        (eligible - 1, 1, vec![mid, far]),
+        (i32::MAX, 1, vec![mid, far]),
+    ] {
+        let ids: Vec<Uuid> =
+            readback::search_wide(&pool, Some(&unit(0)), 1, page(Some(limit), offset))
+                .await
+                .unwrap_or_else(|e| panic!("limit {limit} offset {offset} must not draw: {e}"))
+                .iter()
+                .map(|h| h.resource_id.uuid())
+                .collect();
+        assert_eq!(ids, expected, "limit {limit} offset {offset}");
+    }
+
+    for (limit, offset) in [(Some(eligible - 1), 0), (Some(eligible - 2), 1), (None, 0)] {
+        let err = readback::search_wide(&pool, Some(&unit(0)), 1, page(limit, offset))
+            .await
+            .expect_err("a page short of the eligible set, or no page at all, is drawn for");
+        assert!(
+            format!("{err:?}").contains("the index was drawn from"),
+            "limit {limit:?} offset {offset} must fail by drawing, not otherwise: {err:?}"
+        );
+    }
+}
+
+/// A page past the caller's last resource is empty at any offset an `int` can carry, and the last
+/// page before it is still filled.
+///
+/// The page at offset 2 is what holds the offset in the draw's target: a draw sized by the limit alone
+/// stops at two owners, and that page comes back empty while six resources remain.
+///
+/// The ceiling is lowered to 0 so the read ranks from a draw, whose size is reckoned from the offset:
+/// `i32::MAX` plus a limit does not fit in an `int`, and raised where the page is simply empty.
+#[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
+async fn a_drawn_page_past_the_last_resource_is_empty_at_any_offset(pool: sqlx::PgPool) {
+    bootseed::seed_system(&pool).await.unwrap();
+    let (owner, emitter) = system_actor(&pool).await;
+    let home = AnchorRef::context(ctx(&pool, owner, "past-the-end").await);
+    let mut ranked = Vec::new();
+    for (i, c) in [0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2]
+        .into_iter()
+        .enumerate()
+    {
+        ranked.push(mk_embedded(&pool, home, owner, emitter, &format!("r{i}"), at_cos(c)).await);
+    }
+    set_exhaustive_ceiling(&pool, 0).await;
+
+    for (offset, expected) in [
+        (0, ranked[..2].to_vec()),
+        (2, ranked[2..4].to_vec()),
+        (7, ranked[7..].to_vec()),
+        (8, vec![]),
+        (i32::MAX, vec![]),
+    ] {
+        let page = ArmQuery {
+            principal: owner,
+            bound_ids: None,
+            anchor: None,
+            doc_type: None,
+            limit: Some(2),
+            offset,
+        };
+        let ids: Vec<Uuid> = readback::search_wide(&pool, Some(&unit(0)), 2, page)
+            .await
+            .unwrap_or_else(|e| panic!("offset {offset} must answer, not raise: {e}"))
+            .iter()
+            .map(|h| h.resource_id.uuid())
+            .collect();
+        assert_eq!(ids, expected, "the page at offset {offset}");
+    }
+}
+
+/// An ANCHOR-SCOPED wide search is exhaustive at any size, where an unscoped one above
+/// `wide_exhaustive_ceiling()` ranks from a draw.
+///
+/// The ceiling is lowered to 0 and `k` is 1, so the unscoped call keeps only the resource owning the
+/// one nearest chunk, which lives in another context. Naming the target's anchor reaches it.
+#[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
+async fn an_anchor_scoped_wide_search_reaches_what_an_unscoped_draw_leaves_out(pool: sqlx::PgPool) {
+    bootseed::seed_system(&pool).await.unwrap();
+    set_exhaustive_ceiling(&pool, 0).await;
     let (owner, emitter) = system_actor(&pool).await;
     let query = unit(0);
 
@@ -1263,11 +1561,11 @@ async fn an_anchor_scoped_wide_search_recovers_what_the_global_top_k_starves(poo
         .collect();
     assert!(
         global.contains(&noise),
-        "precondition: the global top-1 is the noise resource"
+        "precondition: the one-chunk draw holds the noise resource"
     );
     assert!(
         !global.contains(&target),
-        "precondition: the global top-1 starves the target context — otherwise the recovery below \
+        "precondition: the one-chunk draw leaves the target out — otherwise the recovery below \
          proves nothing"
     );
 
@@ -1284,8 +1582,7 @@ async fn an_anchor_scoped_wide_search_recovers_what_the_global_top_k_starves(poo
     .collect();
     assert!(
         scoped.contains(&target),
-        "the anchor-scoped branch carries no top-k, so it returns the in-scope resource despite the \
-         global k of 1"
+        "an anchored call carries no draw, so it returns the in-scope resource despite a k of 1"
     );
     assert!(
         !scoped.contains(&noise),
@@ -1298,9 +1595,9 @@ async fn an_anchor_scoped_wide_search_recovers_what_the_global_top_k_starves(poo
 /// Best-of-N is an order statistic, so volume alone buys score that content did not earn. `long` is
 /// *better on its single best chunk* than `short` (distance 0.28 vs 0.30) and overwhelmingly worse
 /// everywhere else (19 chunks at 0.60). Under a plain `1 - MIN/2`, `long` scores 0.860 against
-/// `short`'s 0.850 and wins on volume; under the shrunk statistic `search_wide` carries
-/// (`MIN + (AVG - MIN)·(1 - 1/sqrt(count(*)))`) `long` falls to ≈0.742 while `short` is untouched,
-/// because the correction is exactly 0 at N = 1.
+/// `short`'s 0.850 and wins on volume; `shrunk_best_of_n` takes off what the best of 20 chunks gains
+/// by chance, so `long` falls to ≈0.826 while `short` is untouched, because the correction is exactly
+/// 0 at N = 1.
 ///
 /// Re-homed from `vec_norm_does_not_pay_for_chunk_count`. It also carries the N = 1 identity that
 /// `vector_candidates_best_per_resource_normalized` asserted separately: a single-chunk resource is
@@ -1345,7 +1642,7 @@ async fn vec_norm_does_not_pay_for_chunk_count(pool: sqlx::PgPool) {
     // The N = 1 identity: a single-chunk resource is scored EXACTLY as an unshrunk best-of-N would.
     assert!(
         (s - 0.85).abs() < 1e-4,
-        "at N=1 the shrinkage factor is 0, so vec_norm is still 1 - dist/2 = 0.85; got {s}"
+        "at N=1 the correction is 0, so vec_norm is still 1 - dist/2 = 0.85; got {s}"
     );
     assert!(
         s > l,
@@ -1354,22 +1651,75 @@ async fn vec_norm_does_not_pay_for_chunk_count(pool: sqlx::PgPool) {
     );
 }
 
-/// The unscoped aggregate is taken over the resource's FULL current embedded chunk set, never over
-/// `ann`.
+/// A long resource with one passage that answers well beats a short one that answers less well.
 ///
-/// `ann` is the top-k, so aggregating there conditions on the chunks that WON a slot — and
+/// `long` has a chunk at distance 0.20 and 19 about other subjects at 0.90; `short` is one chunk at
+/// 0.30.
+///
+/// **The bite:** pulling the best chunk towards the resource's mean put `long` at ≈0.63, far below
+/// `short`'s 0.85, for covering other subjects as well.
+#[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
+async fn vec_norm_does_not_mark_a_resource_down_for_its_other_subjects(pool: sqlx::PgPool) {
+    bootseed::seed_system(&pool).await.unwrap();
+    let (owner, emitter) = system_actor(&pool).await;
+    let home = ctx(&pool, owner, "subjects").await;
+    let near = |c: f32| vec![Some(at_cos(c))];
+    let short = mk_chunked(
+        &pool,
+        AnchorRef::context(home),
+        owner,
+        emitter,
+        "short",
+        near(0.70),
+    )
+    .await;
+    let mut chunks = near(0.80);
+    chunks.extend(std::iter::repeat_n(Some(at_cos(0.10)), 19));
+    let long = mk_chunked(
+        &pool,
+        AnchorRef::context(home),
+        owner,
+        emitter,
+        "long",
+        chunks,
+    )
+    .await;
+
+    let ids: Vec<Uuid> = wide(&pool, owner, &unit(0), 100, None)
+        .await
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(ids, vec![long, short]);
+}
+
+/// The length correction cannot carry a score out of `[0, 1]`, which the wire promises.
+#[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
+async fn vec_norm_stays_in_the_unit_interval_for_an_opposite_resource(pool: sqlx::PgPool) {
+    let floor: f32 = sqlx::query_scalar("SELECT shrunk_best_of_n(2.0, 2.0, 500)")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(floor, 0.0);
+}
+
+/// The unscoped aggregate is taken over the resource's FULL current embedded chunk set, never over
+/// the draw.
+///
+/// The draw is the top-k, so aggregating there conditions on the chunks that WON a slot — and
 /// conditioning on winners cannot correct a selection effect when the selection *is* the bias being
 /// corrected. Same fixture as above with `p_k = 2`, so the draw admits only `long`'s single best
 /// chunk (0.28) and `short`'s only chunk (0.30); `long`'s 19 poor chunks are cut.
 ///
-/// **The bite:** aggregating over `ann` gives `long` n = 1, where the shrinkage factor is 0 AND
-/// `AVG` equals `MIN` identically — the correction is a no-op twice over and `long` keeps its
+/// **The bite:** aggregating over the draw gives `long` n = 1, where the correction is 0, so `long` keeps its
 /// unpenalized 0.86 against `short`'s 0.85. This is the case the `k = 100` witness above cannot see,
 /// because there every chunk is admitted and nothing is ever cut. Re-homed from
 /// `vec_norm_aggregates_over_full_chunk_set_not_the_admitted_slice`.
 #[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
 async fn vec_norm_aggregates_over_the_full_chunk_set_not_the_admitted_slice(pool: sqlx::PgPool) {
     bootseed::seed_system(&pool).await.unwrap();
+    // The draw is what this test is about, so force it on a corpus this small.
+    set_exhaustive_ceiling(&pool, 0).await;
     let (owner, emitter) = system_actor(&pool).await;
     let home = ctx(&pool, owner, "vectopk").await;
 
@@ -1407,19 +1757,18 @@ async fn vec_norm_aggregates_over_the_full_chunk_set_not_the_admitted_slice(pool
 
     assert!(
         s > l,
-        "the shrinkage must be computed over all 20 of long's chunks, not the 1 that won a top-k \
+        "the correction must be computed over all 20 of long's chunks, not the 1 that won a top-k \
          slot — otherwise the correction is a no-op on exactly its target case: short={s} long={l}"
     );
 }
 
-/// `fts_norm` is LENGTH-normalized: ts_rank flag 33, not flag 32.
+/// `fts_norm` is LENGTH-normalized: each word is ranked with flag 1, not flag 0.
 ///
-/// Flag 32 applies `rank/(rank+1)` and no length normalization at all, so two documents containing
-/// the query term the same number of times score identically however much unrelated material one of
-/// them carries. Flag 33 adds flag 1's `1 + log(document length)` division and separates them by
-/// length alone.
+/// Without length normalization, two documents containing the query term the same number of times
+/// score identically however much unrelated material one of them carries. Flag 1 divides by
+/// `1 + log(document length)` and separates them by length alone.
 ///
-/// **The bite:** under flag `32` both documents receive the SAME `ts_rank` (one match each, same
+/// **The bite:** under flag `0` both documents receive the SAME `ts_rank` (one match each, same
 /// weight) and `short > long` fails on equality. This is one of the two things migration
 /// `20260805000020` warns are silently reverted by re-deriving `search_exact` from an older
 /// migration; the other is the phrase parser below. Re-homed from `fts_norm_is_length_normalized`.
@@ -1460,7 +1809,7 @@ async fn fts_norm_is_length_normalized(pool: sqlx::PgPool) {
     );
     assert!(
         s > 0.0 && s < 1.0,
-        "flag 33 retains 32's rank/(rank+1), so the score stays in [0,1): got {s}"
+        "s/(s+1) keeps the score in [0,1): got {s}"
     );
 }
 
@@ -1519,6 +1868,281 @@ async fn search_exact_honours_a_quoted_phrase(pool: sqlx::PgPool) {
         !quoted.contains(&apart),
         "the quoted phrase must NOT match a document that merely carries both terms apart — \
          plainto_tsquery would return it and websearch_to_tsquery does not"
+    );
+}
+
+/// A plain query finds what carries any of its words, and the resource carrying more of them leads.
+///
+/// **The bite:** when every word had to match, `one` was missing and a word nobody used
+/// (`gyrfalcon`) emptied the answer.
+#[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
+async fn search_exact_matches_any_word_and_ranks_more_words_higher(pool: sqlx::PgPool) {
+    bootseed::seed_system(&pool).await.unwrap();
+    let (owner, emitter) = system_actor(&pool).await;
+    let home = ctx(&pool, owner, "anyword").await;
+    let one = mk(
+        &pool,
+        home,
+        owner,
+        emitter,
+        "One",
+        "the peregrine rests here",
+    )
+    .await;
+    let both = mk(
+        &pool,
+        home,
+        owner,
+        emitter,
+        "Two",
+        "the peregrine stoops here",
+    )
+    .await;
+    mk(&pool, home, owner, emitter, "None", "a map of the coast").await;
+
+    let ids: Vec<Uuid> = exact(&pool, owner, "peregrine stoops gyrfalcon", None)
+        .await
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(ids, vec![both, one]);
+}
+
+/// A word counts for more the fewer of the matched resources carry it.
+#[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
+async fn a_rare_word_outranks_a_common_one(pool: sqlx::PgPool) {
+    bootseed::seed_system(&pool).await.unwrap();
+    let (owner, emitter) = system_actor(&pool).await;
+    let home = ctx(&pool, owner, "rarity").await;
+    let mut common = Vec::new();
+    for i in 0..5 {
+        let title = format!("c{i}");
+        common.push(mk(&pool, home, owner, emitter, &title, "falcon notes today").await);
+    }
+    let rare = mk(&pool, home, owner, emitter, "r0", "jess notes today").await;
+
+    let rows = exact(&pool, owner, "falcon jess", None).await;
+    assert_eq!(rows.len(), 6, "every resource carries one of the two words");
+    assert_eq!(
+        rows[0].0, rare,
+        "one resource carries `jess` and five carry `falcon`, so `jess` must decide the order"
+    );
+    assert!(
+        rows[0].1 > rows[1].1,
+        "the rare word must win on score, not on the id tiebreak"
+    );
+}
+
+/// How rare a word is counts the resources the query matched, not every one that carries the word.
+///
+/// Five resources carry `osprey` without the required phrase. Counting them would make `osprey` the
+/// commoner word and put `merlin` ahead; among the matched pair the two are equally rare.
+#[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
+async fn word_rarity_counts_only_what_the_query_matched(pool: sqlx::PgPool) {
+    bootseed::seed_system(&pool).await.unwrap();
+    let (owner, emitter) = system_actor(&pool).await;
+    let home = ctx(&pool, owner, "matched").await;
+    mk(&pool, home, owner, emitter, "R1", "red kite osprey").await;
+    mk(&pool, home, owner, emitter, "R2", "red kite merlin").await;
+    for i in 0..5 {
+        let title = format!("u{i}");
+        mk(&pool, home, owner, emitter, &title, "osprey rests").await;
+    }
+
+    let rows = exact(&pool, owner, "\"red kite\" osprey merlin", None).await;
+    assert_eq!(rows.len(), 2, "the phrase is required");
+    assert_eq!(rows[0].1, rows[1].1, "equally rare among the matched");
+}
+
+/// How rare a word is comes from the caller's own resources and no one else's.
+///
+/// **The bite:** counted over the instance, the stranger's resources would make `falcon` common and
+/// move the owner's score, which would tell the owner how often a word appears in content they
+/// cannot see.
+#[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
+async fn word_rarity_never_counts_what_the_caller_cannot_see(pool: sqlx::PgPool) {
+    bootseed::seed_system(&pool).await.unwrap();
+    let (owner, emitter) = system_actor(&pool).await;
+    let reader = ProfileId::from(common::insert_profile(&pool, "rarity-reader").await);
+    let mine = ctx(&pool, reader, "mine").await;
+    let theirs = ctx(&pool, owner, "theirs").await;
+    let falcon = mk(&pool, mine, reader, emitter, "f", "falcon notes today").await;
+    let jess = mk(&pool, mine, reader, emitter, "j", "jess notes today").await;
+    // Through the core, so the test also covers what `/api/query` hands it.
+    let before = exact(&pool, reader, "falcon jess", None).await;
+    assert_eq!(
+        before.len(),
+        2,
+        "precondition: the reader sees both of theirs"
+    );
+
+    for i in 0..5 {
+        let title = format!("s{i}");
+        let hidden = mk(&pool, theirs, owner, emitter, &title, "falcon notes today").await;
+        assert!(![falcon, jess].contains(&hidden));
+    }
+    assert_eq!(
+        exact(&pool, reader, "falcon jess", None).await,
+        before,
+        "resources the reader cannot see moved the reader's scores"
+    );
+}
+
+/// Quotes, a leading minus and OR filter as they always did; only plain words became optional.
+#[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
+async fn search_exact_keeps_its_filters_beside_optional_words(pool: sqlx::PgPool) {
+    bootseed::seed_system(&pool).await.unwrap();
+    let (owner, emitter) = system_actor(&pool).await;
+    let home = ctx(&pool, owner, "filters").await;
+    let phrase = mk(
+        &pool,
+        home,
+        owner,
+        emitter,
+        "A",
+        "the peregrine falcon rests",
+    )
+    .await;
+    let phrase_and_word = mk(
+        &pool,
+        home,
+        owner,
+        emitter,
+        "B",
+        "the peregrine falcon stoops",
+    )
+    .await;
+    let word = mk(&pool, home, owner, emitter, "C", "a kestrel stoops").await;
+    let hyphen = mk(&pool, home, owner, emitter, "D", "a long-winged hawk").await;
+
+    let cases = [
+        // The phrase is required and the word beside it only ranks.
+        ("\"peregrine falcon\" stoops", vec![phrase_and_word, phrase]),
+        ("stoops -kestrel", vec![phrase_and_word]),
+        ("stoops -\"peregrine falcon\"", vec![word]),
+        ("winged missingword", vec![hyphen]),
+        ("long-winged missingword", vec![hyphen]),
+        // A pasted flag is a word, not a double negation. Equally rare, so the shorter one leads.
+        ("hawk --kestrel", vec![word, hyphen]),
+        // A phrase is required however it was quoted: with the quote left open, and after a doubled
+        // minus. `C` carries `stoops` and neither returns it.
+        ("stoops \"peregrine falcon", vec![phrase_and_word, phrase]),
+        (
+            "stoops --\"peregrine falcon\"",
+            vec![phrase_and_word, phrase],
+        ),
+        ("the of and", vec![]),
+    ];
+    for (query, expected) in cases {
+        let ids: Vec<Uuid> = exact(&pool, owner, query, None)
+            .await
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(ids, expected, "query: {query}");
+    }
+
+    let mut either: Vec<Uuid> = exact(&pool, owner, "\"peregrine falcon\" OR kestrel", None)
+        .await
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    either.sort();
+    let mut expected = vec![phrase, phrase_and_word, word];
+    expected.sort();
+    assert_eq!(either, expected, "OR takes either side");
+}
+
+/// Words that stand between two excluded phrases still rank.
+///
+/// The second phrase holds a word with a bracket in it, which must not end the phrase early.
+#[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
+async fn words_between_two_excluded_phrases_still_rank(pool: sqlx::PgPool) {
+    bootseed::seed_system(&pool).await.unwrap();
+    let (owner, emitter) = system_actor(&pool).await;
+    let home = ctx(&pool, owner, "between").await;
+    let merlin = mk(&pool, home, owner, emitter, "M", "the merlin rests").await;
+    let osprey = mk(&pool, home, owner, emitter, "O", "the osprey rests").await;
+    let excluded = mk(&pool, home, owner, emitter, "X", "merlin and red kite").await;
+    let url = mk(
+        &pool,
+        home,
+        owner,
+        emitter,
+        "U",
+        "merlin example.com/a!!(b)",
+    )
+    .await;
+
+    let query = "-\"red kite\" merlin -\"see example.com/a(b) now\" osprey";
+    let rows = exact(&pool, owner, query, None).await;
+    for id in [merlin, osprey] {
+        let score = rows.iter().find(|(r, _)| *r == id).map(|(_, s)| *s);
+        assert!(score > Some(0.0), "scored {score:?} in {rows:?}");
+    }
+    assert!(!rows.iter().any(|(r, _)| *r == excluded));
+
+    // A doubled `!` inside a quoted URL is text, not a doubled minus, so the page is still required
+    // and another page on its host is not found.
+    mk(&pool, home, owner, emitter, "V", "osprey example.com/c").await;
+    let rows = exact(&pool, owner, "merlin -\"example.com/a!!(b)\"", None).await;
+    assert!(!rows.iter().any(|(r, _)| *r == url), "{rows:?}");
+    let rows = exact(&pool, owner, "\"example.com/a!!(b)\"", None).await;
+    assert_eq!(rows.iter().map(|r| r.0).collect::<Vec<_>>(), vec![url]);
+}
+
+/// Only the first 64 distinct words find and rank, and the limit drops nothing else: what carries
+/// every word is still found, and phrases, minuses and each side of an OR still hold past it.
+#[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
+async fn search_exact_counts_the_first_64_distinct_words(pool: sqlx::PgPool) {
+    bootseed::seed_system(&pool).await.unwrap();
+    let (owner, emitter) = system_actor(&pool).await;
+    let home = ctx(&pool, owner, "limit").await;
+    // Asked for in descending order, so the order asked and the sorted order pick different words.
+    let words: Vec<String> = (100..163).rev().map(|i| format!("kite{i}")).collect();
+    let asked = words.join(" ");
+    let first = mk(&pool, home, owner, emitter, "F", "kite162 rests").await;
+    let last = mk(&pool, home, owner, emitter, "L", "merlin rests").await;
+    let past = mk(&pool, home, owner, emitter, "P", "osprey rests").await;
+    let every = format!("{asked} merlin osprey");
+    let all = mk(&pool, home, owner, emitter, "A", &every).await;
+
+    let cases = [
+        // 63 words, `merlin` the 64th and `osprey` the 65th. A repeated word takes one place.
+        (every.clone(), vec![all, first, last]),
+        (
+            format!("{asked} kite162 merlin osprey"),
+            vec![all, first, last],
+        ),
+        // Past the limit: a phrase is still required, and a minus still excludes.
+        (format!("{asked} merlin \"osprey rests\""), vec![past]),
+        (format!("{asked} merlin -kite100"), vec![first, last]),
+        // Each side of an OR keeps its first word, which finds and does not rank.
+        (
+            format!("{asked} merlin or osprey"),
+            vec![all, first, last, past],
+        ),
+        (
+            format!("{asked} merlin or osprey gyrfalcon"),
+            vec![all, first, last, past],
+        ),
+    ];
+    for (query, mut expected) in cases {
+        let mut ids: Vec<Uuid> = exact(&pool, owner, &query, None)
+            .await
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        ids.sort();
+        expected.sort();
+        assert_eq!(ids, expected, "query: {query}");
+    }
+
+    let rows = exact(&pool, owner, &format!("{asked} merlin or osprey"), None).await;
+    assert_eq!(
+        rows.last(),
+        Some(&(past, 0.0)),
+        "a word past the limit does not rank"
     );
 }
 
@@ -1995,17 +2619,17 @@ async fn an_empty_bound_set_returns_nothing_while_null_is_unbounded(pool: sqlx::
 
 /// **A bound set is a SCOPE, so it selects the exhaustive branch.**
 ///
-/// The load-bearing witness of this migration. `search_wide`'s unscoped branch draws a global top-k
-/// BEFORE the visibility gate and before any filter, so a bound applied to its output would filter
-/// after truncation — the wide-then-filter defect, a correctness rule rather than a tuning choice.
-/// The twin avoids it structurally by taking the branch that has no truncation to defeat.
+/// Above the ceiling (lowered to 0 here) an unscoped call ranks from its nearest `k` chunks. A bound
+/// applied to that draw's output would filter after truncation, so a bounded call must carry no draw
+/// at all.
 ///
-/// Fails against a twin that adds `p_bound_ids` as a post-filter on the top-k branch: `far` sits
-/// outside a k=3 draw crowded by the near cluster, so a post-filtering implementation returns
-/// nothing while this one returns `far`.
+/// Fails against a body that applies `p_bound_ids` to the draw: `far` sits outside a k=3 draw crowded
+/// by the near cluster, so a post-filtering implementation returns nothing while this one returns
+/// `far`.
 #[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
 async fn a_bounded_wide_call_returns_what_a_top_k_would_have_crowded_out(pool: sqlx::PgPool) {
     bootseed::seed_system(&pool).await.unwrap();
+    set_exhaustive_ceiling(&pool, 0).await;
     let (owner, emitter) = system_actor(&pool).await;
     let home = ctx(&pool, owner, "crowded-out").await;
     let anchor = AnchorRef {
@@ -2303,18 +2927,11 @@ async fn a_resource_bound_narrows_the_exact_arm_to_the_named_set(pool: sqlx::PgP
 
 /// Every function that draws ANN candidates pins `hnsw.ef_search` at or above the k it is asked for.
 ///
-/// **Rederived over a SET rather than named at one function.** `pg_proc.proconfig` binds to a
+/// **Derived over a SET rather than named at one function.** `pg_proc.proconfig` binds to a
 /// SIGNATURE, so no function in this family inherits a sibling's pin; an unpinned one draws at the
-/// server default of 40 — below any k a caller passes — truncating silently with no error. A test
-/// naming ONE function therefore only ever watches the door it was written for, and the doors move:
-/// the sibling above was written against `search_wide`, and had to be re-aimed at `query_find_wide`
-/// on 2026-08-12 when `/api/search`'s read path was repointed at the bound-accepting twin. This
-/// test needs no such edit, because it asks the catalog which functions draw.
-///
-/// It does NOT subsume the sibling, and the two are not redundant. This one derives over ANN
-/// *bodies* (`<=>` under a `LIMIT p_k`), which selects the ungated cores and never a delegating
-/// wrapper; the sibling asserts the pin on the *entry point* a door actually calls. Bodies and entry
-/// points are different claims, and only the second one moves when a caller is repointed.
+/// server default of 40 — below any k a caller passes — and truncates silently with no error. The
+/// draw has moved function three times, and this test needs no edit when it moves, beyond the named
+/// member below. A pin on a function that calls the draw does not govern it: the draw's own does.
 ///
 /// The set is DERIVED from the catalog (function bodies containing the pgvector distance operator
 /// under an ORDER BY … LIMIT) rather than listed, so a future ANN-drawing function is covered
@@ -2347,18 +2964,19 @@ async fn every_ann_drawing_function_pins_ef_search_at_or_above_its_k(pool: sqlx:
     // `query_find_wide` when the twins took the body (20260808000030), and `query_find_wide` ->
     // `__temper_ungated_find_wide` when the gated-wrapper split took it again (20260808000030). Both
     // times the count stayed ONE, which is what one-body-per-arm means — a delegating wrapper
-    // contains no ANN body to draw with. Updating this name is the required edit; adding a second
+    // contains no ANN body to draw with. It is now `__temper_ungated_wide_draw` (20261227000010),
+    // which the core calls only above `wide_exhaustive_ceiling()`. Updating this name is the required edit; adding a second
     // name because the first "used to be right" would assert that two functions draw, which is the
     // condition this whole arc exists to prevent.
     let names: Vec<String> = rows.iter().map(|r| r.get::<String, _>("proname")).collect();
     assert!(
-        names.iter().any(|n| n == "__temper_ungated_find_wide"),
-        "the derivation must find __temper_ungated_find_wide, which demonstrably draws ANN \
+        names.iter().any(|n| n == "__temper_ungated_wide_draw"),
+        "the derivation must find __temper_ungated_wide_draw, which demonstrably draws ANN \
          candidates; it found {names:?} — if that list is empty the predicate stopped matching and \
          every assertion below is vacuous"
     );
 
-    let asked_for: i64 = 100;
+    let asked_for = i64::from(readback::WIDE_DRAW_K);
     for r in &rows {
         let name: String = r.get("proname");
         let cfg: Option<Vec<String>> = r.get("proconfig");

@@ -17,8 +17,8 @@
  *   2. The provider sends the user back to /auth/callback with `code` + `state`.
  *   3. The callback verifies state, calls `exchangeCode()`, and writes the
  *      session cookie via `lib/server/session.ts`.
- *   4. `hooks.server.ts` calls `refreshAccessToken()` when the cached token is
- *      within REFRESH_THRESHOLD_SECONDS of expiring.
+ *   4. `hooks.server.ts` refreshes (`session-refresh.ts`, over `refreshAccessToken()`)
+ *      when the cached token is within REFRESH_THRESHOLD_SECONDS of expiring.
  *
  * Pure helpers (config resolution, URL building, token decode) live in
  * `oidc-core.ts` and are unit-tested directly; this module owns the env read,
@@ -45,6 +45,9 @@ export { decodeIdToken, identityClaimsFromTokens };
 
 export const REFRESH_THRESHOLD_SECONDS = 60;
 
+/** The longest one request to the provider may take, so a silent provider fails it instead of hanging it. */
+const PROVIDER_TIMEOUT_MS = 10_000;
+
 const config: OidcConfig = resolveOidcConfig(env);
 export const APP_BASE_URL = env.APP_URL ?? '';
 export const OIDC_REDIRECT_URI = `${APP_BASE_URL}/auth/callback`;
@@ -57,7 +60,7 @@ let discoveryPromise: Promise<OidcEndpoints> | null = null;
 export function discovery(): Promise<OidcEndpoints> {
 	if (!discoveryPromise) {
 		const url = config.discoveryUrl ?? `${config.issuer}/.well-known/openid-configuration`;
-		discoveryPromise = fetch(url)
+		discoveryPromise = fetch(url, { signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS) })
 			.then(async (res) => {
 				if (!res.ok) {
 					throw new Error(`OIDC discovery failed (${res.status}) at ${url}`);
@@ -152,6 +155,55 @@ export async function refreshAccessToken(refreshToken: string): Promise<OidcToke
 	});
 }
 
+/**
+ * The token endpoint answered with an error. `code` is the OAuth `error` it named (RFC 6749 §5.2),
+ * or `null` when the body was not an OAuth error. Any other failure of a token request (network,
+ * timeout, an unusable success body) is an ordinary error.
+ */
+export class TokenRequestError extends Error {
+	constructor(
+		message: string,
+		readonly status: number,
+		readonly code: string | null,
+	) {
+		super(message);
+		this.name = 'TokenRequestError';
+	}
+}
+
+/** The errors that say the grant itself is no good, so asking again cannot help. */
+const REFUSALS = new Set([
+	'invalid_grant',
+	'access_denied',
+	// Auth0's answer for a blocked user.
+	'unauthorized',
+	'login_required',
+	'interaction_required',
+	'consent_required',
+	'mfa_required',
+]);
+
+/**
+ * Whether the provider refused the grant (the code or refresh token), as opposed to failing to
+ * answer or refusing this deployment's configuration. Auth0 answers `invalid_grant` with 403 and
+ * others with 400, so the named error decides, never the status.
+ */
+export function isGrantRefused(err: unknown): boolean {
+	return err instanceof TokenRequestError && err.code !== null && REFUSALS.has(err.code);
+}
+
+function oauthErrorCode(body: string): string | null {
+	try {
+		const code = (JSON.parse(body) as { error?: unknown } | null)?.error;
+		return typeof code === 'string' ? code : null;
+	} catch {
+		return null;
+	}
+}
+
+/** How long an access token is used when the provider does not say how long it is good for. */
+const UNSTATED_LIFETIME_SECONDS = 5 * 60;
+
 async function tokenRequest(
 	endpoint: string,
 	body: Record<string, string>,
@@ -160,12 +212,27 @@ async function tokenRequest(
 		method: 'POST',
 		headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
 		body: new URLSearchParams(body),
+		signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
 	});
 	if (!res.ok) {
+		const answer = await res.text().catch(() => '');
 		// Bounded: this body is the IdP's, its length is not ours to trust, and the
 		// message reaches both the log stream and the exported span (recordException).
-		const detail = (await res.text().catch(() => '')).slice(0, 512);
-		throw new Error(`OIDC token request failed (${res.status}): ${detail}`);
+		throw new TokenRequestError(
+			`OIDC token request failed (${res.status}): ${answer.slice(0, 512)}`,
+			res.status,
+			oauthErrorCode(answer),
+		);
 	}
-	return res.json() as Promise<OidcTokenResponse>;
+	const tokens = (await res.json().catch(() => null)) as Partial<OidcTokenResponse> | null;
+	if (typeof tokens?.access_token !== 'string') {
+		// Never the body: it may hold credentials.
+		throw new Error('OIDC token request answered without a usable access token');
+	}
+	// Some providers send the number as a string, and RFC 6749 §5.1 lets one leave it out.
+	const seconds = Number.parseInt(String(tokens.expires_in), 10);
+	return {
+		...(tokens as OidcTokenResponse),
+		expires_in: Number.isNaN(seconds) ? UNSTATED_LIFETIME_SECONDS : seconds,
+	};
 }

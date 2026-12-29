@@ -21,6 +21,12 @@ declare global {
 		interface Error {
 			message: string;
 			gaveUp?: string;
+			/**
+			 * Set when a page could not be shown because the reader's sign-in could not be confirmed
+			 * (`$lib/server/account`); the error page offers what it names. `retry`: load the page
+			 * again. `sign-in`: that, or a new sign-in.
+			 */
+			signIn?: 'retry' | 'sign-in';
 		}
 
 		interface Locals {
@@ -52,6 +58,14 @@ declare global {
 			 * system-access gate and admin route gating.
 			 */
 			entitlements: Entitlements | null;
+
+			/**
+			 * Why a request that carries a session has no profile: `unavailable`, the provider or the
+			 * API could not be asked; `rejected`, the API refused the token of a sign-in that has only
+			 * just finished, so another would end the same way. Null when nothing is wrong, and when
+			 * the session is simply over.
+			 */
+			signInProblem: 'unavailable' | 'rejected' | null;
 		}
 	}
 }

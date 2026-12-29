@@ -1,0 +1,23 @@
+title    = "The resource list looks properties up only for resources its caller can see, in an index of its own"
+pr       = "self"
+classes  = ["additive"]
+surfaces = ["schema"]
+status   = "signal-only"
+body = '''
+Migration 20261229000030 adds `idx_kb_properties_list_keys`, a partial covering index on
+`kb_properties` over the live `doc_type` and workflow-key rows of resources. The list statement now
+narrows to the caller's visible, filtered resources first and looks each one's properties up in that
+index, and it is planned for each call's own filters. No field, row, order or count changes.
+
+Who observes it:
+- Every caller of `GET /api/resources`, over HTTP, MCP, the CLI and the SDKs, as time only. The gain
+  is for callers who see a small part of the instance, whose lists no longer read everyone's
+  properties. A caller who sees nearly all of it reads less from storage but does more work in
+  memory, so with the table already cached such a list can take somewhat longer.
+- An operator applying the migration: the index is built inside the migration's transaction and holds
+  `SHARE` on `kb_properties` for one scan of the table, so property writes wait and reads do not. If
+  it cannot take that lock within 5 seconds the migration rolls back whole, and the next deploy
+  retries it.
+
+User-visible: no. Release relevance: additive.
+'''

@@ -375,7 +375,8 @@ Browser ──▶ /oauth/authorize ──▶ /oauth/oidc/login ──(PKCE + non
    processes as the other `AS_*` variables. Scope it to production: a preview deployment needs no
    upstream secret. The secret is never stored in the database.
 3. Set `AUTH_PROVIDER_NAME` where the authorization server runs as well as on `temper-api`, to
-   the same value. The AS compares the connector's provider tag with it before serving a sign-in.
+   the same value, with no surrounding whitespace. The AS compares the connector's provider tag
+   with it before serving a sign-in, and serves none while the value is padded.
 4. Set the connector through the operator door. `--issuer` is the provider's issuer exactly as its
    `id_token`s carry `iss`, trailing slash included. `--provider-tag` must equal
    `AUTH_PROVIDER_NAME`, the name subjects resolve under:
@@ -394,19 +395,102 @@ Browser ──▶ /oauth/authorize ──▶ /oauth/oidc/login ──(PKCE + non
    `temper admin oidc list` shows it, and `temper admin oidc remove upstream` removes it. Each
    change is recorded on the admin ledger as `oidc_connector_changed`.
 
+### Move an instance to this authorization server
+
+`temper admin oidc render-env` prints the non-secret settings for an instance whose own
+authorization server replaces an external provider that then becomes the upstream, and lists the
+secrets by name. It changes nothing and needs no sign-in. `--base-url` is the instance's public
+address. `--api-origin` is the API's own origin, and is required: the authorization server calls
+the API's `/internal/principal/resolve` there. When the UI answers at the public address, give the
+UI's `API_BASE_URL`, because the UI does not forward `/internal`. The command refuses an API
+origin on the UI's host.
+
+Register the upstream application first, as in step 1 above. Then do the steps in this order:
+
+1. While the instance still runs on its present provider, deploy a release that serves
+   `temper admin oidc`, with its migrations applied and its settings unchanged. `AUTH_PROVIDER_NAME`
+   must already hold the value the connector's provider tag names.
+2. Signed in through the present provider, run the `temper admin oidc set … --active` command the
+   renderer prints. An instance without `AS_ISSUER` does not read the connector, so its sign-in does
+   not change yet. An instance that already runs this authorization server with SAML does read it,
+   and its sign-in moves to the new provider at once: set `AS_OIDC_CLIENT_SECRET` and redeploy
+   first.
+3. Issue the steward's and auditor's machine credentials with `temper admin machine issue`, if you
+   run them. They stay dormant until the instance runs its own authorization server, and each needs
+   `temper admin access approve <profile_id>` before it is admitted. See
+   [Standing up a machine credential](./standing-up-a-machine-credential.md). Before replacing the
+   steward project's present secrets, make sure you can get them again for a rollback.
+4. Set the rendered settings and the secrets in every project, then promote the API, the UI and the
+   steward together. Until the UI and the steward are promoted, they present the previous provider's
+   tokens, which the API refuses.
+5. Sign in again with `temper auth login`. In every CLI configuration, `client_id` must be the
+   rendered CLI client id, `audience` the rendered `AS_AUDIENCE`, and `callback_url`
+   `https://<instance>/api/auth/cli-callback`. With `discover = true` the CLI finds the new
+   endpoints itself; without it, set `authorize_url` and `token_url` to this instance's too. See
+   [Authenticate](./authenticate.md#if-the-instance-changes-its-sign-in-server).
+
+The connector has to come first. Once the API is promoted, sign-in fails until an active connector
+exists, and the token you hold from the previous provider is refused, so the command that would add
+it can no longer be run.
+
+To go back, make the changes under each project's *On rollback* heading in the renderer's output
+as well as restoring the previous settings: unset `AUTH_RETIRED_ISSUERS`, put back the previous
+provider's `MCP_CLIENT_ID` and `SLACK_LINK_CLIENT_ID`, put back or unset the UI's `OIDC_*` values, and
+put back the steward's machine settings. Undo any change step 5 made to `config.toml`.
+
+Then run `temper auth login` through the previous provider before any admin command, because the API
+refuses this authorization server's tokens from then on.
+
+### What the upstream sign-in checks
+
 A login started by the shared MCP client id (`MCP_CLIENT_ID`) on a redirect that is not an `http`
-loopback address, which is a remote MCP connector, sends the provider `prompt=login`: it asks the
-provider to have the person sign in rather than use a provider session already open in that
-browser. Every other login, the MCP client on a loopback redirect included, is sent no prompt.
-Keep `MCP_CLIENT_ID` distinct from every other client's id: only that id is sent the prompt, and
-with it unset no login is sent one.
+loopback address, which is a remote MCP connector, requires a fresh sign-in. It sends the provider
+`prompt=login` and `max_age=0`, which ask it to have the person sign in rather than use a provider
+session already open in that browser, and the AS then checks the answer: the `id_token` must carry
+an `auth_time` no earlier than the moment the AS sent the browser to the provider. One that is
+earlier, or absent, is refused. The provider therefore has to return `auth_time` when `max_age` is
+requested, as OpenID Connect requires. Every other login, the MCP client on a loopback redirect
+included, is sent neither parameter and may use the provider's open session. Keep `MCP_CLIENT_ID`
+distinct from every other client's id: only that id requires a fresh sign-in.
+
+While `MCP_CLIENT_ID` is unset, or is not a key in `AS_CLIENTS`, the AS cannot tell a remote
+connector from any other client, so every login whose redirect is not an `http` loopback address
+requires a fresh sign-in. You then see people prompted at the provider every time they sign in to the
+website, and in the CLI, the desktop app and the Slack link too, whose callbacks are `https`
+addresses. Each server instance logs one error that names `MCP_CLIENT_ID`, at its first login. If the
+provider does not return `auth_time`, those sign-ins are refused with `access_denied`.
+
+To end this, set `MCP_CLIENT_ID` to the id your remote connectors sign in with, which must be a key in
+`AS_CLIENTS` and no other client's id. Only that id is then held to a fresh sign-in. In the same
+change, move every remote connector's callback in `AS_CLIENTS` to that id's entry and remove it from
+any other. A connector still using another id is then refused at `/oauth/authorize` until it is
+connected again under the new one. Setting `MCP_CLIENT_ID` also turns on client registration at
+`/oauth/register` and `/oauth/clients`, which hand that id to MCP clients. The MCP server does not
+start with an id that `AS_CLIENTS` does not register. See
+[Connect MCP clients](#connect-mcp-clients-claude-desktop--claude-code).
+
+`auth_time` is the provider's statement about its own sign-in. When the provider hands the person
+on to another one (a social or enterprise connection in Auth0, for example), it can state the time
+of that exchange even if the other provider did not ask the person for anything. Auth0
+[documents this](https://auth0.com/docs/authenticate/login/max-age-reauthentication) and cannot
+force the other provider to prompt.
+
+A sign-in finishes only in the browser that started it. `/oauth/oidc/login` sets a cookie for that
+one sign-in (`__Host-temper_oidc_…`, `Secure`, `HttpOnly`, `SameSite=Lax`, ten minutes) and
+`/oauth/oidc/callback` answers `400`, with a page saying so, to a browser that does not send it
+back. The sign-in stays open in the browser that did start it. Sign-ins in several tabs do not
+disturb each other. The web UI's proxy carries this cookie both ways. If you put a proxy of your own
+in front of the instance, let it pass `Set-Cookie` from the first route and `Cookie` to the second.
+`AS_ISSUER` must be `https`, since browsers discard a `Secure` cookie set over `http`. The one
+exception is an `http` loopback address, for local development, where the cookie is neither `Secure`
+nor `__Host-`.
 
 The AS discovers the provider's endpoints and keys from `<issuer>/.well-known/openid-configuration`,
 and refuses a discovery document that names another issuer. It accepts an `id_token` only with an
 asymmetric signature by a key from that JWKS, `iss` equal to the connector's issuer, `aud`
 containing the client id (and `azp` equal to it when `aud` names several audiences or `azp` is
 present), an unexpired `exp`, an `iat` no older than a pending flow (ten minutes), and the nonce it
-sent. Each time check allows sixty seconds of clock skew. The `id_token`'s `sub`
+sent. Each time check, `auth_time`'s included, allows sixty seconds of clock skew. The `id_token`'s `sub`
 becomes the token `sub` unchanged, so a person who already signs in through this provider resolves
 to the same profile. Because subjects resolve under `AUTH_PROVIDER_NAME`, the provider must issue
 them from the namespace that name already holds: a provider whose subjects could equal another
@@ -426,18 +510,64 @@ address. An unverified one never does, and the sign-in gets a new profile. A sub
 already linked resolves to its profile either way. A stored link is marked verified only by a
 verified sign-in, and invitation redemption reads that mark: a member whose sign-ins never count as
 verified cannot redeem an email invitation. Removing a prefix takes effect at each person's next
-sign-in (a refresh keeps the claims its chain was minted with). A link already marked verified
-stays marked: removing a prefix does not revoke it.
+sign-in. A link already marked verified stays marked: removing a prefix does not revoke it.
 
-Both OIDC routes answer `503` while `AS_OIDC_CLIENT_SECRET` is unset, or while
-`AUTH_PROVIDER_NAME` is unset or differs from the connector's provider tag. A rejected `id_token`
-answers `400` and issues no code. A deployment whose database holds an active connector but whose
-environment holds no upstream secret, such as a preview on a copy of production's database,
-answers `503` at sign-in rather than falling back to SAML.
+Only a sign-in speaks for an address. The token a refresh returns carries the `email` the person
+signed in with and no `email_verified`, so it never changes a stored address, never marks one
+verified or unverified, and never joins a subject to a profile by address. This holds for SAML
+sign-ins too, and for sessions that began before an upgrade to a release that does this. The access
+token of a sign-in with a verified address speaks for that address until it expires, so a long
+access-token lifetime (`AS_ACCESS_TTL_SECONDS`, `AS_CLIENT_LIFETIMES`) is also how long an earlier
+address can still be written back after a sign-in elsewhere with a newer one.
+
+A sign-in that fails issues no code. The app that started it is told at its registered redirect
+address, with an OAuth error, so a CLI or an MCP client does not wait for its own timeout:
+
+| What happened | `error` |
+|---|---|
+| The provider refused the person, the person cancelled there, or its `id_token` was not accepted | `access_denied` |
+| The provider timed out or failed, or refused this server's own registration | `temporarily_unavailable` |
+| `AS_OIDC_CLIENT_SECRET` is unset, or `AUTH_PROVIDER_NAME` is unset, has surrounding whitespace or differs from the connector's provider tag | `temporarily_unavailable` |
+
+When the app cannot be told (the sign-in is unknown or has expired, the browser is not the one that
+started it, or `AS_CLIENTS` does not register the address for that client), the person gets a short
+page instead: `400`, or `503` for the causes in the last two rows. If `AS_CLIENTS` registers exactly
+one address ending in `/auth/callback`, other than the shared MCP client's, the page links to that
+website's sign-in. The provider's own error text is never shown. The reason is in the server's log.
+
+A deployment whose database holds an active connector but whose environment holds no upstream
+secret, such as a preview on a copy of production's database, reports sign-in as unavailable rather
+than falling back to SAML.
 
 ## Environment variables
 
 ### Authorization Server (temper-cloud / the API deployment)
+
+Whitespace around a value, such as a pasted trailing newline, is ignored, and a value that is only
+whitespace counts as unset. `temper-api` reads the variables it shares with the authorization server
+the same way, except `AUTH_PROVIDER_NAME`: it takes that one exactly as written, because account links
+are stored under it. Set it with no surrounding whitespace: the authorization server serves no
+[OpenID Connect sign-in](#sign-in-through-an-openid-connect-upstream) while it has any, and its log
+names the setting.
+
+On an instance that has been running with a padded name, existing account links are stored under the
+padded form, and stop matching once the padding is removed. The next request each person makes is then
+treated as a new subject's. With the token of a sign-in whose email is verified, it joins a profile
+that already holds that address as verified, if there is one. Otherwise (a refreshed token, an
+unverified email, or no such profile) it gets a new profile, and later sign-ins stay on that one. A
+new profile has no access until an administrator approves it, and an administrator who lands on one
+has lost admin access. So make sure one administrator keeps theirs, in this order:
+
+1. Before the change, have them run `temper profile auth-links` and check that their address is listed
+   with `email_verified` true. Check too that their next sign-in will count as verified for that same
+   address. A SAML sign-in does. Through an OpenID Connect upstream, the provider must send
+   `email_verified: true`, and their `auth_provider_user_id` must start with one of the connector's
+   verified-email prefixes (`temper admin oidc list`). If it will not, choose another administrator, or
+   leave the padding in place for now.
+2. Have them sign out of every client they use: the CLI, the website, the desktop app and any MCP
+   connector. A client left signed in can send a refreshed token first.
+3. Remove the padding and redeploy.
+4. Have them sign in again and check that they still have admin access before anyone else is asked to.
 
 Generate an Ed25519 signing key:
 
@@ -460,8 +590,8 @@ openssl genpkey -algorithm ed25519 -out as_signing_key.pem
 | `AS_POST_LOGOUT_REDIRECTS` | *(JSON, optional)* | Addresses each client may be sent back to after sign-out: `{"<client_id>": ["https://<app-url>"]}`, keys being `AS_CLIENTS` client ids. Matched exactly; each address must be `https` (or `http` on a loopback host) with no fragment. Kept apart from `AS_CLIENTS` so a sign-out landing page never becomes an address an authorization code can be sent to. Unset, or a value refused as a whole for any of those reasons (logged as an error naming the variable), means sign-out ends on the AS's own signed-out page instead of redirecting. See [Signing out](#signing-out). |
 | `AS_SAML_ASSERTION_MAX_SECONDS` | `3600` (default, 1h) | **The widest assertion validity window your IdP issues** — read it off the IdP, not off Temper. It is the floor below which a consumed assertion is never forgotten, so the retention sweep cannot delete a replay row that could still be replayed. Too large costs a little storage; too small re-opens replay. A value that is present but not a usable number of seconds **fails the sweep rather than substituting the default** — rows stay on disk until you fix it; unset or blank uses the default. **Read by `temper-api`, not by the AS** — if you run the two as separate processes, set it on `temper-api`. See [What is kept, and for how long](#what-is-kept-and-for-how-long). |
 | `AS_REFRESH_REPLAY_GRACE_SECONDS` | `10` (default) | How soon after a rotation a client may present the spent refresh token again and be treated as a retry rather than a thief. Later than this and the whole chain is ended. `0` ends the chain on any replay; the widest value honoured is `3600`. See [Watch for replayed refresh tokens](#watch-for-replayed-refresh-tokens). |
-| `AS_OIDC_CLIENT_SECRET` | *(the upstream client secret)* | Only with an [OpenID Connect upstream](#sign-in-through-an-openid-connect-upstream). The client secret of the application registered with the provider. Keep secret; never stored in the database. |
 | `AS_DCR_CONNECT_ENABLED` | unset (default: closed) | Whether `/oauth/clients` registers **Connect-class** clients: confidential `client_credentials` clients that receive a `conn_` client id and a secret. Unset, the registration is refused with `400 invalid_client_metadata` and nothing is stored, and a `conn_` client that already exists cannot mint at `/oauth/token` (`401 invalid_client`). `true` or `1` turns both on; `false`, `0` or any other value keeps them off, and an unrecognized value is logged as an error. MCP clients' registration does not read it. |
+| `AS_OIDC_CLIENT_SECRET` | *(the upstream client secret)* | Only with an [OpenID Connect upstream](#sign-in-through-an-openid-connect-upstream). The client secret of the application registered with the provider. Keep secret; never stored in the database. |
 
 `AS_CLIENTS` registers the exact redirect URIs each client may use (exact string match — this
 is the control that prevents authorization-code exfiltration):
@@ -533,8 +663,8 @@ provisioning occurs (authentication still works).
 | Variable | Where | Purpose |
 | --- | --- | --- |
 | `INTERNAL_RECONCILE_SECRET` | AS + API (shared) | Shared secret gating the internal reconcile call. Same value on both. Unset ⇒ reconcile disabled, no group provisioning. |
-| `INTERNAL_RECONCILE_URL` | AS | Full URL of the `temper-api` `/internal/saml/reconcile` endpoint the AS calls before minting (e.g. `https://<your-api-origin>/internal/saml/reconcile`). |
-| `INTERNAL_RESOLVE_URL` | AS | Full URL of the `temper-api` `/internal/principal/resolve` endpoint (e.g. `https://<your-api-origin>/internal/principal/resolve`). Gated by the same `INTERNAL_RECONCILE_SECRET`. The AS calls it to learn which profile a login belongs to, so an administrator's revoke or deactivation can end that principal's refresh chains. Unset ⇒ chains are minted without an owner and are bounded by `AS_REFRESH_CHAIN_MAX_SECONDS` alone, and the health check reports the `principal_resolve` channel as `sustained` (`config_missing`) until it is set. Its path must end with `/internal/principal/resolve` (a prefix a proxy strips is fine): any other path is refused before the call and reported the same way. `INTERNAL_RECONCILE_URL` has the same rule for `/internal/saml/reconcile`. |
+| `INTERNAL_RECONCILE_URL` | AS | Full URL of the `temper-api` `/internal/saml/reconcile` endpoint the AS calls before minting (e.g. `https://<your-api-origin>/internal/saml/reconcile`). Use the API's own origin: the UI does not forward `/internal`, so with the UI at the public address, that address answers `404`. |
+| `INTERNAL_RESOLVE_URL` | AS | Full URL of the `temper-api` `/internal/principal/resolve` endpoint (e.g. `https://<your-api-origin>/internal/principal/resolve`), on the API's own origin as above. Gated by the same `INTERNAL_RECONCILE_SECRET`. The AS calls it to learn which profile a login belongs to, so an administrator's revoke or deactivation can end that principal's refresh chains. Unset ⇒ chains are minted without an owner and are bounded by `AS_REFRESH_CHAIN_MAX_SECONDS` alone, and the health check reports the `principal_resolve` channel as `sustained` (`config_missing`) until it is set. Its path must end with `/internal/principal/resolve` (a prefix a proxy strips is fine): any other path is refused before the call and reported the same way. `INTERNAL_RECONCILE_URL` has the same rule for `/internal/saml/reconcile`. |
 
 ### Slack account link (optional)
 
@@ -551,7 +681,8 @@ before temper sees the request.
 | --- | --- | --- |
 | `SLACK_LINK_CLIENT_ID` | API | The `client_id` the link flow authorizes as. Must be present in `AS_CLIENTS`, with `<PUBLIC_BASE_URL>/api/auth/slack/callback` among its redirect URIs. |
 | `SLACK_LINK_SECRET` | API + mention agent (shared) | Shared secret gating the agent's `/internal/slack/link-state` call. Same value on both. Unset ⇒ link endpoint disabled. |
-| `PUBLIC_BASE_URL` | API | This instance's public origin (e.g. `https://<instance>`). The callback `redirect_uri` is derived from it. |
+| `PUBLIC_BASE_URL` | API | This instance's public origin (e.g. `https://<instance>`). The callback `redirect_uri` is derived from it, and the page where a person confirms the link is accepted only from this origin, so it must be the one browsers use. |
+| `SLACK_VAULT_RETIRE_REVOKE_URLS` | API | Optional. Comma-separated revocation endpoints `temper admin slack retire-vault` may send stored refresh tokens to, matched exactly. Unset, or with any malformed entry, that command is refused. See [Slack mentions](./slack-mentions.md). |
 
 ## Configure the CLI
 
@@ -644,8 +775,8 @@ What sign-out ends, and what it does not:
 - **Access tokens already issued stay valid until they expire** (`AS_ACCESS_TTL_SECONDS`, 15
   minutes by default). Sign-out ends the chain that would renew them; it does not recall them.
   A refresh already in flight when the chain ends (another open tab, say) can still return one
-  access token, and the browser that made it can stay signed in until that token expires; nothing
-  can renew it.
+  access token, which nothing can renew. The UI does not use it: the browser remembers which
+  sign-in it signed out of.
 
 ## Connect MCP clients (Claude Desktop / Claude Code)
 

@@ -134,8 +134,8 @@ async fn the_wide_arm_says_what_it_drew_from(pool: PgPool) {
 
     assert_eq!(
         wide_draw(&app, &token, json!({})).await,
-        json!({ "kind": "nearest", "chunks": 100 }),
-        "an unscoped read draws the nearest chunks first"
+        json!({ "kind": "nearest", "chunks": 400 }),
+        "an unscoped read ranks from the nearest chunks"
     );
     assert_eq!(
         wide_draw(&app, &token, json!({ "bound_ids": [] })).await,

@@ -21,7 +21,9 @@ hint?: string | null,
 truncated: boolean, };
 
 /**
- * One hit from the **exact** arm: you could quote the words.
+ * One hit from the **exact** arm. It carries nothing under a leading minus, and every quoted phrase.
+ * When no phrase is quoted it carries at least one plain word, if the query has any. With `OR`, that
+ * holds for at least one side.
  *
  * Ordered by `fts_norm` and carrying no other quantity. A second number here would be something to
  * rank it against, which is the category error this whole shape exists to make unrepresentable.
@@ -33,7 +35,9 @@ export type ExactHit = {
  */
 resource: ResourceView, 
 /**
- * `ts_rank` flag 33 — `rank/(rank+1)` normalization plus log-length division — in `[0,1)`.
+ * How well the resource matches the words, in `[0,1)`: each word's `ts_rank`, weighted by how
+ * few of the resources this search matched carry that word. Comparable only within one answer,
+ * because the weights change with the caller, the scope and the other words asked for.
  */
 fts_norm: number, };
 
@@ -132,10 +136,14 @@ draw?: WideDraw | null, };
  * What the wide arm ranked its answer from.
  *
  * A scoped read (a context, a cogmap, or a resource bound) scores every resource the scope admits,
- * so an answer with nothing after it is the whole answer. An unscoped read first draws the nearest
- * chunks across the corpus and only then applies visibility and doc type, so its answer is bounded
- * by that draw however short the page is — and unscoped similarity has no membership threshold
- * that could make it whole.
+ * so an answer with nothing after it is the whole answer. An unscoped read ranks the resources that
+ * own the chunks nearest the query among those the caller can see, and more of them when that is
+ * cheap or the page needs it. The response does not say how far it went, so do not read an unscoped
+ * answer as the whole one.
+ *
+ * Deep pages of an unscoped read may repeat or skip results. A later page that the first draw cannot
+ * fill is ranked from a wider one, and a resource the wider draw adds can rank above ones already
+ * returned. A scoped read pages without either.
  */
 export type WideDraw = { "kind": "exhaustive" } | { "kind": "nearest", chunks: number, };
 
@@ -149,7 +157,9 @@ export type WideHit = {
  */
 resource: ResourceView, 
 /**
- * The pgvector cosine DISTANCE (span `[0,2]`) rescaled as `1 - d/2`, landing in `[0,1]`.
+ * The pgvector cosine DISTANCE (span `[0,2]`) of the resource's nearest chunk, rescaled as
+ * `1 - d/2` less what the best of its many chunks gains by chance, landing in `[0,1]`. A
+ * resource of one chunk scores exactly `1 - d/2`.
  *
  * **Not the same quantity as `wayfind_region_scores.query_cos`**, which rescales the identical
  * operator as `1 - d` and therefore spans `[-1,1]`. Two rescales of one distance; neither

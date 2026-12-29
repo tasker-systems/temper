@@ -1,0 +1,27 @@
+title    = "A padded AUTH_PROVIDER_NAME, an unset or unregistered MCP_CLIENT_ID and a control character in a rendered setting are refused or logged, and temper auth login shows a callback error as bounded plain text"
+pr       = "self"
+classes  = ["additive", "behavioral"]
+surfaces = ["http", "cli-stdout", "clients"]
+status   = "signal-only"
+body = '''
+What changed:
+
+- The authorization server serves no OIDC sign-in while `AUTH_PROVIDER_NAME` has surrounding
+  whitespace. The app is answered `temporarily_unavailable` and the log names the setting, not its
+  value. The API is unchanged: it starts, and reads the value as written, as its stored links do.
+- While `MCP_CLIENT_ID` is unset, or is not a key in `AS_CLIENTS`, every OIDC sign-in whose `redirect_uri` is not an `http` loopback
+  address requires a fresh sign-in at the provider (`prompt=login`, `max_age=0` and a checked
+  `auth_time`), and each server instance logs one error naming the setting. With a registered id,
+  nothing changes.
+- `temper admin oidc render-env` refuses any value, in any project, that contains a control
+  character, inside a JSON setting's strings too, and names the setting.
+- `temper auth login` shows the `error` and `error_description` of a failed sign-in without control
+  characters or invisible and bidirectional format characters, and at most 128 and 512 characters of them.
+
+Who observes: operators of an instance with an active OIDC connector and one of those settings
+padded, missing or unregistered, whose people are refused or prompted at each website, CLI, desktop
+and Slack-link sign-in;
+operators who run the renderer; and people whose `temper auth login` fails. SAML sign-ins are
+unchanged.
+Release relevance: signal-only.
+'''
