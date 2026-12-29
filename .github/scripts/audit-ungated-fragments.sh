@@ -366,6 +366,14 @@ PREFIX='__temper_ungated_'
 #     COALESCE(..., false). No score counts other resources.
 #   EMITTER: unchanged.
 #   RESIDUE: unchanged and accepted.
+#
+# REVIEWED 2026-12-29 (migration 20261229000070: the exact arm checks its anchor once per search). The
+# SQL-file set grows by one; the function-NAME set and the Rust half do not move.
+#   VERDICT: unchanged. `p_visible_ids` is still the only resource gate. The anchor guard is the same
+#     call with the same COALESCE(..., false), read through a subquery that names no column, so a NULL
+#     or unreadable anchor still admits nothing.
+#   EMITTER: unchanged.
+#   RESIDUE: unchanged and accepted.
 read -r -d '' SQL_BASELINE <<'EOF' || true
 __temper_ungated_artifact_ask_counts
 __temper_ungated_artifact_ask_population
@@ -768,6 +776,8 @@ sql_relations_current() {
 #   byte-identical signature. The review is the SQL_BASELINE entry of the same date.
 # Reviewed 2026-12-29, migration 20261229000060: it REDEFINES `__temper_ungated_find_exact` at a
 #   byte-identical signature. The review is the SQL_BASELINE entry of the same date.
+# Reviewed 2026-12-29, migration 20261229000070: it REDEFINES `__temper_ungated_find_exact` at a
+#   byte-identical signature. The review is the SQL_BASELINE entry of the same date.
 read -r -d '' SQL_FILES_BASELINE <<'EOF' || true
 20260808000030_composable_find_family.sql
 20260810000010_anchor_readability_both_kinds.sql
@@ -797,6 +807,7 @@ read -r -d '' SQL_FILES_BASELINE <<'EOF' || true
 20261228000020_wide_search_skips_a_draw_that_cannot_fill_the_page.sql
 20261229000040_exact_search_matches_any_word.sql
 20261229000060_search_arms_rank_as_before.sql
+20261229000070_exact_search_checks_the_context_once.sql
 EOF
 
 # ── THE RELATION WATCH — derived from what the cores READ, not what names them ──
