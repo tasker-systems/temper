@@ -16,7 +16,8 @@ What changed:
   absolute URL on `AS_ISSUER`, the origin the callback is on.
 - The web UI's proxy forwards these cookies, and no others, to `/oauth/oidc/callback`. Every other
   proxied request still carries no cookie.
-- For the logins sent `prompt=login` (the shared MCP client id on a non-loopback redirect), the
+- For the logins sent `prompt=login` (the shared MCP client id on a non-loopback redirect, or, while
+  `MCP_CLIENT_ID` names no registered client, those that entry `sign-in-settings-refused-or-made-obvious` names), the
   `id_token` must carry an `auth_time` no earlier than the moment the browser was sent to the
   provider, within sixty seconds of clock skew. An absent, earlier or future `auth_time` is
   refused (`access_denied` to the client) and binds no code.
@@ -25,7 +26,7 @@ Who observes: people signing in to an instance with an active OIDC connector. A 
 while the instance is upgraded has no cookie and has to be started again. An operator whose own proxy
 fronts the instance must let it pass the cookie on those two routes, and one whose provider returns
 no `auth_time` for `max_age` cannot authorize remote MCP connectors. CLI, desktop, UI, Slack-link and
-loopback MCP logins are asked nothing of `auth_time`. SAML sign-ins and instances fronted by an
+loopback MCP logins are asked nothing of `auth_time` while `MCP_CLIENT_ID` names a registered client. SAML sign-ins and instances fronted by an
 external identity provider are unchanged.
 Release relevance: signal-only (the OIDC sign-in is itself unreleased).
 '''
