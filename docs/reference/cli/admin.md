@@ -672,7 +672,7 @@ Options:
           
 
       --api-origin <API_ORIGIN>
-          API origin the AS calls for reconcile (defaults to --instance-url)
+          The API's own origin, which the AS calls for reconcile and principal resolve. Give it whenever the website answers at --instance-url, because the website does not forward those calls (defaults to --instance-url)
 
       --embed-threads <N>
           ONNX intra-op threads for embedding. `0` = let ONNX Runtime decide. Default: this machine's performance-core count (NOT its total core count — efficiency cores measurably slow the batch down). Precedence: --embed-threads → TEMPER_ONNX_INTRA_THREADS → detected → 1
@@ -818,7 +818,7 @@ Commands:
   list        List the OIDC sign-in connectors. At most one is active
   set         Create or replace a connector. Every value is written as given. The upstream client secret is not an argument: it is set in the deployment's environment
   remove      Remove a connector
-  render-env  Print every non-secret setting for an instance on temper's own authorization server with an OpenID Connect upstream, derived from one base URL: the API, UI and steward projects and the connector row. Secrets are listed by name only. Refuses, naming the setting, a set the deployment would refuse. Needs no sign-in and changes nothing. Prints `NAME=value` text whatever `--format` says
+  render-env  Print every non-secret setting for an instance on temper's own authorization server with an OpenID Connect upstream, derived from one base URL and the API's own origin: the connector row, to be written before the API is promoted, then the API, UI and steward projects. Secrets are listed by name only. Refuses, naming the setting, a set the deployment would refuse. Needs no sign-in and changes nothing. Prints `NAME=value` text whatever `--format` says
   help        Print this message or the help of the given subcommand(s)
 
 Options:
@@ -898,27 +898,29 @@ Options:
 #### `temper admin oidc render-env`
 
 ```text
-Print every non-secret setting for an instance on temper's own authorization server with an OpenID Connect upstream, derived from one base URL: the API, UI and steward projects and the connector row. Secrets are listed by name only. Refuses, naming the setting, a set the deployment would refuse. Needs no sign-in and changes nothing. Prints `NAME=value` text whatever `--format` says
+Print every non-secret setting for an instance on temper's own authorization server with an OpenID Connect upstream, derived from one base URL and the API's own origin: the connector row, to be written before the API is promoted, then the API, UI and steward projects. Secrets are listed by name only. Refuses, naming the setting, a set the deployment would refuse. Needs no sign-in and changes nothing. Prints `NAME=value` text whatever `--format` says
 
-Usage: temper admin oidc render-env [OPTIONS] --base-url <BASE_URL> --cli-client-id <CLI_CLIENT_ID> --ui-client-id <UI_CLIENT_ID> --mcp-client-id <MCP_CLIENT_ID> --connector-key <CONNECTOR_KEY> --upstream-issuer <UPSTREAM_ISSUER> --upstream-client-id <UPSTREAM_CLIENT_ID>
+Usage: temper admin oidc render-env [OPTIONS] --base-url <BASE_URL> --api-origin <API_ORIGIN> --cli-client-id <CLI_CLIENT_ID> --ui-client-id <UI_CLIENT_ID> --mcp-client-id <MCP_CLIENT_ID> --connector-key <CONNECTOR_KEY> --upstream-issuer <UPSTREAM_ISSUER> --upstream-client-id <UPSTREAM_CLIENT_ID>
 
 Options:
       --base-url <BASE_URL>
           The instance's issuer, exactly as its tokens will carry `iss` (a trailing slash is kept)
       --vault <VAULT>
           Path to vault (overrides TEMPER_VAULT and auto-detection)
-      --app-url <APP_URL>
-          The UI's origin, when it is not the base URL (no trailing slash)
+      --api-origin <API_ORIGIN>
+          The API's own origin, which INTERNAL_RESOLVE_URL is built on. When the website answers at the base URL this is a different host: the value of the website's API_BASE_URL
       --format <FORMAT>
           Output format: json | toon (default: toon on a TTY, json otherwise). Precedence: --format → TEMPER_FORMAT → cli.format config → TTY default
+      --app-url <APP_URL>
+          The UI's origin, when it is not the base URL (no trailing slash)
       --embed-threads <N>
           ONNX intra-op threads for embedding. `0` = let ONNX Runtime decide. Default: this machine's performance-core count (NOT its total core count — efficiency cores measurably slow the batch down). Precedence: --embed-threads → TEMPER_ONNX_INTRA_THREADS → detected → 1
+      --color <COLOR>
+          Color output: auto | always | never (default: auto). Precedence: --color → TEMPER_COLOR → cli.color config → NO_COLOR → auto
       --provider-name <PROVIDER_NAME>
           AUTH_PROVIDER_NAME, the provider tag every human subject resolves under. The connector's provider tag is set to it
       --cli-client-id <CLI_CLIENT_ID>
           The CLI's hosted client id
-      --color <COLOR>
-          Color output: auto | always | never (default: auto). Precedence: --color → TEMPER_COLOR → cli.color config → NO_COLOR → auto
       --ui-client-id <UI_CLIENT_ID>
           The UI's client id (OIDC_CLIENT_ID)
       --mcp-client-id <MCP_CLIENT_ID>

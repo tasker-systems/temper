@@ -20,6 +20,7 @@
  */
 
 import { loadClientRegistry } from "./clients.js";
+import { optionalEnv } from "./env.js";
 
 /** Validated `AS_POST_LOGOUT_REDIRECTS`, keyed by `client_id`. */
 export type PostLogoutRedirects = Readonly<Record<string, readonly string[]>>;
@@ -101,7 +102,7 @@ export function parsePostLogoutRedirects(
  * `parsePostLogoutRedirects`. `AS_CLIENTS` is read only when this variable is set.
  */
 export function loadPostLogoutRedirects(): PostLogoutRedirects {
-  const raw = process.env.AS_POST_LOGOUT_REDIRECTS;
+  const raw = optionalEnv("AS_POST_LOGOUT_REDIRECTS");
   if (!raw) {
     return {};
   }

@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import type { NeonClient } from "../db.js";
 import { logger } from "../logger.js";
 import { isLoopback } from "../oauth/clients.js";
-import { issuerUrl } from "../oauth/env.js";
+import { issuerUrl, optionalEnv } from "../oauth/env.js";
 import { bindCodeToFlow, CODE_TTL_SECONDS } from "../oauth/flow.js";
 import { type MintedClaims, newOpaqueToken } from "../oauth/mint.js";
 import {
@@ -55,7 +55,7 @@ export function callbackUrl(): string {
  * included, may use the provider's open session.
  */
 export function upstreamPrompt(flow: StampedFlow): "login" | undefined {
-  const mcpClientId = process.env.MCP_CLIENT_ID;
+  const mcpClientId = optionalEnv("MCP_CLIENT_ID");
   if (!mcpClientId || flow.clientId !== mcpClientId) {
     return undefined;
   }

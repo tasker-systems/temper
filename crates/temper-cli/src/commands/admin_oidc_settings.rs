@@ -34,6 +34,7 @@ fn parse_lifetimes(raw: &[String]) -> Result<Vec<(String, String, u64)>> {
 pub fn config_from_args(args: AdminOidcRenderEnvArgs) -> Result<OidcSettingsConfig> {
     Ok(OidcSettingsConfig {
         base_url: args.base_url,
+        api_origin: args.api_origin,
         app_url: args.app_url,
         provider_name: args.provider_name,
         cli_client_id: args.cli_client_id,
@@ -73,8 +74,9 @@ pub fn render_env(args: AdminOidcRenderEnvArgs) -> Result<()> {
         .map_err(|refused| TemperError::Config(format!("refused: {refused}")))?;
     print!("{text}");
     output::hint(
-        "Set each value in the project named above it, and each secret straight into that \
-         project's environment. Run the connector command once the API is deployed.",
+        "Run the connector command first, before the API is promoted with these settings. Set \
+         each value in the project named above it, and each secret straight into that project's \
+         environment.",
     );
     Ok(())
 }
@@ -82,6 +84,33 @@ pub fn render_env(args: AdminOidcRenderEnvArgs) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clap::Parser as _;
+
+    #[test]
+    fn the_api_origin_is_required_and_never_assumed_from_the_base_url() {
+        let args = [
+            "temper",
+            "admin",
+            "oidc",
+            "render-env",
+            "--base-url=https://temper.example.org/",
+            "--cli-client-id=cli",
+            "--ui-client-id=ui",
+            "--mcp-client-id=mcp",
+            "--connector-key=idp",
+            "--upstream-issuer=https://idp.example.com/",
+            "--upstream-client-id=upstream",
+        ];
+        let Err(refused) = crate::cli::Cli::try_parse_from(args) else {
+            panic!("a run without --api-origin must be refused");
+        };
+        assert!(refused.to_string().contains("--api-origin"), "{refused}");
+
+        let given = args
+            .into_iter()
+            .chain(["--api-origin=https://api.temper.example.org"]);
+        assert!(crate::cli::Cli::try_parse_from(given).is_ok());
+    }
 
     #[test]
     fn lifetimes_parse_as_client_field_and_seconds() {
