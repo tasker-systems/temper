@@ -192,6 +192,17 @@ pub async fn login(config: &OAuthConfig, store: &dyn auth::TokenStore) -> Result
     Ok(stored)
 }
 
+/// The most of a callback's `error` and `error_description` that is shown. The callback relay
+/// (`packages/temper-cloud/src/cli-callback.ts`) passes on no more than these either.
+const MAX_ERROR_CHARS: usize = 128;
+const MAX_DESCRIPTION_CHARS: usize = 512;
+
+/// Callback text as it may be shown in a terminal: without control characters, and at most `max`
+/// characters. Any page the browser opens can call the callback server, so its text is untrusted.
+fn displayable(text: &str, max: usize) -> String {
+    text.chars().filter(|c| !c.is_control()).take(max).collect()
+}
+
 /// Parsed outcome of an OAuth2 callback request's query string.
 enum CallbackOutcome {
     /// Authorization code present — login can proceed.
@@ -238,6 +249,8 @@ async fn wait_for_code(listener: &TcpListener) -> Result<String> {
 
         match extract_oauth_code(path)? {
             CallbackOutcome::Error { error, description } => {
+                let error = displayable(&error, MAX_ERROR_CHARS);
+                let description = displayable(&description, MAX_DESCRIPTION_CHARS);
                 let html = crate::login_page::failure(&error, &description);
                 write_html_response(&mut stream, &html).await;
                 return Err(ClientError::Other(format!(
@@ -428,6 +441,48 @@ mod tests {
             endpoints.token_url,
             "https://configured.example/oauth/token"
         );
+    }
+
+    /// The error `wait_for_code` returns for one callback request with this query string.
+    async fn callback_error(query: &str) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let request = format!("GET /?{query} HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        let browser = async {
+            let mut stream = TcpStream::connect(addr).await.expect("connect");
+            stream.write_all(request.as_bytes()).await.expect("send");
+            let mut page = String::new();
+            stream.read_to_string(&mut page).await.expect("page");
+        };
+        let (result, ()) = tokio::join!(wait_for_code(&listener), browser);
+        result
+            .expect_err("an error callback ends the login")
+            .to_string()
+    }
+
+    #[tokio::test]
+    async fn a_callback_error_is_shown_without_control_characters() {
+        let shown = callback_error(
+            "error=access%1B%5B2J_denied%07&error_description=caf%C3%A9%0D%0A%C2%9B31mclosed%7F",
+        )
+        .await;
+        assert!(!shown.contains(char::is_control), "{shown:?}");
+        assert!(
+            shown.ends_with("OAuth error: access[2J_denied — café31mclosed"),
+            "{shown:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_callback_error_is_shown_at_a_bounded_length() {
+        let shown = callback_error(&format!(
+            "error={}&error_description={}",
+            "e".repeat(3000),
+            "%C3%A9".repeat(800)
+        ))
+        .await;
+        assert_eq!(shown.matches('é').count(), MAX_DESCRIPTION_CHARS);
+        assert!(shown.contains(&format!(": {} — ", "e".repeat(MAX_ERROR_CHARS))));
     }
 
     #[test]

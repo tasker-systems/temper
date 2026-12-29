@@ -375,7 +375,8 @@ Browser ──▶ /oauth/authorize ──▶ /oauth/oidc/login ──(PKCE + non
    processes as the other `AS_*` variables. Scope it to production: a preview deployment needs no
    upstream secret. The secret is never stored in the database.
 3. Set `AUTH_PROVIDER_NAME` where the authorization server runs as well as on `temper-api`, to
-   the same value. The AS compares the connector's provider tag with it before serving a sign-in.
+   the same value, with no surrounding whitespace. The AS compares the connector's provider tag
+   with it before serving a sign-in, and serves none while the value is padded.
 4. Set the connector through the operator door. `--issuer` is the provider's issuer exactly as its
    `id_token`s carry `iss`, trailing slash included. `--provider-tag` must equal
    `AUTH_PROVIDER_NAME`, the name subjects resolve under:
@@ -450,8 +451,14 @@ an `auth_time` no earlier than the moment the AS sent the browser to the provide
 earlier, or absent, is refused. The provider therefore has to return `auth_time` when `max_age` is
 requested, as OpenID Connect requires. Every other login, the MCP client on a loopback redirect
 included, is sent neither parameter and may use the provider's open session. Keep `MCP_CLIENT_ID`
-distinct from every other client's id: only that id requires a fresh sign-in, and with it unset no
-login does.
+distinct from every other client's id: only that id requires a fresh sign-in.
+
+While `MCP_CLIENT_ID` is unset, the AS cannot tell a remote connector from any other client, so
+every login whose redirect is not an `http` loopback address requires a fresh sign-in. You then see
+people prompted at the provider every time they sign in to the website, and in the CLI and the Slack
+link too, whose callbacks are `https` addresses. Each sign-in logs an error that names
+`MCP_CLIENT_ID`. If the provider does not return `auth_time`, those sign-ins are refused with
+`access_denied`. Set `MCP_CLIENT_ID` to end this.
 
 `auth_time` is the provider's statement about its own sign-in. When the provider hands the person
 on to another one (a social or enterprise connection in Auth0, for example), it can state the time
@@ -511,7 +518,7 @@ address, with an OAuth error, so a CLI or an MCP client does not wait for its ow
 |---|---|
 | The provider refused the person, the person cancelled there, or its `id_token` was not accepted | `access_denied` |
 | The provider timed out or failed, or refused this server's own registration | `temporarily_unavailable` |
-| `AS_OIDC_CLIENT_SECRET` is unset, or `AUTH_PROVIDER_NAME` is unset or differs from the connector's provider tag | `temporarily_unavailable` |
+| `AS_OIDC_CLIENT_SECRET` is unset, or `AUTH_PROVIDER_NAME` is unset, has surrounding whitespace or differs from the connector's provider tag | `temporarily_unavailable` |
 
 When the app cannot be told (the sign-in is unknown or has expired, the browser is not the one that
 started it, or `AS_CLIENTS` does not register the address for that client), the person gets a short
@@ -530,7 +537,10 @@ than falling back to SAML.
 Whitespace around a value, such as a pasted trailing newline, is ignored, and a value that is only
 whitespace counts as unset. `temper-api` reads the variables it shares with the authorization server
 the same way, except `AUTH_PROVIDER_NAME`: it takes that one exactly as written, because account links
-are stored under it. Set it with no surrounding whitespace.
+are stored under it. Set it with no surrounding whitespace: the authorization server serves no
+[OpenID Connect sign-in](#sign-in-through-an-openid-connect-upstream) while it has any, and its log
+names the setting. On an instance that has been running with a padded name, existing account links
+are stored under the padded form, and stop matching once the padding is removed.
 
 Generate an Ed25519 signing key:
 

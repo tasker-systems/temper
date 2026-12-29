@@ -79,7 +79,7 @@ describe("optionalEnv and requireEnv", () => {
 
 /**
  * Each value below is one the Rust surfaces also read, or one sent to another party, so the padded
- * form must behave exactly as the bare one.
+ * form must behave exactly as the bare one, or be refused where the API reads it as written.
  */
 describe("a value set with a trailing newline", () => {
   afterEach(() => {
@@ -135,10 +135,31 @@ describe("a value set with a trailing newline", () => {
     });
   });
 
+  it("refuses the connector when AUTH_PROVIDER_NAME is padded, naming the setting and not its value", async () => {
+    const { servableConnector } = await import("../../src/oidc/connector.js");
+    const connector = {
+      connector_key: "idp",
+      issuer: "https://idp.example.com/",
+      client_id: "upstream",
+      provider_tag: "example_idp",
+      verified_email_sub_prefixes: [],
+    };
+    vi.stubEnv("AS_OIDC_CLIENT_SECRET", "upstream-secret");
+    for (const padded of ["example_idp\n", " example_idp", " \n"]) {
+      vi.stubEnv("AUTH_PROVIDER_NAME", padded);
+      expect(servableConnector(connector)).toEqual({
+        refused: "AUTH_PROVIDER_NAME has surrounding whitespace",
+      });
+    }
+  });
+
   it("recognizes the shared MCP client id", async () => {
     const { upstreamPrompt } = await import("../../src/oidc/endpoints.js");
     vi.stubEnv("MCP_CLIENT_ID", "mcp-1\n");
     const flow = { clientId: "mcp-1", redirectUri: "https://remote.example.com/callback" };
     expect(upstreamPrompt(flow as Parameters<typeof upstreamPrompt>[0])).toBe("login");
+    // Any other client on the same address is told apart, so the setting was read as "mcp-1".
+    const other = { ...flow, clientId: "ui" };
+    expect(upstreamPrompt(other as Parameters<typeof upstreamPrompt>[0])).toBeUndefined();
   });
 });

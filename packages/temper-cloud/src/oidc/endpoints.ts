@@ -47,10 +47,13 @@ export function callbackUrl(): string {
  * `max_age=0`) rather than a session already open in that browser, and the callback refuses an
  * id_token that does not show it. Every other client, the MCP client on a loopback redirect
  * included, may use the provider's open session.
+ *
+ * While `MCP_CLIENT_ID` is unset, a remote connector cannot be told from any other client, so every
+ * redirect that is not an `http` loopback address requires one.
  */
 export function upstreamPrompt(flow: FlowClient): "login" | undefined {
   const mcpClientId = optionalEnv("MCP_CLIENT_ID");
-  if (!mcpClientId || flow.clientId !== mcpClientId) {
+  if (mcpClientId && flow.clientId !== mcpClientId) {
     return undefined;
   }
   let redirect: URL;
@@ -129,6 +132,12 @@ async function login(req: Request, db: NeonClient): Promise<Response> {
   const flow = await stampUpstreamSecrets(db, rs, { nonce, codeVerifier });
   if (!flow) {
     return failSignIn("expired", null);
+  }
+  if (!optionalEnv("MCP_CLIENT_ID")) {
+    logger.error(
+      {},
+      "OIDC login: MCP_CLIENT_ID is not set, so every sign-in whose redirect is not an http loopback address must be a fresh one",
+    );
   }
 
   let discovery: Awaited<ReturnType<typeof discover>>;

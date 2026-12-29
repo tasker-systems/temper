@@ -9,7 +9,8 @@ the flow's `client_id` equals the deployment's `MCP_CLIENT_ID` and its `redirect
 loopback address (`127.0.0.1`, `[::1]` or `localhost` over http), which is a remote MCP connector.
 They ask the provider to have the person sign in rather than reuse a session open in that browser,
 and `/oauth/oidc/callback` checks the answer (entry `oidc-sign-in-bound-to-its-browser`). Every other
-login carries neither.
+login carries neither while `MCP_CLIENT_ID` is set; entry `sign-in-settings-refused-or-made-obvious`
+says what happens while it is not.
 
 Who observes: people authorizing a remote MCP connector against an instance with an active OIDC
 connector, whom the provider is asked to have sign in each time. CLI, desktop, UI, Slack-link and loopback MCP

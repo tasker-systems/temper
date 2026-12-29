@@ -242,6 +242,7 @@ describe("OIDC upstream sign-in", () => {
     jar = new Map();
     vi.stubEnv("AUTH_PROVIDER_NAME", PROVIDER);
     vi.stubEnv("AS_OIDC_CLIENT_SECRET", CLIENT_SECRET);
+    vi.stubEnv("MCP_CLIENT_ID", "mcp-shared");
     // Unset, so the principal resolve fails open without leaving the process.
     vi.stubEnv("INTERNAL_RESOLVE_URL", undefined as unknown as string);
 
@@ -372,6 +373,7 @@ describe("OIDC upstream sign-in", () => {
     it.each([
       ["AUTH_PROVIDER_NAME is unset", { AUTH_PROVIDER_NAME: undefined }],
       ["AUTH_PROVIDER_NAME differs from the provider tag", { AUTH_PROVIDER_NAME: "auth0" }],
+      ["AUTH_PROVIDER_NAME is padded", { AUTH_PROVIDER_NAME: `${PROVIDER}\n` }],
       ["the client secret is unset", { AS_OIDC_CLIENT_SECRET: undefined }],
     ])("refuses to serve the login when %s", async (_why, env) => {
       for (const [k, v] of Object.entries(env)) {
@@ -418,9 +420,18 @@ describe("OIDC upstream sign-in", () => {
       ["the CLI", "temper-cli", CLI_CALLBACK, MCP_ID, false],
       ["the UI", "temper-ui", UI_CALLBACK, MCP_ID, false],
       ["a Slack link", "temper-slack", SLACK_CALLBACK, MCP_ID, false],
-      ["a remote redirect while MCP_CLIENT_ID is unset", MCP_ID, REMOTE_MCP, undefined, false],
+      [
+        "a remote redirect while MCP_CLIENT_ID is unset prompts",
+        MCP_ID,
+        REMOTE_MCP,
+        undefined,
+        true,
+      ],
+      ["the UI while MCP_CLIENT_ID is unset prompts", "temper-ui", UI_CALLBACK, undefined, true],
+      ["the UI while MCP_CLIENT_ID is blank prompts", "temper-ui", UI_CALLBACK, " \n", true],
+      ["a loopback redirect while MCP_CLIENT_ID is unset", MCP_ID, LOOPBACK_MCP, undefined, false],
     ])(
-      "asks the upstream to prompt only for a remote MCP login: %s",
+      "asks the upstream to prompt only for a login that must be fresh: %s",
       async (_why, clientId, redirectUri, mcpEnv, prompts) => {
         vi.stubEnv(
           "AS_CLIENTS",
@@ -437,6 +448,11 @@ describe("OIDC upstream sign-in", () => {
         const { upstream } = await login(relayStateOf(auth));
         expect(upstream.searchParams.getAll("prompt")).toEqual(prompts ? ["login"] : []);
         expect(upstream.searchParams.getAll("max_age")).toEqual(prompts ? ["0"] : []);
+        // The setting is named in one error per login while it has no value, and never otherwise.
+        const named = errorLog.mock.calls.filter((call) =>
+          String(call[1]).includes("MCP_CLIENT_ID"),
+        );
+        expect(named).toHaveLength(mcpEnv?.trim() ? 0 : 1);
       },
     );
   });
@@ -1090,6 +1106,20 @@ describe("OIDC upstream sign-in", () => {
         vi.useFakeTimers({ toFake: ["Date"], now: (start + 300) * 1000 });
         stub.idToken = (n) => signIdToken({ ...goodClaims(n), auth_time: start + 5 });
         expect(outcome(await handleOidcCallback(callback(rs, code), db), REMOTE)).toBe("signed in");
+      });
+
+      it("holds the website to it only while MCP_CLIENT_ID is unset", async () => {
+        const UI = "https://ui.example.test/auth/callback";
+        vi.stubEnv("AS_CLIENTS", JSON.stringify({ ui: [UI] }));
+        const signIn = async (offset: number) => {
+          stub.idToken = (n) => signIdToken({ ...goodClaims(n), auth_time: seconds() + offset });
+          const { rs, code } = await startSignIn(authorizeRequest("ui", UI));
+          return outcome(await handleOidcCallback(callback(rs, code), db), UI);
+        };
+        expect(await signIn(-604_800)).toBe("signed in");
+        vi.stubEnv("MCP_CLIENT_ID", undefined as unknown as string);
+        expect(await signIn(-604_800)).toBe("access_denied");
+        expect(await signIn(0)).toBe("signed in");
       });
 
       it("asks nothing of auth_time for any other client", async () => {

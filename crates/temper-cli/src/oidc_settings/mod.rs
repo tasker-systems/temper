@@ -811,8 +811,8 @@ fn check_api(api: &ProjectSettings) -> Result<BTreeMap<String, Vec<String>>, Set
         ));
     }
     let resolve = exact(api, "INTERNAL_RESOLVE_URL")?;
-    // `is_token`, because a URL parser drops a newline inside the text, which would split the line.
-    let resolve_ok = is_token(resolve)
+    // Whitespace on the text as written, because a URL parser percent-encodes a space in a path.
+    let resolve_ok = !resolve.contains(char::is_whitespace)
         && url::Url::parse(resolve).is_ok_and(|u| {
             is_https_or_loopback(&u)
                 && u.username().is_empty()
@@ -839,12 +839,32 @@ fn check_api(api: &ProjectSettings) -> Result<BTreeMap<String, Vec<String>>, Set
     Ok(clients)
 }
 
+/// Whether a rendered value holds a control character, as text or, when it is JSON, inside one of
+/// its strings, where rendering writes it as an escape. As text a newline would split the
+/// `NAME=value` line; in either form the deployment would read a value nobody meant to give.
+fn holds_control(value: &str) -> bool {
+    fn in_json(value: &serde_json::Value) -> bool {
+        match value {
+            serde_json::Value::String(s) => s.contains(char::is_control),
+            serde_json::Value::Array(items) => items.iter().any(in_json),
+            serde_json::Value::Object(map) => map
+                .iter()
+                .any(|(key, value)| key.contains(char::is_control) || in_json(value)),
+            _ => false,
+        }
+    }
+    value.contains(char::is_control) || serde_json::from_str(value).is_ok_and(|v| in_json(&v))
+}
+
 /// Hold a bundle to every rule the deployment will apply to it, and to the agreements between its
 /// projects. The first refusal is returned, naming its setting.
 pub fn check(bundle: &SettingsBundle) -> Result<(), SettingsRefused> {
     for project in [&bundle.api, &bundle.ui, &bundle.steward] {
         if let Some(s) = project.set.iter().find(|s| SECRET_NAMES.contains(&s.name)) {
             return Err(refuse(s.name, "is a secret and is never rendered"));
+        }
+        if let Some(s) = project.set.iter().find(|s| holds_control(&s.value)) {
+            return Err(refuse(s.name, "contains a control character"));
         }
     }
 
