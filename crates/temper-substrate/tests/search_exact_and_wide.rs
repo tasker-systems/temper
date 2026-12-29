@@ -316,7 +316,7 @@ async fn search_exact_scores_a_term_match_and_omits_a_non_match(pool: sqlx::PgPo
     let (_, score) = rows.iter().find(|(id, _)| *id == hit).unwrap();
     assert!(
         *score > 0.0 && *score < 1.0,
-        "fts_norm is a ts_rank flag-33 quantity in [0,1): got {score}"
+        "fts_norm lies in [0,1): got {score}"
     );
 }
 
@@ -647,23 +647,22 @@ async fn a_resource_whose_chunks_are_not_embedded_yet_is_absent_from_the_wide_ar
 /// A partially embedded resource is scored on its embedded chunks ALONE.
 ///
 /// The second, quieter half of the same flaw. `MIN`/`AVG` skip NULLs but `count(*)` does not, so an
-/// unembedded chunk left in the final aggregate inflates the shrinkage denominator
-/// `1 - 1/sqrt(count(*))` and drags the score toward a mean the chunk never contributed to. That is
+/// unembedded chunk left in the final aggregate inflates the length correction
+/// and lowers the score for a chunk that never had a chance to be nearest. That is
 /// a wrong NUMBER rather than a NULL — no error, no symptom — so a guard placed only on the `ann`
 /// draw would fix the 500 and leave this behind.
 ///
 /// Asserted against the twin that carries the SAME two embedded chunks and nothing else, rather
 /// than against a hardcoded constant: the claim is "the unembedded chunks did not count", which is
 /// an equality between two resources, not a particular float. That also keeps the test honest if
-/// the shrinkage formula is ever retuned.
+/// the correction is ever retuned.
 #[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
 async fn unembedded_chunks_do_not_dilute_a_partially_embedded_resources_score(pool: sqlx::PgPool) {
     bootseed::seed_system(&pool).await.unwrap();
     let (owner, emitter) = system_actor(&pool).await;
     let home = ctx(&pool, owner, "partial-embed").await;
 
-    // Two chunks embedded on orthogonal axes, so MIN and AVG genuinely differ and the shrinkage
-    // term is not multiplied by zero — with MIN == AVG the dilution would be unobservable.
+    // Two chunks embedded on orthogonal axes, so the resource's count is what a wrong read changes.
     let drained = mk_chunked(
         &pool,
         AnchorRef::context(home),
@@ -696,7 +695,7 @@ async fn unembedded_chunks_do_not_dilute_a_partially_embedded_resources_score(po
         d, p,
         "a resource with two embedded chunks and two unembedded ones must score exactly as one \
          with the same two embedded chunks and nothing else; a difference means the unembedded \
-         chunks entered count(*) and diluted the score toward a mean they never contributed to"
+         chunks entered count(*)"
     );
 }
 
@@ -1601,9 +1600,9 @@ async fn an_anchor_scoped_wide_search_reaches_what_an_unscoped_draw_leaves_out(p
 /// Best-of-N is an order statistic, so volume alone buys score that content did not earn. `long` is
 /// *better on its single best chunk* than `short` (distance 0.28 vs 0.30) and overwhelmingly worse
 /// everywhere else (19 chunks at 0.60). Under a plain `1 - MIN/2`, `long` scores 0.860 against
-/// `short`'s 0.850 and wins on volume; under the shrunk statistic `search_wide` carries
-/// (`MIN + (AVG - MIN)·(1 - 1/sqrt(count(*)))`) `long` falls to ≈0.742 while `short` is untouched,
-/// because the correction is exactly 0 at N = 1.
+/// `short`'s 0.850 and wins on volume; `shrunk_best_of_n` takes off what the best of 20 chunks gains
+/// by chance, so `long` falls to ≈0.826 while `short` is untouched, because the correction is exactly
+/// 0 at N = 1.
 ///
 /// Re-homed from `vec_norm_does_not_pay_for_chunk_count`. It also carries the N = 1 identity that
 /// `vector_candidates_best_per_resource_normalized` asserted separately: a single-chunk resource is
@@ -1648,13 +1647,65 @@ async fn vec_norm_does_not_pay_for_chunk_count(pool: sqlx::PgPool) {
     // The N = 1 identity: a single-chunk resource is scored EXACTLY as an unshrunk best-of-N would.
     assert!(
         (s - 0.85).abs() < 1e-4,
-        "at N=1 the shrinkage factor is 0, so vec_norm is still 1 - dist/2 = 0.85; got {s}"
+        "at N=1 the correction is 0, so vec_norm is still 1 - dist/2 = 0.85; got {s}"
     );
     assert!(
         s > l,
         "a resource that is worse on 19 of 20 chunks must not out-score a short one on the strength \
          of its best draw alone: short={s} long={l}"
     );
+}
+
+/// A long resource with one passage that answers well beats a short one that answers less well.
+///
+/// `long` has a chunk at distance 0.20 and 19 about other subjects at 0.90; `short` is one chunk at
+/// 0.30.
+///
+/// **The bite:** pulling the best chunk towards the resource's mean put `long` at ≈0.63, far below
+/// `short`'s 0.85, for covering other subjects as well.
+#[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
+async fn vec_norm_does_not_mark_a_resource_down_for_its_other_subjects(pool: sqlx::PgPool) {
+    bootseed::seed_system(&pool).await.unwrap();
+    let (owner, emitter) = system_actor(&pool).await;
+    let home = ctx(&pool, owner, "subjects").await;
+    let near = |c: f32| vec![Some(at_cos(c))];
+    let short = mk_chunked(
+        &pool,
+        AnchorRef::context(home),
+        owner,
+        emitter,
+        "short",
+        near(0.70),
+    )
+    .await;
+    let mut chunks = near(0.80);
+    chunks.extend(std::iter::repeat_n(Some(at_cos(0.10)), 19));
+    let long = mk_chunked(
+        &pool,
+        AnchorRef::context(home),
+        owner,
+        emitter,
+        "long",
+        chunks,
+    )
+    .await;
+
+    let ids: Vec<Uuid> = wide(&pool, owner, &unit(0), 100, None)
+        .await
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(ids, vec![long, short]);
+}
+
+/// The length correction cannot carry a score out of `[0, 1]`, which the wire promises.
+#[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
+async fn vec_norm_stays_in_the_unit_interval_for_an_opposite_resource(pool: sqlx::PgPool) {
+    let floor: f32 = sqlx::query_scalar("SELECT shrunk_best_of_n(2.0, 2.0, 500)")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(floor, 0.0);
 }
 
 /// The unscoped aggregate is taken over the resource's FULL current embedded chunk set, never over
@@ -1665,8 +1716,7 @@ async fn vec_norm_does_not_pay_for_chunk_count(pool: sqlx::PgPool) {
 /// corrected. Same fixture as above with `p_k = 2`, so the draw admits only `long`'s single best
 /// chunk (0.28) and `short`'s only chunk (0.30); `long`'s 19 poor chunks are cut.
 ///
-/// **The bite:** aggregating over the draw gives `long` n = 1, where the shrinkage factor is 0 AND
-/// `AVG` equals `MIN` identically — the correction is a no-op twice over and `long` keeps its
+/// **The bite:** aggregating over the draw gives `long` n = 1, where the correction is 0, so `long` keeps its
 /// unpenalized 0.86 against `short`'s 0.85. This is the case the `k = 100` witness above cannot see,
 /// because there every chunk is admitted and nothing is ever cut. Re-homed from
 /// `vec_norm_aggregates_over_full_chunk_set_not_the_admitted_slice`.
@@ -1712,19 +1762,18 @@ async fn vec_norm_aggregates_over_the_full_chunk_set_not_the_admitted_slice(pool
 
     assert!(
         s > l,
-        "the shrinkage must be computed over all 20 of long's chunks, not the 1 that won a top-k \
+        "the correction must be computed over all 20 of long's chunks, not the 1 that won a top-k \
          slot — otherwise the correction is a no-op on exactly its target case: short={s} long={l}"
     );
 }
 
-/// `fts_norm` is LENGTH-normalized: ts_rank flag 33, not flag 32.
+/// `fts_norm` is LENGTH-normalized: each word is ranked with flag 1, not flag 0.
 ///
-/// Flag 32 applies `rank/(rank+1)` and no length normalization at all, so two documents containing
-/// the query term the same number of times score identically however much unrelated material one of
-/// them carries. Flag 33 adds flag 1's `1 + log(document length)` division and separates them by
-/// length alone.
+/// Without length normalization, two documents containing the query term the same number of times
+/// score identically however much unrelated material one of them carries. Flag 1 divides by
+/// `1 + log(document length)` and separates them by length alone.
 ///
-/// **The bite:** under flag `32` both documents receive the SAME `ts_rank` (one match each, same
+/// **The bite:** under flag `0` both documents receive the SAME `ts_rank` (one match each, same
 /// weight) and `short > long` fails on equality. This is one of the two things migration
 /// `20260805000020` warns are silently reverted by re-deriving `search_exact` from an older
 /// migration; the other is the phrase parser below. Re-homed from `fts_norm_is_length_normalized`.
@@ -1765,7 +1814,7 @@ async fn fts_norm_is_length_normalized(pool: sqlx::PgPool) {
     );
     assert!(
         s > 0.0 && s < 1.0,
-        "flag 33 retains 32's rank/(rank+1), so the score stays in [0,1): got {s}"
+        "s/(s+1) keeps the score in [0,1): got {s}"
     );
 }
 
@@ -1825,6 +1874,160 @@ async fn search_exact_honours_a_quoted_phrase(pool: sqlx::PgPool) {
         "the quoted phrase must NOT match a document that merely carries both terms apart — \
          plainto_tsquery would return it and websearch_to_tsquery does not"
     );
+}
+
+/// A plain query finds what carries any of its words, and the resource carrying more of them leads.
+///
+/// **The bite:** when every word had to match, `one` was missing and a word nobody used
+/// (`gyrfalcon`) emptied the answer.
+#[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
+async fn search_exact_matches_any_word_and_ranks_more_words_higher(pool: sqlx::PgPool) {
+    bootseed::seed_system(&pool).await.unwrap();
+    let (owner, emitter) = system_actor(&pool).await;
+    let home = ctx(&pool, owner, "anyword").await;
+    let one = mk(
+        &pool,
+        home,
+        owner,
+        emitter,
+        "One",
+        "the peregrine rests here",
+    )
+    .await;
+    let both = mk(
+        &pool,
+        home,
+        owner,
+        emitter,
+        "Two",
+        "the peregrine stoops here",
+    )
+    .await;
+    mk(&pool, home, owner, emitter, "None", "a map of the coast").await;
+
+    let ids: Vec<Uuid> = exact(&pool, owner, "peregrine stoops gyrfalcon", None)
+        .await
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(ids, vec![both, one]);
+}
+
+/// A word counts for more the fewer of the caller's resources carry it.
+#[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
+async fn a_rare_word_outranks_a_common_one(pool: sqlx::PgPool) {
+    bootseed::seed_system(&pool).await.unwrap();
+    let (owner, emitter) = system_actor(&pool).await;
+    let home = ctx(&pool, owner, "rarity").await;
+    let mut common = Vec::new();
+    for i in 0..5 {
+        let title = format!("c{i}");
+        common.push(mk(&pool, home, owner, emitter, &title, "falcon notes today").await);
+    }
+    let rare = mk(&pool, home, owner, emitter, "r0", "jess notes today").await;
+
+    let rows = exact(&pool, owner, "falcon jess", None).await;
+    assert_eq!(rows.len(), 6, "every resource carries one of the two words");
+    assert_eq!(
+        rows[0].0, rare,
+        "one resource carries `jess` and five carry `falcon`, so `jess` must decide the order"
+    );
+    assert!(
+        rows[0].1 > rows[1].1,
+        "the rare word must win on score, not on the id tiebreak"
+    );
+}
+
+/// How rare a word is comes from the caller's own resources and no one else's.
+///
+/// **The bite:** counted over the instance, the stranger's resources would make `falcon` common and
+/// move the owner's score, which would tell the owner how often a word appears in content they
+/// cannot see.
+#[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
+async fn word_rarity_never_counts_what_the_caller_cannot_see(pool: sqlx::PgPool) {
+    bootseed::seed_system(&pool).await.unwrap();
+    let (owner, emitter) = system_actor(&pool).await;
+    let reader = ProfileId::from(common::insert_profile(&pool, "rarity-reader").await);
+    let mine = ctx(&pool, reader, "mine").await;
+    let theirs = ctx(&pool, owner, "theirs").await;
+    let falcon = mk(&pool, mine, reader, emitter, "f", "falcon notes today").await;
+    let jess = mk(&pool, mine, reader, emitter, "j", "jess notes today").await;
+    // Through the core, so the test also covers what `/api/query` hands it.
+    let before = exact(&pool, reader, "falcon jess", None).await;
+    assert_eq!(
+        before.len(),
+        2,
+        "precondition: the reader sees both of theirs"
+    );
+
+    for i in 0..5 {
+        let title = format!("s{i}");
+        let hidden = mk(&pool, theirs, owner, emitter, &title, "falcon notes today").await;
+        assert!(![falcon, jess].contains(&hidden));
+    }
+    assert_eq!(
+        exact(&pool, reader, "falcon jess", None).await,
+        before,
+        "resources the reader cannot see moved the reader's scores"
+    );
+}
+
+/// Quotes, a leading minus and OR filter as they always did; only plain words became optional.
+#[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
+async fn search_exact_keeps_its_filters_beside_optional_words(pool: sqlx::PgPool) {
+    bootseed::seed_system(&pool).await.unwrap();
+    let (owner, emitter) = system_actor(&pool).await;
+    let home = ctx(&pool, owner, "filters").await;
+    let phrase = mk(
+        &pool,
+        home,
+        owner,
+        emitter,
+        "A",
+        "the peregrine falcon rests",
+    )
+    .await;
+    let phrase_and_word = mk(
+        &pool,
+        home,
+        owner,
+        emitter,
+        "B",
+        "the peregrine falcon stoops",
+    )
+    .await;
+    let word = mk(&pool, home, owner, emitter, "C", "a kestrel stoops").await;
+    let hyphen = mk(&pool, home, owner, emitter, "D", "a long-winged hawk").await;
+
+    let cases = [
+        // The phrase is required and the word beside it only ranks.
+        ("\"peregrine falcon\" stoops", vec![phrase_and_word, phrase]),
+        ("stoops -kestrel", vec![phrase_and_word]),
+        ("stoops -\"peregrine falcon\"", vec![word]),
+        ("winged missingword", vec![hyphen]),
+        ("long-winged missingword", vec![hyphen]),
+        // A pasted flag is a word, not a double negation. Equally rare, so the shorter one leads.
+        ("hawk --kestrel", vec![word, hyphen]),
+        ("the of and", vec![]),
+    ];
+    for (query, expected) in cases {
+        let ids: Vec<Uuid> = exact(&pool, owner, query, None)
+            .await
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(ids, expected, "query: {query}");
+    }
+
+    let mut either: Vec<Uuid> = exact(&pool, owner, "\"peregrine falcon\" OR kestrel", None)
+        .await
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    either.sort();
+    let mut expected = vec![phrase, phrase_and_word, word];
+    expected.sort();
+    assert_eq!(either, expected, "OR takes either side");
 }
 
 /// An empty query is a term-zero, not a match-everything.

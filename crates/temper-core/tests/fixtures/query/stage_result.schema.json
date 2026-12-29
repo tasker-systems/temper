@@ -1021,7 +1021,7 @@
       "anyOf": [
         {
           "const": "fts_norm",
-          "description": "`ts_rank` flag 33 — `rank/(rank+1)` plus log-length division — in `[0,1)`. `find-exact`.",
+          "description": "Each word's `ts_rank`, weighted by how few of the caller's resources in scope carry it, in\n`[0,1)`. Comparable only within one answer. `find-exact`.",
           "type": "string"
         },
         {
@@ -1204,7 +1204,7 @@
       "anyOf": [
         {
           "const": "find-exact",
-          "description": "*I can quote the exact words.*",
+          "description": "*I know some of the words it uses.*",
           "type": "string"
         },
         {

@@ -125,7 +125,9 @@ context is `update_resource`'s `context_to`.
 - **`get_resource` collapses facets** into a newest-wins `open_meta` value and drops the weight.
   Confirm a `facet_set` with `facets_read`.
 - **`search` has two arms, never merged.** `exact` (`fts_norm`) and `wide` (`vec_norm`) are not
-  comparable and there is no combined score. A hit names a resource; it carries no snippet.
+  comparable and there is no combined score. A hit names a resource; it carries no snippet. `exact`
+  returns whatever carries any of the words, rare ones counting more, so a hit there does not mean
+  every word matched. Quote a phrase to require it, and put `-` before a word to exclude it.
 - **`segmented_ingest`:** `seq` starts at 1, since begin landed segment 0; `expected_blocks` counts
   segment 0; echo the `body_hash` verbatim — it is opaque. Re-appending a landed `seq` is a no-op.
 - **`sources` on `update_resource` needs `content`** — no body update, nothing to attribute.

@@ -1,0 +1,32 @@
+title    = "Word search returns resources that carry any of the words, and similarity search stops marking long resources down for covering several subjects"
+pr       = "self"
+classes  = ["additive", "behavioral"]
+surfaces = ["http", "mcp", "cli-stdout", "clients"]
+status   = "signal-only"
+body = '''
+The exact arm of `/api/search` and the `find-exact` act of `/api/query` used to need every word of a
+plain query. They now return a resource that carries any of them, and a word counts for more the fewer
+of the caller's own resources carry it. Quoted phrases, a leading minus and `OR` filter as before; a
+quoted phrase is required, and plain words beside it only rank. No field is added, removed or retyped.
+
+`fts_norm` is still in `[0,1)`, but it now moves with who is asking and with the scope, so compare it
+only within one answer. Before, one resource scored the same for every caller.
+
+`vec_norm` is still in `[0,1]`. It used to pull a long resource towards the average of all its chunks;
+it now takes off only what the best of that many chunks gains by chance. Long resources rank higher
+than they did, and a resource of one chunk scores exactly as before.
+
+`find-exact` declares `asker_holds` "I know some of the words it uses", a `visibility_profile` of
+`agnostic-in-value-relative-in-domain`, and `scoring_revision` 3. Both `find-about` acts are at 3 too.
+
+Who observes it:
+- Every caller of a search, over HTTP, MCP, the CLI and the SDKs: results reorder, and a word search
+  returns more of them.
+- A caller who read an empty exact arm as "nothing has all these words" now gets the nearest matches.
+  Quote a phrase to require it.
+- A caller who compares `fts_norm` or `vec_norm` with a fixed number, or with one stored earlier.
+- The contract's and the SDKs' doc comments.
+
+User-visible: yes. Release relevance: behavioral (the answers), and additive because `openapi.json`
+moves in its descriptions only.
+'''

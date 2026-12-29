@@ -7396,7 +7396,7 @@ export interface components {
             truncated?: boolean;
         };
         /**
-         * @description One hit from the **exact** arm: you could quote the words.
+         * @description One hit from the **exact** arm: it carries at least one of the words, and every quoted phrase.
          *
          *     Ordered by `fts_norm` and carrying no other quantity. A second number here would be something to
          *     rank it against, which is the category error this whole shape exists to make unrepresentable.
@@ -7404,7 +7404,9 @@ export interface components {
         ExactHit: {
             /**
              * Format: float
-             * @description `ts_rank` flag 33 — `rank/(rank+1)` normalization plus log-length division — in `[0,1)`.
+             * @description How well the resource matches the words, in `[0,1)`: each word's `ts_rank`, weighted by how
+             *     few of the caller's resources in scope carry that word. Comparable only within one answer,
+             *     because the weights change with the caller and the scope.
              */
             fts_norm: number;
             /**

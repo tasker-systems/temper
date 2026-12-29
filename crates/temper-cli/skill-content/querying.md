@@ -21,6 +21,9 @@ What the shape buys: asked semantically, *"why is a plan declined before it runs
 near the words. `find-exact "refusal"` first, then `find-about-within` ranking inside that set,
 returns the refusal material itself — a prefilter no phrasing of `search` reproduces.
 
+As a prefilter, give `find-exact` one word or a quoted phrase. Several plain words return whatever
+carries any of them, with rare words counting more, so they rank well and narrow little.
+
 ## Writing a composition
 
 A plan is JSON: `stages` (a DAG) and `outcome` (which stages return rows).

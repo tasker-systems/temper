@@ -260,7 +260,7 @@ pub enum SearchReason {
 // types are ts-rs-exported. So the nesting is on the wire too — `hit.resource.title`, not
 // `hit.title`.
 
-/// One hit from the **exact** arm: you could quote the words.
+/// One hit from the **exact** arm: it carries at least one of the words, and every quoted phrase.
 ///
 /// Ordered by `fts_norm` and carrying no other quantity. A second number here would be something to
 /// rank it against, which is the category error this whole shape exists to make unrepresentable.
@@ -273,7 +273,9 @@ pub struct ExactHit {
     /// The resource this hit names — the same shape `list`, `show`, `create`, `update` and
     /// `annotate` all answer in.
     pub resource: ResourceView,
-    /// `ts_rank` flag 33 — `rank/(rank+1)` normalization plus log-length division — in `[0,1)`.
+    /// How well the resource matches the words, in `[0,1)`: each word's `ts_rank`, weighted by how
+    /// few of the caller's resources in scope carry that word. Comparable only within one answer,
+    /// because the weights change with the caller and the scope.
     pub fts_norm: f32,
 }
 

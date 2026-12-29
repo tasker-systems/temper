@@ -121,11 +121,11 @@ fn unified_doors(
 fn vec_norm_quantity() -> ActQuantity {
     ActQuantity {
         field: "vec_norm".to_string(),
-        means: "best-of-N cosine similarity over the resource's OWN current chunks, shrunk toward \
-                that resource's chunk mean by the number of draws — framed per resource, so it \
-                does not move with who is asking"
+        means: "cosine similarity of the nearest of the resource's OWN current chunks, less what the \
+                best of that many chunks gains by chance — framed per resource, so it does not move \
+                with who is asking"
             .to_string(),
-        // `1.0 - shrunk_distance / 2.0`, and `<=>` cosine distance spans [0,2]. Contrast
+        // `1.0 - corrected_distance / 2.0`, and `<=>` cosine distance spans [0,2]. Contrast
         // `region_score`, which rescales the same operator's output as `1 - d` and lands in [-1,1].
         scale: QuantityScale::UnitInterval,
     }
@@ -136,7 +136,7 @@ pub fn search_family() -> Vec<ActDeclaration> {
     vec![
         ActDeclaration {
             name: ActName::FindExact,
-            asker_holds: "I can quote the exact words".to_string(),
+            asker_holds: "I know some of the words it uses".to_string(),
             served_by: Some("query_find_exact".to_string()),
             build_state: BuildState::Served,
             // Where the bound is applied cannot change WHICH resources come back — only how many
@@ -187,15 +187,17 @@ pub fn search_family() -> Vec<ActDeclaration> {
             door_coverage: unified_doors(vec![], vec![]),
             orders_by: Some(ActQuantity {
                 field: "fts_norm".to_string(),
-                means: "postgres ts_rank of the query against the resource's own search vector — \
-                        document-local, so it does not move with who is asking"
-                    .to_string(),
-                // Flag 33 = 1 | 32, and flag 32 is `rank / (rank + 1)`. The `_norm` in the column
-                // name is earned, unlike `origin`'s claim to name the producing arm.
+                means:
+                    "postgres ts_rank of each word asked for, weighted by how few of the caller's \
+                        eligible resources carry it, and summed — it moves with who is asking and \
+                        with the scope, so compare it only within one answer"
+                        .to_string(),
+                // `s / (s + 1)`, so the `_norm` in the column name is earned.
                 scale: QuantityScale::UnitInterval,
             }),
-            visibility_profile: Some(VisibilityProfile::PrincipalRelative),
-            scoring_revision: 2, // ts_rank flag 32 -> 33, migration 20260801000010
+            // How rare a word is comes from the visible set, so the frame is the caller's.
+            visibility_profile: Some(VisibilityProfile::AgnosticInValueRelativeInDomain),
+            scoring_revision: 3, // any word, weighted by rarity, migration 20261229000010
         },
         ActDeclaration {
             name: ActName::FindAboutAnywhere,
@@ -225,7 +227,7 @@ pub fn search_family() -> Vec<ActDeclaration> {
             door_coverage: unified_doors(vec![], vec![]),
             orders_by: Some(vec_norm_quantity()),
             visibility_profile: Some(VisibilityProfile::PrincipalRelative),
-            scoring_revision: 2, // best-of-N shrunk toward the chunk mean, 20260801000010
+            scoring_revision: 3, // best-of-N less its expected luck, migration 20261229000020
         },
         ActDeclaration {
             name: ActName::FindAboutWithin,
@@ -256,7 +258,7 @@ pub fn search_family() -> Vec<ActDeclaration> {
             door_coverage: unified_doors(vec![], vec![]),
             orders_by: Some(vec_norm_quantity()),
             visibility_profile: Some(VisibilityProfile::PrincipalRelative),
-            scoring_revision: 2,
+            scoring_revision: 3,
         },
         ActDeclaration {
             name: ActName::FindResourcesWith,
@@ -1486,7 +1488,11 @@ mod tests {
             })
             .map(|a| a.name)
             .collect();
-        assert_eq!(relative, vec![ActName::FollowFrom, ActName::Survey]);
+        // `find-exact` joined with 20261229000010, whose word weights count the visible set.
+        assert_eq!(
+            relative,
+            vec![ActName::FindExact, ActName::FollowFrom, ActName::Survey]
+        );
     }
 
     /// `list-resources-with` is the first act to declare `PrincipalAgnostic`: `created_epoch` is a
@@ -1706,27 +1712,22 @@ mod tests {
     }
 
     #[test]
-    fn the_two_find_acts_order_by_a_principal_agnostic_quantity() {
-        // The other half of the same correction, and the half with no code change: both `find`
-        // acts' ORDERING quantities are principal-agnostic — `ts_rank` is document-local (0
-        // differing over 185 shared resources) and the vector arm's shrunk order statistic is
-        // framed `GROUP BY resource_id` over that resource's own chunks (0 over 93). Their
-        // `PrincipalRelative` declarations describe their result SETS, which is true and is not
-        // what this field asks.
+    fn the_find_about_acts_order_by_a_principal_agnostic_quantity() {
+        // The other half of the same correction, and the half with no code change: the vector
+        // arm's order statistic is framed `GROUP BY resource_id` over that resource's own chunks
+        // (0 differing over 93 shared resources). The `PrincipalRelative` declarations describe
+        // the acts' result SETS, which is true and is not what this field asks. `find-exact` was
+        // here too, until its word weights began to count the visible set (20261229000010).
         //
         // So this test does NOT assert those declarations are wrong. It pins the fact that makes
         // them a judgment rather than an oversight, so a later reader re-deriving the
         // classification finds the measurement instead of repeating it.
-        for name in [
-            ActName::FindExact,
-            ActName::FindAboutAnywhere,
-            ActName::FindAboutWithin,
-        ] {
+        for name in [ActName::FindAboutAnywhere, ActName::FindAboutWithin] {
             let a = declaration(&name).unwrap();
             assert_ne!(
                 a.visibility_profile,
                 Some(VisibilityProfile::AgnosticInValueRelativeInDomain),
-                "{name:?} orders by a document-local or resource-local quantity; \
+                "{name:?} orders by a resource-local quantity; \
                  declaring it relative-in-domain would claim a frame it does not have"
             );
         }

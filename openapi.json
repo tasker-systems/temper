@@ -17574,7 +17574,7 @@
         "anyOf": [
           {
             "type": "string",
-            "description": "*I can quote the exact words.*",
+            "description": "*I know some of the words it uses.*",
             "enum": [
               "find-exact"
             ]
@@ -22767,7 +22767,7 @@
       },
       "ExactHit": {
         "type": "object",
-        "description": "One hit from the **exact** arm: you could quote the words.\n\nOrdered by `fts_norm` and carrying no other quantity. A second number here would be something to\nrank it against, which is the category error this whole shape exists to make unrepresentable.",
+        "description": "One hit from the **exact** arm: it carries at least one of the words, and every quoted phrase.\n\nOrdered by `fts_norm` and carrying no other quantity. A second number here would be something to\nrank it against, which is the category error this whole shape exists to make unrepresentable.",
         "required": [
           "resource",
           "fts_norm"
@@ -22776,7 +22776,7 @@
           "fts_norm": {
             "type": "number",
             "format": "float",
-            "description": "`ts_rank` flag 33 — `rank/(rank+1)` normalization plus log-length division — in `[0,1)`."
+            "description": "How well the resource matches the words, in `[0,1)`: each word's `ts_rank`, weighted by how\nfew of the caller's resources in scope carry that word. Comparable only within one answer,\nbecause the weights change with the caller and the scope."
           },
           "resource": {
             "$ref": "#/components/schemas/ResourceView",
@@ -29772,7 +29772,7 @@
         "anyOf": [
           {
             "type": "string",
-            "description": "`ts_rank` flag 33 — `rank/(rank+1)` plus log-length division — in `[0,1)`. `find-exact`.",
+            "description": "Each word's `ts_rank`, weighted by how few of the caller's resources in scope carry it, in\n`[0,1)`. Comparable only within one answer. `find-exact`.",
             "enum": [
               "fts_norm"
             ]
