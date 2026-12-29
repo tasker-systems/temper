@@ -10,9 +10,10 @@
 -- What a later edit must not break: a body that admits more resources is measured on documents of real
 -- length, cold as well as warm, before it replaces the one here.
 --
--- any_word_tsquery, exact_query_items and exact_query_words stay defined, with no caller.
+-- any_word_tsquery, exact_query_items and exact_query_words stay defined, with no caller, and their
+-- comments say so. search_wide gets back the comment of 20261227000010; its body never changed.
 --
--- Additive: two CREATE OR REPLACE at byte-identical signatures and return columns.
+-- Additive: two CREATE OR REPLACE at byte-identical signatures and return columns, and comments.
 
 CREATE OR REPLACE FUNCTION __temper_ungated_find_exact(
     p_visible_ids   uuid[],
@@ -108,11 +109,31 @@ re-derive over the resource's full embedded chunk set (aggregating over its own 
 condition on the winners and collapse the correction to a no-op), while the scoped branch has no
 top-k and aggregates its draw directly.$c$;
 
+COMMENT ON FUNCTION search_wide(uuid, vector, int, varchar, uuid, text, int, int) IS
+'The wide arm of /api/search: resources ordered by vec_norm alone, best first. vec_norm rescales the '
+'cosine DISTANCE, which spans [0,2], as 1 - d/2, so it lies in [0,1]; wayfind_region_scores.query_cos '
+'rescales the same operator as 1 - d. p_k is in CHUNKS and bounds only the index draw of a large '
+'unscoped read; p_limit is in RESOURCES and bounds every answer. Ranks only what the principal can '
+'see, scoped or not.';
+
+COMMENT ON FUNCTION any_word_tsquery(text) IS
+'Unused. Reads the words of a query for an exact arm that returned resources carrying any of them '
+'(20261229000040).';
+
+COMMENT ON FUNCTION exact_query_items(text) IS
+'Unused. Reads the words of a query for an exact arm that returned resources carrying any of them '
+'(20261229000040).';
+
+COMMENT ON FUNCTION exact_query_words(text) IS
+'Unused. Reads the words of a query for an exact arm that returned resources carrying any of them '
+'(20261229000040).';
+
 SELECT declare_migration(
     20261229000060,
     'additive',
     'Restores the bodies and comments of __temper_ungated_find_exact (20260810000010) and '
-    'shrunk_best_of_n (20260808000020) at identical signatures: the exact arm requires every plain word '
-    'and vec_norm takes its earlier length correction. A binary written for the bodies this replaces '
+    'shrunk_best_of_n (20260808000020) at identical signatures, and the comment of '
+    'search_wide: the exact arm requires every plain word and vec_norm takes its earlier length '
+    'correction. A binary written for the bodies this replaces '
     'calls both with the same arguments and gets rows of the same shape, usually fewer of them.'
 );
