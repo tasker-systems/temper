@@ -75,7 +75,7 @@ function logMissingMcpClientId(): void {
   missingMcpClientIdLogged = true;
   logger.error(
     {},
-    "OIDC login: MCP_CLIENT_ID is not set to a client id that AS_CLIENTS registers, so every sign-in whose redirect is not an http loopback address must be a fresh one",
+    "OIDC login: MCP_CLIENT_ID is not set to a client id that AS_CLIENTS registers, or AS_CLIENTS cannot be read, so every sign-in whose redirect is not an http loopback address must be a fresh one",
   );
 }
 

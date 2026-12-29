@@ -454,16 +454,18 @@ included, is sent neither parameter and may use the provider's open session. Kee
 distinct from every other client's id: only that id requires a fresh sign-in.
 
 While `MCP_CLIENT_ID` is unset, or is not a key in `AS_CLIENTS`, the AS cannot tell a remote
-connector from any other client, so every login whose redirect is not an `http` loopback address requires a fresh sign-in. You then see
-people prompted at the provider every time they sign in to the website, and in the CLI, the desktop
-app and the Slack link too, whose callbacks are `https` addresses. Each server instance logs one error
-that names `MCP_CLIENT_ID`, at its first login. If the provider does not return `auth_time`, those sign-ins are refused with
-`access_denied`.
+connector from any other client, so every login whose redirect is not an `http` loopback address
+requires a fresh sign-in. You then see people prompted at the provider every time they sign in to the
+website, and in the CLI, the desktop app and the Slack link too, whose callbacks are `https`
+addresses. Each server instance logs one error that names `MCP_CLIENT_ID`, at its first login. If the
+provider does not return `auth_time`, those sign-ins are refused with `access_denied`.
 
-To end this, set `MCP_CLIENT_ID` to the id your remote connectors sign in with, which must be a key
-in `AS_CLIENTS` and no other client's id. Only that id is then held to a fresh sign-in, so first move
-any remote connector registered under another id to it. Setting it also turns on client registration
-at `/oauth/register` and `/oauth/clients`, which hand that id to MCP clients. The MCP server does not
+To end this, set `MCP_CLIENT_ID` to the id your remote connectors sign in with, which must be a key in
+`AS_CLIENTS` and no other client's id. Only that id is then held to a fresh sign-in. In the same
+change, move every remote connector's callback in `AS_CLIENTS` to that id's entry and remove it from
+any other. A connector still using another id is then refused at `/oauth/authorize` until it is
+connected again under the new one. Setting `MCP_CLIENT_ID` also turns on client registration at
+`/oauth/register` and `/oauth/clients`, which hand that id to MCP clients. The MCP server does not
 start with an id that `AS_CLIENTS` does not register. See
 [Connect MCP clients](#connect-mcp-clients-claude-desktop--claude-code).
 
@@ -546,15 +548,22 @@ whitespace counts as unset. `temper-api` reads the variables it shares with the 
 the same way, except `AUTH_PROVIDER_NAME`: it takes that one exactly as written, because account links
 are stored under it. Set it with no surrounding whitespace: the authorization server serves no
 [OpenID Connect sign-in](#sign-in-through-an-openid-connect-upstream) while it has any, and its log
-names the setting. On an instance that has been running with a padded name, existing account links
-are stored under the padded form, and stop matching once the padding is removed. The next
-request each person makes is then treated as a new subject's. With the token of a sign-in whose email
-is verified, it joins a profile that already holds that address as verified, if there is one.
-Otherwise (a refreshed token, an unverified email, or no such profile) it gets a new profile, and
-later sign-ins stay on that one. An administrator who lands on a new profile has no admin access
-there. Before you remove the padding from an instance people already use, confirm that at least one
-administrator signs in with a verified email and that their profile holds that address as verified,
-and have them sign in again before they do anything else on the instance.
+names the setting.
+
+On an instance that has been running with a padded name, existing account links are stored under the
+padded form, and stop matching once the padding is removed. The next request each person makes is then
+treated as a new subject's. With the token of a sign-in whose email is verified, it joins a profile
+that already holds that address as verified, if there is one. Otherwise (a refreshed token, an
+unverified email, or no such profile) it gets a new profile, and later sign-ins stay on that one. A
+new profile has no access until an administrator approves it, and an administrator who lands on one
+has lost admin access. So make sure one administrator keeps theirs, in this order:
+
+1. Before the change, have them run `temper profile auth-links` and check that their address is listed
+   with `email_verified` true, and that the provider they will sign in through verifies it.
+2. Have them sign out of every client they use: the CLI, the website, the desktop app and any MCP
+   connector. A client left signed in can send a refreshed token first.
+3. Remove the padding and redeploy.
+4. Have them sign in again and check that they still have admin access before anyone else is asked to.
 
 Generate an Ed25519 signing key:
 

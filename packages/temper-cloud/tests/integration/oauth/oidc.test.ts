@@ -477,9 +477,14 @@ describe("OIDC upstream sign-in", () => {
       expect(loggedMcpClientId()).toBe(1);
     });
 
-    it("prompts when AS_CLIENTS cannot be read", async () => {
-      vi.stubEnv("AS_CLIENTS", JSON.stringify({ [MCP_ID]: [REMOTE_MCP] }));
-      const rs = relayStateOf(await handleAuthorize(authorizeRequest(MCP_ID, REMOTE_MCP), db));
+    it("prompts the website when AS_CLIENTS cannot be read", async () => {
+      vi.stubEnv(
+        "AS_CLIENTS",
+        JSON.stringify({ [MCP_ID]: [REMOTE_MCP], "temper-ui": [UI_CALLBACK] }),
+      );
+      const rs = relayStateOf(
+        await handleAuthorize(authorizeRequest("temper-ui", UI_CALLBACK), db),
+      );
       vi.stubEnv("AS_CLIENTS", "{not json");
       const { upstream } = await login(rs);
       expect(upstream.searchParams.get("prompt")).toBe("login");
@@ -1138,7 +1143,7 @@ describe("OIDC upstream sign-in", () => {
         expect(outcome(await handleOidcCallback(callback(rs, code), db), REMOTE)).toBe("signed in");
       });
 
-      it("holds the website to it only while MCP_CLIENT_ID is unset", async () => {
+      it("holds the website to it only while MCP_CLIENT_ID names no registered client", async () => {
         const UI = "https://ui.example.test/auth/callback";
         vi.stubEnv("AS_CLIENTS", JSON.stringify({ ui: [UI], "mcp-shared": [REMOTE] }));
         const signIn = async (offset: number) => {
@@ -1147,6 +1152,8 @@ describe("OIDC upstream sign-in", () => {
           return outcome(await handleOidcCallback(callback(rs, code), db), UI);
         };
         expect(await signIn(-604_800)).toBe("signed in");
+        vi.stubEnv("MCP_CLIENT_ID", "not-registered");
+        expect(await signIn(-604_800)).toBe("access_denied");
         vi.stubEnv("MCP_CLIENT_ID", undefined as unknown as string);
         expect(await signIn(-604_800)).toBe("access_denied");
         expect(await signIn(0)).toBe("signed in");

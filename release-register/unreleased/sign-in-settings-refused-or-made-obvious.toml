@@ -19,7 +19,8 @@ What changed:
   characters or invisible and bidirectional format characters, and at most 128 and 512 characters of them.
 
 Who observes: operators of an instance with an active OIDC connector and one of those settings
-padded or missing, whose people are refused or prompted at each website, CLI, desktop and Slack-link sign-in;
+padded, missing or unregistered, whose people are refused or prompted at each website, CLI, desktop
+and Slack-link sign-in;
 operators who run the renderer; and people whose `temper auth login` fails. SAML sign-ins are
 unchanged.
 Release relevance: signal-only.
