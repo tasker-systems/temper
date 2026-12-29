@@ -73,8 +73,8 @@ export function refreshOnce(refreshToken: string): Promise<RefreshOutcome> {
 }
 
 /**
- * Stop reusing every answer in the line of renewals this refresh token belongs to, one still awaited
- * included. For sign-out: a later request that still carries the session's cookie is then answered
+ * Stop reusing every answer this instance can link to this refresh token through its renewals, one
+ * still awaited included. For sign-out: a later request that still carries the session's cookie is then answered
  * by the provider. Requests already waiting still get their answer.
  */
 export function forgetRefreshes(refreshToken: string): void {

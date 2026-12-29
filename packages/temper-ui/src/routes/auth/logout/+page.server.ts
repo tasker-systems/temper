@@ -6,10 +6,9 @@
  * `$lib/server/csrf`). It signs the browser out whatever else happens (`signOut`), stops this
  * instance reusing a refresh of the session (`forgetRefreshes`), asks the provider to end the
  * session's refresh chain when the provider advertises that (`endRefreshChain`), and hands the page
- * the provider's RP-initiated logout address to continue to, which brings the
- * browser back to APP_URL — that address must be registered with the provider as a post-logout
- * redirect (`AS_POST_LOGOUT_REDIRECTS` on temper's own authorization server, Allowed Logout URLs
- * on Auth0).
+ * the provider's RP-initiated logout address to continue to, which brings the browser back to
+ * APP_URL — that address must be registered with the provider as a post-logout redirect
+ * (`AS_POST_LOGOUT_REDIRECTS` on temper's own authorization server, Allowed Logout URLs on Auth0).
  *
  * Everything sign-out asks of the provider, discovery included, shares one budget,
  * `PROVIDER_BUDGET_MS`, so a provider that never answers cannot hold the response — and with it
