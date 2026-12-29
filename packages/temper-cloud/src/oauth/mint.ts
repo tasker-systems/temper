@@ -5,12 +5,21 @@ import { getSigningKey } from "./keys.js";
 
 const DEFAULT_ACCESS_TTL_SECONDS = 900;
 
-/** The claims minted into an access token for a given authenticated user. */
+/** The claims a sign-in establishes, minted into the access token its code is exchanged for. */
 export interface MintedClaims {
   sub: string;
   email: string;
   email_verified: boolean;
 }
+
+/**
+ * The claims a refresh mints: who the person is, and the address as of their sign-in, with nothing
+ * said about whether it is verified. temper-api writes an address to a profile link, and matches a
+ * profile by address, only for a token that says `email_verified: true`
+ * (`profile_service::refresh_link_verification`, `profile_service::reconcile_by_email`). That is a
+ * statement about a sign-in, and a refresh is not one: the address may have changed since.
+ */
+export type RefreshedClaims = Omit<MintedClaims, "email_verified">;
 
 /**
  * Validated access-token TTL, read from AS_ACCESS_TTL_SECONDS. Exported so callers advertising
@@ -31,6 +40,9 @@ export function accessTtlSeconds(): number {
  * Mints a signed EdDSA access token for the given claims, using the process
  * signing key and AS_ISSUER / AS_AUDIENCE / AS_ACCESS_TTL_SECONDS env config.
  *
+ * The token carries `email_verified` only when `claims` does, which is at sign-in and never on a
+ * refresh (`RefreshedClaims`).
+ *
  * `audience` is the RFC 8707 resource indicator the authorization flow was granted — what the
  * caller requested, the flow validated, and (since the refresh chain carries it) every rotation
  * of that chain re-states. When null/omitted — a chain with no recorded audience, or a machine
@@ -41,7 +53,7 @@ export function accessTtlSeconds(): number {
  * falling back to AS_ACCESS_TTL_SECONDS); the caller advertises the same number as `expires_in`.
  */
 export async function mintAccessToken(
-  claims: MintedClaims,
+  claims: MintedClaims | RefreshedClaims,
   audience?: string | null,
   ttlSeconds: number = accessTtlSeconds(),
 ): Promise<string> {
@@ -53,7 +65,7 @@ export async function mintAccessToken(
 
   return await new SignJWT({
     email: claims.email,
-    email_verified: claims.email_verified,
+    ...("email_verified" in claims ? { email_verified: claims.email_verified } : {}),
   })
     .setProtectedHeader({ alg: "EdDSA", kid })
     .setSubject(claims.sub)

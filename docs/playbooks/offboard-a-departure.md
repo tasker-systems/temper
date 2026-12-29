@@ -34,6 +34,13 @@ in** — that is the only trigger, and there is no background poll and no SCIM. 
 group removal takes effect on the departing person's *next successful login*, which is a login
 they have no reason to perform.
 
+Blocking or deleting the person at the provider does not end their Temper sessions either. Where
+Temper is the authorization server, whether people sign in through a SAML IdP or an OpenID Connect
+provider, the provider is asked about them only when they sign in. A session they already hold keeps
+refreshing without asking it, up to
+[the bound below](#the-bound-when-nobody-acts). What the provider's block does stop is their next
+sign-in. To end the sessions, deactivate or revoke them in Temper.
+
 This is also why the staleness readout below is a **diagnostic and not a control**. A fresh
 `last_reconciled_at` says a user's reach agreed with what the IdP asserted at their last
 sign-in. It does not say their reach agrees with the IdP now, and it is not the thing that

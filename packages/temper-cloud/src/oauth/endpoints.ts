@@ -15,7 +15,7 @@ import {
   validateAssertion,
 } from "../saml/sp.js";
 import { isRedirectUriAllowed, loadClientRegistry } from "./clients.js";
-import { requireEnv, servedAudiences } from "./env.js";
+import { issuerUrl, requireEnv, servedAudiences } from "./env.js";
 import {
   bindCodeToFlow,
   CODE_TTL_SECONDS,
@@ -37,6 +37,7 @@ import {
   mintAccessToken,
   mintMachineAccessToken,
   newOpaqueToken,
+  type RefreshedClaims,
 } from "./mint.js";
 import { reconcileMemberships } from "./reconcile.js";
 import {
@@ -384,7 +385,9 @@ export async function handleAuthorize(req: Request, db: NeonClient): Promise<Res
     pendingStatus: oidc ? "pending_oidc" : "pending_saml",
   });
 
-  const login = oidc ? "/oauth/oidc/login" : "/oauth/saml/login";
+  // The OIDC login sets a cookie its callback reads, so it is served on the issuer's origin, where
+  // the callback is, whichever of this server's origins the request arrived on.
+  const login = oidc ? issuerUrl("/oauth/oidc/login") : "/oauth/saml/login";
   return redirect(`${login}?rs=${encodeURIComponent(relayState)}`);
 }
 
@@ -591,7 +594,7 @@ function oauthError(error: string, status = 400, headers: Record<string, string>
  */
 async function issueTokenPair(
   db: NeonClient,
-  claims: MintedClaims,
+  claims: MintedClaims | RefreshedClaims,
   clientId: string,
   chain: {
     id: string | null;
@@ -830,7 +833,8 @@ export async function handleToken(req: Request, db: NeonClient): Promise<Respons
           await resolvePrincipal({
             external_user_id: rotated.claims.sub,
             email: rotated.claims.email,
-            email_verified: rotated.claims.email_verified,
+            // Unknown, not false: a refresh says nothing about the address.
+            email_verified: null,
           })
         ).profile_id;
         await recordChannelSuccess(db, RESOLVE_CHANNEL);

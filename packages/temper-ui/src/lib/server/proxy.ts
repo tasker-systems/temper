@@ -13,7 +13,8 @@
  * upstream (`API_BASE_URL`, read at runtime from `$env/dynamic/private`). The
  * UI's own server-side data loaders already use `API_BASE_URL` (api+mcp are
  * co-deployed on one host), so a single env var configures both. This keeps the
- * UI single-origin (request headers pass through, minus the browser's cookies)
+ * UI single-origin (request headers pass through, minus the browser's cookies
+ * other than a sign-in's own: see `signInCookies`)
  * and fully env-driven.
  *
  * `isProxiedPath` / `buildUpstreamUrl` are pure and unit-tested; `proxyRequest`
@@ -42,6 +43,32 @@ export function proxiedRoot(pathname: string): string | null {
 /** Whether an inbound request path should be reverse-proxied to the upstream. */
 export function isProxiedPath(pathname: string): boolean {
 	return proxiedRoot(pathname) !== null;
+}
+
+/** Where the upstream identity provider returns the browser; the one upstream route that reads a cookie. */
+const OIDC_CALLBACK_PATH = '/oauth/oidc/callback';
+
+/**
+ * The names of the cookies the authorization server ties a sign-in to its browser with, set at
+ * `/oauth/oidc/login` (temper-cloud's `oidc/browser-binding.ts`). `__Host-` is absent only on an
+ * `http` loopback deployment.
+ */
+const SIGN_IN_COOKIE = /^(__Host-)?temper_oidc_[A-Za-z0-9_-]+$/;
+
+/**
+ * The `cookie` header to forward, or null for none. The browser's cookies for this origin include
+ * the UI's own encrypted session and PKCE cookies, which are the UI's alone, so only the sign-in
+ * cookies are kept, and only for the callback that reads them.
+ */
+export function signInCookies(pathname: string, cookie: string | null): string | null {
+	if (pathname !== OIDC_CALLBACK_PATH || !cookie) {
+		return null;
+	}
+	const kept = cookie
+		.split(';')
+		.map((pair) => pair.trim())
+		.filter((pair) => SIGN_IN_COOKIE.test(pair.split('=', 1)[0]));
+	return kept.length > 0 ? kept.join('; ') : null;
 }
 
 /** Join the upstream base (trailing slash tolerated) with the request path + query. */
@@ -186,6 +213,7 @@ async function forwardOnce(
 	timeoutMs: number,
 	bufferedBody?: ArrayBuffer,
 	marker?: string,
+	cookie?: string | null,
 ): Promise<Response> {
 	// A request body is a single-use stream: `new Request(target, request)` consumes it, so a second
 	// attempt would send nothing. When the caller buffered the body for replay (a keyed write), build
@@ -209,10 +237,10 @@ async function forwardOnce(
 	if (marker) {
 		outbound.headers.set(EDGE_PROXY_HEADER, marker);
 	}
-	// The browser's cookies for this origin include the UI's own encrypted session and PKCE
-	// cookies, which are the UI's alone. The upstream authenticates by bearer and reads no cookie,
-	// so the header is dropped whole rather than filtered by name.
 	outbound.headers.delete('cookie');
+	if (cookie) {
+		outbound.headers.set('cookie', cookie);
+	}
 	// Armed only once the outbound request is fully built, so nothing above can leave it running.
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -237,8 +265,8 @@ async function forwardOnce(
 
 /**
  * Forward a request to `upstreamBase`, preserving method, headers (incl.
- * authorization, but never `cookie`), body, and query, and relaying the upstream
- * response.
+ * authorization, but of `cookie` only what `signInCookies` keeps), body, and query,
+ * and relaying the upstream response.
  *
  * When the upstream cannot be reached, this returns a **502** (connection
  * failure) or **504** (connect timeout) rather than letting the `fetch`
@@ -278,6 +306,7 @@ export async function forwardRequest(
 				timeoutMs,
 				bufferedBody,
 				options.edgeProxySecret,
+				signInCookies(pathname, request.headers.get('cookie')),
 			);
 			// An upstream that answered with a server error is a different failure
 			// from an unreachable one — it is relayed as-is (not rewritten), but the
