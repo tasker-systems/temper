@@ -1,5 +1,5 @@
 #![cfg(feature = "artifact-tests")]
-//! Phase 1 — `/api/search` as two arms that are never combined: `search_exact` (you can quote the
+//! Phase 1 — `/api/search` as two arms that are never combined: `search_exact` (you know some of the
 //! words) and `search_wide` (you have the idea, not the words). Each returns its own quantity under
 //! its own name and nothing sums them.
 //!
@@ -9,13 +9,9 @@
 //! ## Re-homed from `search_graph_expand.rs`
 //!
 //! `unified_search`, `search_fts_candidates` and `search_vector_candidates` are dropped by the
-//! commit that retires the blend. Their witnesses did not all die with them: the arms carry
-//! `search_fts_candidates`' `websearch_to_tsquery` + ts_rank flag 33 and `search_vector_candidates`'
-//! shrunk best-of-N, both branches and the `hnsw.ef_search` pin, VERBATIM (migration
-//! `20260805000020` header: "Body derived from `search_fts_candidates`' live definition, INCLUDING
-//! `websearch_to_tsquery` and ts_rank flag 33 … Re-deriving from an older migration silently reverts
-//! both"). Those properties are re-asserted below against `search_exact` / `search_wide` rather than
-//! deleted along with the function that used to carry them.
+//! commit that retires the blend. Their witnesses did not all die with them: `websearch_to_tsquery`'s
+//! operators, length normalization, a correction for chunk count over both branches of the wide arm,
+//! and the `hnsw.ef_search` pin are properties of `search_exact` / `search_wide`, asserted below.
 //!
 //! One of them was a TRAP, not merely a move. `pinned_ef_search_covers_unified_search_vector_k`
 //! read `SELECT prosrc FROM pg_proc WHERE proname='unified_search'` with `fetch_one(…).unwrap()`.
@@ -1938,6 +1934,27 @@ async fn a_rare_word_outranks_a_common_one(pool: sqlx::PgPool) {
     );
 }
 
+/// How rare a word is counts the resources the query matched, not every one that carries the word.
+///
+/// Five resources carry `osprey` without the required phrase. Counting them would make `osprey` the
+/// commoner word and put `merlin` ahead; among the matched pair the two are equally rare.
+#[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
+async fn word_rarity_counts_only_what_the_query_matched(pool: sqlx::PgPool) {
+    bootseed::seed_system(&pool).await.unwrap();
+    let (owner, emitter) = system_actor(&pool).await;
+    let home = ctx(&pool, owner, "matched").await;
+    mk(&pool, home, owner, emitter, "R1", "red kite osprey").await;
+    mk(&pool, home, owner, emitter, "R2", "red kite merlin").await;
+    for i in 0..5 {
+        let title = format!("u{i}");
+        mk(&pool, home, owner, emitter, &title, "osprey rests").await;
+    }
+
+    let rows = exact(&pool, owner, "\"red kite\" osprey merlin", None).await;
+    assert_eq!(rows.len(), 2, "the phrase is required");
+    assert_eq!(rows[0].1, rows[1].1, "equally rare among the matched");
+}
+
 /// How rare a word is comes from the caller's own resources and no one else's.
 ///
 /// **The bite:** counted over the instance, the stranger's resources would make `falcon` common and
@@ -2048,6 +2065,15 @@ async fn words_between_two_excluded_phrases_still_rank(pool: sqlx::PgPool) {
     let merlin = mk(&pool, home, owner, emitter, "M", "the merlin rests").await;
     let osprey = mk(&pool, home, owner, emitter, "O", "the osprey rests").await;
     let excluded = mk(&pool, home, owner, emitter, "X", "merlin and red kite").await;
+    let url = mk(
+        &pool,
+        home,
+        owner,
+        emitter,
+        "U",
+        "merlin example.com/a!!(b)",
+    )
+    .await;
 
     let query = "-\"red kite\" merlin -\"see example.com/a(b) now\" osprey";
     let rows = exact(&pool, owner, query, None).await;
@@ -2056,6 +2082,12 @@ async fn words_between_two_excluded_phrases_still_rank(pool: sqlx::PgPool) {
         assert!(score > Some(0.0), "scored {score:?} in {rows:?}");
     }
     assert!(!rows.iter().any(|(r, _)| *r == excluded));
+
+    // A doubled `!` inside a quoted URL is text, not a doubled minus.
+    let rows = exact(&pool, owner, "merlin -\"example.com/a!!(b)\"", None).await;
+    assert!(!rows.iter().any(|(r, _)| *r == url), "{rows:?}");
+    let rows = exact(&pool, owner, "\"example.com/a!!(b)\"", None).await;
+    assert_eq!(rows.iter().map(|r| r.0).collect::<Vec<_>>(), vec![url]);
 }
 
 /// Only the first 64 distinct words find and rank, and the limit drops nothing else: what carries

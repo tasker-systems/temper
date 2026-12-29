@@ -27,17 +27,20 @@ LANGUAGE sql STABLE AS $$
   -- websearch_to_tsquery never nests: it is OR over branches, each an AND of items, and an item is a
   -- word, a phrase, or either of those negated. No lexeme holds a space, so splitting its text on
   -- those two operators is exact. A doubled minus negates twice, as in a pasted `--flag`, so the pair
-  -- is dropped, and with it the brackets a phrase had under it.
+  -- is dropped, and with it the brackets a phrase had under it. The pattern steps over each lexeme,
+  -- because one taken from a URL can hold `!!` itself.
   -- unnest of an array, not regexp_split_to_table: the planner takes the latter for 1,000 rows each,
   -- and compiles the query for a product that is a handful of words.
   SELECT b.n, i.n, w.item,
          w.item LIKE '!%',
          -- A phrase the caller quoted, as opposed to one the parser made of a hyphenated word. A quote
-         -- left open runs to the end of the query, as it does for the parser.
+         -- left open runs to the end of the query, as it does for the parser. The test is on the
+         -- parsed text, so a plain word equal to a quoted one counts as quoted too.
          w.item IN (SELECT phraseto_tsquery('english', m.m[1])::text
                       FROM regexp_matches(p_query, '"([^"]*)(?:"|$)', 'g') AS m(m))
     FROM unnest(string_to_array(
-           regexp_replace(websearch_to_tsquery('english', p_query)::text, '(!!)+(?=[!''(])', '', 'g'),
+           regexp_replace(websearch_to_tsquery('english', p_query)::text,
+                          '(''(?:[^'']|'''')*'')|(!!)+', '\1', 'g'),
            ' | ')) WITH ORDINALITY AS b(t, n),
          unnest(string_to_array(b.t, ' & ')) WITH ORDINALITY AS i(t, n),
          LATERAL (SELECT regexp_replace(i.t, '^\( (.*) \)$', '\1') AS item) w
@@ -167,8 +170,8 @@ $$;
 
 COMMENT ON FUNCTION exact_query_items(text) IS
 'The words and phrases of an exact-arm query, one row each in the order asked: which side of an OR '
-'(branch) it is in, whether a minus negates it, and whether the caller quoted it. A quote left open '
-'runs to the end of the query. A hyphenated word is one unquoted item of several lexemes.';
+'(branch) it is in, whether a minus negates it, and whether the caller quoted it, or quoted the same '
+'text elsewhere in the query. A quote left open runs to the end of the query. A hyphenated word is one unquoted item of several lexemes.';
 
 COMMENT ON FUNCTION exact_query_words(text) IS
 'The words an exact-arm query is ranked by: its first 64 distinct lexemes, in the order asked. The '
