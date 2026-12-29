@@ -57,8 +57,9 @@ encrypted at rest.
 
 Because there is no email on the Slack wire. The mention agent sends Temper the
 principal and, when it can read them, three names: the user's, the workspace's,
-and the workspace's Slack hostname. The names are shown to the person linking and
-decide nothing. No email field exists to read. The link row records this by leaving `email`
+and the workspace's Slack hostname. It also sends whether the user belongs to a
+different workspace, when Slack says. All of these are shown to the person
+linking and decide nothing. No email field exists to read. The link row records this by leaving `email`
 NULL.
 
 An email-based auto-link is therefore not merely undesirable — it is not
@@ -80,10 +81,16 @@ provider, Temper shows a page that names both sides and asks:
 
 - the Slack workspace `@temper` belongs to and the Slack user, by the names the
   agent sent. A Slack user chooses their own display name, and the page says so;
+- whether that Slack user is from that workspace, from a different one, or not
+  known. In a channel shared between workspaces the principal carries the
+  workspace `@temper` is installed in, whoever is asking. Someone from a different
+  workspace may connect their own account;
 - the Slack account ID, the whole principal, which Slack assigns and nobody can
   choose. Its last part is the member ID each person can copy from their own
   Slack profile;
-- the Temper profile that `@temper` would act as.
+- the email of the login that just signed in, and the Temper profile that
+  `@temper` would act as. The profile's display name is its owner's to choose, and
+  the page says so.
 
 It also says plainly: if you did not just ask `@temper` for this link yourself,
 cancel. The identity row and the grant are written only when the person presses

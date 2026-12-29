@@ -230,7 +230,7 @@ declared_count = 183
 "kb_team_invitations.token"                       = { disposition = "credential", note = "invitation locator, plaintext, 7-day expiry; redeems only for the invitee's verified account, which reads it back from GET /api/invitations/mine" }
 
 # ── out of scope, each with its reason ──────────────────────────────────────────────────────
-"kb_slack_link_intents.slack_user_name"           = { disposition = "out-of-scope", note = "a person's own display name, held for the confirmation page and too short-lived to sweep; deleted with the row at its answer or by the expiry sweep, and by arm 8 when the account is linked to the subject" }
+"kb_slack_link_intents.slack_user_name"           = { disposition = "out-of-scope", note = "a person's own display name, held for the confirmation page and too short-lived to sweep; deleted with the row at its answer, by a disconnect or by the expiry sweep, and by arm 8 when the subject holds the account's link or grant" }
 "kb_slack_link_intents.slack_workspace_name"      = { disposition = "out-of-scope", note = "the workspace's own name, not the subject's words; deleted with the row, as slack_user_name is" }
 "kb_slack_link_intents.slack_workspace_host"      = { disposition = "out-of-scope", note = "the workspace's Slack hostname; deleted with the row, as slack_user_name is" }
 "kb_saml_idp.idp_cert"                            = { disposition = "out-of-scope", note = "a public X.509 certificate: not secret, not personal" }

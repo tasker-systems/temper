@@ -334,8 +334,8 @@ pub async fn settle_intent(
 
 /// Lock the linker's profile row against a person erasure, and say whether one has already run.
 ///
-/// The link's foreign key does not order the two: it takes `KEY SHARE`, which an erasure's update of
-/// the row does not wait for. `FOR SHARE` waits for an erasure in flight and makes a later one wait,
+/// The link's foreign key does not do this: it asks only that the profile's row exists, and an erased
+/// profile keeps its row. `FOR SHARE` waits for an erasure in flight and makes a later one wait,
 /// and a locking read returns the committed row, as `kb_oauth_refresh_tokens_refuse_erased` relies on.
 pub async fn linker_is_erased(
     conn: &mut sqlx::PgConnection,

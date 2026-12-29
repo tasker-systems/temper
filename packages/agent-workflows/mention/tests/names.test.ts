@@ -122,13 +122,13 @@ describe("lookupNames", () => {
   // FAILS IF: a user from another workspace is sent as this one's, or a guess is sent as knowledge.
   it("says whether the user is from another workspace only when Slack told it", async () => {
     const told = async (
-      facts: { installed?: string; authTeam?: string; userTeam?: unknown; infoTeam?: string },
+      facts: { installed?: string; authTeam?: string; userTeam?: unknown; infoTeam?: string; more?: object },
     ) => {
       forgetNames();
       const s = slack({
         "auth.test": { ...AUTH_TEST, team_id: facts.authTeam },
         "users.info": facts.infoTeam
-          ? { ok: true, user: { ...USER.user, team_id: facts.infoTeam } }
+          ? { ok: true, user: { ...USER.user, team_id: facts.infoTeam, ...facts.more } }
           : { ok: false, error: "missing_scope" },
       });
       const mention = {
@@ -155,6 +155,15 @@ describe("lookupNames", () => {
       await told({ installed: "E0ACME", authTeam: "E0ACME", userTeam: "T0ACME" }),
     ).toBeUndefined();
     expect(await told({ ...own, userTeam: "U0DANA" })).toBeUndefined();
+    expect(await told({ ...own, userTeam: "E0PARTNER", infoTeam: "T0ACME" })).toBeUndefined();
+    // Someone Slack lists in several of an organisation's workspaces, the app's among them.
+    const lists = (teams: unknown) => [{ teams }, { enterprise_user: { teams } }];
+    for (const more of lists(["T0PARTNER", "T0ACME"])) {
+      expect(await told({ ...own, infoTeam: "T0PARTNER", more })).toBeUndefined();
+    }
+    for (const more of [...lists(["T0PARTNER"]), ...lists("T0ACME")]) {
+      expect(await told({ ...own, infoTeam: "T0PARTNER", more })).toBe(true);
+    }
     // The two sources disagree, about the user or about the app.
     expect(await told({ ...own, userTeam: "T0ACME", infoTeam: "T0PARTNER" })).toBeUndefined();
     expect(

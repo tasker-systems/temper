@@ -20,14 +20,15 @@ are sent with `Cache-Control: no-store`.
 
 The link-state and mint calls the mention agent makes accept four optional fields:
 `slack_user_name`, `slack_workspace_name`, `slack_workspace_host` and
-`slack_user_from_other_workspace`. The API and the agent can be
-upgraded in either order; without the names the page shows the account ID, and without the last field
-it says the user's workspace is not known. The agent reads the user's name and workspace with the Slack scope `users:read`, now in the app manifest and optional.
+`slack_user_from_other_workspace`. The API and the agent can be upgraded in either order; without the
+names the page shows the account ID, and without the last field it says the user's workspace is not
+known. The agent reads the user's name and workspace with the Slack scope `users:read`, now in the
+app manifest and optional.
 
 Migration `20261229000010` (additive) adds four nullable columns to `kb_slack_link_intents`, which
 hold those values until the attempt is answered or expires. A person erasure deletes the row only when
-the Slack account is linked to that person; otherwise its answer or its expiry removes it.
-The intent sweep now deletes a row at its expiry only.
+that person holds the Slack account's link or grant; otherwise its answer, its expiry or a disconnect
+removes it. The intent sweep now deletes a row at its expiry only.
 
 A profile erased while its page is open is not linked: the write takes the profile's row first, waits
 for an erasure in progress, and refuses an erased profile.

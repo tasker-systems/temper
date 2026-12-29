@@ -54,6 +54,8 @@ interface Workspace {
 interface User {
   readonly name?: string;
   readonly teamId?: string;
+  /** Every workspace Slack lists for an Enterprise organisation's member. */
+  readonly teams: readonly unknown[];
 }
 
 const kept = new Map<string, { readonly value: unknown; readonly until: number }>();
@@ -75,19 +77,11 @@ function hostOf(url: unknown): string | undefined {
   }
 }
 
-/**
- * A workspace's ID, or nothing. Slack also puts an organisation's ID (`E…`) where a workspace's goes,
- * for an app installed across one, and that compares with no user's workspace.
- */
-function workspaceId(value: unknown): string | undefined {
-  return typeof value === "string" && /^T[A-Z0-9]+$/.test(value) ? value : undefined;
-}
-
 /** `auth.test` needs no scope: it describes the bot token's own workspace. */
 async function workspace(slack: SlackRequester): Promise<Workspace | undefined> {
   const res = (await slack.request("auth.test", {})) as Record<string, unknown>;
   return res.ok === true
-    ? { name: text(res.team), host: hostOf(res.url), teamId: workspaceId(res.team_id) }
+    ? { name: text(res.team), host: hostOf(res.url), teamId: text(res.team_id) }
     : undefined;
 }
 
@@ -96,11 +90,16 @@ async function userInfo(slack: SlackRequester, userId: string): Promise<User | u
   const res = (await slack.request("users.info", { user: userId })) as Record<string, unknown>;
   if (res.ok !== true) return undefined;
   const user = res.user as
-    | { profile?: Record<string, unknown>; name?: unknown; team_id?: unknown }
+    | { profile?: Record<string, unknown>; name?: unknown; team_id?: unknown } & {
+        teams?: unknown;
+        enterprise_user?: { teams?: unknown };
+      }
     | undefined;
+  const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
   return {
     name: text(user?.profile?.display_name) ?? text(user?.profile?.real_name) ?? text(user?.name),
-    teamId: workspaceId(user?.team_id),
+    teamId: text(user?.team_id),
+    teams: [...list(user?.teams), ...list(user?.enterprise_user?.teams)],
   };
 }
 
@@ -115,7 +114,10 @@ async function userInfo(slack: SlackRequester, userId: string): Promise<User | u
  * `users:read`. The event's `team` and the envelope's `team_id` are not used: Slack documents them as
  * where the event happened.
  *
- * Sources that disagree tell nothing, on either side.
+ * Sources that disagree tell nothing, on either side. Nor does an ID that is not a workspace's: Slack
+ * puts an organisation's (`E…`) in the same place for an app installed across one. And a member of an
+ * Enterprise organisation can belong to several workspaces, so one whose list holds the app's is not
+ * called an outsider.
  */
 function fromOtherWorkspace(
   mention: Mention,
@@ -124,11 +126,14 @@ function fromOtherWorkspace(
 ): boolean | undefined {
   const one = (ids: (string | undefined)[]) => {
     const known = new Set(ids.filter((id) => id !== undefined));
-    return known.size === 1 ? [...known][0] : undefined;
+    const [id] = known;
+    return known.size === 1 && id?.startsWith("T") ? id : undefined;
   };
-  const own = one([workspaceId(mention.installationTeamId), installed?.teamId]);
-  const home = one([workspaceId(mention.raw.user_team), user?.teamId]);
-  return own === undefined || home === undefined ? undefined : own !== home;
+  const own = one([text(mention.installationTeamId), installed?.teamId]);
+  const home = one([text(mention.raw.user_team), user?.teamId]);
+  if (own === undefined || home === undefined) return undefined;
+  if (own === home) return false;
+  return user?.teams.includes(own) ? undefined : true;
 }
 
 /**

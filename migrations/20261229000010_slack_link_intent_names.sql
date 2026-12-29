@@ -4,8 +4,8 @@
 -- credential. So the names the mention agent sends when it asks for a link URL are kept on that
 -- link's intent row, and go when the row goes: at the person's answer, at expiry (the reaper), at
 -- a disconnect, or at a person erasure. An erasure finds the row through the subject's Slack link or
--- vaulted grant. An attempt for an account not linked yet names no profile, so only its answer or
--- its expiry removes it.
+-- vaulted grant. An attempt for an account not linked yet names no profile, so its answer,
+-- its expiry or a disconnect removes it.
 --
 -- `slack_principal_id` carries the workspace the app is installed in, which in a channel shared
 -- between workspaces is not always the user's own. `slack_user_from_other_workspace` says whether it

@@ -1033,7 +1033,7 @@ async fn an_answer_waiting_for_an_erasure_holds_nothing_the_erasure_needs(pool: 
         .await;
     let subject = profile_id_for_sub(&pool, "idp-sub-ordered-8c20fa").await;
 
-    // An erasure's own first write to the profile, then its sweep of the attempts.
+    // An erasure's tombstone on the profile, then its sweep of the attempts.
     let mut act = pool.begin().await.expect("begin");
     sqlx::query("SET LOCAL lock_timeout = '2s'")
         .execute(&mut *act)

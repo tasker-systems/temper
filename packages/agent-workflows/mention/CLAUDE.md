@@ -100,7 +100,8 @@ there it is correct, because the user genuinely IS unlinked by then.
 Slack account and the temper profile, and connects them only when the person presses Connect there
 (`crates/temper-api/src/handlers/slack_link.rs`). temper-api holds no Slack credential, so the names on
 that page come from here: `lookupNames` (`agent/lib/names.ts`) reads them with `users.info` and
-`auth.test`, and both signed calls carry them as optional fields. It is best effort, and kept per instance so that a user's later mentions wait for nothing. A missing scope,
+`auth.test`, and both signed calls carry them as optional fields, with whether the user is from another workspace.
+It is best effort, and kept per instance so that a user's later mentions wait for nothing. A missing scope,
 an error or a slow answer leaves a name out, and the page shows the principal id either way. The two
 sides deploy separately, in either order. Do not switch this to eve's `messageContext.users`: that
 puts the names into the model's context.

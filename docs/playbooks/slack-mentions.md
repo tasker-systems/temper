@@ -257,9 +257,9 @@ bot token if it changed.
    workspace and user, the Slack account ID, the email you signed in with, and your
    Temper profile. The workspace is the one the app is installed in. Under it the
    page says whether the Slack user is from that workspace, from a different one
-   (someone in a channel shared through Slack Connect), or not known. Someone from a
-   different workspace can still connect their own account. Check that
-   the ID ends in your own Slack member ID, then press **Connect**. You should see
+   (someone in a channel shared through Slack Connect), or not known. A guest
+   invited into the workspace counts as from it. Someone from a different workspace
+   can still connect their own account. Check that the ID ends in your own Slack member ID, then press **Connect**. You should see
    "Account connected — Linked as @your-handle". Nothing is linked or stored until
    you press it. **Cancel** links nothing and ends the attempt. The page can be
    answered once, within 10 minutes.
