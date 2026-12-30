@@ -223,6 +223,10 @@ owning team. A member of the team that owns a context can write into it — no a
 To share one of your own contexts with a team, you use `context share` — which grants the team
 **read** access, not write. The only path to shared authorship is transferring ownership.
 
+Every share and unshare is recorded on the admin ledger, as is every binding of a cognitive map to a
+team. Whoever administers the context or the map reads the record there
+(`temper admin ledger --subject kb_contexts:<uuid>`), and the team's managers read it on the team.
+
 This is deliberate: read inherits down the team tree, from each ancestor to the teams beneath it, so that joining a team immediately gives
 access to the shared body of work, but reach granted to a team is read-only — a team that
 does not own a context never writes into it.

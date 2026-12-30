@@ -17,6 +17,8 @@
 //! that is where a future reader would go to relax it.
 
 use sqlx::PgPool;
+use temper_substrate::payloads::CogmapTeamBindingAct;
+use temper_workflow::operations::Surface;
 use uuid::Uuid;
 
 use crate::auth::HumanPrincipal;
@@ -117,13 +119,15 @@ pub async fn show_visible(
 /// Auth before writes: system-admin, OR a team manager (owner/maintainer) who administers the
 /// map, on a team that is neither temper-system nor the gating team. The system-admin arm stops at
 /// personal space: a personal team, or a map that is someone else's (task `01a1933d`). Then the
-/// one-person rule, for every caller. Idempotent — `INSERT … ON CONFLICT DO NOTHING`;
-/// `bound: false` when the binding already existed.
+/// one-person rule, for every caller. Idempotent: `bound: false` when the binding already existed,
+/// and then nothing is recorded. The row and its `cogmap_team_binding_changed` record (#1522) are
+/// one write.
 pub async fn bind_team(
     pool: &PgPool,
     authed: &HumanPrincipal,
     cogmap_id: Uuid,
     req: &BindTeamRequest,
+    surface: Surface,
 ) -> ApiResult<BindTeamOutcome> {
     // Auth before writes: system-admin, OR a team manager who administers the map (non-root team).
     // The gate consumes the typed principal (Class F, PR 2 of the single-ingress refactor): the
@@ -153,25 +157,21 @@ pub async fn bind_team(
     let mut tx =
         crate::services::context_service::two_sided_write_tx(pool, authed, scope, on_admin_arm)
             .await?;
-    let inserted = sqlx::query_scalar!(
-        r#"
-        INSERT INTO kb_team_cogmaps (cogmap_id, team_id)
-        VALUES ($1, $2)
-        ON CONFLICT DO NOTHING
-        RETURNING cogmap_id
-        "#,
+    let bound = binding_write(
+        &mut tx,
+        authed,
+        surface,
+        CogmapTeamBindingAct::Bound,
         cogmap_id,
         req.team_id,
     )
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(one_person_refusal)?;
+    .await?;
     tx.commit().await?;
 
     Ok(BindTeamOutcome {
         cogmap_id,
         team_id: req.team_id,
-        bound: inserted.is_some(),
+        bound,
     })
 }
 
@@ -203,13 +203,14 @@ fn one_person_refusal(e: sqlx::Error) -> ApiError {
 ///
 /// Auth before writes: the same two-sided gate as [`bind_team`] — system-admin, OR a team manager
 /// (owner/maintainer) who administers the map, on a team that is neither temper-system nor the
-/// gating team; the system-admin arm stops at personal space. No-op safe — `unbound: false`
-/// when no binding existed.
+/// gating team; the system-admin arm stops at personal space. No-op safe: `unbound: false` when no
+/// binding existed, and then nothing is recorded.
 pub async fn unbind_team(
     pool: &PgPool,
     authed: &HumanPrincipal,
     cogmap_id: Uuid,
     team_id: Uuid,
+    surface: Surface,
 ) -> ApiResult<UnbindTeamOutcome> {
     // Auth before writes: symmetric with bind — a principal who could bind may unbind. That
     // symmetry is exactly why the shared gate excludes the gating team (see `TwoSidedAuthority`):
@@ -221,18 +222,52 @@ pub async fn unbind_team(
     let mut tx =
         crate::services::context_service::two_sided_write_tx(pool, authed, scope, on_admin_arm)
             .await?;
-    let result = sqlx::query!(
-        "DELETE FROM kb_team_cogmaps WHERE cogmap_id = $1 AND team_id = $2",
+    let unbound = binding_write(
+        &mut tx,
+        authed,
+        surface,
+        CogmapTeamBindingAct::Unbound,
         cogmap_id,
         team_id,
     )
-    .execute(&mut *tx)
     .await?;
     tx.commit().await?;
 
     Ok(UnbindTeamOutcome {
         cogmap_id,
         team_id,
-        unbound: result.rows_affected() > 0,
+        unbound,
     })
+}
+
+/// Write or delete one `kb_team_cogmaps` row together with its `cogmap_team_binding_changed` record
+/// (`_admin_cogmap_team_binding_write`). Answers whether a row changed. Ungated; both callers gate
+/// first.
+async fn binding_write(
+    conn: &mut sqlx::PgConnection,
+    authed: &HumanPrincipal,
+    surface: Surface,
+    act: CogmapTeamBindingAct,
+    cogmap_id: Uuid,
+    team_id: Uuid,
+) -> ApiResult<bool> {
+    let actor = authed.profile_id();
+    let emitter = temper_substrate::writes::resolve_emitter(&mut *conn, actor, surface.marker())
+        .await
+        .map_err(|e| ApiError::Internal(e.to_string()))?;
+    let act = match act {
+        CogmapTeamBindingAct::Bound => "bound",
+        CogmapTeamBindingAct::Unbound => "unbound",
+    };
+    sqlx::query_scalar!(
+        r#"SELECT _admin_cogmap_team_binding_write($1, $2, $3, $4, $5) AS "changed!""#,
+        emitter.uuid(),
+        *actor,
+        act,
+        cogmap_id,
+        team_id,
+    )
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(one_person_refusal)
 }

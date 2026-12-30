@@ -27,13 +27,13 @@
 use chrono::{DateTime, Utc};
 use sqlx::PgPool;
 use temper_core::types::ids::ProfileId;
-use temper_substrate::payloads::{EventRef, RefRel, RefTarget};
+use temper_substrate::payloads::{AnchorTable, EventRef, RefRel, RefTarget};
 use uuid::Uuid;
 
 use crate::auth::HumanPrincipal;
 use crate::authz::{Principal, ACTOR_HISTORY_REFUSAL};
 use crate::error::{ApiError, ApiResult};
-use crate::services::access_service;
+use crate::services::{access_service, context_service, team_service};
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct AdminLedgerEntry {
@@ -103,6 +103,11 @@ const ADMIN_EVENT_TYPES: &[&str] = &[
     // A child team linked under, or detached from, a parent (team-authority fixes D3): the parent
     // is the subject, and its managers read it through the same arm as its membership changes.
     "team_parent_link_changed",
+    // A context shared into, or unshared from, a team, and a cognitive map bound to, or unbound
+    // from, one (#1522). Both sides are `subject` references: whoever administers the context or the
+    // map reads it there, and the team's managers read it on the team.
+    "context_share_changed",
+    "cogmap_team_binding_changed",
     // A team created, deleted, restored, renamed or auto-join-changed (team DAG and lifecycle doors
     // D8): the team is the subject, and its managers read it through the same arm.
     "team_lifecycle_changed",
@@ -200,7 +205,7 @@ async fn readable_event_types(
     // (`rel` is pinned to `subject`). Their own self-acts (a leave, a self-lowering) reach them on
     // the actor axis, which is emitted by them. The same actor ≠ subject line as the disconnect and
     // standing decisions below.
-    if subject.kind == temper_substrate::payloads::AnchorTable::Teams {
+    if subject.kind == AnchorTable::Teams {
         let mut conn = pool.acquire().await?;
         let resolved = crate::authz::team_membership::MembershipAuthority::resolve_precheck(
             &mut conn, authed, subject.id,
@@ -209,10 +214,23 @@ async fn readable_event_types(
         if resolved.manages() {
             readable.push("team_membership_changed");
             readable.push("team_parent_link_changed");
+            readable.push("context_share_changed");
+            readable.push("cogmap_team_binding_changed");
             readable.push("team_lifecycle_changed");
             readable.push("team_public_within_changed");
             readable.push("public_within_effect_changed");
             readable.push("public_within_policy_changed");
+        }
+    }
+
+    // context_share_changed / cogmap_team_binding_changed on the OBJECT → the object side of the gate
+    // that writes them (`TwoSidedAuthority`), by CALLING its probes: administering the context, or
+    // `can_grant` on the map. The team side is the arm above.
+    if administers_reach_object(pool, authed, subject).await? {
+        match subject.kind {
+            AnchorTable::Contexts => readable.push("context_share_changed"),
+            AnchorTable::Cogmaps => readable.push("cogmap_team_binding_changed"),
+            _ => {}
         }
     }
 
@@ -273,6 +291,44 @@ async fn readable_event_types(
     Ok(readable)
 }
 
+/// Does the caller administer `subject` as the object of a share or a binding, by the same probe
+/// `TwoSidedAuthority` asks of its object side? `false` for any other kind of subject.
+async fn administers_reach_object(
+    pool: &PgPool,
+    authed: &HumanPrincipal,
+    subject: RefTarget,
+) -> ApiResult<bool> {
+    match subject.kind {
+        AnchorTable::Contexts => {
+            context_service::caller_administers_context(pool, authed.profile_id(), subject.id).await
+        }
+        AnchorTable::Cogmaps => {
+            access_service::profile_can_grant(pool, authed.profile_id(), "kb_cogmaps", subject.id)
+                .await
+        }
+        _ => Ok(false),
+    }
+}
+
+/// Whether a subject read leaves out the share and binding records that touch someone else's
+/// personal space, and for whom. The system-admin arm stops there, as it does on the share list
+/// (`ContextShareReadAuthority`) and in `team show`'s shared contexts. A caller who reads through
+/// an ordinary arm (they manage the team, or administer the object) reads every row, admin or not.
+async fn hide_personal_reach(
+    pool: &PgPool,
+    authed: &HumanPrincipal,
+    subject: RefTarget,
+) -> ApiResult<Option<Uuid>> {
+    let ordinary = match subject.kind {
+        AnchorTable::Teams => matches!(
+            team_service::role_on_team(pool, subject.id, authed.profile_id()).await?,
+            Some(role) if team_service::can_manage(role)
+        ),
+        _ => administers_reach_object(pool, authed, subject).await?,
+    };
+    Ok((!ordinary).then(|| authed.profile_id().uuid()))
+}
+
 /// "Who was granted what on this subject, and when?"
 pub async fn list_by_subject(
     pool: &PgPool,
@@ -296,7 +352,11 @@ pub async fn list_by_subject(
     // the fuller object just as well (verified: Bitmap Index Scan under enable_seqscan=off).
     let probe = serde_json::to_value([EventRef::subject(subject)])
         .map_err(|e| ApiError::Internal(format!("subject probe: {e}")))?;
-    fetch(pool, &types, Some(probe), None, limit, offset, None).await
+    let hide = HidePersonal {
+        grants: None,
+        reach: hide_personal_reach(pool, authed, subject).await?,
+    };
+    fetch(pool, &types, Some(probe), None, limit, offset, hide).await
 }
 
 /// "What did this admin do?"
@@ -353,7 +413,7 @@ pub async fn list_by_actor(
         Some(actor.uuid()),
         limit,
         offset,
-        (actor != caller).then(|| caller.uuid()),
+        HidePersonal::from_auditor((actor != caller).then(|| caller.uuid())),
     )
     .await
 }
@@ -371,6 +431,25 @@ pub async fn ledger_epoch(pool: &PgPool) -> ApiResult<Option<DateTime<Utc>>> {
     .await?)
 }
 
+/// The caller for whom rows on someone else's personal space are left out, per act family. `None`
+/// leaves nothing out.
+struct HidePersonal {
+    /// `grant_created` / `grant_revoked`.
+    grants: Option<Uuid>,
+    /// `context_share_changed` / `cogmap_team_binding_changed`.
+    reach: Option<Uuid>,
+}
+
+impl HidePersonal {
+    /// The auditing caller, when reading another actor's acts; `None` for the caller's own history.
+    fn from_auditor(auditor: Option<Uuid>) -> Self {
+        Self {
+            grants: auditor,
+            reach: auditor,
+        }
+    }
+}
+
 async fn fetch(
     pool: &PgPool,
     // The gate's output, not the whole catalogue: `readable_event_types` decided this.
@@ -379,9 +458,7 @@ async fn fetch(
     actor: Option<Uuid>,
     limit: i64,
     offset: i64,
-    // The auditing caller, when reading another actor's acts: grant rows on someone else's personal
-    // space (not the auditor's own) are left out. `None` for the caller's own history.
-    hide_personal_grants: Option<Uuid>,
+    hide_personal: HidePersonal,
 ) -> ApiResult<Vec<AdminLedgerEntry>> {
     // Compile-time-checked. The `$2::jsonb IS NULL OR …` / `$3::uuid IS NULL OR …` shape is a
     // NULL-passthrough parameter, not dynamic SQL: the statement text is a single static literal
@@ -407,8 +484,7 @@ async fn fetch(
               AND ($3::uuid  IS NULL OR p.id = $3::uuid)
               -- An audit of someone else's acts does not reach personal space (task `01a191b4`):
               -- a grant whose subject is a personal context, a resource homed in one, or a
-              -- personal cognitive map (task `01a1933d`) is its owner's business. Only the grant
-              -- pair names such a subject.
+              -- personal cognitive map (task `01a1933d`) is its owner's business.
               AND NOT ($6::uuid IS NOT NULL AND t.name IN ('grant_created', 'grant_revoked')
                    AND EXISTS (
                     SELECT 1 FROM jsonb_array_elements(e."references") r
@@ -419,6 +495,22 @@ async fn fetch(
                              AND context_personal_owner((r->'target'->>'id')::uuid) <> $6)
                          OR (r->'target'->>'kind' = 'kb_cogmaps'
                              AND cogmap_personal_owner((r->'target'->>'id')::uuid) <> $6))))
+              -- The same line for a share or a binding, whose subjects are the object and the team:
+              -- someone else's personal context or map, or their personal team.
+              AND NOT ($7::uuid IS NOT NULL
+                   AND t.name IN ('context_share_changed', 'cogmap_team_binding_changed')
+                   AND EXISTS (
+                    SELECT 1 FROM jsonb_array_elements(e."references") r
+                     WHERE r->>'rel' = 'subject'
+                       AND ((r->'target'->>'kind' = 'kb_contexts'
+                             AND context_personal_owner((r->'target'->>'id')::uuid) <> $7)
+                         OR (r->'target'->>'kind' = 'kb_cogmaps'
+                             AND cogmap_personal_owner((r->'target'->>'id')::uuid) <> $7)
+                         OR (r->'target'->>'kind' = 'kb_teams'
+                             AND EXISTS (SELECT 1 FROM kb_teams pt
+                                          WHERE pt.id = (r->'target'->>'id')::uuid
+                                            AND profile_is_person(pt.personal_of)
+                                            AND pt.personal_of <> $7)))))
             ORDER BY e.occurred_at DESC, e.id DESC
             LIMIT $4 OFFSET $5"#,
         // The authorized set, NOT ADMIN_EVENT_TYPES. Binding the catalogue here would make the gate
@@ -428,7 +520,8 @@ async fn fetch(
         actor,
         limit,
         offset,
-        hide_personal_grants,
+        hide_personal.grants,
+        hide_personal.reach,
     )
     .fetch_all(pool)
     .await?;

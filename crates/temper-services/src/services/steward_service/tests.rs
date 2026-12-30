@@ -733,12 +733,12 @@ async fn a_shared_context_moves_the_boundary_with_nothing_counted(pool: PgPool) 
         .unwrap();
     assert_eq!(
         after.new_resources, 0,
-        "the share emits nothing, and the material it admitted predates the watermark — the \
+        "the share is on the admin ledger at most, and the material it admitted predates the watermark — the \
          counted arm is blind to this forever, not merely late"
     );
     assert_eq!(
         after.new_events, 0,
-        "no event of any type accompanies a share"
+        "no event the steward counts accompanies a share"
     );
     assert!(after.boundary_moved, "the scope itself changed shape");
     assert!(

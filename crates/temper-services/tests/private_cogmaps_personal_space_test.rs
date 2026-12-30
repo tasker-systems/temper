@@ -194,6 +194,7 @@ async fn a_map_is_bound_only_to_its_creators_personal_team(pool: PgPool) {
         &BindTeamRequest {
             team_id: personal_team(&pool, quinn).await,
         },
+        Surface::ApiHttp,
     )
     .await
     .expect_err("not pat's personal team");
@@ -216,6 +217,7 @@ async fn a_map_is_bound_only_to_its_creators_personal_team(pool: PgPool) {
         &BindTeamRequest {
             team_id: personal_team(&pool, pat).await,
         },
+        Surface::ApiHttp,
     )
     .await
     .expect("pat binds their own map to their own personal team");
@@ -242,9 +244,15 @@ async fn a_system_admin_is_stopped_at_someone_elses_personal_map_and_told_so(poo
     access_service::grant_capability(&pool, &as_pat, &cogmap_grant(map, "kb_profiles", quinn))
         .await
         .expect("pat grants on their own map");
-    cogmap_service::bind_team(&pool, &as_pat, map, &BindTeamRequest { team_id: pat_team })
-        .await
-        .expect("pat binds it to their personal team");
+    cogmap_service::bind_team(
+        &pool,
+        &as_pat,
+        map,
+        &BindTeamRequest { team_id: pat_team },
+        Surface::ApiHttp,
+    )
+    .await
+    .expect("pat binds it to their personal team");
 
     let cogmap = "this cognitive map is @pat's personal space";
     let refused = access_service::grant_capability(
@@ -275,11 +283,12 @@ async fn a_system_admin_is_stopped_at_someone_elses_personal_map_and_told_so(poo
         &BindTeamRequest {
             team_id: admin_team,
         },
+        Surface::ApiHttp,
     )
     .await
     .expect_err("nor bind it to a team they manage");
     assert!(says_personal_space(&refused, cogmap), "{refused:?}");
-    let refused = cogmap_service::unbind_team(&pool, &as_admin, map, pat_team)
+    let refused = cogmap_service::unbind_team(&pool, &as_admin, map, pat_team, Surface::ApiHttp)
         .await
         .expect_err("nor unbind it from its person's personal team");
     assert!(
@@ -310,9 +319,15 @@ async fn a_system_admin_is_stopped_at_someone_elses_personal_map_and_told_so(poo
 
     // Shared by its person: no longer personal space, and the admin arm reaches it.
     let shared = team_owned_by(&pool, "pat-shared", pat).await;
-    cogmap_service::bind_team(&pool, &as_pat, map, &BindTeamRequest { team_id: shared })
-        .await
-        .expect("pat shares it through a shared team");
+    cogmap_service::bind_team(
+        &pool,
+        &as_pat,
+        map,
+        &BindTeamRequest { team_id: shared },
+        Surface::ApiHttp,
+    )
+    .await
+    .expect("pat shares it through a shared team");
     access_service::grant_capability(&pool, &as_admin, &cogmap_grant(map, "kb_profiles", admin))
         .await
         .expect("a shared map is within the admin arm");
@@ -336,6 +351,7 @@ async fn a_system_admins_own_personal_map_is_theirs(pool: PgPool) {
         &BindTeamRequest {
             team_id: personal_team(&pool, admin).await,
         },
+        Surface::ApiHttp,
     )
     .await
     .expect("and binds it to their own personal team");
@@ -368,6 +384,7 @@ async fn the_context_doors_tell_an_admin_what_they_hit(pool: PgPool) {
         &ShareContextRequest {
             team_id: admin_team,
         },
+        Surface::ApiHttp,
     )
     .await
     .expect_err("share");

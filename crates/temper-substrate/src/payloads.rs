@@ -2112,6 +2112,60 @@ pub enum TeamParentLinkAct {
     Unlinked,
 }
 
+/// `context_share_changed` — a context shared into, or unshared from, a team (#1522). Written only
+/// by `_admin_context_share_write`, in the same statement as the `kb_team_contexts` row.
+///
+/// A share is read reach: every member of the team, and of every team beneath it, reads the context.
+/// So who opened it, and who closed it, is an authority record like a grant. Both the context and
+/// the team are `subject` references, so whoever administers either side reads it. An act that
+/// changes nothing (sharing twice, unsharing what is not shared) is not recorded.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "scenario-schema", derive(schemars::JsonSchema))]
+pub struct ContextShareChanged {
+    pub context_id: Uuid,
+    pub team_id: Uuid,
+    pub act: ContextShareAct,
+    pub actor: ProfileId,
+}
+
+/// What happened to a [`ContextShareChanged`] share.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "scenario-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ContextShareAct {
+    /// The team gained read reach of the context.
+    Shared,
+    /// The team lost the read reach the share gave it.
+    Unshared,
+}
+
+/// `cogmap_team_binding_changed` — a cognitive map bound to, or unbound from, a team (#1522).
+/// Written only by `_admin_cogmap_team_binding_write`, in the same statement as the
+/// `kb_team_cogmaps` row.
+///
+/// A binding is read reach, as a context share is, and one to an instance team also makes the map
+/// admin-write. Both the map and the team are `subject` references. An act that changes nothing is
+/// not recorded.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "scenario-schema", derive(schemars::JsonSchema))]
+pub struct CogmapTeamBindingChanged {
+    pub cogmap_id: Uuid,
+    pub team_id: Uuid,
+    pub act: CogmapTeamBindingAct,
+    pub actor: ProfileId,
+}
+
+/// What happened to a [`CogmapTeamBindingChanged`] binding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "scenario-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum CogmapTeamBindingAct {
+    /// The map was bound to the team.
+    Bound,
+    /// The map was unbound from the team.
+    Unbound,
+}
+
 /// `team_lifecycle_changed` — a team was created, soft-deleted, restored, had its slug renamed, or had
 /// its `auto_join_role` changed (team DAG and lifecycle doors D8). Written only by
 /// `_admin_team_lifecycle_write`, in the same statement as the `kb_teams` change (for `created`,
@@ -2555,7 +2609,7 @@ impl FoldDisposition {
 }
 
 /// The typed event names — the registry-stamping and snapshot surfaces iterate this.
-pub const TYPED_EVENT_NAMES: [&str; 50] = [
+pub const TYPED_EVENT_NAMES: [&str; 52] = [
     "cogmap_seeded",
     "resource_created",
     "relationship_asserted",
@@ -2594,6 +2648,8 @@ pub const TYPED_EVENT_NAMES: [&str; 50] = [
     "edge_erased",
     "team_membership_changed",
     "team_parent_link_changed",
+    "context_share_changed",
+    "cogmap_team_binding_changed",
     "team_lifecycle_changed",
     "saml_group_mapping_changed",
     "oidc_connector_changed",
@@ -2669,7 +2725,7 @@ pub const FOREIGN_EVENT_NAMES: [&str; 1] = ["webhook_received"];
 /// `20260718000020`). The migration stamps these on an existing registry; this const is what
 /// re-stamps them on a path that rebuilds the registry from scratch (`bootseed::seed_system` after
 /// a `reset_schema` truncate), so the classification cannot be lost to a reseed.
-pub const ADMIN_EVENT_NAMES: [&str; 28] = [
+pub const ADMIN_EVENT_NAMES: [&str; 30] = [
     "admin_ledger_opened",
     "grant_created",
     "grant_revoked",
@@ -2686,6 +2742,8 @@ pub const ADMIN_EVENT_NAMES: [&str; 28] = [
     "edge_erased",
     "team_membership_changed",
     "team_parent_link_changed",
+    "context_share_changed",
+    "cogmap_team_binding_changed",
     "team_lifecycle_changed",
     "saml_group_mapping_changed",
     "oidc_connector_changed",
@@ -2838,6 +2896,12 @@ pub async fn verify_ledger_roundtrip(pool: &sqlx::PgPool) -> anyhow::Result<()> 
                 }
                 "team_parent_link_changed" => {
                     serde_json::from_value::<TeamParentLinkChanged>(r.payload.clone())?;
+                }
+                "context_share_changed" => {
+                    serde_json::from_value::<ContextShareChanged>(r.payload.clone())?;
+                }
+                "cogmap_team_binding_changed" => {
+                    serde_json::from_value::<CogmapTeamBindingChanged>(r.payload.clone())?;
                 }
                 "team_lifecycle_changed" => {
                     serde_json::from_value::<TeamLifecycleChanged>(r.payload.clone())?;
@@ -3314,6 +3378,50 @@ mod tests {
         let v = serde_json::to_value(&unlinked).unwrap();
         assert_eq!(v["act"], "unlinked");
         assert!(v.get("actor").is_none());
+    }
+
+    /// The two team-reach records (#1522): both acts of each round-trip.
+    ///
+    /// `cogmap_id` is a payload key here and is not a trail join key; `no_trail_key` holds that.
+    #[test]
+    fn team_reach_records_round_trip_both_acts() {
+        let actor = ProfileId::from(Uuid::now_v7());
+        for (act, word) in [
+            (ContextShareAct::Shared, "shared"),
+            (ContextShareAct::Unshared, "unshared"),
+        ] {
+            let event = ContextShareChanged {
+                context_id: Uuid::now_v7(),
+                team_id: Uuid::now_v7(),
+                act,
+                actor,
+            };
+            let v = serde_json::to_value(&event).unwrap();
+            no_trail_key(&v, "context_share_changed");
+            assert_eq!(v["act"], word);
+            assert_eq!(
+                serde_json::from_value::<ContextShareChanged>(v).unwrap(),
+                event
+            );
+        }
+        for (act, word) in [
+            (CogmapTeamBindingAct::Bound, "bound"),
+            (CogmapTeamBindingAct::Unbound, "unbound"),
+        ] {
+            let event = CogmapTeamBindingChanged {
+                cogmap_id: Uuid::now_v7(),
+                team_id: Uuid::now_v7(),
+                act,
+                actor,
+            };
+            let v = serde_json::to_value(&event).unwrap();
+            no_trail_key(&v, "cogmap_team_binding_changed");
+            assert_eq!(v["act"], word);
+            assert_eq!(
+                serde_json::from_value::<CogmapTeamBindingChanged>(v).unwrap(),
+                event
+            );
+        }
     }
 
     /// `team_lifecycle_changed` (team DAG and lifecycle doors D8): every act round-trips, absent
