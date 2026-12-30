@@ -18,8 +18,8 @@ name: Rust Tests
 #                enabled only here. The intention is COST-isolation; the feature is the mechanism,
 #                exactly as `artifact-tests` is for Artifacts.
 #   Large Account  needs Postgres 17, the version production runs; every other job runs 18. One test
-#                generates a 50,000-resource account and asks every read on it under a statement
-#                timeout. Gated behind the `large-account` feature, because it fails on any other major.
+#                generates a 50,000-resource account and asks every read on it under a time limit.
+#                Gated behind the `large-account` feature, because it fails on any other major.
 #
 # ── Two rules that keep this honest ────────────────────────────────────────────────────────────────
 #

@@ -2,14 +2,22 @@
 --
 -- Every id is `md5(<kind><n>)::uuid`, so the test names a row without looking it up:
 --   p profile · t team · c context · m cognitive map · r resource · e edge · g region
---   v event · b block · k chunk · l blob · a data artifact · i invocation
+--   v event · w the event behind an edge · b block · k chunk · l blob · a data artifact
+--   z artifact shape · i invocation
+-- Edges are in four sets: e the bulk of them · o tasks advancing r10 · d a line of derivations from r1
+-- · f resources derived from blobs.
 --
--- The reader is p1. It sees 22,000 of 50,000 resources and every edge among them, through its own
--- resources, 14 teams, 14 maps and 40 contexts. The sizes are what the check depends on:
---   * 50,000 homed resources put the planner's estimate of a reader's visible set past the size
---     Postgres will hash at the default `work_mem`.
+-- The reader is p1. Its own account is 22,000 resources and every edge among them, through its own
+-- resources, 14 teams, 14 maps and 40 contexts. About as many again reach it by sharing: contexts
+-- shared to its teams and to the teams above them, contexts opened to people under a team, and read
+-- grants on single resources, contexts and maps. It sees 45,000 of the 50,000 in all, and 320 contexts.
+-- The sizes are what the check depends on:
+--   * 50,000 homed resources in 460 contexts. The planner then expects a reader's visible set to fit in
+--     what Postgres will hash at the default `work_mem`. The test asks every read again after telling the
+--     planner that the contexts are fewer, so that it expects a set past that size.
 --   * r1 has 200 connections, so a read that recomputes per connection pays for all of them.
 --   * m2 and c1 home thousands of edges, for the reads that check each edge's ends.
+--   * 320 readable contexts, so a read that works out the visible set once per context pays for it.
 --
 -- Triggers and foreign keys are off (`session_replication_role = replica`): the rows are written in
 -- bulk rather than through the event projections. The caller runs this on ONE connection and
@@ -46,20 +54,42 @@ INSERT INTO kb_team_members (team_id, profile_id, role)
 SELECT DISTINCT pg_temp.id('t', 1 + (p * k * 7) % 40), pg_temp.id('p', p), 'member'::team_role
   FROM generate_series(2, 60) p, generate_series(1, 3) k;
 
--- Contexts 1..40 are the reader's (half through a team); 41..160 belong to other people.
+-- Teams 1..14 sit under 31..34, and those under 35. The reader reaches all of them.
+INSERT INTO kb_teams_parents (child_id, parent_id)
+SELECT pg_temp.id('t', n), pg_temp.id('t', 31 + n % 4) FROM generate_series(1, 14) n
+UNION ALL
+SELECT pg_temp.id('t', n), pg_temp.id('t', 35) FROM generate_series(31, 34) n
+UNION ALL
+SELECT pg_temp.id('t', 36), pg_temp.id('t', 35);
+
+-- Contexts 1..40 are the reader's (half through a team); 41..460 belong to other people, but for the
+-- ten that team 36 owns and opens to everyone under team 35.
 INSERT INTO kb_contexts (id, owner_table, owner_id, slug, name, shape_materialized_event_id)
 SELECT pg_temp.id('c', n),
-       CASE WHEN n <= 40 AND n % 2 = 0 THEN 'kb_teams' ELSE 'kb_profiles' END,
+       CASE WHEN (n <= 40 AND n % 2 = 0) OR n BETWEEN 311 AND 320 THEN 'kb_teams' ELSE 'kb_profiles' END,
        CASE WHEN n <= 40 AND n % 2 = 0 THEN pg_temp.id('t', 1 + n % 14)
+            WHEN n BETWEEN 311 AND 320 THEN pg_temp.id('t', 36)
             WHEN n <= 40 THEN pg_temp.id('p', 1)
             ELSE pg_temp.id('p', 2 + n % 58) END,
        'ctx' || n, 'ctx' || n, CASE WHEN n <= 2 THEN pg_temp.id('v', 1) END
-  FROM generate_series(1, 160) n;
+  FROM generate_series(1, 460) n;
 INSERT INTO kb_cogmaps (id, name, telos_resource_id, shape_materialized_event_id)
 SELECT pg_temp.id('m', n), 'map' || n, pg_temp.id('r', 15000 + n), pg_temp.id('v', 1)
   FROM generate_series(1, 20) n;
 INSERT INTO kb_team_cogmaps (cogmap_id, team_id)
 SELECT pg_temp.id('m', n), pg_temp.id('t', n) FROM generate_series(1, 20) n;
+
+-- Sharing. Contexts 1..70 are shared to the reader's teams and 71..300 to the teams above them,
+-- 301..310 are granted to the reader or to a team, and team 36 opens its own. Maps 15..17 are granted.
+INSERT INTO kb_team_contexts (context_id, team_id)
+SELECT pg_temp.id('c', n), pg_temp.id('t', CASE WHEN n <= 70 THEN 1 + n % 14 ELSE 31 + n % 5 END)
+  FROM generate_series(1, 300) n;
+INSERT INTO kb_team_public_within (team_id, anchor_id) VALUES (pg_temp.id('t', 36), pg_temp.id('t', 35));
+INSERT INTO kb_access_grants (subject_table, subject_id, principal_table, principal_id, can_read, granted_by_profile_id)
+SELECT g.kind, pg_temp.id(g.k, n), CASE WHEN n % 2 = 0 THEN 'kb_teams' ELSE 'kb_profiles' END,
+       CASE WHEN n % 2 = 0 THEN pg_temp.id('t', 1 + n % 14) ELSE pg_temp.id('p', 1) END, true, pg_temp.id('p', 2)
+  FROM (VALUES ('kb_resources', 'r', 22001, 36000), ('kb_contexts', 'c', 301, 310), ('kb_cogmaps', 'm', 15, 17))
+       g(kind, k, first, last), generate_series(g.first, g.last) n;
 
 INSERT INTO kb_resources (id, title, origin_uri, created, updated)
 SELECT pg_temp.id('r', n), 'Title ' || pg_temp.wd(1 + n % 900) || ' ' || n, 'u://' || n,
@@ -75,7 +105,7 @@ SELECT pg_temp.id('h', n), pg_temp.id('r', n),
             WHEN n <= 15000 THEN pg_temp.id('m', 2)
             WHEN n <= 17000 THEN pg_temp.id('m', 1 + n % 14)
             WHEN n <= 22000 THEN pg_temp.id('c', 3 + n % 38)
-            ELSE pg_temp.id('c', 41 + n % 120) END,
+            ELSE pg_temp.id('c', 41 + n % 420) END,
        pg_temp.id('p', 1),
        CASE WHEN n <= 10000 OR (n BETWEEN 17001 AND 22000 AND n % 2 = 0) THEN pg_temp.id('p', 1)
             ELSE pg_temp.id('p', 2 + n % 58) END
@@ -119,6 +149,21 @@ SELECT pg_temp.id('e', (n - 1) * 2 + j), 'kb_resources', pg_temp.id('r', n), 'kb
   FROM generate_series(1, 22000) n CROSS JOIN generate_series(1, 2) j
   JOIN kb_resource_homes h ON h.resource_id = pg_temp.id('r', n);
 
+-- One goal, r10, has 1,000 tasks of the large context advancing it.
+INSERT INTO kb_edges (id, source_table, source_id, target_table, target_id, edge_kind, label,
+                      home_anchor_table, home_anchor_id, asserted_by_event_id, last_event_id)
+SELECT pg_temp.id('o', n), 'kb_resources', pg_temp.id('r', n * 6), 'kb_resources', pg_temp.id('r', 10), 'leads_to', 'advances',
+       'kb_contexts', pg_temp.id('c', 1), pg_temp.id('w', n), pg_temp.id('w', n)
+  FROM generate_series(1, 1000) n;
+
+-- r1 derives from r401, that from r402, and so on for 16 steps.
+INSERT INTO kb_edges (id, source_table, source_id, target_table, target_id, edge_kind, label,
+                      home_anchor_table, home_anchor_id, asserted_by_event_id, last_event_id)
+SELECT pg_temp.id('d', n), 'kb_resources', pg_temp.id('r', CASE n WHEN 1 THEN 1 ELSE 399 + n END),
+       'kb_resources', pg_temp.id('r', 400 + n), 'express', 'derived_from',
+       'kb_contexts', pg_temp.id('c', 1), pg_temp.id('w', n), pg_temp.id('w', n)
+  FROM generate_series(1, 16) n;
+
 -- Bodies. Every resource has one block; its words come from 400 shared documents of a few hundred
 -- words each, which costs a search what distinct ones would and takes a fraction of the time to make.
 CREATE TEMP TABLE doc AS
@@ -159,6 +204,17 @@ SELECT pg_temp.id('k', n), pg_temp.id('b', n), pg_temp.id('r', n), 0, md5('x' ||
   FROM generate_series(1, 22000) n;
 INSERT INTO kb_chunk_content (chunk_id, content)
 SELECT pg_temp.id('k', n), 'Body of ' || n FROM generate_series(1, 22000) n;
+
+-- Citations: every block cites two resources, the first blocks a third. One finding in four had every
+-- citation audited by the reader two years ago, before the block or its sources last changed.
+INSERT INTO kb_block_provenance (block_id, source_kind, source_id, contributed_by_event_id, accretion_seq)
+SELECT pg_temp.id('b', n), 'resource', pg_temp.id('r', 1 + (n::bigint * 7919 + j) % 22000), pg_temp.id('v', n), j
+  FROM generate_series(1, 22000) n, generate_series(1, 3) j WHERE j < 3 OR n <= 200;
+INSERT INTO kb_citation_audits (block_id, source_kind, source_id, value, reason, audited_by_event_id, audited_by_profile_id, created)
+SELECT p.block_id, p.source_kind, p.source_id, 0.8, 'checked', pg_temp.id('v', n + p.accretion_seq - 1), pg_temp.id('p', 1),
+       now() - interval '2 years'
+  FROM generate_series(1, 21997, 4) n
+  JOIN kb_block_provenance p ON p.block_id = pg_temp.id('b', n);
 
 -- Regions: five each in c1, c2 and the reader's maps, 200 members each.
 INSERT INTO kb_cogmap_regions (id, cogmap_id, lens_id, centroid, salience, telos_alignment, reference_standing,

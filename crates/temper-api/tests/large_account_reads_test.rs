@@ -4,7 +4,8 @@
 //! Postgres picks its plan from sizes and a small fixture has none. Postgres 17 plans the statements
 //! inside a SQL function without seeing the arguments, and 18 may look at them, so a fault can also
 //! hide on the version the other test jobs run. This test generates one large account
-//! (`fixtures/large_account.sql`) on 17 and runs every read under a statement timeout.
+//! (`fixtures/large_account.sql`) on 17 and runs every read under a limit on each statement and on the
+//! read as a whole. It asks them all twice, under two sets of planner statistics: see [`EXPECTING`].
 //!
 //! **What "every read" means.** Three lists, each taken from the thing itself, so that a new read is
 //! covered or fails here:
@@ -17,13 +18,16 @@
 //!   [`ARGUMENTS`], so most new functions are covered without an edit. One that takes an argument this
 //!   file does not know fails until the name is added.
 //!
+//! Some doors are asked again with the parameters that change their cost, in [`PARAMETERS`].
+//!
 //! A row can say `Skip` with a reason, and the report prints it. A row whose read no longer exists
 //! fails too.
 //!
 //! **What it cannot see.** It asks for one reader with one set of arguments, so a read that is slow only
-//! for others passes. SQL written in Rust is reached only through a door: a read that only MCP serves,
-//! and is not a function, is not asked. A read whose lists all came back empty is marked
-//! "no rows" in the report, because an empty answer proves little about cost.
+//! for others passes, and so does one that is slow only for a parameter [`PARAMETERS`] leaves out. SQL
+//! written in Rust is reached only through a door: a read that only MCP serves, and is not a function, is
+//! not asked. A read whose lists all came back empty is marked "no rows" in the report, because an empty
+//! answer proves little about cost.
 //!
 //! The report goes to `target/large-account-reads.md`, or to the path in `LARGE_ACCOUNT_REPORT`.
 #![cfg(feature = "large-account")]
@@ -32,6 +36,7 @@ mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
+use std::future::Future;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -48,9 +53,35 @@ use uuid::Uuid;
 /// The longest one statement may run.
 const STATEMENT_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// How often a read may be asked. One that runs past the timeout is asked again, because a shared
-/// runner can stall for a second. A read whose cost grows with the account fails every time.
+/// The longest one read may take, however many statements it runs. A read that asks the database once
+/// per row can stay under [`STATEMENT_TIMEOUT`] every time and still take minutes.
+const READ_LIMIT: Duration = Duration::from_secs(4);
+
+/// How often a read may be asked. One that runs out of time is asked again, because a shared runner
+/// can stall for a second. A read whose cost grows with the account fails every time.
 const ATTEMPTS: u32 = 3;
+
+/// After this many tries have run out of time, each read is asked once. Slow reads are then not a
+/// stalled runner, and asking each three times could outlast the test's own time limit.
+const PATIENCE: u32 = 10;
+
+/// What Postgres is told before the reads are asked: `(name, setting, whether it then expects more ids
+/// in the reader's visible set than it will hash)`. The set itself is the same. Each read is asked under
+/// both, because each hides slow plans that the other shows: past that size Postgres can read a set again
+/// for every row, and below it can pick a nested loop. The expected number follows from how many contexts
+/// it thinks there are.
+const EXPECTING: &[(&str, &str, bool)] = &[
+    (
+        "few",
+        "ALTER TABLE kb_resource_homes ALTER COLUMN anchor_id RESET (n_distinct)",
+        false,
+    ),
+    (
+        "many",
+        "ALTER TABLE kb_resource_homes ALTER COLUMN anchor_id SET (n_distinct = 160)",
+        true,
+    ),
+];
 
 /// What to do about one read door.
 enum Door {
@@ -370,6 +401,50 @@ const DOORS: &[(&str, Door)] = &[
         Post(r#"{"query":"qcx qfhx","context_ref":"{c1}"}"#),
     ),
     ("POST /api/query", Skip("asked once per act, below")),
+];
+
+/// Doors asked again with the parameters that change what they cost: `(address, why it is skipped)`.
+/// [`DOORS`] fails when a door is missing; a parameter missing here is not noticed.
+const PARAMETERS: &[(&str, Option<&str>)] = &[
+    ("/api/resources?goal={r10}", None),
+    ("/api/resources?q=Title&limit=50", None),
+    ("/api/resources?context_ref={c1}&q=qdx", None),
+    ("/api/resources?changed_by=@me", None),
+    ("/api/resources?limit=50&offset=20000", None),
+    ("/api/resources?context_ref={c1}&offset=9000&sort=title", None),
+    ("/api/resources?doc_type_name=task,goal&stage=backlog&tags=tag5", None),
+    ("/api/resources?cogmap_ids={m2},{m3}", None),
+    ("/api/resources?has_artifacts=true", None),
+    ("/api/graph/contexts/panorama?context_ref={c1}&depth=3", None),
+    (
+        "/api/graph/contexts/panorama?context_ref={c1}&container_types=goal,task,decision&depth=2",
+        None,
+    ),
+    (
+        "/api/graph/contexts/panorama?context_ref={c1}&container_types=goal,decision&depth=3",
+        None,
+    ),
+    (
+        "/api/graph/contexts/panorama?context_ref={c1}&container_types=goal,task,decision&depth=3",
+        Some(
+            "5,000 containers each walk three steps, 1,000 of them through one goal, which reaches \
+             2.7 million pairs and takes longer than the limit here. The walk has to change to answer it",
+        ),
+    ),
+    ("/api/graph/contexts/panorama?context_ref={c1}&group_by=tags", None),
+    (
+        "/api/graph/contexts/composition?context_ref={c1}&container={r10}&depth=3",
+        None,
+    ),
+    (
+        "/api/graph/contexts/composition?context_ref={c1}&group=doc_type:task&container_types=goal,decision&container_depth=3",
+        None,
+    ),
+    ("/api/graph/regions/composition?ids={g15},{g16}&depth=3", None),
+    // r1 has 200 connections.
+    ("/api/graph/traverse?from={r1}&depth=3", None),
+    ("/api/graph/entry?in={c1},{m2}", None),
+    ("/api/resources/{r1}/lineage?depth=16", None),
 ];
 
 /// Every `POST` that writes. `openapi.json` has no mark that tells it from a `POST` that reads, so a new
@@ -732,6 +807,8 @@ const FUNCTIONS_SKIPPED: &[(&str, &str)] = &[
 struct Asked {
     group: &'static str,
     name: String,
+    /// Which row of [`EXPECTING`] it was asked under.
+    expecting: &'static str,
     took: Duration,
     /// `None` when it answered; otherwise what went wrong.
     fault: Option<String>,
@@ -742,11 +819,69 @@ struct Asked {
 }
 
 impl Asked {
-    /// Whether it failed after the timeout had passed, which is worth another try. A refusal or a
-    /// broken read fails sooner, and the same way each time.
+    /// Whether it failed after the statement timeout had passed, which is worth another try. A refusal
+    /// or a broken read fails sooner, and the same way each time.
     fn ran_out_of_time(&self) -> bool {
         self.fault.is_some() && self.took >= STATEMENT_TIMEOUT
     }
+}
+
+/// The run so far.
+#[derive(Default)]
+struct Check {
+    asked: Vec<Asked>,
+    /// Which row of [`EXPECTING`] the reads are being asked under.
+    expecting: &'static str,
+    /// Reads this file does not cover, and entries for reads that no longer exist.
+    missing: Vec<String>,
+    /// How many tries ran out of time.
+    ran_out: u32,
+}
+
+impl Check {
+    /// Ask one read, again if it ran out of time, and keep the last answer. A failure is printed and
+    /// put in the report at once, so a run that is stopped has still said which reads were slow.
+    async fn ask<F: Future<Output = Asked>>(&mut self, once: impl Fn() -> F) {
+        let mut attempts = 0;
+        let asked = loop {
+            let asked = once().await;
+            attempts += 1;
+            let out_of_time = asked.ran_out_of_time();
+            self.ran_out += u32::from(out_of_time);
+            if !out_of_time || attempts >= ATTEMPTS || self.ran_out >= PATIENCE {
+                break Asked {
+                    attempts,
+                    expecting: self.expecting,
+                    ..asked
+                };
+            }
+        };
+        let failed = asked.fault.as_ref().map(|why| {
+            format!(
+                "slow or failed, expecting {}: {} {} ({:?}): {why}",
+                asked.expecting, asked.group, asked.name, asked.took
+            )
+        });
+        self.asked.push(asked);
+        if let Some(line) = failed {
+            eprintln!("{line}");
+            self.write_report(false);
+        }
+    }
+
+    fn write_report(&self, finished: bool) {
+        std::fs::write(report_path(), report(&self.asked, finished)).expect("write the report");
+    }
+}
+
+fn report_path() -> String {
+    std::env::var("LARGE_ACCOUNT_REPORT").unwrap_or_else(|_| {
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../target/large-account-reads.md"
+        )
+        .to_string()
+    })
 }
 
 #[sqlx::test(migrator = "temper_api::MIGRATOR")]
@@ -763,7 +898,44 @@ async fn every_read_answers_a_large_account_in_time(pool: PgPool) {
     );
     generate(&pool).await;
 
-    let bounded = PgPoolOptions::new()
+    let mut check = Check::default();
+    for (name, setting, past_hashing) in EXPECTING {
+        expect_visible_set(&pool, setting, *past_hashing).await;
+        // A pool of its own, so that no connection keeps a plan made under the other expectation.
+        let bounded = bounded_pool(&pool).await;
+        check.expecting = name;
+        ask_doors(&bounded, &mut check).await;
+        ask_queries(&bounded, &mut check).await;
+        ask_functions(&bounded, &mut check).await;
+        bounded.close().await;
+    }
+    check.write_report(true);
+    let Check { asked, missing, .. } = check;
+    let missing: BTreeSet<String> = missing.into_iter().collect();
+
+    let faults: Vec<String> = asked
+        .iter()
+        .filter_map(|a| {
+            a.fault
+                .as_ref()
+                .map(|f| format!("{} {}, expecting {}: {f}", a.group, a.name, a.expecting))
+        })
+        .collect();
+    assert!(
+        faults.is_empty() && missing.is_empty(),
+        "\n{} read(s) failed or ran out of time:\n  {}\n\n{} read(s) this check does \
+         not cover, or covers and no longer exist:\n  {}\n\nAll timings: {}\n",
+        faults.len(),
+        faults.join("\n  "),
+        missing.len(),
+        missing.into_iter().collect::<Vec<_>>().join("\n  "),
+        report_path(),
+    );
+}
+
+/// Connections that stop a statement at [`STATEMENT_TIMEOUT`].
+async fn bounded_pool(pool: &PgPool) -> PgPool {
+    PgPoolOptions::new()
         .max_connections(8)
         .connect_with(pool.connect_options().as_ref().clone().options([
             (
@@ -775,40 +947,38 @@ async fn every_read_answers_a_large_account_in_time(pool: PgPool) {
             ("jit", "off".to_string()),
         ]))
         .await
-        .expect("a pool under the statement timeout");
+        .expect("a pool under the statement timeout")
+}
 
-    let mut missing = Vec::new();
-    let mut asked = Vec::new();
-    ask_doors(&bounded, &mut asked, &mut missing).await;
-    ask_queries(&bounded, &mut asked, &mut missing).await;
-    ask_functions(&bounded, &mut asked, &mut missing).await;
-
-    let report = report(&asked);
-    let path = std::env::var("LARGE_ACCOUNT_REPORT").unwrap_or_else(|_| {
-        concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../target/large-account-reads.md"
-        )
-        .to_string()
-    });
-    std::fs::write(&path, &report).expect("write the report");
-
-    let faults: Vec<String> = asked
-        .iter()
-        .filter_map(|a| {
-            a.fault
-                .as_ref()
-                .map(|f| format!("{} {}: {f}", a.group, a.name))
-        })
-        .collect();
-    assert!(
-        faults.is_empty() && missing.is_empty(),
-        "\n{} read(s) failed or ran past {STATEMENT_TIMEOUT:?}:\n  {}\n\n{} read(s) this check does \
-         not cover, or covers and no longer exist:\n  {}\n\nAll timings: {path}\n",
-        faults.len(),
-        faults.join("\n  "),
-        missing.len(),
-        missing.join("\n  "),
+/// Apply one row of [`EXPECTING`], and fail when Postgres does not expect what the row says. Without this
+/// an edit to the fixture can move the number, and reads that need fixing would pass.
+async fn expect_visible_set(pool: &PgPool, setting: &str, past_hashing: bool) {
+    sqlx::raw_sql(&format!("{setting}; ANALYZE kb_resource_homes"))
+        .execute(pool)
+        .await
+        .expect("tell the planner how many contexts there are");
+    // 40 bytes an id: the 16 of a uuid and 24 that Postgres adds for the row.
+    let hashed: i64 = sqlx::query_scalar(
+        "SELECT (pg_size_bytes(current_setting('work_mem'))
+                 * current_setting('hash_mem_multiplier')::float8 / 40)::bigint",
+    )
+    .fetch_one(pool)
+    .await
+    .expect("read how much Postgres will hash");
+    let plan: Value = sqlx::query_scalar(
+        "EXPLAIN (FORMAT JSON) SELECT resource_id FROM resources_visible_to(md5('p1')::uuid)",
+    )
+    .fetch_one(pool)
+    .await
+    .expect("plan the reader's visible set");
+    let expected = plan[0]["Plan"]["Plan Rows"]
+        .as_i64()
+        .expect("a row estimate");
+    assert_eq!(
+        expected > hashed,
+        past_hashing,
+        "after `{setting}` Postgres expects {expected} rows in the reader's visible set and will hash \
+         {hashed}: see EXPECTING"
     );
 }
 
@@ -866,7 +1036,7 @@ async fn with_ids(pool: &PgPool, template: &str) -> String {
     out + rest
 }
 
-async fn ask_doors(pool: &PgPool, asked: &mut Vec<Asked>, missing: &mut Vec<String>) {
+async fn ask_doors(pool: &PgPool, check: &mut Check) {
     let spec: Value =
         serde_json::from_str(include_str!("../../../openapi.json")).expect("openapi.json");
     let with = |method: &str| -> Vec<String> {
@@ -877,7 +1047,7 @@ async fn ask_doors(pool: &PgPool, asked: &mut Vec<Asked>, missing: &mut Vec<Stri
             .collect()
     };
     let (gets, posts) = (with("get"), with("post"));
-    missing.extend(
+    check.missing.extend(
         POST_WRITES
             .iter()
             .filter(|path| !posts.iter().any(|p| p == *path))
@@ -891,12 +1061,12 @@ async fn ask_doors(pool: &PgPool, asked: &mut Vec<Asked>, missing: &mut Vec<Stri
             .map(|path| format!("POST {path}")),
     );
     let listed: BTreeSet<String> = DOORS.iter().map(|(name, _)| (*name).to_string()).collect();
-    missing.extend(
+    check.missing.extend(
         exist
             .difference(&listed)
             .map(|d| format!("{d}: add it to DOORS, or to POST_WRITES if it writes")),
     );
-    missing.extend(
+    check.missing.extend(
         listed
             .difference(&exist)
             .map(|d| format!("{d}: gone, remove it from DOORS")),
@@ -915,11 +1085,19 @@ async fn ask_doors(pool: &PgPool, asked: &mut Vec<Asked>, missing: &mut Vec<Stri
             Skip(_) => continue,
         };
         let url = url.replace("{position}", &position);
-        asked.push(send(&app, "door", name, &url, body).await);
+        check.ask(|| send(&app, "door", name, &url, body)).await;
+    }
+    for (url, skipped) in PARAMETERS {
+        if skipped.is_none() {
+            let name = format!("GET {url}");
+            check
+                .ask(|| send(&app, "parameters", &name, url, None))
+                .await;
+        }
     }
 }
 
-async fn ask_queries(pool: &PgPool, asked: &mut Vec<Asked>, missing: &mut Vec<String>) {
+async fn ask_queries(pool: &PgPool, check: &mut Check) {
     let queries = queries();
     let covered: BTreeSet<String> = queries
         .iter()
@@ -932,12 +1110,17 @@ async fn ask_queries(pool: &PgPool, asked: &mut Vec<Asked>, missing: &mut Vec<St
             && act.name != ActName::Substantiate
             && !covered.contains(&name)
         {
-            missing.push(format!("query act {name}: add a composition to queries()"));
+            check
+                .missing
+                .push(format!("query act {name}: add a composition to queries()"));
         }
     }
     let app = app(pool).await;
     for (name, _, body) in queries {
-        asked.push(send(&app, "query", name, "/api/query", Some(&body.to_string())).await);
+        let body = body.to_string();
+        check
+            .ask(|| send(&app, "query", name, "/api/query", Some(&body)))
+            .await;
     }
 }
 
@@ -949,8 +1132,9 @@ async fn app(pool: &PgPool) -> common::TestApp {
     .await
 }
 
-/// Ask one door. Anything but a success is a fault: a statement the timeout stopped answers 5xx.
-async fn send_once(
+/// Ask one door. Anything but a success is a fault: a statement the timeout stopped answers 5xx. So is
+/// no answer within [`READ_LIMIT`].
+async fn send(
     app: &common::TestApp,
     group: &'static str,
     name: &str,
@@ -968,44 +1152,38 @@ async fn send_once(
             .body(with_ids(&app.pool, body).await),
     };
     let started = Instant::now();
-    let response = request
-        .bearer_auth(token)
-        .send()
-        .await
-        .expect("the test server answers");
-    let status = response.status();
-    let text = response.text().await.unwrap_or_default();
-    let refused =
-        group == "query" && serde_json::from_str::<Value>(&text).is_ok_and(|v| all_refused(&v));
+    let answer = tokio::time::timeout(READ_LIMIT, async {
+        let response = request
+            .bearer_auth(token)
+            .send()
+            .await
+            .expect("the test server answers");
+        let status = response.status();
+        (status, response.text().await.unwrap_or_default())
+    })
+    .await;
+    let took = started.elapsed();
+    let (fault, empty) = match answer {
+        Err(_) => (Some(format!("no answer within {READ_LIMIT:?}")), false),
+        Ok((status, text)) => {
+            let value = serde_json::from_str::<Value>(&text).ok();
+            let refused = group == "query" && value.as_ref().is_some_and(all_refused);
+            (
+                (!status.is_success() || refused)
+                    .then(|| format!("{status} {}", text.chars().take(300).collect::<String>())),
+                text.trim().is_empty() || value.as_ref().is_some_and(answers_nothing),
+            )
+        }
+    };
     Asked {
         group,
         name: name.to_string(),
-        took: started.elapsed(),
-        fault: (!status.is_success() || refused)
-            .then(|| format!("{status} {}", text.chars().take(300).collect::<String>())),
-        empty: text.trim().is_empty()
-            || serde_json::from_str(&text).is_ok_and(|v| answers_nothing(&v)),
+        took,
+        fault,
+        empty,
         attempts: 1,
+        expecting: "",
     }
-}
-
-/// Ask one door, again if a statement ran past the timeout, and keep the last answer.
-async fn send(
-    app: &common::TestApp,
-    group: &'static str,
-    name: &str,
-    url: &str,
-    body: Option<&str>,
-) -> Asked {
-    let mut asked = send_once(app, group, name, url, body).await;
-    while asked.ran_out_of_time() && asked.attempts < ATTEMPTS {
-        let attempts = asked.attempts + 1;
-        asked = Asked {
-            attempts,
-            ..send_once(app, group, name, url, body).await
-        };
-    }
-    asked
 }
 
 /// Whether an answer holds no rows. Search and the query door name their lists `hits` and `rows`,
@@ -1070,7 +1248,7 @@ fn production_rust() -> String {
     out
 }
 
-async fn ask_functions(pool: &PgPool, asked: &mut Vec<Asked>, missing: &mut Vec<String>) {
+async fn ask_functions(pool: &PgPool, check: &mut Check) {
     type Row = (String, String, Vec<String>, Vec<String>);
     let mut functions: Vec<Row> = sqlx::query_as(
         "SELECT p.oid::regprocedure::text, p.proname::text,
@@ -1106,7 +1284,7 @@ async fn ask_functions(pool: &PgPool, asked: &mut Vec<Asked>, missing: &mut Vec<
     let mut used = BTreeSet::new();
     for (signature, _) in FUNCTIONS_SKIPPED {
         if !functions.iter().any(|(s, ..)| s == signature) {
-            missing.push(format!(
+            check.missing.push(format!(
                 "{signature}: gone, remove it from FUNCTIONS_SKIPPED"
             ));
         }
@@ -1126,7 +1304,7 @@ async fn ask_functions(pool: &PgPool, asked: &mut Vec<Asked>, missing: &mut Vec<
                     used.insert(name);
                     arguments.push(format!("({value})::{ty}"));
                 }
-                None => missing.push(format!(
+                None => check.missing.push(format!(
                     "{signature}: no value for argument `{name}`, add it to ARGUMENTS"
                 )),
             }
@@ -1139,19 +1317,11 @@ async fn ask_functions(pool: &PgPool, asked: &mut Vec<Asked>, missing: &mut Vec<
             "SELECT count(*), coalesce(sum(length(x::text)), 0)::bigint FROM {function}({}) x",
             arguments.join(", ")
         );
-        let mut answer = call_once(pool, signature, &sql).await;
-        while answer.ran_out_of_time() && answer.attempts < ATTEMPTS {
-            let attempts = answer.attempts + 1;
-            answer = Asked {
-                attempts,
-                ..call_once(pool, signature, &sql).await
-            };
-        }
-        asked.push(answer);
+        check.ask(|| call_once(pool, signature, &sql)).await;
     }
     for (name, _) in ARGUMENTS {
         if !used.contains(name) {
-            missing.push(format!(
+            check.missing.push(format!(
                 "argument `{name}`: no read function takes it, remove it from ARGUMENTS"
             ));
         }
@@ -1168,6 +1338,7 @@ async fn call_once(pool: &PgPool, signature: &str, sql: &str) -> Asked {
         fault: answer.as_ref().err().map(ToString::to_string),
         empty: answer.is_ok_and(|(_, characters)| characters == 0),
         attempts: 1,
+        expecting: "",
     }
 }
 
@@ -1181,10 +1352,15 @@ async fn call_read_only(pool: &PgPool, sql: &str) -> Result<(i64, i64), sqlx::Er
     sqlx::query_as(sql).fetch_one(&mut *tx).await
 }
 
-fn report(asked: &[Asked]) -> String {
+fn report(asked: &[Asked], finished: bool) -> String {
     let mut out = format!(
-        "## Reads on a large account, Postgres 17\n\n{} reads, each under a {STATEMENT_TIMEOUT:?} statement timeout.\n\n\
-         | read | ms | |\n|---|---:|---|\n",
+        "## Reads on a large account, Postgres 17\n\n{}{} reads asked, each under a limit of {STATEMENT_TIMEOUT:?} a statement and {READ_LIMIT:?} in all. Every read is asked while Postgres expects the reader's visible set to be small (\"few\") and again while it expects it to be large (\"many\").\n\n\
+         | read | expecting | ms | |\n|---|---|---:|---|\n",
+        if finished {
+            ""
+        } else {
+            "**Not finished.** The run was still going when this was written.\n\n"
+        },
         asked.len()
     );
     let mut slowest: Vec<&Asked> = asked.iter().collect();
@@ -1200,9 +1376,10 @@ fn report(asked: &[Asked]) -> String {
         }
         let _ = writeln!(
             out,
-            "| {} `{}` | {} | {note} |",
+            "| {} `{}` | {} | {} | {note} |",
             a.group,
             a.name,
+            a.expecting,
             a.took.as_millis()
         );
     }
@@ -1210,6 +1387,11 @@ fn report(asked: &[Asked]) -> String {
     for (name, door) in DOORS {
         if let Skip(why) = door {
             let _ = writeln!(out, "- `{name}`: {why}");
+        }
+    }
+    for (url, skipped) in PARAMETERS {
+        if let Some(why) = skipped {
+            let _ = writeln!(out, "- `GET {url}`: {why}");
         }
     }
     for (name, why) in FUNCTIONS_SKIPPED {
