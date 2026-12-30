@@ -807,7 +807,7 @@ const ARGUMENTS: &[(&str, &str)] = &[
 /// Functions whose arguments need something other than [`ARGUMENTS`] gives: `(function, argument,
 /// value)`.
 const ARGUMENTS_FOR: &[(&str, &str, &str)] = &[
-    // Every resource in the map.
+    // Most of the map, about a thousand resources.
     (
         "graph_atlas_nodes_cogmap",
         "p_ids",

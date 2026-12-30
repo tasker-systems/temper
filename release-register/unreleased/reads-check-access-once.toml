@@ -23,7 +23,7 @@ it drew before.
 - 20261230000070 replaces the bodies of `graph_atlas_nodes` and `graph_atlas_nodes_cogmap`.
 - 20261230000080 replaces the bodies of `audit_drift_sweep` and `resource_stale_citations_multi`.
 
-Who observes it, as time only, over HTTP, MCP, the CLI and the SDKs:
+Who observes it, as time only apart from the tray order above, over HTTP, MCP, the CLI and the SDKs:
 - Callers of `GET /api/resources/{id}/connections`, `/edges`, relationship facets, blob relations and
   the graph reads.
 - Callers of the graph home and of a context's panorama and composition.
@@ -42,8 +42,8 @@ One request is still slow on a large context: a panorama that asks for `goal`, `
 containers together at depth 3.
 
 An operator applying the migrations sees nothing: they add and replace functions, take no table lock
-and read no table. A binary from before them keeps working, because every existing signature is
+and read no table of resources. A binary from before them keeps working, because every existing signature is
 unchanged. This release's binary needs 20261230000010, which the deploy applies first.
 
-User-visible: no. Release relevance: additive.
+User-visible: only the composition of a tray holding more than 250 resources. Release relevance: additive.
 '''
