@@ -104,11 +104,12 @@ struct ScannedRow {
     changed_at: Option<DateTime<Utc>>,
 }
 
-/// Opens the transaction [`filtered_visible_page`] runs its one statement in, as one round trip.
+/// Opens a transaction whose statements are planned for the binds of each call, as one round trip.
+/// A list's page, a query's results, and the graph reads that walk one context or map run in one.
 ///
-/// - `plan_cache_mode`: the statement's filters are optional binds, so the plan that suits one call
-///   is wrong for the next. sqlx keeps it prepared, and Postgres may otherwise settle on one plan
-///   for every call; this plans each call for its own binds.
+/// - `plan_cache_mode`: the plan that suits one call can be wrong for the next, because a filter is an
+///   optional bind or one context is thousands of times the size of another. sqlx keeps a statement
+///   prepared, and Postgres may otherwise settle on one plan for every call.
 /// - `jit`: the estimated cost is many times the real one (see the note on `listed`), so the default
 ///   thresholds would compile a query that is done sooner than its compilation.
 ///
@@ -116,18 +117,20 @@ struct ScannedRow {
 /// transaction-mode pooler only a transaction stays on one server connection. sqlx parses an
 /// unnamed statement and binds it in separate syncs, so outside a transaction the bind can reach a
 /// server where that name is missing, or is another caller's statement.
-const BEGIN_PAGE_SCAN: &str =
+const BEGIN_PLANNED_PER_CALL: &str =
     "BEGIN; SET LOCAL plan_cache_mode = force_custom_plan; SET LOCAL jit = off";
 
-/// Begins [`BEGIN_PAGE_SCAN`]'s transaction, on a task of its own so that it always finishes.
+/// Begins [`BEGIN_PLANNED_PER_CALL`]'s transaction, on a task of its own so that it always finishes.
 ///
 /// A list is dropped wherever it is waiting when its caller disconnects. sqlx counts a transaction
 /// as open only once `BEGIN` is answered, so a begin dropped before that is never rolled back and
 /// its connection returns to the pool inside it. The task outlives the drop: the begin completes,
 /// and the transaction it yields to nobody rolls back as any dropped transaction does.
-async fn begin_page_scan(pool: &PgPool) -> ApiResult<sqlx::Transaction<'static, sqlx::Postgres>> {
+pub(crate) async fn begin_planned_per_call(
+    pool: &PgPool,
+) -> ApiResult<sqlx::Transaction<'static, sqlx::Postgres>> {
     let pool = pool.clone();
-    tokio::spawn(async move { pool.begin_with(BEGIN_PAGE_SCAN).await })
+    tokio::spawn(async move { pool.begin_with(BEGIN_PLANNED_PER_CALL).await })
         .await
         .map_err(api_err)?
         .map_err(api_err)
@@ -195,11 +198,14 @@ fn validate_goal_status(value: &str) -> ApiResult<()> {
 /// is built from the enum; the WHERE binds Option params via the `($N IS NULL OR …)`
 /// idiom, so this is the documented runtime-`query` exception (dynamic ORDER clause),
 /// not a static macro.
+///
+/// Returns the transaction the scan ran in, still open, for the reads that fill in the page: they are
+/// asked for the ids it found, which may be ten or ten thousand.
 async fn filtered_visible_page(
     pool: &PgPool,
     profile_id: ProfileId,
     params: &ResourceListParams,
-) -> ApiResult<VisiblePage> {
+) -> ApiResult<(VisiblePage, sqlx::Transaction<'static, sqlx::Postgres>)> {
     // Resolve context_ref → UUID before building SQL. A bare name is
     // rejected by `parse_context_ref` (spec Decision 1); an @owner/slug
     // ref is resolved via `resolve_context_ref` (visibility-gated).
@@ -553,9 +559,8 @@ async fn filtered_visible_page(
         Some(profile) => query.bind(profile),
         None => query,
     };
-    let mut tx = begin_page_scan(pool).await?;
+    let mut tx = begin_planned_per_call(pool).await?;
     let rows = query.fetch_all(&mut *tx).await.map_err(api_err)?;
-    tx.commit().await.map_err(api_err)?;
 
     // Decode once (see [`ScannedRow`]); the four passes below all read the same three columns.
     let scanned: Vec<ScannedRow> = rows
@@ -643,14 +648,15 @@ async fn filtered_visible_page(
         .filter_map(|r| r.changed_at.map(|t| (r.id, t)))
         .collect();
 
-    Ok(VisiblePage {
+    let page = VisiblePage {
         page_ids,
         changed_by_me_at,
         total,
         facets,
         offset,
         limit,
-    })
+    };
+    Ok((page, tx))
 }
 
 /// One page of [`ResourceView`]s plus the paging state the page was actually cut with.
@@ -674,6 +680,34 @@ pub struct ResourceViewPage {
     pub offset: i64,
 }
 
+/// Fill `open_meta` on every view, when `sections` asks for it. Apart from [`fill_sections`] so that a
+/// list can run it in the transaction that found the page.
+///
+/// **`open-meta` costs ONE statement for the whole page**, via `readback::meta_batch`. The
+/// predecessor of this function ran `readback::meta` per view — itself two statements, an
+/// `ensure_visible` plus the read — so a 13-row page asking for the open tier cost **28 statements,
+/// measured**, exactly the N+1 `hit_identities` had already been written to end one section over.
+/// It is **3** now, and `list_page_open_meta_query_count_test` is what holds it there.
+async fn fill_open_meta(
+    executor: impl sqlx::PgExecutor<'_>,
+    profile_id: ProfileId,
+    views: &mut [ResourceView],
+    sections: &SectionSet,
+) -> ApiResult<()> {
+    if views.is_empty() || !sections.contains(ResourceSection::OpenMeta) {
+        return Ok(());
+    }
+    let ids: Vec<ResourceId> = views.iter().map(|view| view.id).collect();
+    let mut by_id = readback::meta_batch(executor, profile_id, &ids)
+        .await
+        .map_err(|e| ApiError::from(map_readback_err(e)))?;
+    for view in views.iter_mut() {
+        let open = by_id.remove(&view.id).map(|rb| rb.open).unwrap_or_default();
+        view.open_meta = Some(serde_json::Value::Object(open));
+    }
+    Ok(())
+}
+
 /// Fill onto a page of assembled views the sections the caller asked for, and only those.
 ///
 /// The **one** mapping from a section to the read that serves it, so `list` and `show` cannot
@@ -681,11 +715,7 @@ pub struct ResourceViewPage {
 /// the unit of work: `show` calls it through `std::slice::from_mut`, which is this same batch at
 /// size one rather than a second code path.
 ///
-/// **`open-meta` costs ONE statement for the whole page**, via `readback::meta_batch`. The
-/// predecessor of this function ran `readback::meta` per view — itself two statements, an
-/// `ensure_visible` plus the read — so a 13-row page asking for the open tier cost **28 statements,
-/// measured**, exactly the N+1 `hit_identities` had already been written to end one section over.
-/// It is **3** now, and `list_page_open_meta_query_count_test` is what holds it there.
+/// `open-meta` is not filled here: see [`fill_open_meta`].
 ///
 /// **`body` is per-view, and that is now safe because only `show` can ask for it.** Reconstructing
 /// markdown is a per-resource read with no batched form (`readback::body` is itself 2-3 statements:
@@ -727,16 +757,6 @@ async fn fill_sections(
 ) -> ApiResult<()> {
     if views.is_empty() {
         return Ok(());
-    }
-    if sections.contains(ResourceSection::OpenMeta) {
-        let ids: Vec<ResourceId> = views.iter().map(|view| view.id).collect();
-        let mut by_id = readback::meta_batch(pool, profile_id, &ids)
-            .await
-            .map_err(|e| ApiError::from(map_readback_err(e)))?;
-        for view in views.iter_mut() {
-            let open = by_id.remove(&view.id).map(|rb| rb.open).unwrap_or_default();
-            view.open_meta = Some(serde_json::Value::Object(open));
-        }
     }
     if sections.contains(ResourceSection::EmbeddingStatus) {
         let ids: Vec<Uuid> = views.iter().map(|view| Uuid::from(view.id)).collect();
@@ -803,19 +823,20 @@ pub async fn list_views_select(
     params: &ResourceListParams,
     sections: &SectionSet,
 ) -> ApiResult<ResourceViewPage> {
-    let page = filtered_visible_page(pool, profile_id, params).await?;
+    let (page, mut tx) = filtered_visible_page(pool, profile_id, params).await?;
     let ids: Vec<ResourceId> = page
         .page_ids
         .iter()
         .copied()
         .map(ResourceId::from)
         .collect();
-    let mut by_id: HashMap<Uuid, ResourceView> = readback::hit_identities(pool, profile_id, &ids)
-        .await
-        .map_err(api_err)?
-        .into_iter()
-        .map(|view| (view.id.uuid(), view))
-        .collect();
+    let mut by_id: HashMap<Uuid, ResourceView> =
+        readback::hit_identities(&mut *tx, profile_id, &ids)
+            .await
+            .map_err(api_err)?
+            .into_iter()
+            .map(|view| (view.id.uuid(), view))
+            .collect();
 
     // `hit_identities` answers `WHERE r.id = ANY($2)` — a SET, with no ORDER BY. The page's order
     // is the one `filtered_visible_page`'s ORDER BY produced, so it is restored by walking the page
@@ -830,7 +851,11 @@ pub async fn list_views_select(
         }
     }
     // Sections are filled for the PAGE, not per row: `open-meta` is one statement for all of them.
-    // Doing it inside the loop above is what made the open tier an N+1 (see `fill_sections`).
+    // Doing it inside the loop above is what made the open tier an N+1 (see `fill_open_meta`).
+    fill_open_meta(&mut *tx, profile_id, &mut views, sections).await?;
+    // Ended before `fill_sections`, which reads through the pool: holding one connection while
+    // asking for another can leave a full pool waiting on itself.
+    tx.commit().await.map_err(api_err)?;
     fill_sections(pool, profile_id, &mut views, sections).await?;
 
     Ok(ResourceViewPage {
@@ -956,7 +981,9 @@ async fn show_view(
         let not_found = ApiError::NotFound(format!("resource {id} not found"));
         return Err(erased_or(pool, profile_id, id, not_found).await);
     };
-    fill_sections(pool, profile_id, std::slice::from_mut(&mut view), sections).await?;
+    let views = std::slice::from_mut(&mut view);
+    fill_open_meta(pool, profile_id, views, sections).await?;
+    fill_sections(pool, profile_id, views, sections).await?;
     Ok(view)
 }
 

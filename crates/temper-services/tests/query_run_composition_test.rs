@@ -1685,3 +1685,51 @@ mod list_resources_with {
         );
     }
 }
+
+/// **What a composition returns is read on plans made for its own ids**, even on a connection told to
+/// reuse one plan for every call. A plan Postgres settled on for ten ids reads thousands row by row.
+///
+/// The connection forces the reused plan; `pg_prepared_statements` then counts how each statement was
+/// really planned.
+///
+/// FAILS IF either hydrating read runs outside the transaction that sets `plan_cache_mode`.
+#[sqlx::test(migrator = "temper_services::MIGRATOR")]
+async fn hydration_never_runs_on_a_reused_plan(pool: PgPool) {
+    bootseed::seed_system(&pool).await.unwrap();
+    let (owner, emitter) = system_actor(&pool).await;
+    let home = ctx(&pool, owner, "plans").await;
+    mk(&pool, home, owner, emitter, "Plain", "composable fragments").await;
+
+    let one = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(
+            pool.connect_options()
+                .as_ref()
+                .clone()
+                .options([("plan_cache_mode", "force_generic_plan")]),
+        )
+        .await
+        .expect("one connection");
+    let composition = one_find("composable", vec![ResourceSection::OpenMeta], vec![]);
+    for _ in 0..2 {
+        let response = run_composition(&one, owner, &composition)
+            .await
+            .expect("runs");
+        assert_eq!(hits(&response).len(), 1, "one resource to hydrate");
+    }
+
+    let planned: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT custom_plans, generic_plans FROM pg_prepared_statements
+          WHERE (statement LIKE '%resource_reached_via($1, r.id)%'
+                 OR statement LIKE '%ORDER BY pr.owner_id, pr.created, pr.id%')
+            AND statement NOT LIKE '%pg_prepared_statements%'",
+    )
+    .fetch_all(&one)
+    .await
+    .expect("both reads are prepared on this connection");
+    assert_eq!(
+        planned,
+        [(2, 0), (2, 0)],
+        "(custom, generic) plans of the identity read and the open-metadata read"
+    );
+}

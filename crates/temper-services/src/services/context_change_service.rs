@@ -1,6 +1,6 @@
 //! A context's changes after a position: the service behind every door to the change feed.
 //!
-//! The read itself is `context_changes_after` (20261116000010, last replaced by 20261117000040):
+//! The read itself is `context_changes_after` (20261116000010, last replaced by 20261230000040):
 //! a context's domain events under the settled horizon, in commit order, each a pointer (kind,
 //! subject, actor, time, act) and never content. This service adds what a door needs on top of it:
 //!

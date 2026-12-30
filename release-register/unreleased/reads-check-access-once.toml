@@ -1,0 +1,49 @@
+title    = "Reads work out what the caller may see once per statement, not once per row"
+pr       = "self"
+classes  = ["additive"]
+surfaces = ["schema"]
+status   = "signal-only"
+body = '''
+Eight migrations change how the reads named here test access. Every caller gets the same rows, fields and
+counts. One order is new: `graph_context_residual_members` answers in id order, where it had none. The
+composition of a tray (`GET /api/graph/contexts/composition` with `group`) walks on from the first 250 of
+those ids. Id order is creation order, so a tray holding more than 250 now draws its oldest 250 resources,
+which may not be the ones it drew before.
+
+- 20261230000010 puts the rule for which edges a reader may see in `_edges_visible`, with the two sets
+  it reads. `edges_visible_to(reader)` answers it for every edge, as before. The new
+  `edges_visible_among(reader, edge ids)` answers it for the edges named; no ids, or NULL, names none.
+- 20261230000020 replaces the body of `anchor_staleness`.
+- 20261230000030 replaces the body of the follow-from walk, `__temper_ungated_follow_from_homed`.
+- 20261230000040 replaces the bodies of `context_changes_after` and `context_cursor`.
+- 20261230000050 replaces the bodies of `graph_home_contexts`, `graph_home_teams` and
+  `resources_in_team_scope`, and adds `resources_in_team_scopes(reader, team ids)`.
+- 20261230000060 replaces the bodies of `graph_context_containers`, `graph_context_residual_counts` and
+  `graph_context_residual_members`.
+- 20261230000070 replaces the bodies of `graph_atlas_nodes` and `graph_atlas_nodes_cogmap`.
+- 20261230000080 replaces the bodies of `audit_drift_sweep` and `resource_stale_citations_multi`.
+
+Who observes it, as time only apart from the tray order above, over HTTP, MCP, the CLI and the SDKs:
+- Callers of `GET /api/resources/{id}/connections`, `/edges`, relationship facets, blob relations and
+  the graph reads.
+- Callers of the graph home and of a context's panorama and composition.
+- Callers of a context's or cognitive map's analytics.
+- Callers of `GET /api/auditor/sweep` and `POST /api/auditor/dispatch`.
+- Callers of the `follow-from` act in `POST /api/query`.
+- Callers of `GET /api/events/{context}/cursor` and `/changes`, which `temper pull` reads.
+- Callers of `POST /api/cogmaps/{id}/graph/slice`.
+- Callers of `GET /api/resources` with a long page or no limit, and of `POST /api/query` when a survey
+  returns many resources. These reads, a context's panorama and tray, and a map's slice are now planned
+  for each call, so that a plan Postgres chose for short lists or small contexts is not reused on a
+  large one.
+The gain grows with how much the caller can see. On a small account the times are about the same.
+
+One request is still slow on a large context: a panorama that asks for `goal`, `task` and `decision`
+containers together at depth 3.
+
+An operator applying the migrations sees nothing: they add and replace functions, take no table lock
+and read no table of resources. A binary from before them keeps working, because every existing signature is
+unchanged. This release's binary needs 20261230000010, which the deploy applies first.
+
+User-visible: only the composition of a tray holding more than 250 resources. Release relevance: additive.
+'''
