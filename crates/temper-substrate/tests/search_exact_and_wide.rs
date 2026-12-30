@@ -377,6 +377,67 @@ async fn search_exact_scopes_to_a_context_anchor(pool: sqlx::PgPool) {
     );
 }
 
+/// The exact arm's ids for `anchor`, and how many times `context_readable_by_profile` ran for them.
+///
+/// The generic plan is forced because PostgreSQL 17 always uses one for a SQL function's statement.
+/// 18 may plan for the arguments instead, which folds `p_anchor_id IS NULL OR (…)` and hides a
+/// per-row call.
+async fn exact_counting_anchor_checks(
+    pool: &sqlx::PgPool,
+    principal: ProfileId,
+    q: &str,
+    anchor: ContextId,
+) -> (Vec<Uuid>, i64) {
+    const CALLS: &str = "SELECT coalesce(sum(calls), 0)::bigint FROM pg_stat_xact_user_functions \
+                          WHERE funcname::text = 'context_readable_by_profile'";
+    let mut tx = pool.begin().await.unwrap();
+    for setting in [
+        "SET LOCAL track_functions = 'all'",
+        "SET LOCAL plan_cache_mode = force_generic_plan",
+    ] {
+        sqlx::query(setting).execute(&mut *tx).await.unwrap();
+    }
+    // The counter can carry an earlier transaction's calls on a reused connection.
+    let before: i64 = sqlx::query_scalar(CALLS).fetch_one(&mut *tx).await.unwrap();
+    let ids = sqlx::query_scalar(
+        "SELECT resource_id FROM query_find_exact($1, $2, NULL, 'kb_contexts', $3, NULL, NULL, 0)",
+    )
+    .bind(principal.uuid())
+    .bind(q)
+    .bind(anchor.uuid())
+    .fetch_all(&mut *tx)
+    .await
+    .unwrap();
+    let after: i64 = sqlx::query_scalar(CALLS).fetch_one(&mut *tx).await.unwrap();
+    tx.rollback().await.unwrap();
+    (ids, after - before)
+}
+
+/// A context-scoped word search asks once whether the reader may read the context, however many
+/// resources match.
+///
+/// FAILS IF the exact arm evaluates `anchor_readable_by_profile` per row: six resources match here,
+/// so a per-row check runs at least six times.
+#[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
+async fn the_exact_arm_checks_its_anchor_once(pool: sqlx::PgPool) {
+    bootseed::seed_system(&pool).await.unwrap();
+    let (owner, emitter) = system_actor(&pool).await;
+    let inside = ctx(&pool, owner, "inside").await;
+    let outside = ctx(&pool, owner, "outside").await;
+    let mut here = Vec::new();
+    for i in 0..3 {
+        let body = "The peregrine is here.";
+        here.push(mk(&pool, inside, owner, emitter, &format!("In {i}"), body).await);
+        mk(&pool, outside, owner, emitter, &format!("Out {i}"), body).await;
+    }
+    here.sort();
+
+    let (mut ids, checks) = exact_counting_anchor_checks(&pool, owner, "peregrine", inside).await;
+    ids.sort();
+    assert_eq!(ids, here, "exactly the context's own matches");
+    assert_eq!(checks, 1, "one check for the search, not one per match");
+}
+
 /// The anchor KIND is a parameter, not a branch — the same pair scopes a cogmap with no separate
 /// code path and, critically, with no materialized member array.
 ///
