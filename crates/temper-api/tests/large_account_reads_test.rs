@@ -23,11 +23,12 @@
 //! A row can say `Skip` with a reason, and the report prints it. A row whose read no longer exists
 //! fails too.
 //!
-//! **What it cannot see.** It asks for one reader with one set of arguments, so a read that is slow only
-//! for others passes, and so does one that is slow only for a parameter [`PARAMETERS`] leaves out. SQL
-//! written in Rust is reached only through a door: a read that only MCP serves, and is not a function, is
-//! not asked. A function is not asked on a reused plan unless a door reaches it. A read whose lists all came back empty is marked "no rows" in the report, because an empty
-//! answer proves little about cost.
+//! **What it cannot see.** It asks for one reader with one set of arguments, so a read that is slow
+//! only for others passes, and so does one that is slow only for a parameter [`PARAMETERS`] leaves out.
+//! SQL written in Rust is reached only through a door: a read that only MCP serves, and is not a
+//! function, is not asked. A function is not asked on a reused plan unless a door reaches it. A read
+//! whose lists all came back empty is marked "no rows" in the report, because an empty answer proves
+//! little about cost.
 //!
 //! The report goes to `target/large-account-reads.md`, or to the path in `LARGE_ACCOUNT_REPORT`.
 #![cfg(feature = "large-account")]
@@ -615,7 +616,7 @@ fn queries() -> Vec<(&'static str, Vec<ActName>, Value)> {
                 "s",
             ),
         ),
-        // The most regions it takes, 4,000 resources here, each read back with its open metadata.
+        // The most regions it takes: 4,000 rows here, 2,200 different resources.
         (
             "survey, twenty regions",
             vec![ActName::Survey],
