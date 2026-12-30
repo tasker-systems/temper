@@ -438,6 +438,54 @@ async fn the_exact_arm_checks_its_anchor_once(pool: sqlx::PgPool) {
     assert_eq!(checks, 1, "one check for the search, not one per match");
 }
 
+/// A word search parses its question once, however many resources the caller can see.
+///
+/// A counting function of the same name stands in for the built-in, put ahead of it on the search
+/// path, because Postgres counts no calls to a built-in. The generic plan is forced for the reason
+/// [`exact_counting_anchor_checks`] gives.
+///
+/// FAILS IF the parse is evaluated per row: six resources are visible and match here.
+#[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
+async fn the_exact_arm_parses_the_question_once(pool: sqlx::PgPool) {
+    bootseed::seed_system(&pool).await.unwrap();
+    let (owner, emitter) = system_actor(&pool).await;
+    let home = ctx(&pool, owner, "parsed").await;
+    for i in 0..6 {
+        let body = "The peregrine is here.";
+        mk(&pool, home, owner, emitter, &format!("Bird {i}"), body).await;
+    }
+
+    let mut tx = pool.begin().await.unwrap();
+    for setup in [
+        "CREATE FUNCTION public.websearch_to_tsquery(config regconfig, query text) RETURNS tsquery \
+         LANGUAGE plpgsql STABLE AS \
+         $$ BEGIN RETURN pg_catalog.websearch_to_tsquery(config, query); END $$",
+        "SET LOCAL search_path = public, pg_catalog",
+        "SET LOCAL track_functions = 'all'",
+        "SET LOCAL plan_cache_mode = force_generic_plan",
+    ] {
+        sqlx::query(setup).execute(&mut *tx).await.unwrap();
+    }
+    let ids: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT resource_id FROM query_find_exact($1, 'peregrine', NULL, NULL, NULL, NULL, NULL, 0)",
+    )
+    .bind(owner.uuid())
+    .fetch_all(&mut *tx)
+    .await
+    .unwrap();
+    let parses: i64 = sqlx::query_scalar(
+        "SELECT coalesce(sum(calls), 0)::bigint FROM pg_stat_xact_user_functions \
+          WHERE funcname::text = 'websearch_to_tsquery'",
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    tx.rollback().await.unwrap();
+
+    assert_eq!(ids.len(), 6, "every resource matches");
+    assert_eq!(parses, 1, "one parse for the search, not one per resource");
+}
+
 /// The anchor KIND is a parameter, not a branch — the same pair scopes a cogmap with no separate
 /// code path and, critically, with no materialized member array.
 ///
@@ -3263,4 +3311,303 @@ async fn an_exact_call_with_no_query_does_not_expand_the_visibility_gate(pool: s
         rows_empty.is_empty(),
         "an exact call with an empty query returns nothing; got {rows_empty:?}"
     );
+}
+
+/// A resource whose search vector is `vector`, in place of the one its body made.
+async fn mk_indexed_as(
+    pool: &sqlx::PgPool,
+    home: ContextId,
+    owner: ProfileId,
+    emitter: EntityId,
+    title: &str,
+    vector: &str,
+) -> Uuid {
+    let id = mk(pool, home, owner, emitter, title, "Replaced.").await;
+    sqlx::query(
+        "UPDATE kb_resource_search_index SET search_vector = $2::tsvector WHERE resource_id = $1",
+    )
+    .bind(id)
+    .bind(vector)
+    .execute(pool)
+    .await
+    .unwrap();
+    id
+}
+
+/// A search vector's text: each word, with `count` places from `first` on, `apart` places apart.
+fn held_at(words: &[(&str, usize, usize, usize)]) -> String {
+    words
+        .iter()
+        .map(|(word, first, count, apart)| {
+            let places: Vec<String> = (0..*count)
+                .map(|i| (first + i * apart).to_string())
+                .collect();
+            format!("'{word}':{}", places.join(","))
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// What the exact arm scores each resource, beside `ts_rank` over every pair of places and the top a
+/// resource of its length can reach.
+async fn scored(
+    pool: &sqlx::PgPool,
+    owner: ProfileId,
+    question: &str,
+) -> Vec<(Uuid, f32, f32, f32)> {
+    sqlx::query_as(
+        "SELECT s.resource_id, s.fts_norm, ts_rank(i.search_vector, q, 33), \
+                coalesce(t.top / (1 + t.top), 0)::real \
+           FROM query_find_exact($1, $2) s \
+           JOIN kb_resource_search_index i USING (resource_id), \
+                websearch_to_tsquery('english', $2) q, \
+                LATERAL (SELECT ts_rank(i.search_vector, q || q, 1)::float8 \
+                                / nullif(ts_rank(i.search_vector, q || q, 0), 0) AS top) t",
+    )
+    .bind(owner.uuid())
+    .bind(question)
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+/// For a question of five or more different words, a resource holding them in more than 512 places scores
+/// the top for its length once the words it holds most come close to it.
+///
+/// `kestrel` and `merlin` stand 13 places apart 250 times over, which alone comes to about 0.98 of the
+/// top, so the top can be told from the score over every pair.
+///
+/// FAILS IF such a resource is scored in full, whatever else the question excludes or repeats, and
+/// wherever in the alphabet the words it holds most stand. FAILS IF it is not scored in full for a
+/// question of four words.
+#[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
+async fn a_resource_full_of_the_words_scores_the_top(pool: sqlx::PgPool) {
+    bootseed::seed_system(&pool).await.unwrap();
+    let (owner, emitter) = system_actor(&pool).await;
+    let home = ctx(&pool, owner, "full").await;
+    let vector = held_at(&[
+        ("kestrel", 1, 250, 60),
+        ("merlin", 14, 250, 60),
+        ("badger", 15_100, 50, 1),
+        ("condor", 15_250, 50, 1),
+        ("dotterel", 15_400, 50, 1),
+        ("zander", 15_550, 50, 1),
+    ]);
+    let full = mk_indexed_as(&pool, home, owner, emitter, "Full", &vector).await;
+
+    let excluded: String = (0..200).map(|i| format!(" -absent{i}")).collect();
+    for question in [
+        "kestrel merlin zander condor dotterel".to_string(),
+        "zander merlin kestrel merlin zander condor dotterel".to_string(),
+        "badger condor dotterel kestrel merlin zander".to_string(),
+        "--kestrel --merlin --zander --condor --dotterel".to_string(),
+        format!("kestrel merlin zander condor dotterel{excluded}"),
+        "kestrel merlin zander condor dotterel -\"merlin kestrel\"".to_string(),
+    ] {
+        let hits = scored(&pool, owner, &question).await;
+        let [(id, score, in_full, top)] = hits[..] else {
+            panic!("{question:?} finds the one resource, got {hits:?}");
+        };
+        assert_eq!(id, full);
+        assert!((score - top).abs() < 1e-6, "{question:?}: {score} is {top}");
+        let above = score - in_full;
+        assert!(above > 1e-4, "{question:?}: the top differs from {in_full}");
+        assert!(above <= 0.005, "{question:?}: {above} above {in_full}");
+    }
+
+    for question in [
+        "kestrel merlin zander condor",
+        "kestrel merlin zander condor kestrel merlin",
+    ] {
+        let hits = scored(&pool, owner, question).await;
+        let [(_, score, in_full, top)] = hits[..] else {
+            panic!("{question:?} finds the one resource, got {hits:?}");
+        };
+        assert_eq!(score, in_full, "{question:?} is scored in full");
+        assert!(top - score > 1e-4, "the top, {top}, differs from {score}");
+    }
+}
+
+/// Many places are not enough: five words in 1,250 places, each word in a stretch of its own, stand
+/// near each other nowhere, and the resource keeps the score that says so.
+#[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
+async fn words_held_far_apart_are_scored_in_full(pool: sqlx::PgPool) {
+    bootseed::seed_system(&pool).await.unwrap();
+    let (owner, emitter) = system_actor(&pool).await;
+    let home = ctx(&pool, owner, "apart").await;
+    let vector = held_at(&[
+        ("falcon", 1, 250, 1),
+        ("heron", 301, 250, 1),
+        ("kestrel", 601, 250, 1),
+        ("kite", 901, 250, 1),
+        ("merlin", 1201, 250, 1),
+    ]);
+    mk_indexed_as(&pool, home, owner, emitter, "Apart", &vector).await;
+
+    let hits = scored(&pool, owner, "falcon heron kestrel kite merlin").await;
+    let [(_, score, in_full, top)] = hits[..] else {
+        panic!("one resource, got {hits:?}");
+    };
+    assert_eq!(score, in_full);
+    assert!(score < top / 100.0, "{score} is nowhere near {top}");
+}
+
+/// Whatever the question's shape and whatever the vector holds, the exact arm returns what matches and
+/// scores it as `ts_rank` does, or at the top when that is at most 0.005 above.
+///
+/// A question joined with `or`, or that only excludes, or of four words or fewer, is scored exactly so.
+#[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
+async fn no_question_scores_a_resource_differently(pool: sqlx::PgPool) {
+    bootseed::seed_system(&pool).await.unwrap();
+    let (owner, emitter) = system_actor(&pool).await;
+    let home = ctx(&pool, owner, "shapes").await;
+    let words = [
+        "falcon",
+        "heron",
+        "kestrel",
+        "kite",
+        "merlin",
+        "foo.com/a''b",
+        "foo.com",
+        "/a''b",
+    ];
+    let packed: Vec<_> = (0..words.len())
+        .map(|i| (words[i], i + 1, 256, 10))
+        .collect();
+    let weighted = held_at(&packed).replace(',', "A,");
+    let half: Vec<_> = packed[..3].to_vec();
+    for (title, vector) in [
+        ("Packed", held_at(&packed)),
+        ("Weighted", weighted),
+        ("Without places", format!("'{}'", words.join("' '"))),
+        (
+            "Half without",
+            format!(
+                "{} 'kite' 'merlin' 'foo.com/a''b' 'foo.com' '/a''b'",
+                held_at(&half)
+            ),
+        ),
+        (
+            "All at the last place",
+            format!("'{}':16383", words.join("':16383 '")),
+        ),
+        (
+            "Few",
+            held_at(&packed.iter().map(|w| (w.0, w.1, 2, 9)).collect::<Vec<_>>()),
+        ),
+        ("Two only", held_at(&packed[..2])),
+        ("Empty", String::new()),
+    ] {
+        mk_indexed_as(&pool, home, owner, emitter, title, &vector).await;
+    }
+
+    let every = "falcon heron kestrel kite merlin foo.com/a'b";
+    for (question, exactly) in [
+        ("falcon", true),
+        ("falcon heron", true),
+        ("the falcon the heron the kestrel", true),
+        ("\"falcon heron kestrel kite\"", true),
+        ("falcon heron kestrel -nosuch", true),
+        ("falcon falcon heron heron", true),
+        ("falcon or heron or kestrel or kite", true),
+        ("falcon heron kestrel or kite merlin", true),
+        ("-falcon", true),
+        ("-\"merlin falcon heron kestrel\"", true),
+        ("--\"falcon heron kestrel kite\"", true),
+        ("-nosuch -other -another", true),
+        ("the of and", true),
+        ("", true),
+        (every, false),
+        ("\"falcon heron kestrel kite merlin\"", false),
+        ("\"falcon heron\" kestrel kite -\"merlin falcon\"", false),
+        ("falcon -\"merlin kite heron kestrel\"", false),
+        ("falcon heron kestrel kite -nosuch", false),
+        ("-nosuch -\"merlin heron falcon kestrel\"", false),
+        ("the falcon the heron the kestrel kite merlin", false),
+    ] {
+        let hits = scored(&pool, owner, question).await;
+        let matching: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM kb_resource_search_index \
+              WHERE $1 <> '' AND search_vector @@ websearch_to_tsquery('english', $1)",
+        )
+        .bind(question)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(hits.len() as i64, matching, "{question:?}");
+        let finds_nothing = ["", "the of and"].contains(&question);
+        assert_eq!(hits.is_empty(), finds_nothing, "{question:?}");
+        for (_, score, in_full, _) in hits {
+            let above = score - in_full;
+            if exactly {
+                assert_eq!(score, in_full, "{question:?}");
+            } else {
+                assert!(
+                    (-1e-6..=0.005).contains(&above),
+                    "{question:?}: {score} for {in_full}"
+                );
+            }
+        }
+    }
+}
+
+/// The words are counted by the places they stand in. A short resource holding a long excluded phrase's
+/// words once each, out of order, takes up as much room as 512 places without holding that many.
+#[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
+async fn a_short_resource_of_many_words_is_scored_in_full(pool: sqlx::PgPool) {
+    bootseed::seed_system(&pool).await.unwrap();
+    let (owner, emitter) = system_actor(&pool).await;
+    let home = ctx(&pool, owner, "short").await;
+    let excluded: Vec<String> = (100..150)
+        .map(|i| format!("a{i}{}", "z".repeat(20)))
+        .collect();
+    let mut words = vec![("zander", 2_000, 1, 1)];
+    words.extend(
+        excluded
+            .iter()
+            .enumerate()
+            .map(|(i, w)| (w.as_str(), 100 + 30 * i, 1, 1)),
+    );
+    let vector = format!("'kestrel':1A 'merlin':5A {}", held_at(&words));
+    mk_indexed_as(&pool, home, owner, emitter, "Short", &vector).await;
+
+    let phrase: Vec<&str> = excluded.iter().rev().map(String::as_str).collect();
+    let question = format!("kestrel merlin zander -\"{}\"", phrase.join(" "));
+    let hits = scored(&pool, owner, &question).await;
+    let [(_, score, in_full, top)] = hits[..] else {
+        panic!("one resource, got {hits:?}");
+    };
+    assert_eq!(score, in_full);
+    assert!(
+        top - score > 0.005,
+        "{score} is further than that from {top}"
+    );
+}
+
+/// Excluding one phrase puts NOT outermost, and `or` puts OR there, and `ts_rank` then scores by
+/// occurrence. When a word's heaviest place is not its first, that score can pass the top, so giving the
+/// resource the top would lower it.
+#[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
+async fn a_question_scored_by_occurrence_is_scored_in_full(pool: sqlx::PgPool) {
+    bootseed::seed_system(&pool).await.unwrap();
+    let (owner, emitter) = system_actor(&pool).await;
+    let home = ctx(&pool, owner, "occurrence").await;
+    let words: Vec<String> = (100..121).map(|i| format!("kestrel{i}")).collect();
+    let vector: Vec<String> = words
+        .iter()
+        .enumerate()
+        .map(|(i, word)| {
+            let places: Vec<String> = (1..25).map(|n| format!("{}A", 100 * n + i)).collect();
+            format!("'{word}':{}B,{}", i + 1, places.join(","))
+        })
+        .collect();
+    let id = mk_indexed_as(&pool, home, owner, emitter, "Occurrence", &vector.join(" ")).await;
+
+    let excluded: Vec<&str> = words.iter().rev().map(String::as_str).collect();
+    for question in [format!("-\"{}\"", excluded.join(" ")), words.join(" or ")] {
+        let hits = scored(&pool, owner, &question).await;
+        // The seeded resources match the first question too.
+        let (_, score, in_full, _) = hits.into_iter().find(|hit| hit.0 == id).expect("found");
+        assert_eq!(score, in_full, "{question:?}");
+    }
 }

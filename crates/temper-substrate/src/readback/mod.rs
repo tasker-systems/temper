@@ -60,6 +60,7 @@
 
 pub mod query_exec;
 pub mod query_plan;
+pub mod word_query;
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};
@@ -2193,6 +2194,7 @@ pub async fn search_exact(
     query: Option<&str>,
     arm: ArmQuery<'_>,
 ) -> Result<Vec<ExactHit>> {
+    let query = query.map(word_query::word_query);
     // Calls `query_find_exact`, NOT the `search_exact` of the same name as this function. Both are
     // gated and there is one body beneath them — `search_exact` (7 args) is literally
     // `query_find_exact` with `p_bound_ids => NULL` (`20260808000030`), so this is not a change of
@@ -2211,7 +2213,7 @@ pub async fn search_exact(
         r#"SELECT resource_id AS "resource_id!", fts_norm AS "fts_norm!"
              FROM query_find_exact($1, $2, $3, $4, $5, $6, $7, $8)"#,
         arm.principal.uuid(),
-        query,
+        query.as_deref(),
         arm.bound_ids,
         arm.anchor.map(|a| a.table()),
         arm.anchor.map(|a| a.uuid()),
