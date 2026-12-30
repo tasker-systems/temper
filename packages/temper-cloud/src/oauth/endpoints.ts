@@ -4,16 +4,25 @@
 import type { NeonClient } from "../db.js";
 import { logger } from "../logger.js";
 import { loadActiveConnector } from "../oidc/connector.js";
-import { loadActiveIdp } from "../saml/config.js";
-import { guardReplay } from "../saml/replay.js";
+import { loadActiveIdp, type SamlIdpRow } from "../saml/config.js";
+import { guardReplay, ReplayError } from "../saml/replay.js";
 import {
   buildLoginRedirect,
   buildSpMetadata,
   extractGroups,
   groupProvisioningConfigured,
   mapProfileToClaims,
+  signingKeysUsable,
   validateAssertion,
 } from "../saml/sp.js";
+import {
+  type FailureCode,
+  failedWith,
+  failingWith,
+  isStoreError,
+  noteClient,
+  noteGrantType,
+} from "../tracing.js";
 import { isRedirectUriAllowed, loadClientRegistry } from "./clients.js";
 import { issuerUrl, optionalEnv, requireEnv, servedAudiences } from "./env.js";
 import {
@@ -23,6 +32,7 @@ import {
   createPendingFlow,
   endRefreshChain,
   findRotatedToken,
+  NoPendingFlow,
   PENDING_FLOW_TTL_SECONDS,
   recordRefreshReplay,
   rotateRefreshToken,
@@ -283,8 +293,9 @@ function badRequest(reason: string): Response {
   return new Response(reason, { status: 400 });
 }
 
+/** This instance's configuration does not let it serve the request. */
 function serviceUnavailable(reason: string): Response {
-  return new Response(reason, { status: 503 });
+  return failedWith("misconfigured", new Response(reason, { status: 503 }));
 }
 
 function redirect(location: string): Response {
@@ -333,9 +344,10 @@ export async function handleAuthorize(req: Request, db: NeonClient): Promise<Res
     return badRequest("state is required");
   }
 
+  noteClient(req, clientId);
   const registry = loadClientRegistry();
   if (!isRedirectUriAllowed(registry, clientId, redirectUri)) {
-    return badRequest("unregistered client_id or redirect_uri");
+    return failedWith("unregistered_client", badRequest("unregistered client_id or redirect_uri"));
   }
 
   // Checked here as well as at the token endpoint so a bad value stops a login before the user is
@@ -366,7 +378,10 @@ export async function handleAuthorize(req: Request, db: NeonClient): Promise<Res
   let audience = requireEnv("AS_AUDIENCE");
   if (requestedAudience) {
     if (!servedAudiences().includes(requestedAudience)) {
-      return badRequest("requested resource is not served by this authorization server");
+      return failedWith(
+        "resource_not_served",
+        badRequest("requested resource is not served by this authorization server"),
+      );
     }
     audience = requestedAudience;
   }
@@ -407,13 +422,29 @@ export async function handleSamlLogin(req: Request, db: NeonClient): Promise<Res
   return redirect(location);
 }
 
+/** Why the ACS turned a sign-in down. The browser is told the same thing for all of them. */
+async function acsFailure(err: unknown, idp: SamlIdpRow): Promise<FailureCode> {
+  if (isStoreError(err)) {
+    return "store_error";
+  }
+  if (err instanceof ReplayError) {
+    return "assertion_replayed";
+  }
+  if (err instanceof NoPendingFlow) {
+    return "flow_expired";
+  }
+  return (await signingKeysUsable(idp)) ? "assertion_rejected" : "misconfigured";
+}
+
 /**
  * `POST /oauth/saml/acs` — the SAML Assertion Consumer Service endpoint. Validates the posted
  * assertion, guards against replay, maps the profile to claims, and binds a fresh authorization
  * code to the pending flow before redirecting back to the client's redirect_uri.
  */
 export async function handleSamlAcs(req: Request, db: NeonClient): Promise<Response> {
-  const form = await req.formData();
+  const form = await req.formData().catch((err: unknown) => {
+    throw failingWith("invalid_request", err);
+  });
   const samlResponse = form.get("SAMLResponse");
   const relayState = form.get("RelayState");
   if (!samlResponse || !relayState) {
@@ -529,7 +560,7 @@ export async function handleSamlAcs(req: Request, db: NeonClient): Promise<Respo
       { err: err instanceof Error ? err.message : String(err) },
       "SAML ACS: assertion rejected",
     );
-    return badRequest("SAML assertion rejected");
+    return failedWith(await acsFailure(err, idp), badRequest("SAML assertion rejected"));
   }
 }
 
@@ -571,8 +602,12 @@ function oauthJson(
   });
 }
 
-function oauthError(error: string, status = 400, headers: Record<string, string> = {}): Response {
-  return oauthJson({ error }, status, headers);
+function oauthError(
+  error: FailureCode,
+  status = 400,
+  headers: Record<string, string> = {},
+): Response {
+  return failedWith(error, oauthJson({ error }, status, headers));
 }
 
 /**
@@ -672,6 +707,7 @@ export async function handleToken(req: Request, db: NeonClient): Promise<Respons
     return oauthError("invalid_request");
   }
   const grantType = String(form.get("grant_type") ?? "");
+  noteGrantType(req, grantType);
 
   // Read before either user grant spends anything — a code, or a rotation that revokes the token
   // presented — so a refusal here costs the client nothing it can't retry once the value is fixed.
@@ -693,6 +729,7 @@ export async function handleToken(req: Request, db: NeonClient): Promise<Respons
     const code = form.get("code");
     const codeVerifier = form.get("code_verifier");
     const clientId = String(form.get("client_id") ?? "");
+    noteClient(req, clientId);
     if (!code || !codeVerifier || !clientId) {
       return oauthError("invalid_request");
     }
@@ -826,6 +863,7 @@ export async function handleToken(req: Request, db: NeonClient): Promise<Respons
     // health channel, which both call sites write and the health cron reads (one occurrence of
     // either cause is sustained), and the Rust-side warning when a terminal transition ends zero
     // chains.
+    noteClient(req, rotated.clientId);
     let profileId = rotated.profileId;
     if (profileId === null) {
       try {
@@ -920,6 +958,7 @@ export async function handleToken(req: Request, db: NeonClient): Promise<Respons
       return oauthError("invalid_request");
     }
     if (await verifyMachineSecret(db, creds.clientId, creds.clientSecret)) {
+      noteClient(req, creds.clientId, true);
       await touchMachineLastSeen(db, creds.clientId);
       const accessToken = await mintMachineAccessToken(creds.clientId);
       return oauthJson(
@@ -937,6 +976,7 @@ export async function handleToken(req: Request, db: NeonClient): Promise<Respons
       (await connectClassEnabled()) &&
       (await verifyDcrClientSecret(db, creds.clientId, creds.clientSecret))
     ) {
+      noteClient(req, creds.clientId, true);
       const grants = await dcrClientGrants(db, creds.clientId);
       if (!grants?.includes("client_credentials")) {
         return oauthError("unauthorized_client", 401);

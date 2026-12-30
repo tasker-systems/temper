@@ -6,6 +6,8 @@
 import { logger } from "../logger.js";
 import { isRedirectUriAllowed, loadClientRegistry } from "../oauth/clients.js";
 import { optionalEnv } from "../oauth/env.js";
+import { isProviderFailure } from "../oauth/provider-errors.js";
+import { type FailureCode, failedWith } from "../tracing.js";
 import type { FlowClient } from "./flow.js";
 
 /** Where the website receives its sign-ins, and where it starts one. */
@@ -64,22 +66,18 @@ const FAILURES = {
 
 export type SignInFailure = keyof typeof FAILURES;
 
-/**
- * The upstream OAuth errors (RFC 6749 §4.1.2.1) that say the provider failed, or refused how this
- * server asked, rather than turned the person away.
- */
-const PROVIDER_FAILURES = new Set([
-  "temporarily_unavailable",
-  "server_error",
-  "invalid_request",
-  "invalid_scope",
-  "unauthorized_client",
-  "unsupported_response_type",
-]);
+/** What each failure is called in the request's span. */
+const FAILURE_CODES: Record<SignInFailure, FailureCode> = {
+  refused: "provider_refused",
+  rejected: "provider_answer_rejected",
+  expired: "flow_expired",
+  "other-browser": "other_browser",
+  unavailable: "temporarily_unavailable",
+};
 
 /** What an `error` the provider sent the browser back with means here. */
 export function failureOfUpstreamError(error: string): SignInFailure {
-  return PROVIDER_FAILURES.has(error) ? "unavailable" : "refused";
+  return isProviderFailure(error) ? "unavailable" : "refused";
 }
 
 /** `AS_CLIENTS`, or `null` when it cannot be read: then no address in it is used. */
@@ -145,7 +143,7 @@ export function failurePage(failure: SignInFailure): Response {
 ${link}</body>
 </html>
 `;
-  return new Response(page, {
+  const response = new Response(page, {
     status,
     headers: {
       ...NO_STORE,
@@ -154,6 +152,7 @@ ${link}</body>
       "x-content-type-options": "nosniff",
     },
   });
+  return failedWith(FAILURE_CODES[failure], response);
 }
 
 /**
@@ -170,5 +169,8 @@ export function failSignIn(failure: SignInFailure, flow: FlowClient | null): Res
   location.searchParams.set("error", error);
   location.searchParams.set("error_description", title);
   location.searchParams.set("state", flow.oauthState);
-  return new Response(null, { status: 302, headers: { ...NO_STORE, location: location.href } });
+  return failedWith(
+    FAILURE_CODES[failure],
+    new Response(null, { status: 302, headers: { ...NO_STORE, location: location.href } }),
+  );
 }
