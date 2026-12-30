@@ -143,8 +143,8 @@ Every request to a sign-in route is one server span with an `outcome`. The route
 | `outcome` | Meaning | Span status |
 |---|---|---|
 | `ok` | The route did its part. | unset |
-| `refused` | The request, the person or the provider's answer was turned down: an expired code, an unregistered client, a sign-in cancelled at the provider. | unset |
-| `failed` | Temper or something it depends on could not do its part: the database, the identity provider, this deployment's configuration. | error |
+| `refused` | The request, the person or the provider's answer was turned down: an expired code, an unregistered client, a sign-in cancelled at the provider. Or the request needs a kind of connection, SAML or OpenID Connect, that is not active here. | unset |
+| `failed` | Temper or something it depends on could not do its part: the database, the identity provider, this deployment's configuration. A connection that is active and cannot be used is one of these. | error |
 
 Anything but `ok` also carries an `error_code` from a fixed list. Read `outcome`, not the HTTP
 status: a failed sign-in is often answered with a redirect that carries the error back to the app.
@@ -160,15 +160,21 @@ you act:
 **Is everyone being turned down?** Some faults look from here like answers that are not acceptable:
 `refused`, not `failed`. A SAML identity provider that has changed its signing certificate is one. A
 provider that sends people back with an error of its own is another, because anyone can open the
-callback address with an error in it. So alert as well when `assertion_rejected`,
-`provider_answer_rejected`, `invalid_client` or `unverified_provider_failure` keeps arriving while
-no sign-in completes. The first two queries below show both sides.
+callback address with an error in it. So is a connection that is no longer active:
+`/oauth/authorize` then sends people to a sign-in this deployment does not have, and that is
+`no_active_connection`, as it is for anyone who asks an unused route for a sign-in. So alert as well
+when `assertion_rejected`, `provider_answer_rejected`, `invalid_client`,
+`unverified_provider_failure` or `no_active_connection` keeps arriving while no sign-in completes.
+The first two queries below show both sides.
 
 ```
 # Sign-ins completed
 { span.http.route = "/oauth/token" && span.grant_type = "authorization_code" && span.outcome = "ok" } | rate()
 
-# Refusals, by reason
+# Refusals that can mean everyone is being turned down
+{ kind = server && span.error_code =~ "assertion_rejected|provider_answer_rejected|invalid_client|unverified_provider_failure|no_active_connection" } | rate() by (span.http.route, span.error_code)
+
+# All refusals, by reason
 { kind = server && span.outcome = "refused" } | rate() by (span.http.route, span.error_code)
 
 # Failed calls to the database, the identity provider and temper-api. Some do not fail the request:
@@ -190,7 +196,7 @@ alert silent:
   database and has a time limit of its own. `/.well-known/oauth-authorization-server` does not read
   it. With SAML, check that `/oauth/saml/metadata` answers 200. With an OpenID Connect provider,
   check that `/oauth/oidc/login?rs=check` answers 400: it looks for a sign-in that does not exist,
-  and calls no provider. It answers 503 when the database fails.
+  and calls no provider. It answers 503 when the database fails or no connector is active.
 - **The provider's own sign-in page being down.** The browser never comes back, so there is no failed
   request. A fall in completed sign-ins, against what is usual for the hour, is the sign of it.
 

@@ -298,6 +298,11 @@ function serviceUnavailable(reason: string): Response {
   return failedWith("misconfigured", new Response(reason, { status: 503 }));
 }
 
+/** No SAML connection is active, which is so wherever people sign in another way. */
+function noActiveIdp(): Response {
+  return failedWith("no_active_connection", serviceUnavailable("no active IdP configured"));
+}
+
 function redirect(location: string): Response {
   return new Response(null, { status: 302, headers: { location } });
 }
@@ -415,7 +420,7 @@ export async function handleSamlLogin(req: Request, db: NeonClient): Promise<Res
 
   const idp = await loadActiveIdp(db);
   if (!idp) {
-    return serviceUnavailable("no active IdP configured");
+    return noActiveIdp();
   }
 
   const location = await buildLoginRedirect(idp, rs);
@@ -453,7 +458,7 @@ export async function handleSamlAcs(req: Request, db: NeonClient): Promise<Respo
 
   const idp = await loadActiveIdp(db);
   if (!idp) {
-    return serviceUnavailable("no active IdP configured");
+    return noActiveIdp();
   }
 
   try {
@@ -998,7 +1003,7 @@ export async function handleToken(req: Request, db: NeonClient): Promise<Respons
 export async function handleSamlMetadata(_req: Request, db: NeonClient): Promise<Response> {
   const idp = await loadActiveIdp(db);
   if (!idp) {
-    return serviceUnavailable("no active IdP configured");
+    return noActiveIdp();
   }
 
   return new Response(buildSpMetadata(idp), {

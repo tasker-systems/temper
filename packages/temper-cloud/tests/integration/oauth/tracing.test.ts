@@ -283,6 +283,22 @@ describe("what the sign-in routes export", () => {
       ...over,
     });
 
+  /** Asks each SAML route for something, with no SAML connection active. */
+  async function samlNotInUse() {
+    const code = "no_active_connection";
+    const login = get("/oauth/saml/login", { rs: m("rs") });
+    await bad("/oauth/saml/acs", acs(m("rs")), "refused", code, { status: 503 });
+    await bad("/oauth/saml/login", login, "refused", code, { status: 503 });
+    const metadata = get("/oauth/saml/metadata");
+    await bad("/oauth/saml/metadata", metadata, "refused", code, { status: 503 });
+  }
+
+  /** Opens the provider login with no connector active. A flow it knows is answered at its app. */
+  async function oidcNotInUse(rs = m("rs"), status = 503) {
+    const login = get("/oauth/oidc/login", { rs });
+    await bad("/oauth/oidc/login", login, "refused", "no_active_connection", { status });
+  }
+
   beforeAll(async () => {
     const signing = await generateKeyPair("Ed25519", { extractable: true });
     const upstream = await generateKeyPair("RS256", { extractable: true });
@@ -616,12 +632,68 @@ describe("what the sign-in routes export", () => {
       const broken = `-----BEGIN CERTIFICATE-----\n${m("cert")}\n-----END CERTIFICATE-----`;
       await sql`UPDATE kb_saml_idp SET idp_cert = ${broken}`;
       await bad("/oauth/saml/acs", acs(live), "failed", "misconfigured", { status: 400 });
-      await sql`UPDATE kb_saml_idp SET is_active = false`;
-      await bad("/oauth/saml/acs", acs(live), "failed", "misconfigured");
-      const login = get("/oauth/saml/login", { rs: live });
-      await bad("/oauth/saml/login", login, "failed", "misconfigured");
       await bad("/oauth/saml/login", get("/oauth/saml/login"), "refused", "invalid_request");
-      await bad("/oauth/saml/metadata", get("/oauth/saml/metadata"), "failed", "misconfigured");
+    });
+
+    it.each([
+      ["with OpenID Connect active", true],
+      ["with neither kind active", false],
+    ])("the SAML routes are not in use %s", async (_case, oidc) => {
+      await sql`UPDATE kb_saml_idp SET is_active = false`;
+      if (oidc) {
+        await insertConnector();
+      }
+      await samlNotInUse();
+    });
+
+    it("the OpenID Connect routes are not in use while SAML is active, or after they were", async () => {
+      await oidcNotInUse();
+      await insertConnector();
+      const { rs, cookie } = await startOidc();
+      await sql`UPDATE kb_oidc_idp SET is_active = false`;
+      await oidcNotInUse(rs, 302);
+      await bad("/oauth/oidc/callback", callback(rs, cookie), "refused", "no_active_connection", {
+        status: 302,
+      });
+    });
+
+    it("a connection that is active and cannot be used, or cannot be looked for, is a failure", async () => {
+      const samlRequests: [Route, () => Request][] = [
+        ["/oauth/saml/acs", () => acs(m("rs"))],
+        ["/oauth/saml/login", () => get("/oauth/saml/login", { rs: m("rs") })],
+        ["/oauth/saml/metadata", () => get("/oauth/saml/metadata")],
+      ];
+      await insertConnector();
+      const { rs, cookie } = await startOidc();
+      const oidcRequests: [Route, () => Request][] = [
+        ["/oauth/oidc/login", () => get("/oauth/oidc/login", { rs })],
+        ["/oauth/oidc/callback", () => callback(rs, cookie)],
+      ];
+
+      // The connector's secret is missing, then its provider is not the one temper-api resolves for.
+      for (const name of ["AS_OIDC_CLIENT_SECRET", "AUTH_PROVIDER_NAME"]) {
+        const set = process.env[name] as string;
+        vi.stubEnv(name, undefined as unknown as string);
+        for (const [route, request] of oidcRequests) {
+          await bad(route, request(), "failed", "temporarily_unavailable");
+        }
+        vi.stubEnv(name, set);
+      }
+      const broken = `-----BEGIN CERTIFICATE-----\n${m("cert")}\n-----END CERTIFICATE-----`;
+      await sql`UPDATE kb_saml_idp SET idp_cert = ${broken}`;
+      await bad("/oauth/saml/acs", acs(m("rs")), "failed", "misconfigured");
+
+      // Only the lookup fails, so that nothing else can be what made the request a failure.
+      driver.query = (text: TemplateStringsArray, ...values: never[]) =>
+        /FROM kb_(saml|oidc)_idp/.test(text.join(""))
+          ? Promise.reject(Object.assign(new Error(m("statement")), { code: "57P01" }))
+          : sql(text, ...values);
+      for (const [route, request] of samlRequests) {
+        await bad(route, request(), "failed", "store_error");
+      }
+      for (const [route, request] of oidcRequests) {
+        await bad(route, request(), "failed", "temporarily_unavailable");
+      }
     });
 
     it("token refusals name the error, a known grant type and no unproven client", async () => {
@@ -819,8 +891,8 @@ describe("what the sign-in routes export", () => {
       await bad(
         "/oauth/oidc/login",
         get("/oauth/oidc/login", { rs }),
-        "failed",
-        "temporarily_unavailable",
+        "refused",
+        "no_active_connection",
       );
     });
 
@@ -855,6 +927,12 @@ describe("what the sign-in routes export", () => {
       await bad("/oauth/logout", get("/oauth/logout"), "refused", "not_found");
       const back = get("/oauth/oidc/logout-callback", { state: m("carried") });
       await bad("/oauth/oidc/logout-callback", back, "refused", "not_found");
+    });
+
+    it("the SAML and OpenID Connect routes are not in use", async () => {
+      await sql`UPDATE kb_saml_idp SET is_active = false`;
+      await samlNotInUse();
+      await oidcNotInUse();
     });
 
     it("a proxied sign-in", async () => {

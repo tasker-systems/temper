@@ -87,21 +87,24 @@ export function resetMissingMcpClientIdLog(): void {
 
 const messageOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
-/** The active connector with its secret, or `null` when there is none that can serve a sign-in. */
+/**
+ * The active connector with its secret or, when there is none that can serve a sign-in, what the
+ * request's span calls that.
+ */
 async function activeServableConnector(
   db: NeonClient,
   where: string,
-): Promise<ServableConnector | null> {
+): Promise<ServableConnector | "no_active_connection" | "temporarily_unavailable"> {
   let connector: Awaited<ReturnType<typeof loadActiveConnector>>;
   try {
     connector = await loadActiveConnector(db);
   } catch (err) {
     logger.error({ err: messageOf(err) }, `${where}: the OIDC connector could not be read`);
-    return null;
+    return "temporarily_unavailable";
   }
   if (!connector) {
     logger.error({}, `${where}: no OIDC connector is active`);
-    return null;
+    return "no_active_connection";
   }
   const servable = servableConnector(connector);
   if ("refused" in servable) {
@@ -109,7 +112,7 @@ async function activeServableConnector(
       { connector_key: connector.connector_key, reason: servable.refused },
       `${where}: the OIDC connector cannot serve a sign-in`,
     );
-    return null;
+    return "temporarily_unavailable";
   }
   return servable.servable;
 }
@@ -142,8 +145,8 @@ async function login(req: Request, db: NeonClient): Promise<Response> {
   }
 
   const active = await activeServableConnector(db, "OIDC login");
-  if (!active) {
-    return failSignIn("unavailable", await readFlowClient(db, rs));
+  if (typeof active === "string") {
+    return failedWith(active, failSignIn("unavailable", await readFlowClient(db, rs)));
   }
   const { connector } = active;
 
@@ -225,8 +228,8 @@ async function callback(req: Request, db: NeonClient): Promise<Response> {
   }
 
   const active = await activeServableConnector(db, "OIDC callback");
-  if (!active) {
-    return failSignIn("unavailable", flow);
+  if (typeof active === "string") {
+    return failedWith(active, failSignIn("unavailable", flow));
   }
   const { connector, clientSecret } = active;
 

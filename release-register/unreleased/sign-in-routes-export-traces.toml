@@ -14,7 +14,8 @@ calls to the identity provider do not.
 What a span carries, beside its name, times and ids:
 
 - Request: `method`, `http.route`, `status`, `latency_ms`, `outcome` (`ok`, `refused`, `failed`) and,
-  unless it is `ok`, `error_code` from a fixed list.
+  unless it is `ok`, `error_code` from a fixed list. A request that needs a SAML or OpenID
+  Connect connection where none of that kind is active is `refused`, with `no_active_connection`.
 - Request, when known: `grant_type`; `client_id`, for a client that is registered or proved its secret;
   and, when the caller sent a `traceparent`, the caller's own ids as `trace_id`, `parent_span_id` and
   `trace_sampled`.

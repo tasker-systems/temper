@@ -63,6 +63,11 @@ const FAILURES = {
   flow_expired: "refused",
   method_not_allowed: "refused",
   misconfigured: "failed",
+  /**
+   * The request needs a kind of connection, SAML or OpenID Connect, that this deployment has none
+   * of active. Anyone can send one. A new sign-in is sent there only when neither kind is active.
+   */
+  no_active_connection: "refused",
   not_found: "refused",
   other_browser: "refused",
   /** The provider was not reached, did not work, or refused how this server asked. */
