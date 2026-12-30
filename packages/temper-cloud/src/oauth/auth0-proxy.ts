@@ -65,6 +65,15 @@ const RELAY_PATH = "/api/auth/mcp-callback";
 /** How long a stashed state token is valid (10 minutes, matching PENDING_FLOW_TTL_SECONDS). */
 const STATE_TTL_MS = 10 * 60 * 1000;
 
+/**
+ * Ceiling on the token call to Auth0, from sending it to reading the last of its answer. It is the only
+ * call of its request, and Auth0 may have spent the code or rotated the refresh token by the time it
+ * is abandoned, so it is given longer than the 10 s the website waits on a provider. It ends before
+ * the website's proxy gives up on this server (`UPSTREAM_CONNECT_TIMEOUT_MS`, 20 s, in
+ * `packages/temper-ui/src/lib/server/proxy.ts`), so that the caller gets this server's answer.
+ */
+export const TOKEN_CALL_LIMIT_MS = 15_000;
+
 /** AES-256-GCM key length in bytes. */
 const KEY_LEN = 32;
 
@@ -577,6 +586,22 @@ function tokenFailure(status: number, body: string): FailureCode {
   return providerIsFailing(status) ? "provider_failed" : (wireError(body) ?? "provider_refused");
 }
 
+/** The answer to a token request Auth0 did not answer. */
+async function providerUnavailable(err: unknown): Promise<Response> {
+  const { logger } = await import("../logger.js");
+  logger.error(
+    { err: err instanceof Error ? err.message : String(err) },
+    "token proxy: the external provider did not answer",
+  );
+  return failedWith(
+    "provider_failed",
+    Response.json(
+      { error: "temporarily_unavailable" },
+      { status: 503, headers: { "cache-control": "no-store" } },
+    ),
+  );
+}
+
 /**
  * `POST /oauth/token` — Auth0 proxy token endpoint.
  *
@@ -589,6 +614,9 @@ function tokenFailure(status: number, body: string): FailureCode {
  * for the client's own redirect_uri while the census window is open (see
  * `REDIRECT_CENSUS_TOKEN_EVENT`). Its `client_id` is the form body's: the `Authorization`
  * header is not forwarded to Auth0, so a client_id carried there is never checked.
+ *
+ * When Auth0 does not answer, the client is told `temporarily_unavailable`, never `invalid_grant`:
+ * nothing is known about its grant. The call is not made again here, since Auth0 may have honoured it.
  */
 export async function proxyToken(req: Request): Promise<Response> {
   const auth0Domain = requireEnv("AUTH_ISSUER").replace(/\/+$/, "");
@@ -618,13 +646,16 @@ export async function proxyToken(req: Request): Promise<Response> {
     }
   }
 
-  const { tokenResp, respBody } = await traceCall(
+  const answered = await traceCall(
     "token proxy",
     async (notes) => {
       const tokenResp = await fetch(`${auth0Domain}/oauth/token`, {
         method: "POST",
         headers: { "content-type": "application/x-www-form-urlencoded" },
         body: params.toString(),
+        // Never followed: a redirected POST would carry the code or the refresh token elsewhere.
+        redirect: "error",
+        signal: AbortSignal.timeout(TOKEN_CALL_LIMIT_MS),
       });
       notes.status(tokenResp.status);
       if (!tokenResp.ok) {
@@ -633,7 +664,11 @@ export async function proxyToken(req: Request): Promise<Response> {
       return { tokenResp, respBody: await tokenResp.text() };
     },
     () => "unavailable",
-  );
+  ).catch(providerUnavailable);
+  if (answered instanceof Response) {
+    return answered;
+  }
+  const { tokenResp, respBody } = answered;
 
   // A 200 to an authorization_code exchange took a real login. Auth0 compared the
   // redirect_uri only when the proxy forwarded it unchanged; a loopback one reached Auth0 as

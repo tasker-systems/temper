@@ -219,7 +219,7 @@ export function failingWith<T>(code: FailureCode, err: T): T {
   return err;
 }
 
-/** Whether `err` was thrown by a traced database statement. Always false while tracing is off. */
+/** Whether `err` was named a store failure, by `failingWith` or by a traced database statement. */
 export function isStoreError(err: unknown): boolean {
   return failureOfError(err) === "store_error";
 }

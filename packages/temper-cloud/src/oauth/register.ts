@@ -316,14 +316,23 @@ export async function handleClientRegistration(req: Request, db: NeonClient): Pr
     "DCR: Connect-class client registered",
   );
 
-  await persistDcrClient(
-    db,
-    clientId,
-    hashToken(clientSecret),
-    parsed,
-    stringArray(parsed.grant_types) ?? [],
-    redirects,
-  );
+  try {
+    await persistDcrClient(
+      db,
+      clientId,
+      hashToken(clientSecret),
+      parsed,
+      stringArray(parsed.grant_types) ?? [],
+      redirects,
+    );
+  } catch (storeErr) {
+    // The row may exist. Its secret was never sent, so nobody can use it, and a retry gets a new id.
+    logger.error(
+      { err: storeErr instanceof Error ? storeErr.message : String(storeErr) },
+      "DCR: the client could not be stored; answering temporarily_unavailable",
+    );
+    return respond(error(503, "temporarily_unavailable"));
+  }
 
   return respond(
     connectResponse(

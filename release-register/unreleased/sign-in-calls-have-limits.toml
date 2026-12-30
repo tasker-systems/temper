@@ -1,0 +1,33 @@
+title    = "Every outgoing call the sign-in routes make has a time limit and follows no redirect"
+pr       = "self"
+classes  = ["behavioral"]
+surfaces = ["http"]
+status   = "signal-only"
+body = '''
+What changed, in the Node functions behind `/oauth/*`:
+
+- A database statement fails after 7 s, and the token call to an external provider in front of Temper
+  after 15 s. Neither had a limit, so a request could wait until the platform ended it.
+- A database or an external provider that does not answer, for this or any other reason, is answered
+  `503`: `{"error":"temporarily_unavailable"}` at `/oauth/token` and `/oauth/clients`, and
+  `sign-in is temporarily unavailable` as text at `/oauth/authorize`, `/oauth/saml/login`,
+  `/oauth/saml/metadata` and `/oauth/saml/acs`. These were the platform's own `500`, except that a
+  database failure after a SAML assertion was read said `400 SAML assertion rejected`. A fault in the
+  signing configuration at `/oauth/token` is the same `503`. The OpenID Connect routes and
+  `/oauth/logout` already answered this way and are unchanged.
+- The calls to temper-api at `INTERNAL_RECONCILE_URL` and `INTERNAL_RESOLVE_URL`, the token call to an
+  external provider, and database statements no longer follow a redirect.
+
+A statement that ran out of time may still have been made. Nothing is sent again by the server, and a
+code, assertion or refresh token that may have been used is treated as used: the person signs in again.
+A client that follows `Retry-After` after a lost refresh returns inside the default replay grace window,
+so it is recorded as a retry. A deployment that sets `AS_REFRESH_REPLAY_GRACE_SECONDS` below 10 can still
+see such a retry recorded as a replay.
+
+Who observes: operators. If `INTERNAL_RECONCILE_URL` or `INTERNAL_RESOLVE_URL` names an address that
+redirects, sign-ins keep working but group updates or refresh-chain owners stop, and the internal-call
+health check reports `endpoint_error` with the redirect's status. Set the address that answers. A
+database or provider that takes longer than the limits now fails a sign-in it might have finished.
+
+Release relevance: signal-only.
+'''

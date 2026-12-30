@@ -22,7 +22,7 @@ import { makeTestDb, truncateOauthTables } from "../helpers/oauth-db.js";
 
 /** The Neon driver cannot reach a local Postgres; the tests' `postgres` client stands in for it. */
 const driver = vi.hoisted(() => ({ query: undefined as unknown }));
-vi.mock("@neondatabase/serverless", () => ({ neon: () => driver.query }));
+vi.mock("@neondatabase/serverless", () => ({ neon: () => driver.query, neonConfig: {} }));
 
 type Handler = (req: Request) => Promise<Response>;
 type Entry = Partial<Record<"GET" | "POST", Handler>>;
@@ -518,9 +518,11 @@ describe("what the sign-in routes export", () => {
           detail: m("detail"),
         });
       };
-      const threw = await bad("/oauth/authorize", authorize(), "failed", "store_error");
-      expect(threw.threw).toBe(true);
-      expect(threw.children).toMatchObject([
+      const down = await bad("/oauth/authorize", authorize(), "failed", "store_error", {
+        status: 503,
+      });
+      expect(down.threw).toBe(false);
+      expect(down.children).toMatchObject([
         {
           name: "SELECT kb_oidc_idp",
           status: 2,
@@ -565,13 +567,13 @@ describe("what the sign-in routes export", () => {
         grant_types: ["client_credentials"],
         token_endpoint_auth_method: "client_secret_post",
       };
-      // What each of them answers, beside what its span says. 500 is a handler that threw.
+      // What each of them answers, beside what its span says.
       const requests: [Route, () => Request, number][] = [
-        ["/oauth/authorize", () => authorize({ state: nul }), 500],
+        ["/oauth/authorize", () => authorize({ state: nul }), 503],
         ["/oauth/oidc/login", () => get("/oauth/oidc/login", { rs: nul }), 503],
         ["/oauth/oidc/callback", () => callback(nul, cookie), 503],
         ["/oauth/oidc/callback", () => callback(nul, cookie, { error: "server_error" }), 503],
-        ["/oauth/saml/acs", () => acs(`${samlFlow}\0`), 400],
+        ["/oauth/saml/acs", () => acs(`${samlFlow}\0`), 503],
         ["/oauth/token", () => codeGrant(m("code"), { client_id: nul }), 503],
         [
           "/oauth/logout",
@@ -585,7 +587,7 @@ describe("what the sign-in routes export", () => {
               method: "POST",
               body: JSON.stringify(registration),
             }),
-          500,
+          503,
         ],
       ];
       for (const [route, request, status] of requests) {
@@ -618,14 +620,13 @@ describe("what the sign-in routes export", () => {
       await bad("/oauth/saml/acs", acs(rs, posted), "refused", "assertion_replayed");
       await bad("/oauth/saml/acs", acs(m("no-such-flow")), "refused", "flow_expired");
 
-      // The store fails after the assertion was read. The person is told the assertion was
-      // rejected; the span says whose fault it was.
+      // The store fails after the assertion was read. Nothing was decided about the assertion.
       const live = await startFlow();
       driver.query = (text: TemplateStringsArray, ...values: never[]) =>
         text.join("").includes("kb_saml_replay")
           ? Promise.reject(new Error(m("statement")))
           : sql(text, ...values);
-      await bad("/oauth/saml/acs", acs(live), "failed", "store_error", { status: 400 });
+      await bad("/oauth/saml/acs", acs(live), "failed", "store_error", { status: 503 });
 
       driver.query = sql;
       // A certificate nothing can be checked against refuses every assertion, however good.
@@ -986,8 +987,10 @@ describe("what the sign-in routes export", () => {
       answers.set(AUTH0, () => {
         throw new Error(m("network"));
       });
-      const threw = await bad("/oauth/token", codeGrant(m("code")), "failed", "provider_failed");
-      expect(threw.threw).toBe(true);
+      const down = await bad("/oauth/token", codeGrant(m("code")), "failed", "provider_failed", {
+        status: 503,
+      });
+      expect(down.threw).toBe(false);
     });
   });
 

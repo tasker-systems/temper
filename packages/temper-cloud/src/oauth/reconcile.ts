@@ -206,6 +206,9 @@ async function postReconcile(payload: ReconcileRequest, notes: CallNotes): Promi
       method: "POST",
       headers,
       body,
+      // Not followed: the signed headers and body are for temper-api alone. A redirect is then an
+      // answer that is not a success, and is recorded with its status.
+      redirect: "manual",
       // Fail-open is only a mercy if it fails FAST. Both callers catch and carry on, but an
       // unbounded fetch does not reach the catch — it holds the request until the platform's own
       // function timeout, turning a degraded dependency into a stalled login or rotation. Since the
