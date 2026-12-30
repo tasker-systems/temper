@@ -5,7 +5,7 @@
 //! inside a SQL function without seeing the arguments, and 18 may look at them, so a fault can also
 //! hide on the version the other test jobs run. This test generates one large account
 //! (`fixtures/large_account.sql`) on 17 and runs every read under a limit on each statement and on the
-//! read as a whole. It asks them all twice, under two sets of planner statistics: see [`EXPECTING`].
+//! read as a whole. It asks them all again under other planner statistics: see [`EXPECTING`].
 //!
 //! **What "every read" means.** Three lists, each taken from the thing itself, so that a new read is
 //! covered or fails here:
@@ -26,7 +26,7 @@
 //! **What it cannot see.** It asks for one reader with one set of arguments, so a read that is slow only
 //! for others passes, and so does one that is slow only for a parameter [`PARAMETERS`] leaves out. SQL
 //! written in Rust is reached only through a door: a read that only MCP serves, and is not a function, is
-//! not asked. A read whose lists all came back empty is marked "no rows" in the report, because an empty
+//! not asked. A function is not asked on a reused plan unless a door reaches it. A read whose lists all came back empty is marked "no rows" in the report, because an empty
 //! answer proves little about cost.
 //!
 //! The report goes to `target/large-account-reads.md`, or to the path in `LARGE_ACCOUNT_REPORT`.
@@ -65,22 +65,42 @@ const ATTEMPTS: u32 = 3;
 /// stalled runner, and asking each three times could outlast the test's own time limit.
 const PATIENCE: u32 = 10;
 
-/// What Postgres is told before the reads are asked: `(name, setting, whether it then expects more ids
-/// in the reader's visible set than it will hash)`. The set itself is the same. Each read is asked under
-/// both, because each hides slow plans that the other shows: past that size Postgres can read a set again
-/// for every row, and below it can pick a nested loop. The expected number follows from how many contexts
-/// it thinks there are.
-const EXPECTING: &[(&str, &str, bool)] = &[
-    (
-        "few",
-        "ALTER TABLE kb_resource_homes ALTER COLUMN anchor_id RESET (n_distinct)",
-        false,
-    ),
-    (
-        "many",
-        "ALTER TABLE kb_resource_homes ALTER COLUMN anchor_id SET (n_distinct = 160)",
-        true,
-    ),
+/// What Postgres is told before the reads are asked. The account is the same each time. Every door and
+/// query is asked under each of these, because each hides slow plans that the others show. A function is
+/// asked only under those that leave `plan_cache_mode` alone.
+struct Expecting {
+    name: &'static str,
+    /// How many contexts Postgres is told there are; `None` leaves it the true number. How large it then
+    /// expects the reader's visible set and any one context to be follows from this.
+    contexts: Option<u32>,
+    /// Whether it then expects more ids in the visible set than it will hash. Past that size it can read a
+    /// set again for every row; below it, it can pick a nested loop.
+    past_hashing: bool,
+    /// `auto` is the default. `force_generic_plan` plans without seeing the arguments, as Postgres may
+    /// from the sixth time a connection runs a statement.
+    plan_cache_mode: &'static str,
+}
+
+const EXPECTING: &[Expecting] = &[
+    Expecting {
+        name: "few",
+        contexts: None,
+        past_hashing: false,
+        plan_cache_mode: "auto",
+    },
+    Expecting {
+        name: "many",
+        contexts: Some(160),
+        past_hashing: true,
+        plan_cache_mode: "auto",
+    },
+    // Ten resources a context, where the large one has 10,000.
+    Expecting {
+        name: "small contexts, reused plans",
+        contexts: Some(5000),
+        past_hashing: false,
+        plan_cache_mode: "force_generic_plan",
+    },
 ];
 
 /// What to do about one read door.
@@ -595,6 +615,15 @@ fn queries() -> Vec<(&'static str, Vec<ActName>, Value)> {
                 "s",
             ),
         ),
+        // The most regions it takes, 4,000 resources here, each read back with its open metadata.
+        (
+            "survey, twenty regions",
+            vec![ActName::Survey],
+            json!({
+                "stages": [{ "name": "s", "act": "survey", "intention": question, "terms": { "regions": 20 } }],
+                "outcome": { "returns": [{ "stage": "s", "with": ["open-meta"] }] },
+            }),
+        ),
         (
             "follow-from",
             vec![ActName::FollowFrom],
@@ -899,14 +928,17 @@ async fn every_read_answers_a_large_account_in_time(pool: PgPool) {
     generate(&pool).await;
 
     let mut check = Check::default();
-    for (name, setting, past_hashing) in EXPECTING {
-        expect_visible_set(&pool, setting, *past_hashing).await;
-        // A pool of its own, so that no connection keeps a plan made under the other expectation.
-        let bounded = bounded_pool(&pool).await;
-        check.expecting = name;
+    for expecting in EXPECTING {
+        tell_planner(&pool, expecting).await;
+        // A pool of its own, so that no connection keeps a plan made under another expectation.
+        let bounded = bounded_pool(&pool, expecting).await;
+        check.expecting = expecting.name;
         ask_doors(&bounded, &mut check).await;
         ask_queries(&bounded, &mut check).await;
-        ask_functions(&bounded, &mut check).await;
+        // A function is called here with its arguments written out, so there is no plan to reuse.
+        if expecting.plan_cache_mode == "auto" {
+            ask_functions(&bounded, &mut check).await;
+        }
         bounded.close().await;
     }
     check.write_report(true);
@@ -934,7 +966,7 @@ async fn every_read_answers_a_large_account_in_time(pool: PgPool) {
 }
 
 /// Connections that stop a statement at [`STATEMENT_TIMEOUT`].
-async fn bounded_pool(pool: &PgPool) -> PgPool {
+async fn bounded_pool(pool: &PgPool, expecting: &Expecting) -> PgPool {
     PgPoolOptions::new()
         .max_connections(8)
         .connect_with(pool.connect_options().as_ref().clone().options([
@@ -945,6 +977,7 @@ async fn bounded_pool(pool: &PgPool) -> PgPool {
             // Compiling a plan costs half a second here whatever the account's size, and more on a
             // slow runner. It would hide which reads are close to the limit.
             ("jit", "off".to_string()),
+            ("plan_cache_mode", expecting.plan_cache_mode.to_string()),
         ]))
         .await
         .expect("a pool under the statement timeout")
@@ -952,11 +985,17 @@ async fn bounded_pool(pool: &PgPool) -> PgPool {
 
 /// Apply one row of [`EXPECTING`], and fail when Postgres does not expect what the row says. Without this
 /// an edit to the fixture can move the number, and reads that need fixing would pass.
-async fn expect_visible_set(pool: &PgPool, setting: &str, past_hashing: bool) {
-    sqlx::raw_sql(&format!("{setting}; ANALYZE kb_resource_homes"))
-        .execute(pool)
-        .await
-        .expect("tell the planner how many contexts there are");
+async fn tell_planner(pool: &PgPool, expecting: &Expecting) {
+    let setting = match expecting.contexts {
+        None => "RESET (n_distinct)".to_string(),
+        Some(contexts) => format!("SET (n_distinct = {contexts})"),
+    };
+    sqlx::raw_sql(&format!(
+        "ALTER TABLE kb_resource_homes ALTER COLUMN anchor_id {setting}; ANALYZE kb_resource_homes"
+    ))
+    .execute(pool)
+    .await
+    .expect("tell the planner how many contexts there are");
     // 40 bytes an id: the 16 of a uuid and 24 that Postgres adds for the row.
     let hashed: i64 = sqlx::query_scalar(
         "SELECT (pg_size_bytes(current_setting('work_mem'))
@@ -976,7 +1015,7 @@ async fn expect_visible_set(pool: &PgPool, setting: &str, past_hashing: bool) {
         .expect("a row estimate");
     assert_eq!(
         expected > hashed,
-        past_hashing,
+        expecting.past_hashing,
         "after `{setting}` Postgres expects {expected} rows in the reader's visible set and will hash \
          {hashed}: see EXPECTING"
     );
@@ -1354,7 +1393,7 @@ async fn call_read_only(pool: &PgPool, sql: &str) -> Result<(i64, i64), sqlx::Er
 
 fn report(asked: &[Asked], finished: bool) -> String {
     let mut out = format!(
-        "## Reads on a large account, Postgres 17\n\n{}{} reads asked, each under a limit of {STATEMENT_TIMEOUT:?} a statement and {READ_LIMIT:?} in all. Every read is asked while Postgres expects the reader's visible set to be small (\"few\") and again while it expects it to be large (\"many\").\n\n\
+        "## Reads on a large account, Postgres 17\n\n{}{} reads asked, each under a limit of {STATEMENT_TIMEOUT:?} a statement and {READ_LIMIT:?} in all. Reads are asked again for each thing Postgres is told to expect: see `EXPECTING` in the test.\n\n\
          | read | expecting | ms | |\n|---|---|---:|---|\n",
         if finished {
             ""
@@ -1367,6 +1406,9 @@ fn report(asked: &[Asked], finished: bool) -> String {
     slowest.sort_by_key(|a| std::cmp::Reverse(a.took));
     for a in slowest {
         let mut note = match (&a.fault, a.empty) {
+            (None, _) if a.took >= STATEMENT_TIMEOUT => {
+                "longer than one statement may take".to_string()
+            }
             (Some(_), _) => "**failed**".to_string(),
             (None, true) => "no rows".to_string(),
             (None, false) => String::new(),
