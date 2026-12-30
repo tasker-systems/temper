@@ -788,7 +788,7 @@ describe("what the sign-in routes export", () => {
         "peer.service": "identity-provider",
         status: 200,
       });
-      expect(calls.filter((call) => call.url.startsWith(UPSTREAM))).toEqual([
+      expect(calls.filter((call) => call.url.startsWith(`${UPSTREAM}/`))).toEqual([
         { url: `${UPSTREAM}/token`, traceparent: null },
         { url: `${UPSTREAM}/jwks`, traceparent: null },
       ]);
