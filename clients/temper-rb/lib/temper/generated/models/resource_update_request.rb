@@ -37,7 +37,7 @@ module Temper::Generated
     # Free-text reasoning for the act. Authorship field — requires `confidence`. At most 16384 bytes.
     attr_accessor :reasoning
 
-    # Markdown to add at the end of the body, without sending the body. The server adds it to the body the resource holds when the write lands, so two callers appending at once both land, in one order or the other. A line break goes in between when the body does not end in one; nothing else is added. `sources` attribute the sections that hold the added text. Refused with 400 beside `content`, `content_block` or `chunks_packed`, or when blank.  `ts(skip)`-ped like `sources`: the SvelteKit UI does not send it.
+    # Markdown to add at the end of the body, without sending the body. The server adds it to the body the resource holds when the write lands, so two callers appending at once both land, in one order or the other. A line break goes in between when the body does not end in one; nothing else is added. `sources` attribute the sections that hold the added text, and what a section already cited stays. The `body_token` answered is of the whole body, which may hold text you have not read: read it before replacing `content` on that token. Refused with 400 beside `content`, `content_hash`, `chunks_packed` or `content_block`, or when blank; with 409 on a body saved before its exact text was kept, until `content` saves it once.  `ts(skip)`-ped like `sources`: the SvelteKit UI does not send it.
     attr_accessor :body_append
 
     # Pre-computed chunks (base64-encoded MessagePack). Required iff `content` is `Some`.
@@ -64,7 +64,7 @@ module Temper::Generated
     # Goal-set: the resolved goal `ResourceId` (as UUID) to link this resource to. When present the server folds any existing `advances`→goal edge and asserts a new one. Mutually exclusive with `clear_goal` (the CLI rejects both together). Forwarded from the CLI `--goal <ref>` flag (resolved client-side).
     attr_accessor :goal
 
-    # Makes a retried `body_append` safe: mint one UUID per append, before the first attempt, and send it on every retry. The same request sent again with its key writes nothing and answers the resource as it stands; a different request under a used key is refused with 409. A key is yours alone, and belongs to the one resource. What the update expects (`expect`, `If-Match`) is not compared, and is not judged on a repeat. Refused with 400 without `body_append`.
+    # Makes a retried `body_append` safe: mint one UUID per append, before the first attempt, and send it on every retry. The same request sent again with its key writes nothing and answers the resource as it stands, with the first write's `body_token`; a different request under a used key is refused with 409. A key is yours alone, and belongs to the one resource. What the update expects (`expect`, `If-Match`) is not compared, and is not judged on a repeat. Refused with 400 without `body_append`.
     attr_accessor :idempotency_key
 
     # Partial managed_meta — only fields with `Some` apply. Untouched fields preserve their stored value. There is no in-band signal for \"clear this field\"; field-clearing is reserved for a future PUT endpoint.

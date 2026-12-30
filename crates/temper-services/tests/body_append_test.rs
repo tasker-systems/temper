@@ -174,12 +174,7 @@ async fn modify_but_not_read(pool: &PgPool) -> (Uuid, ResourceId) {
     test_support::approved_admin(pool, admin).await;
     let (owner, _) = seed_profile(pool, "regime-owner@example.com").await;
     let (cogmap, telos) = birth_map(pool, owner).await;
-    let team = Uuid::now_v7();
-    sqlx::query("INSERT INTO kb_teams (id, slug, name) VALUES ($1, 'regime-gate', 'regime-gate')")
-        .bind(team)
-        .execute(pool)
-        .await
-        .expect("seed the gating team");
+    let team = test_support::team::insert(pool, "regime-gate").await;
     sqlx::query("INSERT INTO kb_team_cogmaps (cogmap_id, team_id) VALUES ($1, $2)")
         .bind(cogmap)
         .bind(team)
@@ -324,7 +319,8 @@ async fn the_sections_before_it_are_left_alone(pool: PgPool) {
     assert_eq!(before.len(), 2);
     assert_eq!(after.len(), 3);
     assert_eq!(
-        after[0], before[0],
+        after[..2],
+        before[..],
         "an untouched section is the same block"
     );
     assert_eq!(after[2].1, "# Three\n\nthird\n");
@@ -361,14 +357,97 @@ async fn sources_attribute_only_the_added_text(pool: PgPool) {
     );
 }
 
+/// Every live citation: the section it is on, what it cites, and whether it is a carried copy.
+async fn citations(pool: &PgPool, resource: ResourceId) -> Vec<(String, Uuid, bool)> {
+    sqlx::query_as(
+        "SELECT bc.content, p.source_id, p.is_carried FROM kb_block_provenance p \
+           JOIN kb_content_blocks b ON b.id = p.block_id AND NOT b.is_folded \
+           JOIN kb_block_content bc ON bc.block_revision_id = b.current_revision_id \
+          WHERE b.resource_id = $1 ORDER BY b.seq, p.accretion_seq, p.source_id",
+    )
+    .bind(Uuid::from(resource))
+    .fetch_all(pool)
+    .await
+    .expect("read the citations")
+}
+
+/// An append citing `source`.
+fn citing(resource: ResourceId, text: &str, source: ResourceId) -> UpdateResource {
+    let mut cmd = append(resource, text, None);
+    cmd.body.as_mut().unwrap().sources = vec![ProvenanceSource::Resource(Uuid::from(source))];
+    cmd
+}
+
+/// **What a section already cited stays when text is added to it.** The section's text changes, so
+/// its block is replaced; but the old text is all still there, and so is what it was drawn from. The
+/// ledger says where it went, too: never that it is gone.
+///
+/// FAILS IF an append locates earlier text by chunk hash, as a rewrite does: a section that grew then
+/// looks deleted, and each entry of a running log erases the citation of the one before.
+#[sqlx::test(migrator = "temper_services::MIGRATOR")]
+async fn a_section_that_grows_keeps_its_citations(pool: PgPool) {
+    let (owner, context) = seed_profile(&pool, "grows@example.com").await;
+    let mut cited = Vec::new();
+    for body in ["# A\n\na\n", "# B\n\nb\n", "# C\n\nc\n"] {
+        cited.push(create(&pool, owner, context, body).await);
+    }
+    let resource = create(&pool, owner, context, "").await;
+    sent(&pool, owner, citing(resource, "# Log\n\none\n", cited[0])).await;
+    let started = events(&pool).await;
+    sent(&pool, owner, citing(resource, "two\n", cited[1])).await;
+    sent(&pool, owner, citing(resource, "\nthree\n", cited[2])).await;
+    sent(&pool, owner, append(resource, "four\n", None)).await;
+
+    let body = "# Log\n\none\ntwo\n\nthree\nfour\n".to_string();
+    let mut found = citations(&pool, resource).await;
+    found.sort_by_key(|(_, source, _)| *source);
+    let mut expected: Vec<_> = cited
+        .iter()
+        .map(|c| (body.clone(), Uuid::from(*c), false))
+        .collect();
+    expected.sort_by_key(|(_, source, _)| *source);
+    assert_eq!(found, expected);
+
+    let gone: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM (SELECT payload FROM kb_events ORDER BY id OFFSET $1) e, \
+                jsonb_each(e.payload->'dispositions') d \
+          WHERE d.value->>'state' = 'content_gone'",
+    )
+    .bind(started)
+    .fetch_one(&pool)
+    .await
+    .expect("read the dispositions");
+    assert_eq!(gone, 0, "no append deletes text");
+}
+
+/// Two sections with the same text are told apart by where they are: text added to the second leaves
+/// the citation of the second there, and gives the first nothing.
+#[sqlx::test(migrator = "temper_services::MIGRATOR")]
+async fn a_repeated_section_keeps_its_own_citation(pool: PgPool) {
+    let (owner, context) = seed_profile(&pool, "twin@example.com").await;
+    let cited = create(&pool, owner, context, "# A\n\na\n").await;
+    let resource = create(&pool, owner, context, "# Entry\n\nsame\n").await;
+    sent(&pool, owner, citing(resource, "# Entry\n\nsame\n", cited)).await;
+    sent(&pool, owner, append(resource, "more\n", None)).await;
+    assert_eq!(
+        citations(&pool, resource).await,
+        [(
+            "# Entry\n\nsame\nmore\n".to_string(),
+            Uuid::from(cited),
+            false
+        )]
+    );
+}
+
 // ── concurrency ──────────────────────────────────────────────────────────────────────────────────
 
 /// **Two appends at once both land.** Both writers are seen waiting on the resource's row lock, so
 /// each has read and prepared the body without the other's text; the second still adds to what the
-/// first left. The chunk it could not have prepared is queued for embedding, and none before it lost
-/// a vector.
+/// first left. They add to one section, so the second's chunk is one nobody prepared, and it has a
+/// vector all the same: with async embedding off, no drain may ever fill it.
 ///
-/// FAILS IF the body is composed from the read taken before the lock: the second then drops the first.
+/// FAILS IF the body is composed from the read taken before the lock: the second then drops the
+/// first. Or if the chunk that read could not foresee is left without a vector.
 #[sqlx::test(migrator = "temper_services::MIGRATOR")]
 async fn two_concurrent_appends_both_land(pool: PgPool) {
     let (owner, context) = seed_profile(&pool, "race-owner@example.com").await;
@@ -381,33 +460,21 @@ async fn two_concurrent_appends_both_land(pool: PgPool) {
         let pool = pool.clone();
         tokio::spawn(async move { sent(&pool, who, append(resource, text, None)).await })
     };
-    let a = spawn(owner, "\n# Owner\n\nowner's entry\n");
-    let b = spawn(other, "\n# Other\n\nother's entry\n");
+    let a = spawn(owner, "owner's entry\n");
+    let b = spawn(other, "other's entry\n");
     writers_wait_on_the_row_lock(&pool, 2).await;
     held.commit().await.expect("release");
     let tokens = [a.await.unwrap(), b.await.unwrap()];
 
     let (body, token) = content(&pool, owner, resource).await;
-    let owner_first = "# Log\n\nstart\n\n# Owner\n\nowner's entry\n\n# Other\n\nother's entry\n";
-    let other_first = "# Log\n\nstart\n\n# Other\n\nother's entry\n\n# Owner\n\nowner's entry\n";
+    let owner_first = "# Log\n\nstart\nowner's entry\nother's entry\n";
+    let other_first = "# Log\n\nstart\nother's entry\nowner's entry\n";
     assert!(body == owner_first || body == other_first, "{body:?}");
     assert!(tokens.contains(&token), "the later append answers the body");
     assert_ne!(tokens[0], tokens[1], "each answers the body it left");
 
-    if blocks(&pool, resource)
-        .await
-        .iter()
-        .any(|(_, _, bare)| *bare > 0)
-    {
-        let queued: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM kb_workflow_jobs \
-              WHERE resource_id = $1 AND persona = 'embed'",
-        )
-        .bind(Uuid::from(resource))
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert!(queued > 0, "a chunk without a vector is queued for one");
+    for (_, text, bare) in blocks(&pool, resource).await {
+        assert_eq!(bare, 0, "every chunk of {text:?} has a vector");
     }
 }
 
@@ -503,6 +570,22 @@ async fn a_used_key_with_a_different_request_is_refused(pool: PgPool) {
     assert_eq!(content(&pool, owner, resource).await.0, "one\ntwo\n");
 }
 
+/// The same metadata in another key order is the same request.
+#[sqlx::test(migrator = "temper_services::MIGRATOR")]
+async fn a_repeat_may_order_its_metadata_differently(pool: PgPool) {
+    let (owner, context) = seed_profile(&pool, "order@example.com").await;
+    let resource = create(&pool, owner, context, "one\n").await;
+    let key = Uuid::now_v7();
+    let with = |meta: &str| UpdateResource {
+        open_meta: Some(serde_json::from_str(meta).unwrap()),
+        ..append(resource, "two\n", Some(key))
+    };
+    let first = sent(&pool, owner, with(r#"{"a": 1, "b": {"c": 2, "d": 3}}"#)).await;
+    let again = sent(&pool, owner, with(r#"{"b": {"d": 3, "c": 2}, "a": 1}"#)).await;
+    assert_eq!(again, first);
+    assert_eq!(content(&pool, owner, resource).await.0, "one\ntwo\n");
+}
+
 /// A key is its caller's own and one resource's: the same key from someone else, or on another
 /// resource, appends.
 #[sqlx::test(migrator = "temper_services::MIGRATOR")]
@@ -557,6 +640,58 @@ async fn an_unfinished_ingest_is_refused(pool: PgPool) {
         "{answer:?}"
     );
     assert_eq!(events(&pool).await, before);
+}
+
+/// A body whose exact bytes were never stored reads back as a reconstruction. An append refuses to
+/// save that unseen; once a caller has saved the body whole, the append lands.
+#[sqlx::test(migrator = "temper_services::MIGRATOR")]
+async fn a_body_without_its_exact_text_is_refused_until_saved(pool: PgPool) {
+    let (owner, context) = seed_profile(&pool, "derived@example.com").await;
+    let resource = create(&pool, owner, context, "# One\n\nfirst\n").await;
+    sqlx::query(
+        "DELETE FROM kb_block_content WHERE block_revision_id IN \
+             (SELECT current_revision_id FROM kb_content_blocks WHERE resource_id = $1)",
+    )
+    .bind(Uuid::from(resource))
+    .execute(&pool)
+    .await
+    .expect("forget the exact text");
+    let before = events(&pool).await;
+    let answer = backend(&pool, owner)
+        .update_resource(append(resource, "more\n", None))
+        .await;
+    assert!(
+        matches!(answer, Err(TemperError::Conflict(_))),
+        "{answer:?}"
+    );
+    assert_eq!(events(&pool).await, before);
+
+    let mut save = append(resource, "", None);
+    save.body = Some(BodyUpdate::new("# One\n\nfirst\n"));
+    sent(&pool, owner, save).await;
+    sent(&pool, owner, append(resource, "more\n", None)).await;
+    assert_eq!(
+        content(&pool, owner, resource).await.0,
+        "# One\n\nfirst\nmore\n"
+    );
+}
+
+/// Headings alone are no body, so an append of them to an empty one is the caller's to correct. On a
+/// body with text they land.
+#[sqlx::test(migrator = "temper_services::MIGRATOR")]
+async fn headings_alone_do_not_start_a_body(pool: PgPool) {
+    let (owner, context) = seed_profile(&pool, "headings@example.com").await;
+    let empty = create(&pool, owner, context, "").await;
+    let answer = backend(&pool, owner)
+        .update_resource(append(empty, "# Log\n", None))
+        .await;
+    assert!(
+        matches!(answer, Err(TemperError::BadRequest(_))),
+        "{answer:?}"
+    );
+    let started = create(&pool, owner, context, "one\n").await;
+    sent(&pool, owner, append(started, "# Log\n", None)).await;
+    assert_eq!(content(&pool, owner, started).await.0, "one\n# Log\n");
 }
 
 /// A caller who may modify a resource it cannot read gets GET's `404`, and nothing lands: told `404`

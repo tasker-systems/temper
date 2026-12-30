@@ -23,9 +23,9 @@
 # temper_services::MIGRATOR (so `_sqlx_migrations` is included). The complement is that set minus
 # every `table.column` declared in personal-data.toml.
 #
-# COUNT at `count_at`: 202 text/varchar columns; 19 declared in the sibling; `declared_count` declared here.
-count_at = "20261229000020"
-declared_count = 183
+# COUNT at `count_at`: 204 text/varchar columns; 19 declared in the sibling; `declared_count` declared here.
+count_at = "20261230160000"
+declared_count = 185
 #
 # THERE IS NO `unadjudicated` CLASS. A class that means "we will decide later" is how a manifest
 # starts accumulating lines nobody reads. A new column is declared by the PR that adds it.
@@ -103,7 +103,7 @@ declared_count = 183
 "kb_erasure_blob_deletes.content_hash"            = { disposition = "structural", note = "sha256" }
 "kb_erasure_blob_deletes.pathname"                = { disposition = "structural", note = "copy of a content-addressed blob pathname" }
 "kb_ingestion_records.source_hash"                = { disposition = "structural", note = "sha256 of the source" }
-"kb_body_append_keys.request_hash"                = { disposition = "structural", note = "sha256 of a keyed append's request, salted with its key" }
+"kb_body_append_keys.request_hash"                = { disposition = "structural", note = "sha256 of a keyed append's request, its key included" }
 "kb_body_append_keys.body_token"                  = { disposition = "structural", note = "sha256 of the body the append left" }
 "kb_inbound_attestations_seen.replay_key"         = { disposition = "structural", note = "SHA-256 of a webhook attestation, the replay key" }
 "kb_internal_signature_nonces.nonce"              = { disposition = "structural", note = "random hex a signer made, the replay key" }

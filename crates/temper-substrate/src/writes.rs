@@ -812,6 +812,12 @@ pub fn append_to_body(current: &str, text: &str) -> (String, usize) {
     (body, appended_at)
 }
 
+/// Whether `body` has any prose to store. A body of white space or headings alone has none, and a
+/// whole-body write of it is refused.
+pub fn has_prose(body: &str) -> bool {
+    partition_sections(body).is_some()
+}
+
 /// [`update_resource_in_tx_prepared`], where `p.sources` attribute only the sections of a whole-body
 /// write that hold bytes from `sources_from` on: 0 for a rewrite, the start of the added text for an
 /// append ([`append_to_body`] gives it).
@@ -931,7 +937,8 @@ pub async fn update_resource_in_tx_from(
             let base = prepared_body
                 .take()
                 .expect("prepared above whenever p.body is Some");
-            if base.chunks.is_empty() {
+            // An append's prepared chunks may be of an earlier body; the partition judges its own.
+            if base.chunks.is_empty() && sources_from == 0 {
                 anyhow::bail!(
                     "update_resource: body produces no chunks (empty, whitespace, or headings \
                      only) — refusing to write a contentless block"
@@ -1695,6 +1702,64 @@ struct CallerSources<'a> {
     from: usize,
 }
 
+/// How much of a folded incumbent's content one section of the new body holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Home {
+    Absent,
+    Part,
+    Whole,
+}
+
+impl Home {
+    /// By position: the incumbent's bytes and the section's, in one body.
+    fn by_bytes(incumbent: &std::ops::Range<usize>, section: &std::ops::Range<usize>) -> Self {
+        if incumbent.is_empty() || incumbent.end <= section.start || section.end <= incumbent.start
+        {
+            Self::Absent
+        } else if section.start <= incumbent.start && incumbent.end <= section.end {
+            Self::Whole
+        } else {
+            Self::Part
+        }
+    }
+
+    /// By content: whole when the section holds every chunk hash as often as the incumbent does.
+    fn by_hashes(incumbent: &[&str], section: &std::collections::HashMap<&str, usize>) -> Self {
+        if !incumbent.iter().any(|h| section.contains_key(h)) {
+            return Self::Absent;
+        }
+        let whole = incumbent.iter().all(|h| {
+            let need = incumbent.iter().filter(|other| *other == h).count();
+            section.get(h).is_some_and(|held| *held >= need)
+        });
+        if whole {
+            Self::Whole
+        } else {
+            Self::Part
+        }
+    }
+}
+
+/// Where each incumbent's bytes sit in the body an append leaves, or `None` for a rewrite: the
+/// incumbents' stored bytes, in order, are how that body starts, and the added text follows them.
+fn incumbent_ranges(
+    live_blocks: &[LiveBlock],
+    body: &str,
+    appended_at: usize,
+) -> Option<std::collections::HashMap<Uuid, std::ops::Range<usize>>> {
+    let mut end = 0usize;
+    let mut ranges = std::collections::HashMap::with_capacity(live_blocks.len());
+    for block in live_blocks {
+        let bytes = block.bytes.as_deref()?;
+        if !body.get(end..)?.starts_with(bytes) {
+            return None;
+        }
+        ranges.insert(block.id, end..end + bytes.len());
+        end += bytes.len();
+    }
+    (appended_at > 0 && end <= appended_at).then_some(ranges)
+}
+
 /// The replace-shaped partition (whole-body write, spec 2026-09-08): sections chunk the caller's
 /// NEW body and are compared against the PRE-update incumbents by CONTENT, never by ordinal —
 /// the shipped op's drift check is what proves its two index spaces identical before ranges are
@@ -1713,7 +1778,8 @@ struct CallerSources<'a> {
 ///   the shipped sort — absorbed beats carried, then lower accretion_seq.
 /// - CONTENT-GONE (ruled, 2026-09-08): an incumbent whose hashes appear in no section describes
 ///   deleted content — there is no honest live target, so its rows stay history on the folded
-///   row. Not redistributed is not lost.
+///   row. Not redistributed is not lost. An append deletes nothing, so its incumbents are located
+///   by their bytes instead ([`incumbent_ranges`]): the section that grew keeps what it cited.
 /// - ABSORBED-INTO-KEPT: a folded duplicate's rows union onto the kept survivor (`carried =
 ///   false`), SKIPPING sources the survivor already holds (the union adds nothing). This arm
 ///   retires the shipped delta's latent kept-section drop (the shipped delta is consumed by
@@ -1766,6 +1832,10 @@ fn compute_replace_partition(
         match claimed {
             Some(mut pc) => {
                 pc.chunk_index = i as i32;
+                // The heading above a chunk is a fact of THIS body. An append's chunks may have
+                // been prepared from an earlier one, where the text sat under another heading.
+                (pc.header_path, pc.heading_depth) =
+                    crate::content::map_heading(e.header_path.clone(), e.heading_depth);
                 aligned.push(pc);
             }
             None => {
@@ -1861,6 +1931,27 @@ fn compute_replace_partition(
         })
         .collect();
 
+    // Where each section holds a folded incumbent's content. An append deletes nothing, so there it
+    // is read off the bytes: a section that grew has new chunk hashes, and by hash its old text
+    // would look deleted. A rewrite has only the hashes to go by.
+    let ranges = incumbent_ranges(live_blocks, body, caller.from);
+    let mut spans: Vec<std::ops::Range<usize>> = Vec::with_capacity(sections.len());
+    for (text, _) in &sections {
+        let start = spans.last().map_or(0, |s| s.end);
+        spans.push(start..start + text.len());
+    }
+    let homes_of = |block: Uuid| -> Vec<Home> {
+        if let Some(range) = ranges.as_ref().and_then(|r| r.get(&block)) {
+            return spans.iter().map(|s| Home::by_bytes(range, s)).collect();
+        }
+        // A chunkless incumbent has no content to locate.
+        let hashes = block_hashes.get(&block).map_or(&[][..], Vec::as_slice);
+        section_counts
+            .iter()
+            .map(|counts| Home::by_hashes(hashes, counts))
+            .collect()
+    };
+
     /// One delta entry for section k. `from_caller` discriminates a caller whole-body assertion
     /// (appends across events) from an absorbed union of a folded incumbent (skipped when the
     /// survivor already holds the source).
@@ -1881,43 +1972,17 @@ fn compute_replace_partition(
     let mut delta: std::collections::HashMap<usize, Vec<DeltaEntry>> =
         std::collections::HashMap::new();
     for a in attributions {
-        let Some(hashes) = block_hashes.get(&a.block_id) else {
-            continue; // a chunkless incumbent has no content to locate — no geometry
-        };
         if claimed.contains(&a.block_id) {
             continue; // a kept incumbent's own rows ride along, never re-listed
         }
-        let mut present_any = false;
-        let mut absorbed: Vec<bool> = vec![false; sections.len()];
-        for (k, counts) in section_counts.iter().enumerate() {
-            let mut need: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
-            for h in hashes.iter() {
-                *need.entry(h).or_default() += 1;
-            }
-            absorbed[k] = need
-                .iter()
-                .all(|(h, n)| counts.get(h).is_some_and(|c| c >= n));
-            present_any |= hashes.iter().any(|h| counts.contains_key(h));
-        }
-        if !present_any {
-            // Content-gone (ruled): the caller deleted this incumbent's content. Its rows stay
-            // history on the folded row — there is no honest live target.
-            continue;
-        }
-        for (k, counts) in section_counts.iter().enumerate() {
-            let some = hashes.iter().any(|h| counts.contains_key(h));
-            if absorbed[k] {
+        // Content-gone (ruled): content the caller deleted has no home in any section. Its rows
+        // stay history on the folded row, because there is no honest live target.
+        for (k, home) in homes_of(a.block_id).into_iter().enumerate() {
+            if home != Home::Absent {
                 delta.entry(k).or_default().push(DeltaEntry {
                     source: a.source.clone(),
                     seq: a.accretion_seq,
-                    carried: false,
-                    from_caller: false,
-                });
-            } else if some {
-                delta.entry(k).or_default().push(DeltaEntry {
-                    source: a.source.clone(),
-                    seq: a.accretion_seq,
-                    carried: true,
+                    carried: home == Home::Part,
                     from_caller: false,
                 });
             }
@@ -1925,14 +1990,10 @@ fn compute_replace_partition(
     }
     // Caller whole-body sources: body-grain over the NEW chunk space, landed on every section, kept
     // or created, that reaches past `caller.from`; carried iff that is more than one.
-    let mut end = 0usize;
-    let first_attributed = sections
+    let first_attributed = spans
         .iter()
-        .position(|(text, _)| {
-            end += text.len();
-            end > caller.from
-        })
-        .unwrap_or(sections.len());
+        .position(|s| s.end > caller.from)
+        .unwrap_or(spans.len());
     for inc in sources {
         for k in first_attributed..sections.len() {
             delta.entry(k).or_default().push(DeltaEntry {
@@ -2079,40 +2140,25 @@ fn compute_replace_partition(
 
     // The disposition map (D-D2): where each folded incumbent's content went, captured HERE —
     // one step before the attribution delta drops incumbent identity — by the same
-    // hash-multiset geometry the delta consumes. Created absorbers are the COMMON case on this
+    // geometry the delta consumes. Created absorbers are the COMMON case on this
     // arm (a rewritten-away incumbent is absorbed into a freshly minted section), so absorbers
-    // name kept AND created blocks. A chunkless incumbent has no entry in `block_hashes`: no
-    // geometry, its disposition is content-gone — the named arm, not an inference.
+    // name kept AND created blocks. An incumbent with no home anywhere is content-gone — the
+    // named arm, not an inference.
     let mut dispositions: payloads::FoldDispositions = payloads::FoldDispositions::new();
     for b in live_blocks.iter().filter(|b| !claimed.contains(&b.id)) {
-        let disposition = match block_hashes.get(&b.id) {
-            None => payloads::FoldDisposition::ContentGone,
-            Some(hashes) => {
-                // Multiplicity-aware: the section must hold every hash as often as the
-                // incumbent does (the same containment the delta's absorbed[] computes).
-                let mut need: std::collections::HashMap<&str, usize> =
-                    std::collections::HashMap::new();
-                for h in hashes {
-                    *need.entry(h).or_default() += 1;
-                }
-                let mut absorbers = Vec::new();
-                let mut carried = Vec::new();
-                for (k, counts) in section_counts.iter().enumerate() {
-                    let section_id = match &slots[k] {
-                        Slot::Kept { block_id, .. } | Slot::Created { block_id, .. } => *block_id,
-                    };
-                    if need
-                        .iter()
-                        .all(|(h, n)| counts.get(h).is_some_and(|c| c >= n))
-                    {
-                        absorbers.push(section_id);
-                    } else if hashes.iter().any(|h| counts.contains_key(h)) {
-                        carried.push(section_id);
-                    }
-                }
-                payloads::FoldDisposition::from_geometry(absorbers, carried)
+        let mut absorbers = Vec::new();
+        let mut carried = Vec::new();
+        for (slot, home) in slots.iter().zip(homes_of(b.id)) {
+            let section_id = match slot {
+                Slot::Kept { block_id, .. } | Slot::Created { block_id, .. } => *block_id,
+            };
+            match home {
+                Home::Whole => absorbers.push(section_id),
+                Home::Part => carried.push(section_id),
+                Home::Absent => {}
             }
-        };
+        }
+        let disposition = payloads::FoldDisposition::from_geometry(absorbers, carried);
         dispositions.insert(BlockId::from(b.id), disposition);
     }
 
@@ -3995,6 +4041,24 @@ pub async fn declare_shape_with(
 mod reblock_tests {
     use super::*;
     use temper_ingest::chunk::chunk_markdown;
+
+    /// The offset is what decides which sections an append's sources attribute, so it must point at
+    /// the first byte of real text: never at the join, nor at white space the text opens with.
+    #[test]
+    fn an_append_starts_where_its_text_does() {
+        for (current, text, body, starts_at) in [
+            ("one\n", "two\n", "one\ntwo\n", "two\n"),
+            ("one", "two", "one\ntwo", "two"),
+            ("one\n", "\n\n# Two\n", "one\n\n\n# Two\n", "# Two\n"),
+            ("", "one\n", "one\n", "one\n"),
+            ("", "\none\n", "\none\n", "one\n"),
+            ("un\r\n", "\u{2003}é\n", "un\r\n\u{2003}é\n", "é\n"),
+        ] {
+            let (left, at) = append_to_body(current, text);
+            assert_eq!(left, body);
+            assert_eq!(&left[at..], starts_at, "{current:?} + {text:?}");
+        }
+    }
 
     fn sha(hashes: &[&str]) -> String {
         temper_ingest::merkle::block_merkle(

@@ -17,7 +17,9 @@
 //!   invocation, so the key must outlive the process: the caller supplies it with
 //!   `--idempotency-key`, or [`pin_create_idempotency_key`] mints it before dispatch
 //!   and the hint printed on a network error names it, so the retry can send it back.
-//! - **An update has no key**, and a create re-sent without its first key mints a
+//! - **A body append takes a key too** (`update --body-append --idempotency-key`), and a keyed one is
+//!   re-sent the same way. Without a key a re-sent append adds its text twice.
+//! - **Any other update has no key**, and a create re-sent without its first key mints a
 //!   duplicate. For those the recovery is **reconcile first**: confirm server state
 //!   before re-issuing.
 //!
@@ -63,9 +65,15 @@ note: a write can fail with a network error *after* the server has already commi
 This is a lost acknowledgment, not a lost write — it clusters during deploy / cold-start windows.
 A `create` is safe to re-issue with the idempotency key it was first sent with (`--idempotency-key <uuid>`):
 the server returns the first write if it landed. Without that key a retried `create` mints a duplicate,
-and an `update` has no key, so reconcile first and re-issue only if the write genuinely did not land:
+and an `update` takes one only with `--body-append`, so reconcile first and re-issue only if the write genuinely did not land:
   • create — `temper resource list --title-contains <title>` to see whether the resource is present
   • update — `temper resource show <ref>` (add `--edges` for a `--goal`/link change) to see whether the mutation applied";
+
+/// The guidance printed after a body append sent without a key fails with a network error.
+pub const APPEND_RECONCILE_HINT: &str = "\
+note: the append may have landed even though no answer came back — a network error cannot say.
+Sent again as it is, it would add the text twice. Read the end of the body first (`temper resource show <ref>`)
+and re-issue only if the text is not there. With `--idempotency-key <uuid>` from the start, a retry is safe.";
 
 /// The guidance printed after an erasure act fails with a network error.
 pub const ERASURE_RECONCILE_HINT: &str = "\
@@ -91,6 +99,16 @@ pub fn keyed_create_hint(key: Uuid) -> String {
 This create was sent with idempotency key {key}. Re-issue the same command with `--idempotency-key {key}`:
 if the first attempt landed, the server returns that resource instead of creating a second; if it did not,
 the create runs once."
+    )
+}
+
+/// The guidance printed after a body append sent with `key` fails with a network error or a server
+/// 5xx: the same command, sent again, adds the text only if it is not there yet.
+pub fn keyed_append_hint(key: Uuid) -> String {
+    format!(
+        "note: the append may have landed even though no answer came back.\n\
+It was sent with idempotency key {key}. Re-issue the same command with `--idempotency-key {key}`:
+if the first attempt landed, nothing is written again; if it did not, the append runs once."
     )
 }
 
@@ -147,6 +165,9 @@ pub enum LostAckProne {
     ResourceCreate { idempotency_key: Option<Uuid> },
     /// `resource update`: only a transport error is ambiguous, and there is no key to replay.
     ResourceUpdate,
+    /// `resource update --body-append`: with a key, the safe retry replays it; without one, a
+    /// retry can add the text twice.
+    ResourceAppend { idempotency_key: Option<Uuid> },
     /// A resource, principal or block-history erasure act run with `--execute`: any error but a
     /// refusal or a local parse failure is.
     ErasureAct,
@@ -189,6 +210,16 @@ pub fn lost_ack_prone(command: &Commands) -> Option<LostAckProne> {
                 },
         } => Some(LostAckProne::ResourceCreate {
             idempotency_key: idempotency_key.or(*minted_idempotency_key),
+        }),
+        Commands::Resource {
+            action:
+                ResourceAction::Update {
+                    body_append: Some(_),
+                    idempotency_key,
+                    ..
+                },
+        } => Some(LostAckProne::ResourceAppend {
+            idempotency_key: *idempotency_key,
         }),
         Commands::Resource {
             action: ResourceAction::Update { .. },
@@ -236,6 +267,12 @@ pub fn reconcile_hint(prone: Option<LostAckProne>, err: &TemperError) -> Option<
             idempotency_key: None,
         }
         | LostAckProne::ResourceUpdate => network.then_some(Cow::Borrowed(RECONCILE_HINT)),
+        LostAckProne::ResourceAppend {
+            idempotency_key: Some(key),
+        } => unknown_outcome.then(|| Cow::Owned(keyed_append_hint(key))),
+        LostAckProne::ResourceAppend {
+            idempotency_key: None,
+        } => network.then_some(Cow::Borrowed(APPEND_RECONCILE_HINT)),
         LostAckProne::ErasureAct => unrefused.then_some(Cow::Borrowed(ERASURE_RECONCILE_HINT)),
         LostAckProne::FieldScrubAct => {
             unrefused.then_some(Cow::Borrowed(FIELD_SCRUB_RECONCILE_HINT))
@@ -398,6 +435,47 @@ mod tests {
         assert!(!RECONCILE_HINT.contains("has no idempotency key"));
         assert!(RECONCILE_HINT.contains("--title-contains"));
         assert!(RECONCILE_HINT.contains("temper resource show"));
+    }
+
+    fn update(extra: &[&str]) -> Commands {
+        use clap::Parser;
+        let argv = ["temper", "resource", "update", "r"].iter().chain(extra);
+        crate::cli::Cli::try_parse_from(argv)
+            .expect("parses")
+            .command
+    }
+
+    /// FAILS IF a keyed append is told to reconcile instead of replaying its key, an unkeyed one is
+    /// told a retry is safe, or any other update is treated as an append.
+    #[test]
+    fn an_append_names_its_key_or_warns_of_a_second_copy() {
+        let key = Uuid::now_v7();
+        let network = TemperError::Network("connection reset".into());
+        let gateway = TemperError::ServerError {
+            status: 504,
+            message: "gateway timeout".into(),
+        };
+        let flag = key.to_string();
+        let keyed = lost_ack_prone(&update(&[
+            "--body-append",
+            "@x.md",
+            "--idempotency-key",
+            &flag,
+        ]));
+        for err in [&network, &gateway] {
+            let hint = reconcile_hint(keyed, err).expect("a keyed append is hinted");
+            assert!(hint.contains(&format!("--idempotency-key {key}")), "{hint}");
+        }
+        let unkeyed = lost_ack_prone(&update(&["--body-append", "@x.md"]));
+        assert_eq!(
+            reconcile_hint(unkeyed, &network).as_deref(),
+            Some(APPEND_RECONCILE_HINT)
+        );
+        assert_eq!(reconcile_hint(unkeyed, &gateway), None);
+        assert_eq!(
+            lost_ack_prone(&update(&["--title", "t"])),
+            Some(LostAckProne::ResourceUpdate)
+        );
     }
 
     fn erasure(execute: bool) -> Commands {

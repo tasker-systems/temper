@@ -8,7 +8,7 @@ body = '''
 and the CLI has `temper resource update --body-append`. The server adds the text to the body the
 resource holds when the write lands, so two appends at once both land. A line break goes in between
 when the body does not end in one. `sources` sent with it attribute only the sections holding the
-added text, and `expect.body` still guards it.
+added text, what those sections already cited stays, and `expect.body` still guards it.
 
 `idempotency_key` (`--idempotency-key`) makes a retry safe: the same request sent again with its key
 writes nothing and answers the first write's `body_token`; a different request under a used key is
@@ -17,10 +17,11 @@ resource.
 
 Refused with `400`: a blank `body_append`; one beside `content`, `content_hash`, `chunks_packed` or
 `content_block`; an `idempotency_key` with no `body_append`. An append to a body whose upload has not
-finished is refused as any body write is.
+finished is refused as any body write is. Refused with `409`: an append to a body saved before temper
+kept exact text, which reads back as a reconstruction; saving it once with `content` clears that.
 
 Skew: a server that predates this ignores both fields and answers `200` having appended nothing. The
-CLI tells that apart, because such an answer has no `body_token`, and fails. Other clients should
+CLI and the MCP tool tell that apart, because such an answer has no `body_token`, and fail. Other clients should
 check for the token.
 
 The migration adds one table, `kb_body_append_keys`: a resource id, a profile id, the key and two

@@ -165,6 +165,10 @@ On `resource create`/`update` the body comes from the first that applies:
 3. Implicit — stdin only when it is a non-TTY with input ready; an idle or empty pipe means no body.
 4. None — the body is untouched; `update` patches frontmatter only.
 
+To add to the end of a body, use `update <ref> --body-append @<path>` (or `-`): no read, no resend,
+and appends made at once all land. Send `--idempotency-key <uuid>`, one new UUID per append, so that a
+retry cannot add the text twice.
+
 **Footgun: implicit stdin is a body rewrite.** Inside `while read n ref; do temper resource update
 "$ref" --title "…"; done < refs.txt`, every `update` inherits the loop's stdin and overwrites a body
 with the leftover lines, with no error. Change frontmatter one call at a time with stdin untouched;

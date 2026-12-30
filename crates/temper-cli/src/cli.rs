@@ -983,6 +983,9 @@ pub enum ResourceAction {
     /// 3. implicit stdin — read stdin only when it is a non-TTY with input *ready* and non-empty (the `cat new.md | temper resource update <ref>` case); an idle or empty pipe is "no body".
     /// 4. none of the above — the body is left unchanged; only frontmatter is PATCHed.
     ///
+    /// `--body-append` takes the same `@<path>` and `-`, adds to the body instead of rewriting it,
+    /// and never reads implicit stdin.
+    ///
     /// FOOTGUN: implicit non-TTY stdin is a body rewrite. Do NOT run `update`
     /// inside a redirected loop (`while read n ref; do temper resource update
     /// "$ref" --title …; done < refs.txt`): every `update` inherits the loop's

@@ -1084,6 +1084,7 @@ pub async fn update_resource(
             ..meta.map(Into::into).unwrap_or_default()
         }),
     };
+    let appends = input.body_append.is_some();
     let request = shape_update(UpdateInput {
         title: input.title.clone(),
         managed_meta: input.managed_meta,
@@ -1134,7 +1135,8 @@ pub async fn update_resource(
         | ClientError::BadRequest { message } => {
             rmcp::ErrorData::invalid_params(api_error_cause(&message).to_string(), None)
         }
-        // An append key already used for a different update: the caller's to correct.
+        // An append key already used for a different update, or a body that cannot be appended to
+        // yet: the caller's to correct.
         ClientError::Conflict { message } => {
             rmcp::ErrorData::invalid_params(api_error_cause(&message).to_string(), None)
         }
@@ -1142,6 +1144,15 @@ pub async fn update_resource(
             rmcp::ErrorData::internal_error(format!("Failed to update resource: {other}"), None)
         }
     })?;
+
+    // A server that predates `body_append` ignores it and answers 200 with no body token.
+    if appends && written.body_token.is_none() {
+        return Err(rmcp::ErrorData::internal_error(
+            "the server did not append: it answered without a body token, so it predates \
+             body_append. Any other field sent with it was applied.",
+            None,
+        ));
+    }
 
     // Return the enriched current state, read back through the same door `get_resource` uses.
     // The body token is the write's own, from the PATCH answer, never this re-read's: it was

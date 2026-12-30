@@ -4,21 +4,39 @@
 //! Both queries run in the update's own transaction, under the resource's writer lock, so two sends
 //! of one key never both find it unused.
 
-use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
+use serde::Serialize;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
 use temper_core::error::TemperError;
 use temper_core::types::ids::{ProfileId, ResourceId};
+use temper_core::types::provenance::ProvenanceSource;
+use temper_workflow::types::managed_meta::ManagedMeta;
 
 use super::db_backend::api_err;
-use crate::commands::UpdateResource;
+use crate::commands::{GoalPatch, MoveSpec, UpdateResource};
 
 /// A second, different request under a key that already landed.
 pub const KEY_REUSED: &str =
     "idempotency_key was already used on this resource for a different update; nothing was \
      written. Mint a new key for a new append";
+
+/// What a key stands for, as it is hashed. A field added here changes every hash, so a retry sent
+/// across that deploy is refused as a different request; leave a new field out when it is absent.
+#[derive(Serialize)]
+struct KeyedRequest<'a> {
+    key: Uuid,
+    text: &'a str,
+    sources: &'a [ProvenanceSource],
+    title: &'a Option<String>,
+    slug: &'a Option<String>,
+    managed_meta: &'a Option<ManagedMeta>,
+    open_meta: &'a Option<serde_json::Value>,
+    open_meta_add: &'a Option<serde_json::Value>,
+    goal: &'a Option<GoalPatch>,
+    move_to: &'a Option<MoveSpec>,
+    context_ref: &'a Option<String>,
+}
 
 /// A keyed append: its key, and the hash of the request the key stands for.
 pub(crate) struct AppendKey {
@@ -53,22 +71,24 @@ impl AppendKey {
             act: _,
             origin: _,
         } = cmd;
-        let request = json!({
-            "key": key,
-            "text": body.content,
-            "sources": body.sources,
-            "title": title,
-            "slug": slug,
-            "managed_meta": managed_meta,
-            "open_meta": open_meta,
-            "open_meta_add": open_meta_add,
-            "goal": goal,
-            "move_to": move_to,
-            "context_ref": context_ref,
-        });
+        let request = serde_json::to_value(KeyedRequest {
+            key,
+            text: &body.content,
+            sources: &body.sources,
+            title,
+            slug,
+            managed_meta,
+            open_meta,
+            open_meta_add,
+            goal,
+            move_to,
+            context_ref,
+        })
+        .map_err(api_err)?;
         Ok(Some(Self {
             key,
-            request_hash: hash(&request),
+            // Canonical, so that the same metadata in another key order is the same request.
+            request_hash: temper_core::hash::hash_canonical_json(&request),
         }))
     }
 
@@ -121,11 +141,4 @@ impl AppendKey {
         .map_err(api_err)?;
         Ok(())
     }
-}
-
-fn hash(request: &Value) -> String {
-    Sha256::digest(request.to_string().as_bytes())
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
 }

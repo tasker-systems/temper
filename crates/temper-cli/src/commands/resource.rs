@@ -2667,8 +2667,13 @@ pub fn update(config: &Config, params: &UpdateParams<'_>) -> Result<()> {
 
     // 2. --body resolution.
     let stdin_is_tty = std::io::stdin().is_terminal();
-    let resolved = crate::actions::body_source::resolve_body_source(
-        params.body_append.as_deref().or(params.body.as_deref()),
+    let (flag_name, flag) = match params.body_append.as_deref() {
+        Some(append) => ("--body-append", Some(append)),
+        None => ("--body", params.body.as_deref()),
+    };
+    let resolved = crate::actions::body_source::resolve_flag_source(
+        flag_name,
+        flag,
         stdin_is_tty,
         std::io::stdin(),
         crate::actions::body_source::stdin_has_input_within,

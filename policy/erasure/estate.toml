@@ -515,7 +515,7 @@ reason = "apparatus: a row holds the owning profile's id, a client-minted opaque
 
 [tables.kb_body_append_keys.grain]
 kind = "declared-out"
-reason = "apparatus: a row holds the resource's id, the appending profile's id, a client-minted opaque key and two SHA-256 digests (the request, salted with the key, and the body it left), never text. The ids are pseudonymous references, and an erasure keeps the row"
+reason = "apparatus: a row holds the resource's id, the appending profile's id, a client-minted opaque key and two SHA-256 digests (the request with its key, and the body it left), never text. The ids are pseudonymous references, and an erasure keeps the row"
 
 [tables.kb_saml_principal_reconcile.grain]
 kind = "declared-out"
