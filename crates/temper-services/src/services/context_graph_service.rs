@@ -34,8 +34,8 @@ pub async fn context_panorama(
 ) -> ApiResult<ContextPanorama> {
     // `id!`: the body's `containers` CTE reads `c.id` out of `ctx`, which is
     // `JOIN kb_resources r` — `kb_resources.id` is the PK. `member_count!`:
-    // `(SELECT count(DISTINCT rr.node_id)::int - 1 FROM reached rr WHERE rr.root = c.id)` — a
-    // scalar aggregate subquery, so always a row, and `count() - 1` of a non-null is non-null.
+    // `count(DISTINCT rr.node_id)::int - 1` in the `sizes` CTE, inner-joined, and `count() - 1`
+    // is never NULL.
     // `label` is `c.title`, which traces to the NOT NULL `kb_resources.title`, but it is left
     // UNANNOTATED on purpose: `Territory.label` is `Option<String>` because its other producer
     // (`graph_cogmap_territories`) genuinely returns NULL there, and passing this one straight
