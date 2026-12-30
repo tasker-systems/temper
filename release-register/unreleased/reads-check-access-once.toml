@@ -7,8 +7,8 @@ body = '''
 Eight migrations change how the reads named here test access. Every caller gets the same rows, fields and
 counts. One order is new: `graph_context_residual_members` answers in id order, where it had none. The
 composition of a tray (`GET /api/graph/contexts/composition` with `group`) walks on from the first 250 of
-those ids, so a tray holding more than 250 now draws the same 250 each time, and they may not be the ones
-it drew before.
+those ids. Id order is creation order, so a tray holding more than 250 now draws its oldest 250 resources,
+which may not be the ones it drew before.
 
 - 20261230000010 puts the rule for which edges a reader may see in `_edges_visible`, with the two sets
   it reads. `edges_visible_to(reader)` answers it for every edge, as before. The new
