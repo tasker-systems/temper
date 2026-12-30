@@ -31,7 +31,7 @@ Temper-specific variable, and no vendor name, appears in the code.
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | The trace endpoint **verbatim** — nothing is appended. Copying a vendor's base URL into this variable POSTs to `/` and 404s. Avoid unless you need the verbatim form. |
 | `OTEL_EXPORTER_OTLP_HEADERS` | `key=value,key=value`. **This is where vendor auth lives** — which is what makes the setup vendor-agnostic. |
 | `OTEL_SERVICE_NAME` | Which deployable this is — for the **Node** hops. Rust functions name themselves in code (`temper-api` / `temper-mcp` / `temper-internal`), which the SDK ranks above this variable. It replaces the name each Node hop gives itself (`temper-sign-in` for the sign-in routes, `temper-ui` for the web UI). Leave it unset unless you want another name. |
-| `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | Sampling. |
+| `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | Sampling, for the **Rust** functions. The Node hops export every span whatever these say: the sign-in routes, where anyone's request adds spans, and the web UI. |
 | `OTEL_SDK_DISABLED` | Turn the exporter off without a deploy. Only the literal value `true` (case-insensitive) disables export; `1` and `yes` deliberately do not. |
 
 Compression is supported via `OTEL_EXPORTER_OTLP_COMPRESSION=gzip`.
@@ -149,18 +149,20 @@ Every request to a sign-in route is one server span with an `outcome`. The route
 Anything but `ok` also carries an `error_code` from a fixed list. Read `outcome`, not the HTTP
 status: a failed sign-in is often answered with a redirect that carries the error back to the app.
 
-**Are sign-ins failing?** Alert on this TraceQL metrics query. Anyone can call these routes, and an
-odd request can cause a failure of its own, so alert on a rate that lasts several minutes, not on one:
+**Are sign-ins failing?** Alert on this TraceQL metrics query. Anyone can call these routes, so alert
+on a rate that lasts several minutes, not on one failure, and look at the failed calls below it before
+you act:
 
 ```
 { kind = server && span.outcome = "failed" } | rate() by (span.http.route, span.error_code)
 ```
 
 **Is everyone being turned down?** Some faults look from here like answers that are not acceptable:
-`refused`, not `failed`. A SAML identity provider that has changed its signing certificate is one. So
-alert as well when `assertion_rejected`, `provider_answer_rejected`, `invalid_client` or
-`unverified_provider_failure` keeps arriving while no sign-in completes. The first two queries below
-show both sides.
+`refused`, not `failed`. A SAML identity provider that has changed its signing certificate is one. A
+provider that sends people back with an error of its own is another, because anyone can open the
+callback address with an error in it. So alert as well when `assertion_rejected`,
+`provider_answer_rejected`, `invalid_client` or `unverified_provider_failure` keeps arriving while
+no sign-in completes. The first two queries below show both sides.
 
 ```
 # Sign-ins completed
@@ -175,11 +177,22 @@ show both sides.
 ```
 
 One unsuccessful sign-in can count on two routes: `/oauth/oidc/callback` sends the error to the CLI
-through `/api/auth/cli-callback`, which counts it as `refused`. A relay cannot tell who wrote the
-error it passes on, so a provider failure it is told of is `unverified_provider_failure`.
+through `/api/auth/cli-callback`, which counts it as `refused`. A provider failure that is only named
+in an address, on either route or on `/api/auth/mcp-callback`, is `unverified_provider_failure`. One
+this server met in its own call to the provider is `provider_failed`.
 
-These queries see a request that reached a function. A function that never starts makes no span, so
-pair the alert with an outside check of `/.well-known/oauth-authorization-server`.
+**What these queries cannot see.** Spans are sent when the request ends, so some faults leave the first
+alert silent:
+
+- **A function that never starts, or a call that never answers.** Calls to the database have no time
+  limit of their own, and nor does the token call to an external provider in front of Temper. While
+  one hangs, the request sends no span, not even for the call. Use an outside check that reads the
+  database and has a time limit of its own. `/.well-known/oauth-authorization-server` does not read
+  it. With SAML, check that `/oauth/saml/metadata` answers 200. With an OpenID Connect provider,
+  check that `/oauth/oidc/login?rs=check` answers 400: it looks for a sign-in that does not exist,
+  and calls no provider. It answers 503 when the database fails.
+- **The provider's own sign-in page being down.** The browser never comes back, so there is no failed
+  request. A fall in completed sign-ins, against what is usual for the hour, is the sign of it.
 
 ### Confirm export is off when unset
 

@@ -1,4 +1,5 @@
 import net from "node:net";
+import { inspect } from "node:util";
 import { context, propagation, trace } from "@opentelemetry/api";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Collector, installRequestContext, startCollector } from "./helpers/otlp.js";
@@ -35,7 +36,7 @@ describe("sign-in request spans", () => {
       this: net.Socket,
       ...args: unknown[]
     ) {
-      connections.push(JSON.stringify(args[0]));
+      connections.push(inspect(args[0], { depth: 1 }));
       return Reflect.apply(connect, this, args) as net.Socket;
     });
     vi.spyOn(console, "info").mockImplementation(() => {});
@@ -189,6 +190,82 @@ describe("sign-in request spans", () => {
         trace_sampled: false,
       });
       expect(Buffer.concat(collector?.bodies ?? []).includes("SECRET")).toBe(false);
+    });
+
+    it.each([
+      ["the longest a client id may be", "c".repeat(128), true],
+      ["longer than a client id may be", "c".repeat(129), false],
+      ["a space", "client one", false],
+      ["a line break", "client\n1", false],
+      ["a letter outside ASCII", "cli\u00e9nt", false],
+    ])("records a proven client id only in the form of one: %s", async (_case, id, recorded) => {
+      const { noteClient, traceRequest } = await on();
+      const req = request();
+      await traceRequest(req, "/oauth/token", async () => {
+        noteClient(req, id, true);
+        return new Response("ok");
+      });
+      await Promise.all(held);
+      expect(collector?.spans()[0]?.attributes.client_id).toBe(recorded ? id : undefined);
+    });
+
+    it("names a statement's span only from a tagged template", async () => {
+      const { traceDb, traceRequest } = await on();
+      const text = "SELECT 1 FROM kb_oauth_flow";
+      await traceRequest(request(), "/oauth/token", async () => {
+        const db = traceDb((async () => []) as never) as unknown as (text: unknown) => unknown;
+        await db(Object.assign([text], { raw: [text] }));
+        await db(text);
+        await db([text]);
+        await db({ text });
+        return new Response("ok");
+      });
+      await Promise.all(held);
+      const statements = (collector?.spans() ?? []).filter((span) => span.kind === 3);
+      const unread = { name: "postgresql", attributes: { "db.system.name": "postgresql" } };
+      expect(statements.map(({ name, attributes }) => ({ name, attributes }))).toEqual([
+        {
+          name: "SELECT kb_oauth_flow",
+          attributes: {
+            "db.system.name": "postgresql",
+            "db.operation.name": "SELECT",
+            "db.collection.name": "kb_oauth_flow",
+          },
+        },
+        unread,
+        unread,
+        unread,
+      ]);
+    });
+
+    it("a store that fails is still a failure beside text it refused, in one request or in two", async () => {
+      const { failedWith, traceDb, traceRequest } = await on();
+      const serve = (codes: string[], answer: "temporarily_unavailable" | "misconfigured") =>
+        traceRequest(request(), "/oauth/token", async () => {
+          for (const code of codes) {
+            const db = traceDb((async () => {
+              throw Object.assign(new Error("statement"), { code });
+            }) as never);
+            await db`SELECT 1 FROM kb_oauth_flow`.catch(() => {});
+          }
+          return failedWith(answer, new Response(null, { status: 503 }));
+        });
+      await Promise.all([
+        serve(["57P01"], "temporarily_unavailable"),
+        serve(["22021"], "temporarily_unavailable"),
+        serve(["22021", "57P01"], "temporarily_unavailable"),
+        serve(["57P01", "22021"], "temporarily_unavailable"),
+        serve(["22021"], "misconfigured"),
+      ]);
+      await Promise.all(held);
+      const roots = (collector?.spans() ?? []).filter((span) => span.kind === 2);
+      expect(roots.map((root) => root.attributes.error_code).sort()).toEqual([
+        "invalid_request",
+        "misconfigured",
+        "temporarily_unavailable",
+        "temporarily_unavailable",
+        "temporarily_unavailable",
+      ]);
     });
 
     it("records a method outside the known set as _OTHER", async () => {

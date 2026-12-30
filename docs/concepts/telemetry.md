@@ -241,7 +241,8 @@ the destination:
 - **The OTLP endpoint** — which backend receives spans.
 - **The auth headers** — vendor credentials, read from `OTEL_EXPORTER_OTLP_HEADERS`.
 - **The service name** — optional, and for the Node hops only; every hop names itself in code.
-- **Sampling** — from `OTEL_TRACES_SAMPLER` / `OTEL_TRACES_SAMPLER_ARG`.
+- **Sampling** — from `OTEL_TRACES_SAMPLER` / `OTEL_TRACES_SAMPLER_ARG`, for the Rust functions only.
+  The Node hops export every span.
 - **Whether export is on at all** — `OTEL_SDK_DISABLED=true`, or simply unsetting the endpoint.
 
 Two defaults are Temper's rather than the SDK's, and both are operator-visible:

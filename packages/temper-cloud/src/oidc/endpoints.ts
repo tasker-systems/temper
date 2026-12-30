@@ -206,11 +206,9 @@ async function callback(req: Request, db: NeonClient): Promise<Response> {
     if (failure !== "unavailable") {
       return answer;
     }
-    // Anyone can open this address with an `error`; only this sign-in's own browser is believed.
-    return failedWith(
-      startedAt === null ? "unverified_provider_failure" : "provider_failed",
-      answer,
-    );
+    // Anyone can start a sign-in and open this address with an `error`, so nothing here shows that
+    // the provider sent it. What this server learns from the provider itself is `provider_failed`.
+    return failedWith("unverified_provider_failure", answer);
   }
 
   if (!relayState || !flow) {

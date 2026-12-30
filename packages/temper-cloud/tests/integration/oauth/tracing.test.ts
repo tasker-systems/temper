@@ -536,6 +536,60 @@ describe("what the sign-in routes export", () => {
       );
     });
 
+    it("text Postgres cannot store is the request's fault, and every other data error is ours", async () => {
+      await insertConnector();
+      const { rs, cookie } = await startOidc();
+      await sql`UPDATE kb_oidc_idp SET is_active = false`;
+      const samlFlow = await startFlow();
+      await sql`UPDATE kb_oidc_idp SET is_active = true`;
+      const nul = `${m("nul")}\0`;
+      const registration = {
+        client_name: nul,
+        redirect_uris: ["https://connect.vercel.com/callback"],
+        grant_types: ["client_credentials"],
+        token_endpoint_auth_method: "client_secret_post",
+      };
+      // What each of them answers, beside what its span says. 500 is a handler that threw.
+      const requests: [Route, () => Request, number][] = [
+        ["/oauth/authorize", () => authorize({ state: nul }), 500],
+        ["/oauth/oidc/login", () => get("/oauth/oidc/login", { rs: nul }), 503],
+        ["/oauth/oidc/callback", () => callback(nul, cookie), 503],
+        ["/oauth/oidc/callback", () => callback(nul, cookie, { error: "server_error" }), 503],
+        ["/oauth/saml/acs", () => acs(`${samlFlow}\0`), 400],
+        ["/oauth/token", () => codeGrant(m("code"), { client_id: nul }), 503],
+        [
+          "/oauth/logout",
+          () => post("/oauth/logout", { refresh_token: m("rt"), client_id: nul }),
+          503,
+        ],
+        [
+          "/oauth/clients",
+          () =>
+            new Request(url("/oauth/clients"), {
+              method: "POST",
+              body: JSON.stringify(registration),
+            }),
+          500,
+        ],
+      ];
+      for (const [route, request, status] of requests) {
+        const served = await bad(route, request(), "refused", "invalid_request", { status });
+        expect(served.children.at(-1)).toMatchObject({
+          status: 0,
+          attributes: { error_code: "rejected", "db.response.status_code": "22021" },
+        });
+      }
+
+      for (const code of ["22P02", "22P05", "22001", "22003", "22007"]) {
+        driver.query = async () => {
+          throw Object.assign(new Error(m("statement")), { code });
+        };
+        await bad("/oauth/authorize", authorize(), "failed", "store_error");
+        const login = get("/oauth/oidc/login", { rs });
+        await bad("/oauth/oidc/login", login, "failed", "temporarily_unavailable");
+      }
+    });
+
     it("assertion consumer refusals and failures", async () => {
       const rs = await startFlow();
       await bad("/oauth/saml/acs", post("/oauth/saml/acs", {}), "refused", "invalid_request");
@@ -680,8 +734,11 @@ describe("what the sign-in routes export", () => {
         error_description: m("provider-text"),
       });
       await bad("/oauth/oidc/callback", denied, "refused", "provider_refused", { status: 302 });
+      // The sign-in's own browser is answered at its app; its word for the provider is still a claim.
       const broken = callback(rs, cookie, { error: "server_error" });
-      await bad("/oauth/oidc/callback", broken, "failed", "provider_failed", { status: 302 });
+      await bad("/oauth/oidc/callback", broken, "refused", "unverified_provider_failure", {
+        status: 302,
+      });
       const unknown = callback(rs, cookie, { error: m("provider-error") });
       await bad("/oauth/oidc/callback", unknown, "refused", "provider_refused");
       await bad("/oauth/oidc/callback", callback(rs, m("cookie")), "refused", "other_browser");

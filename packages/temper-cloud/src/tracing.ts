@@ -219,13 +219,35 @@ export function isStoreError(err: unknown): boolean {
   return failureOfError(err) === "store_error";
 }
 
+/**
+ * The SQLSTATE of text Postgres cannot store: bytes that are not UTF-8, or a null byte. This server
+ * makes no such text, so it came with the request. No other data error is known to.
+ */
+const UNSTORABLE_TEXT = "22021";
+
+/** What a request answers when a statement failed. */
+const STORE_FAILURES: readonly (FailureCode | undefined)[] = [
+  "store_error",
+  "temporarily_unavailable",
+];
+
+/** What a request's calls leave for its span. */
+interface RequestState {
+  /** The calls that have not settled. */
+  open: Set<Promise<unknown>>;
+  /** Whether a statement was refused for text the request carried. */
+  unstorableText: boolean;
+  /** Whether a statement failed for any other reason. */
+  storeFailed: boolean;
+}
+
 /** The OpenTelemetry side, present only once span export is on. */
 interface Tracing {
   api: typeof import("@opentelemetry/api");
   shared: typeof import("@tasker-systems/temper-telemetry-ts");
   waitUntil: (promise: Promise<unknown>) => void;
-  /** The context key holding the request's calls that have not settled. */
-  openCalls: symbol;
+  /** The context key holding the request's `RequestState`. */
+  requestState: symbol;
 }
 
 let tracing: Tracing | null = null;
@@ -268,8 +290,8 @@ async function start(): Promise<void> {
     }
     const api = await import("@opentelemetry/api");
     const { waitUntil } = await import("@vercel/functions");
-    const openCalls = api.createContextKey("temper sign-in open calls");
-    tracing = { api, shared, waitUntil, openCalls };
+    const requestState = api.createContextKey("temper sign-in request state");
+    tracing = { api, shared, waitUntil, requestState };
   } catch {
     await warn("tracing: span export could not be started; requests are served without it");
   }
@@ -305,6 +327,9 @@ function deliver(t: Tracing, open: Set<Promise<unknown>>): void {
   };
   t.waitUntil(withinFlushLimit(flush()).catch(() => undefined));
 }
+
+const requestStateOf = (t: Tracing, context: Context): RequestState | undefined =>
+  context.getValue(t.requestState) as RequestState | undefined;
 
 /**
  * The inbound trace ids, recorded as plain attributes. As at temper-api, a caller's trace context is
@@ -342,8 +367,20 @@ interface Ending {
 }
 
 /** Ends a request's span. */
-function finish(t: Tracing, span: Span, req: Request, started: number, ending: Ending): void {
-  const { status, code } = ending;
+function finish(
+  t: Tracing,
+  span: Span,
+  req: Request,
+  started: number,
+  ending: Ending,
+  state: RequestState,
+): void {
+  const { status } = ending;
+  // The answer may say the store failed. The span says the request was at fault.
+  const code =
+    state.unstorableText && !state.storeFailed && STORE_FAILURES.includes(ending.code)
+      ? "invalid_request"
+      : ending.code;
   const outcome = code ? FAILURES[code] : "ok";
   try {
     record(span, {
@@ -380,7 +417,7 @@ export async function traceRequest(
     return handle();
   }
 
-  const open = new Set<Promise<unknown>>();
+  const state: RequestState = { open: new Set(), unstorableText: false, storeFailed: false };
   const begun = quietly(() => {
     const method = METHODS.find((known) => known === req.method) ?? "_OTHER";
     const span = t.shared
@@ -393,7 +430,7 @@ export async function traceRequest(
     record(span, { method, "http.route": route, ...inboundTrace(t, req) });
     const context: Context = t.api.trace
       .setSpan(t.api.ROOT_CONTEXT, span)
-      .setValue(t.openCalls, open);
+      .setValue(t.requestState, state);
     return { span, context };
   });
   if (!begun) {
@@ -412,8 +449,8 @@ export async function traceRequest(
     ending = { status: 500, code: failureOfError(err) ?? "unhandled" };
     throw err;
   } finally {
-    quietly(() => finish(t, begun.span, req, started, ending));
-    quietly(() => deliver(t, open));
+    quietly(() => finish(t, begun.span, req, started, ending, state));
+    quietly(() => deliver(t, state.open));
   }
 }
 
@@ -426,7 +463,7 @@ async function traceStep<T>(
   onError: (span: Span, err: unknown) => void,
 ): Promise<T> {
   const active = t.api.context.active();
-  const open = active.getValue(t.openCalls) as Set<Promise<unknown>> | undefined;
+  const open = requestStateOf(t, active)?.open;
   const span = quietly(() => {
     // Work outside a traced request has no span to belong to.
     if (!open) {
@@ -537,6 +574,7 @@ export function traceDb(db: NeonClient): NeonClient {
   return new Proxy(db, {
     apply(target, self, args) {
       const { name, facts } = describeStatement(args[0]);
+      const state = requestStateOf(t, t.api.context.active());
       return traceStep(
         t,
         name,
@@ -544,8 +582,13 @@ export function traceDb(db: NeonClient): NeonClient {
         async () => Reflect.apply(target, self, args),
         (span, err) => {
           failingWith("store_error", err);
-          record(span, { "db.response.status_code": (err as { code?: string } | null)?.code });
-          recordStepFailure(t, span, "store_error");
+          const sqlstate = (err as { code?: string } | null)?.code;
+          const unstorable = sqlstate === UNSTORABLE_TEXT;
+          if (state) {
+            state[unstorable ? "unstorableText" : "storeFailed"] = true;
+          }
+          record(span, { "db.response.status_code": sqlstate });
+          recordStepFailure(t, span, unstorable ? "rejected" : "store_error");
         },
       );
     },
