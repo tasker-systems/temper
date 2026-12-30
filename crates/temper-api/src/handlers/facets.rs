@@ -170,7 +170,7 @@ pub async fn retract_edge_facet(
     Ok(Json(FacetRetractAck { property_id }))
 }
 
-// Read-side gate is `edges_visible_to` — see `edge_service::list_edge_facets`. Reads stay
+// Read-side gate is `edges_visible_among` — see `edge_service::list_edge_facets`. Reads stay
 // service-direct on both surfaces by design (the trait projections are lossy), so this does not
 // route through the backend.
 /// Read the live facets of one edge
