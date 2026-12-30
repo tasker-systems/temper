@@ -125,7 +125,7 @@ const AUTHORITATIVE: &str = "profile_reachable_teams";
 /// live schema, that predicate exactly characterizes "is a `reachable_teams` copy" — the functions
 /// touching only one are all legitimately doing something else (`graph_home_contexts` uses
 /// `profile_effective_teams` flat for a display label; `graph_region_territories`,
-/// `resources_in_team_scope`, `steward_team_contexts` and `vis_team` walk `team_ancestors` from a
+/// `resources_in_team_scopes`, `steward_team_contexts` and `vis_team` walk `team_ancestors` from a
 /// *team*, never from a profile).
 ///
 /// **It can false-positive**, on a future function that legitimately needs both primitives for
@@ -152,7 +152,7 @@ const AUTHORITATIVE: &str = "profile_reachable_teams";
 ///
 /// So the reach half is now a disjunction: **called or inlined.** Measured against the live schema,
 /// the broadened predicate flags **zero** functions, so it costs no false positive today —
-/// `steward_team_contexts`, `vis_team`, `graph_region_territories` and `resources_in_team_scope`
+/// `steward_team_contexts`, `vis_team`, `graph_region_territories` and `resources_in_team_scopes`
 /// all walk `team_ancestors` from a *team* and touch neither reach form.
 ///
 /// The lesson worth keeping: **a stated one-directional error is what stops anyone re-examining a
