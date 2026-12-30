@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { emptySessionView } from "eve/events";
+
 import {
   callProgress,
   callRequested,
@@ -30,7 +32,7 @@ import {
  * `defaultEvents`, so the two together are every default this channel can run.
  */
 const { defaultEvents, defaultInteractionEvents } = await import(
-  "../node_modules/eve/dist/src/public/channels/slack/defaults.js"
+  "../node_modules/eve/dist/src/channels/slack/defaults.js"
 );
 
 /**
@@ -87,7 +89,7 @@ type AnyArgs = any;
 
 /**
  * The renderer chain's `next`, which reaches eve's default. Every handler here
- * except a sign-in REPLACES its default by never calling it, so a call is a
+ * except a sign-in and `turnSettled` REPLACES its default by never calling it, so a call is a
  * failure: it throws, and the awaiting test rejects.
  */
 const neverNext = (async () => {
@@ -287,6 +289,7 @@ describe("turnSettled", () => {
     // and hint into the channel), or if the copy is widened to include
     // `error.message` / `error.hint`, which can quote model or tool output.
     const { ctx, request, post } = fakeCtx();
+    const next = vi.fn(async (_event?: unknown) => undefined);
 
     await turnSettled(
       fact("turn.settled", {
@@ -295,7 +298,7 @@ describe("turnSettled", () => {
         error: { code: "boom", message: "TOOL RETURNED SECRET ROW", hint: "SECRET HINT" },
       }) as AnyArgs,
       ctx as AnyArgs,
-      neverNext,
+      next as AnyArgs,
     );
 
     expect(operations(request)).toEqual(["chat.postEphemeral"]);
@@ -303,25 +306,93 @@ describe("turnSettled", () => {
     expect(body.user).toBe("U_AUTH");
     expect(body.text).not.toContain("SECRET");
     expect(post).not.toHaveBeenCalled();
+    // What eve's default is handed carries neither the failure nor its detail.
+    expect(next.mock.calls).toEqual([
+      [expect.objectContaining({ data: { turnId: "t1", outcome: "completed" } })],
+    ]);
   });
 
   it.each([["completed"], ["cancelled"]])(
-    "clears the status and sends nothing for a %s turn",
+    "hands the cleanup to eve's default and sends nothing for a %s turn",
     async (outcome) => {
-      // FAILS IF: the status clear eve's default does on every settled turn is
-      // lost (the status would linger on the thread), or a non-failure sends a
-      // message.
-      const { ctx, request, post, startTyping } = fakeCtx();
+      // FAILS IF: eve's default no longer runs (nothing else clears the status), or a
+      // non-failure sends a message.
+      const { ctx, request, post } = fakeCtx();
+      const next = vi.fn(async () => undefined);
 
       await turnSettled(
         fact("turn.settled", { turnId: "t1", outcome }) as AnyArgs,
         ctx as AnyArgs,
-        neverNext,
+        next as AnyArgs,
       );
 
-      expect(startTyping.mock.calls).toEqual([[]]);
+      expect(next).toHaveBeenCalledOnce();
       expect(request).not.toHaveBeenCalled();
       expect(post).not.toHaveBeenCalled();
+    },
+  );
+});
+
+describe("turnSettled over eve's real defaults", () => {
+  /**
+   * eve re-posts a live status every 75 seconds, and marks the thread's Slack agent
+   * session `processing`, until ITS `turn.settled` default clears both. Neither lives in
+   * anything a renderer can reach, so an override that only blanks the status leaves
+   * `Thinking...` returning to a finished thread. Run against the real `turn.started` and
+   * `turn.settled` because that hand-off is eve's internal contract, not ours.
+   */
+  it.each([["completed"], ["cancelled"], ["failed"]])(
+    "leaves no status or open agent session behind a %s turn",
+    async (outcome) => {
+      // FAILS IF: `turnSettled` stops handing eve's default the cleanup, or hands it a
+      // failure to post publicly.
+      vi.useFakeTimers();
+      try {
+        const { composeSlackRenderers } = await import(
+          "../node_modules/eve/dist/src/channels/slack/renderers.js"
+        );
+        const chain = composeSlackRenderers([ephemeralRenderer], {
+          events: defaultEvents,
+          received: async () => {},
+          taskCard: () => null,
+        });
+        const run = chain.events as Record<string, (...args: unknown[]) => Promise<void>>;
+        const { ctx, request, post, startTyping } = fakeCtx();
+        const pending: Promise<unknown>[] = [];
+        const full = {
+          ...ctx,
+          channel: { ...ctx.channel, slack: { ...ctx.channel.slack, threadTs: "1.0" } },
+          view: emptySessionView(),
+          waitUntil: (work: Promise<unknown>) => pending.push(work),
+        };
+
+        await run["turn.started"]?.(fact("turn.started", { turnId: "t1", cause: { deliveryId: "d1" } }), full);
+        await Promise.all(pending);
+        expect(startTyping).toHaveBeenLastCalledWith("Thinking...");
+
+        await run["turn.settled"]?.(
+          fact("turn.settled", {
+            turnId: "t1",
+            outcome,
+            ...(outcome === "failed" && { error: { code: "X", message: "secret detail" } }),
+          }),
+          full,
+        );
+        expect(startTyping).toHaveBeenLastCalledWith();
+        startTyping.mockClear();
+
+        await vi.advanceTimersByTimeAsync(10 * 60_000);
+
+        expect(startTyping).not.toHaveBeenCalled();
+        const sessionStatuses = request.mock.calls
+          .filter(([operation]) => operation === "agents.sessions.setStatus")
+          .map(([, body]) => (body as { status: string }).status);
+        expect(sessionStatuses).toEqual(["processing", "active"]);
+        expect(post).not.toHaveBeenCalled();
+        expect(JSON.stringify(request.mock.calls)).not.toContain("secret detail");
+      } finally {
+        vi.useRealTimers();
+      }
     },
   );
 });
@@ -435,11 +506,11 @@ describe("ephemeralRenderer composed by eve's real renderer chain", () => {
    * against our reading of it.
    */
   it("never reaches eve's default for any overridden event, nor for received or taskCard", async () => {
-    // FAILS IF: any override (other than a sign-in) calls `next`, or an eve
+    // FAILS IF: any override (other than a sign-in or `turn.settled`) calls `next`, or an eve
     // upgrade changes the chain so a renderer's handler no longer stands in
     // front of the default.
     const { composeSlackRenderers } = await import(
-      "../node_modules/eve/dist/src/public/channels/slack/renderers.js"
+      "../node_modules/eve/dist/src/channels/slack/renderers.js"
     );
     const names = Object.keys(ephemeralEvents);
     const defaults = Object.fromEntries(names.map((name) => [name, vi.fn(async () => undefined)]));
@@ -463,7 +534,14 @@ describe("ephemeralRenderer composed by eve's real renderer chain", () => {
       expect(handler, name).toBeDefined();
       await handler?.(fact(name, events[name] ?? {}), ctx);
     }
-    for (const name of names) expect(defaults[name], name).not.toHaveBeenCalled();
+    for (const name of names.filter((name) => name !== "turn.settled")) {
+      expect(defaults[name], name).not.toHaveBeenCalled();
+    }
+    // The one exception: eve's default owns the status cleanup, so it runs, but only ever
+    // on a turn it has been told did not fail.
+    expect(defaults["turn.settled"]?.mock.calls).toEqual([
+      [expect.objectContaining({ data: { outcome: "completed" } }), expect.anything()],
+    ]);
 
     await chain.received({} as AnyArgs, fakeCtx().ctx.channel as AnyArgs);
     expect(received).not.toHaveBeenCalled();
@@ -475,7 +553,7 @@ describe("ephemeralRenderer composed by eve's real renderer chain", () => {
 /**
  * Every key of eve's default tables, classified by whether its DEFAULT handler
  * can route model-derived text to a channel-visible sink. Verified against
- * `.../slack/defaults.js` and `.../slack/request-cards.js` at eve@0.91.0.
+ * `.../slack/defaults.js` and `.../slack/request-cards.js` at eve@1.24.0.
  *
  * `"content-bearing"` means the default reads something the model produced
  * (reasoning, a reply, narration, a call label, an error's detail, an
@@ -491,6 +569,11 @@ const DEFAULT_EVENT_CLASSIFICATION: Readonly<Record<string, "content-bearing" | 
   "turn.started": "content-free",
   // `hideStatus`.
   "turn.paused": "content-free",
+  // Re-shows `state.threadStatus` (see `model.started`) or the constant `Working...`,
+  // and reads only the turn id off the event.
+  "call.started": "content-free",
+  // `hideStatus`, for a delivery an idle session ignored. Shows no text.
+  "delivery.settled": "content-free",
   // `showStatus(reviewingResults(names) ?? state.threadStatus.text ?? "Thinking...")`:
   // task names `call.settled` recorded (overridden: records none), or re-showing a
   // status eve's own `showStatus` wrote — which no override here calls.
@@ -594,7 +677,8 @@ describe("the session-state recipient fallback is confined to session.ended", ()
     const { ctx, request, post } = fakeCtx({ authUserId: null, triggeringUserId: "U_STATE" });
     vi.spyOn(console, "warn").mockImplementation(() => {});
 
-    await (handler as AnyArgs)(fact(name, data), ctx, neverNext);
+    const next = name === "turn.settled" ? async () => undefined : neverNext;
+    await (handler as AnyArgs)(fact(name, data), ctx, next);
 
     expect(request).not.toHaveBeenCalled();
     expect(post).not.toHaveBeenCalled();

@@ -112,11 +112,11 @@ export interface AuthContextLike {
  *
  *      function slackUserIdFromAuthContext(e){
  *        if(e?.authenticator!==`slack-webhook`)return; ... }
- *      -- eve/dist/src/public/channels/slack/auth.js
+ *      -- eve/dist/src/channels/slack/auth.js
  *
  *    and `turn.started` only assigns when that returns a value
  *    (`r!==void 0&&(t.state.triggeringUserId=r)`,
- *    `eve/dist/src/public/channels/slack/slackChannel.js`). So state can be
+ *    `eve/dist/src/channels/slack/slackChannel.js`). So state can be
  *    STALE — it holds whoever last authenticated via the webhook.
  *
  * Hence: prefer (1), fall back to (2). The fallback is not redundant — a

@@ -12,7 +12,7 @@ import { deliverEphemeral, resolveEphemeralRecipient } from "./ephemeral.js";
  * A dispatched turn runs under the mentioning human's FULL temper reach,
  * including their personal contexts. eve's defaults render turn output with
  * `thread.post`, which is visible to the whole channel. Verified against
- * eve@0.91.0 in `eve/dist/src/public/channels/slack/defaults.js` (minified):
+ * eve@1.24.0 in `eve/dist/src/channels/slack/defaults.js` (minified):
  * `content.completed` ends a reply in `deliverCompletedSlackReply`, and
  * `turn.settled` / `session.ended` each end a failure in `await t.thread.post(...)`
  * carrying the error's message and hint. `defaultInteractionEvents`'s
@@ -46,17 +46,19 @@ import { deliverEphemeral, resolveEphemeralRecipient } from "./ephemeral.js";
  *
  * ## The defaults deliberately left in place
  *
- * Each is content-free as eve 0.91 writes it, and `tests/events.test.ts` derives
+ * Each is content-free as eve 1.24 writes it, and `tests/events.test.ts` derives
  * that classification against eve's real default tables so a release that adds
  * or changes a key FAILS rather than silently opening a sink:
  *
  * - `turn.started`: three state resets and `showStatus("Thinking...")`.
  * - `turn.paused`: `hideStatus`.
- * - `model.started`: re-shows `state.threadStatus.text`, or `reviewingResults` of
- *   the task names `call.settled` recorded. Every handler here that sets a
- *   status calls `startTyping` directly and never writes `threadStatus`, and
- *   `callSettled` below records no task results, so this only ever re-shows
- *   `turn.started`'s constant.
+ * - `call.started`: re-shows the last status eve itself wrote, or `Working...`.
+ * - `delivery.settled`: `hideStatus`, for a delivery an idle session ignored.
+ * - `model.started`: re-shows eve's own last status (`state.threadStatus`), or
+ *   `reviewingResults` of the task names `call.settled` recorded. Every handler
+ *   here that sets a status calls `startTyping` directly and never writes
+ *   `threadStatus`, and `callSettled` below records no task results, so this
+ *   only ever re-shows `turn.started`'s constant.
  * - `model.settled`: `waitingOnTasks(names)` for a turn waiting on TASKS — task
  *   tool/agent names from eve's own tables, never model prose. This agent starts
  *   no tasks.
@@ -74,12 +76,13 @@ import { deliverEphemeral, resolveEphemeralRecipient } from "./ephemeral.js";
  * and receives a `next` that runs the rest of it, ending with eve's default:
  *
  *   runChain(a, e, (e,n,i)=>e(n,userContext(r,t,n),i), e=>i?.(e,t))
- *   -- eve/dist/src/public/channels/slack/renderers.js, composeEvents
+ *   -- eve/dist/src/channels/slack/renderers.js, composeEvents
  *
  * The default (`i`) is reached only through `next`, so a handler that never
  * calls it is the ONLY thing that runs for its event. Anything the default did
- * that still matters is reproduced here. `interactionOpened` calls `next` for
- * a sign-in alone (see there).
+ * that still matters is reproduced here. Two handlers call `next`:
+ * `interactionOpened` for a sign-in alone, and `turnSettled` with the failure
+ * removed (see each).
  *
  * eve still owns two things outside the chain: if `content.completed` THROWS it
  * posts a content-free "couldn't deliver my answer" notice (`docs/channels/
@@ -204,14 +207,25 @@ export const callSettled: NonNullable<SlackRendererEvents["call.settled"]> = asy
 
 /**
  * A settled turn. eve's default clears the status, and for a FAILED turn posts
- * the error's message and hint into the channel. Ours clears the status for
- * every outcome and tells only the asker that it failed.
+ * the error's message and hint into the channel. Ours tells only the asker that
+ * it failed, and leaves the clearing to the default.
+ *
+ * The default must run: it alone stops the timer that re-posts a live status
+ * every 75 seconds and closes the Slack agent session that `turn.started`'s
+ * status opened. Blanking the status here instead would bring `Thinking...` back
+ * to a finished thread. It is handed `completed` with no error, whatever the real
+ * outcome, because `failed` is what makes it post.
  *
  * Error text can quote the model's own output or a tool's response, both of
  * which are reach-derived. So the ephemeral says only that it failed.
  */
-export const turnSettled: NonNullable<SlackRendererEvents["turn.settled"]> = async (event, ctx) => {
-  await ctx.channel.thread.startTyping();
+export const turnSettled: NonNullable<SlackRendererEvents["turn.settled"]> = async (
+  event,
+  ctx,
+  next,
+) => {
+  const { error: _error, ...data } = event.data;
+  await next({ ...event, data: { ...data, outcome: "completed" } });
   if (event.data.outcome !== "failed") return;
 
   await deliverToTriggeringUser(
@@ -258,7 +272,7 @@ export const sessionEnded: NonNullable<SlackRendererEvents["session.ended"]> = a
  * meantime. Answering interactively is not wired — nothing in this agent asks
  * for input yet (the `temper` connection's approval is `never`).
  *
- * A SIGN-IN calls `next`, the one handler here that does. eve hands it only the
+ * A SIGN-IN calls `next`. eve hands it only the
  * private delivery surface (no public `post`), its default delivers the
  * challenge — a credential — ephemerally, and its one public line is link-free.
  * See "Residual gap" above.
