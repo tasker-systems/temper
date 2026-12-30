@@ -1,0 +1,18 @@
+title    = "The mention and steward agents run on eve 1.24"
+pr       = "self"
+classes  = ["behavioral"]
+surfaces = ["internal"]
+status   = "signal-only"
+body = '''
+What changed: both agents move from eve 1.15 to 1.24, and the steward's `@vercel/connect` from 3.0.5
+to 3.0.7. In a Slack thread the mention agent answers in, eve now keeps the working status visible
+through a long turn by re-posting it every 75 seconds, and marks the thread's Slack agent session as
+processing where the Slack app supports it. Both end when the turn does: the agent runs eve's own
+end-of-turn cleanup, with any failure removed first, so an error is still told only to the person who
+asked.
+
+Unchanged: who the agent answers, the account-link and mint calls, and that answers are private to
+the asker. No request or answer shape moves.
+
+Who observes: people who mention `@temper` in Slack. Release relevance: signal-only.
+'''
