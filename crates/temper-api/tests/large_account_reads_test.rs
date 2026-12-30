@@ -615,6 +615,15 @@ fn queries() -> Vec<(&'static str, Vec<ActName>, Value)> {
                 "s",
             ),
         ),
+        // Five different words or more are scored another way than fewer. Every document holds these.
+        (
+            "find-exact, five words, everything",
+            vec![ActName::FindExact],
+            plan(
+                json!([{ "name": "s", "act": "find-exact", "intention": words("qcx qdx qfx qgx qhx") }]),
+                "s",
+            ),
+        ),
         (
             "find-exact, a large context",
             vec![ActName::FindExact],
