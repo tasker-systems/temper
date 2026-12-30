@@ -1,10 +1,10 @@
 //! Cognitive-map ↔ team binding service over the substrate.
 //!
-//! Service-direct, NO `DbBackend` command, NO event emission — a team↔cogmap
-//! binding is provisioning/infrastructure, exactly like team membership
-//! (`team_service`), not knowledge-graph content (org-provisioning spec §2.6, the
-//! same precedent as `context_service`). Only cogmap *genesis* got a `DbBackend`
-//! command.
+//! Service-direct, NO `DbBackend` command: a team↔cogmap binding is
+//! provisioning/infrastructure, exactly like team membership (`team_service`), not
+//! knowledge-graph content (org-provisioning spec §2.6). Each bind and unbind that changes
+//! something is recorded on the admin ledger (`binding_write`), as a context share is. Only
+//! cogmap *genesis* got a `DbBackend` command.
 //!
 //! Bind/unbind gate is TWO-SIDED (at the TOP of each fn, BEFORE any write): `is_system_admin`, OR
 //! the caller administers the MAP (`can_grant` on it) AND may manage the TEAM (`can_manage` =
@@ -255,15 +255,11 @@ async fn binding_write(
     let emitter = temper_substrate::writes::resolve_emitter(&mut *conn, actor, surface.marker())
         .await
         .map_err(|e| ApiError::Internal(e.to_string()))?;
-    let act = match act {
-        CogmapTeamBindingAct::Bound => "bound",
-        CogmapTeamBindingAct::Unbound => "unbound",
-    };
     sqlx::query_scalar!(
         r#"SELECT _admin_cogmap_team_binding_write($1, $2, $3, $4, $5) AS "changed!""#,
         emitter.uuid(),
         *actor,
-        act,
+        act.as_str(),
         cogmap_id,
         team_id,
     )

@@ -2139,6 +2139,16 @@ pub enum ContextShareAct {
     Unshared,
 }
 
+impl ContextShareAct {
+    /// The word the payload and `_admin_context_share_write` spell this act with.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Shared => "shared",
+            Self::Unshared => "unshared",
+        }
+    }
+}
+
 /// `cogmap_team_binding_changed` — a cognitive map bound to, or unbound from, a team (#1522).
 /// Written only by `_admin_cogmap_team_binding_write`, in the same statement as the
 /// `kb_team_cogmaps` row.
@@ -2164,6 +2174,16 @@ pub enum CogmapTeamBindingAct {
     Bound,
     /// The map was unbound from the team.
     Unbound,
+}
+
+impl CogmapTeamBindingAct {
+    /// The word the payload and `_admin_cogmap_team_binding_write` spell this act with.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Bound => "bound",
+            Self::Unbound => "unbound",
+        }
+    }
 }
 
 /// `team_lifecycle_changed` — a team was created, soft-deleted, restored, had its slug renamed, or had
@@ -3399,6 +3419,7 @@ mod tests {
             let v = serde_json::to_value(&event).unwrap();
             no_trail_key(&v, "context_share_changed");
             assert_eq!(v["act"], word);
+            assert_eq!(act.as_str(), word);
             assert_eq!(
                 serde_json::from_value::<ContextShareChanged>(v).unwrap(),
                 event
@@ -3417,6 +3438,7 @@ mod tests {
             let v = serde_json::to_value(&event).unwrap();
             no_trail_key(&v, "cogmap_team_binding_changed");
             assert_eq!(v["act"], word);
+            assert_eq!(act.as_str(), word);
             assert_eq!(
                 serde_json::from_value::<CogmapTeamBindingChanged>(v).unwrap(),
                 event

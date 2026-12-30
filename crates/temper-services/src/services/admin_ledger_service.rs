@@ -226,13 +226,7 @@ async fn readable_event_types(
     // context_share_changed / cogmap_team_binding_changed on the OBJECT → the object side of the gate
     // that writes them (`TwoSidedAuthority`), by CALLING its probes: administering the context, or
     // `can_grant` on the map. The team side is the arm above.
-    if administers_reach_object(pool, authed, subject).await? {
-        match subject.kind {
-            AnchorTable::Contexts => readable.push("context_share_changed"),
-            AnchorTable::Cogmaps => readable.push("cogmap_team_binding_changed"),
-            _ => {}
-        }
-    }
+    readable.extend(administered_reach_type(pool, authed, subject).await?);
 
     // admin_ledger_opened → the epoch marker. is_system_admin only; handled by the arm above.
     // Machine/connection acts → machine_authz::authorize(owner_team). NOT REACHED IN THIS TASK:
@@ -291,40 +285,49 @@ async fn readable_event_types(
     Ok(readable)
 }
 
-/// Does the caller administer `subject` as the object of a share or a binding, by the same probe
-/// `TwoSidedAuthority` asks of its object side? `false` for any other kind of subject.
-async fn administers_reach_object(
+/// The event type that records `subject` as the object of a share or a binding, if the caller
+/// administers it by the same probe `TwoSidedAuthority` asks of its object side. `None` otherwise,
+/// and for any other kind of subject.
+async fn administered_reach_type(
     pool: &PgPool,
     authed: &HumanPrincipal,
     subject: RefTarget,
-) -> ApiResult<bool> {
-    match subject.kind {
-        AnchorTable::Contexts => {
-            context_service::caller_administers_context(pool, authed.profile_id(), subject.id).await
-        }
-        AnchorTable::Cogmaps => {
-            access_service::profile_can_grant(pool, authed.profile_id(), "kb_cogmaps", subject.id)
-                .await
-        }
-        _ => Ok(false),
-    }
+) -> ApiResult<Option<&'static str>> {
+    let caller = authed.profile_id();
+    let (administers, event_type) = match subject.kind {
+        AnchorTable::Contexts => (
+            context_service::caller_administers_context(pool, caller, subject.id).await?,
+            "context_share_changed",
+        ),
+        AnchorTable::Cogmaps => (
+            access_service::profile_can_grant(pool, caller, "kb_cogmaps", subject.id).await?,
+            "cogmap_team_binding_changed",
+        ),
+        _ => return Ok(None),
+    };
+    Ok(administers.then_some(event_type))
 }
 
 /// Whether a subject read leaves out the share and binding records that touch someone else's
 /// personal space, and for whom. The system-admin arm stops there, as it does on the share list
 /// (`ContextShareReadAuthority`) and in `team show`'s shared contexts. A caller who reads through
 /// an ordinary arm (they manage the team, or administer the object) reads every row, admin or not.
+/// Nobody manages the root or gating team in that sense: only the system-admin arm reads those
+/// (`MembershipAuthority`).
 async fn hide_personal_reach(
     pool: &PgPool,
     authed: &HumanPrincipal,
     subject: RefTarget,
 ) -> ApiResult<Option<Uuid>> {
     let ordinary = match subject.kind {
-        AnchorTable::Teams => matches!(
-            team_service::role_on_team(pool, subject.id, authed.profile_id()).await?,
-            Some(role) if team_service::can_manage(role)
-        ),
-        _ => administers_reach_object(pool, authed, subject).await?,
+        AnchorTable::Teams => {
+            let role = team_service::role_on_team(pool, subject.id, authed.profile_id()).await?;
+            role.is_some_and(team_service::can_manage)
+                && !access_service::is_root_or_gating_team(pool, subject.id).await?
+        }
+        _ => administered_reach_type(pool, authed, subject)
+            .await?
+            .is_some(),
     };
     Ok((!ordinary).then(|| authed.profile_id().uuid()))
 }
@@ -496,7 +499,9 @@ async fn fetch(
                          OR (r->'target'->>'kind' = 'kb_cogmaps'
                              AND cogmap_personal_owner((r->'target'->>'id')::uuid) <> $6))))
               -- The same line for a share or a binding, whose subjects are the object and the team:
-              -- someone else's personal context or map, or their personal team.
+              -- someone else's personal context, or their personal team. A map is judged by the
+              -- team alone: `cogmap_personal_owner` reads the bindings that stand now, so asking it
+              -- would drop a shared team's records the moment its last binding is undone.
               AND NOT ($7::uuid IS NOT NULL
                    AND t.name IN ('context_share_changed', 'cogmap_team_binding_changed')
                    AND EXISTS (
@@ -504,8 +509,6 @@ async fn fetch(
                      WHERE r->>'rel' = 'subject'
                        AND ((r->'target'->>'kind' = 'kb_contexts'
                              AND context_personal_owner((r->'target'->>'id')::uuid) <> $7)
-                         OR (r->'target'->>'kind' = 'kb_cogmaps'
-                             AND cogmap_personal_owner((r->'target'->>'id')::uuid) <> $7)
                          OR (r->'target'->>'kind' = 'kb_teams'
                              AND EXISTS (SELECT 1 FROM kb_teams pt
                                           WHERE pt.id = (r->'target'->>'id')::uuid

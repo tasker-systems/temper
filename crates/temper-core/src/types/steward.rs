@@ -28,9 +28,8 @@ pub const DEFAULT_STEWARD_INGEST_THRESHOLD: i64 = 5;
 ///
 /// The two signals are independent by construction. The counts measure events **inside**
 /// `steward_team_contexts` (team-OWNED ∪ SHARED contexts); the boundary is that set itself. Sharing a
-/// context into a joined team writes a `kb_team_contexts` row and emits **no event**
-/// (`context_service`: "Context creation is a plain INSERT (no event emission — product decision 5:
-/// contexts are infrastructure)"), so a whole context of material can enter scope with every count
+/// context into a joined team writes a `kb_team_contexts` row and **no event the steward counts** (the
+/// share is recorded on the admin ledger only, anchored to nothing), so a whole context of material can enter scope with every count
 /// still zero. That is what [`Self::boundary_fingerprint`] and [`Self::boundary_moved`] observe.
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[cfg_attr(feature = "typescript", ts(export, export_to = "steward.ts"))]

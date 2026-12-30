@@ -183,3 +183,80 @@ async fn untrusted_headers_degrade_to_web_without_failing(pool: PgPool) {
         );
     }
 }
+
+/// Sharing and binding are recorded through their own handlers, not the ingest one, so each of the
+/// four doors is asked: the request's surface reaches its ledger record.
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn the_share_and_binding_doors_carry_the_requests_surface(pool: PgPool) {
+    use temper_core::types::cognitive_maps::BindTeamRequest;
+    use temper_core::types::context::ShareContextRequest;
+    use temper_core::types::reconcile::CreateCogmapRequest;
+    use temper_core::types::team::TeamCreateRequest;
+
+    let app = common::setup(pool).await;
+    app.client
+        .profile()
+        .get()
+        .await
+        .expect("provision profile on first authenticated request");
+    let handle = handle_of_only_profile(&app.pool).await;
+    let cli = format!("{handle}@{}", Surface::CliCloud.marker());
+
+    let team = app
+        .client
+        .teams()
+        .create(&TeamCreateRequest {
+            slug: "surface-team".to_owned(),
+            ..Default::default()
+        })
+        .await
+        .expect("create a team")
+        .id;
+    let context = *app
+        .client
+        .contexts()
+        .create("surface-ctx", None)
+        .await
+        .expect("create a context")
+        .id;
+    let map = app
+        .client
+        .cognitive_maps()
+        .create_cognitive_map(&CreateCogmapRequest {
+            cogmap_id: None,
+            telos_resource_id: None,
+            name: "surface map".to_owned(),
+            telos_title: "surface telos".to_owned(),
+            telos: None,
+        })
+        .await
+        .expect("create a map")
+        .cogmap_id;
+
+    let contexts = app.client.contexts();
+    contexts
+        .share_team(context, &ShareContextRequest { team_id: team })
+        .await
+        .expect("share");
+    contexts.unshare_team(context, team).await.expect("unshare");
+    let maps = app.client.cognitive_maps();
+    maps.bind_team(map, &BindTeamRequest { team_id: team })
+        .await
+        .expect("bind");
+    maps.unbind_team(map, team).await.expect("unbind");
+
+    let recorded: Vec<(String, String)> = sqlx::query_as(
+        "SELECT ev.payload->>'act', en.name FROM kb_events ev \
+           JOIN kb_event_types t ON t.id = ev.event_type_id \
+           JOIN kb_entities en ON en.id = ev.emitter_entity_id \
+          WHERE t.name IN ('context_share_changed', 'cogmap_team_binding_changed') \
+          ORDER BY ev.id",
+    )
+    .fetch_all(&app.pool)
+    .await
+    .expect("read the records");
+    assert_eq!(
+        recorded,
+        ["shared", "unshared", "bound", "unbound"].map(|act| (act.to_owned(), cli.clone()))
+    );
+}

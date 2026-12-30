@@ -1092,15 +1092,11 @@ async fn share_write(
     let emitter = temper_substrate::writes::resolve_emitter(&mut *conn, actor, surface.marker())
         .await
         .map_err(|e| ApiError::Internal(e.to_string()))?;
-    let act = match act {
-        ContextShareAct::Shared => "shared",
-        ContextShareAct::Unshared => "unshared",
-    };
     Ok(sqlx::query_scalar!(
         r#"SELECT _admin_context_share_write($1, $2, $3, $4, $5) AS "changed!""#,
         emitter.uuid(),
         *actor,
-        act,
+        act.as_str(),
         context_id,
         team_id,
     )

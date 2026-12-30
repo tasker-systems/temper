@@ -318,8 +318,8 @@ async fn the_admin_arm_stops_at_someone_elses_personal_space(pool: PgPool) {
 
     for subject in [team, personal, context, map] {
         assert_eq!(
-            reads(&pool, s.admin, subject).await.unwrap_or(0),
-            0,
+            reads(&pool, s.admin, subject).await,
+            Some(0),
             "the admin arm does not reach {subject:?}"
         );
     }
@@ -336,6 +336,42 @@ async fn the_admin_arm_stops_at_someone_elses_personal_space(pool: PgPool) {
         reads(&pool, s.admin, team).await,
         Some(1),
         "an admin who manages the team reads as its manager"
+    );
+}
+
+/// Undoing a map's only shared binding makes the map its person's own space again. The record of the
+/// reach it had stays with the system admin who reads it, on every axis.
+#[sqlx::test(migrator = "temper_services::MIGRATOR")]
+async fn an_unbound_map_keeps_its_shared_history(pool: PgPool) {
+    let s = scene(&pool).await;
+    bind(&pool, s.pat, s.map, s.dst).await;
+    unbind(&pool, s.pat, s.map, s.dst).await;
+    for subject in [
+        on(AnchorTable::Teams, s.dst),
+        on(AnchorTable::Cogmaps, s.map),
+    ] {
+        assert_eq!(reads(&pool, s.admin, subject).await, Some(2), "{subject:?}");
+    }
+    assert_eq!(audits(&pool, s.admin, s.pat).await, 2);
+}
+
+/// Holding a manager's role on the root team does not make a system admin its ordinary reader: a
+/// personal context shared into it stays left out, as it does for an admin with no role there.
+#[sqlx::test(migrator = "temper_services::MIGRATOR")]
+async fn a_role_on_the_root_team_does_not_open_personal_space(pool: PgPool) {
+    let s = scene(&pool).await;
+    let root: Uuid = sqlx::query_scalar("SELECT id FROM kb_teams WHERE slug = 'temper-system'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let journal = test_support::context::insert_personal(&pool, s.pat, "diary", "Diary").await;
+    // Only an admin may share into the root team, and only its owner may share the diary.
+    test_support::approved_admin(&pool, s.pat).await;
+    share(&pool, s.pat, journal, root).await;
+    test_support::team::add_member(&pool, root, s.admin, "maintainer").await;
+    assert_eq!(
+        reads(&pool, s.admin, on(AnchorTable::Teams, root)).await,
+        Some(0)
     );
 }
 

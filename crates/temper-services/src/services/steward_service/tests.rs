@@ -190,8 +190,8 @@ async fn stored_cursors(pool: &PgPool, cogmap: Uuid) -> (Option<Uuid>, Option<St
     .unwrap()
 }
 
-/// Share a context into a team's reach — one `kb_team_contexts` row, and (product decision 5)
-/// **no event whatsoever**. The write that moves the steward's boundary invisibly.
+/// Seed a context as shared into a team: the `kb_team_contexts` row alone, without the admin-ledger
+/// record the share door writes beside it.
 async fn share_context_into_team(pool: &PgPool, context: Uuid, team: Uuid) {
     sqlx::query("INSERT INTO kb_team_contexts (context_id, team_id) VALUES ($1, $2)")
         .bind(context)
@@ -698,8 +698,8 @@ async fn advance_requires_cogmap_write_grant(pool: PgPool) {
 // ZERO across the move: the material that enters scope predates the watermark, which is the case
 // a count-only gate can never recover from (it is not merely late; it never fires).
 
-/// SHARED half: a `kb_team_contexts` row brings a whole context into the steward's scope, emits
-/// no event, and — because that context's material predates the watermark — moves no count.
+/// SHARED half: a share brings a whole context into the steward's scope, is recorded only on the
+/// admin ledger, where the steward does not count it, and — because that context's material predates the watermark — moves no count.
 #[sqlx::test(migrations = "../../migrations")]
 async fn a_shared_context_moves_the_boundary_with_nothing_counted(pool: PgPool) {
     let s = seed(&pool).await;
@@ -724,21 +724,39 @@ async fn a_shared_context_moves_the_boundary_with_nothing_counted(pool: PgPool) 
         "baseline: the steward should not run"
     );
 
-    // THE DEFECT THIS CLOSES: one INSERT, zero events, and three resources enter the scope the
-    // steward distills from.
-    share_context_into_team(&pool, s.other_ctx, s.team).await;
+    // THE DEFECT THIS CLOSES: one share, no event the steward counts, and three resources enter the
+    // scope the steward distills from. Shared by the door's own writer, so its record is there to be
+    // miscounted.
+    let shared: bool =
+        sqlx::query_scalar("SELECT _admin_context_share_write($1, $2, 'shared', $3, $4)")
+            .bind(s.entity)
+            .bind(s.member)
+            .bind(s.other_ctx)
+            .bind(s.team)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(shared);
+    let recorded: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM kb_events e JOIN kb_event_types t ON t.id = e.event_type_id \
+          WHERE t.name = 'context_share_changed'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(recorded, 1, "the share is on the ledger");
 
     let after = ingest_delta(&pool, s.member.into(), s.cogmap.into(), None)
         .await
         .unwrap();
     assert_eq!(
         after.new_resources, 0,
-        "the share is on the admin ledger at most, and the material it admitted predates the watermark — the \
+        "the material the share admitted predates the watermark — the \
          counted arm is blind to this forever, not merely late"
     );
     assert_eq!(
         after.new_events, 0,
-        "no event the steward counts accompanies a share"
+        "the share's own record is not one the steward counts"
     );
     assert!(after.boundary_moved, "the scope itself changed shape");
     assert!(
