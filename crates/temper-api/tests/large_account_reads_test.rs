@@ -807,6 +807,12 @@ const ARGUMENTS: &[(&str, &str)] = &[
 /// Functions whose arguments need something other than [`ARGUMENTS`] gives: `(function, argument,
 /// value)`.
 const ARGUMENTS_FOR: &[(&str, &str, &str)] = &[
+    // Every resource in the map.
+    (
+        "graph_atlas_nodes_cogmap",
+        "p_ids",
+        "ids('r', 14001, 15500)",
+    ),
     // A resource with an edge inside the map.
     (
         "graph_traverse_cogmap_scoped",
