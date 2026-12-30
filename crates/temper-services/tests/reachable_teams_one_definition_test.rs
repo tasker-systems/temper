@@ -791,8 +791,8 @@ async fn grant_resource_to_team(
 /// An edge homed in a COGMAP, between two cogmap endpoints.
 ///
 /// Every gate this edge passes — home anchor, source, target — resolves through
-/// `edges_visible_to`'s `readable_cogmaps` CTE, which is the only consumer of that function's
-/// folded `reachable_teams`. A context-homed edge with resource endpoints (the original fixture)
+/// the cognitive maps in `edge_homes_readable_by`, which `edges_visible_to` reads and which is the only
+/// consumer of that function's folded `reachable_teams`. A context-homed edge with resource endpoints (the original fixture)
 /// resolves entirely through `contexts_readable_by` and `resources_visible_to` instead, and so
 /// never touches the fold at all.
 async fn cogmap_homed_edge(
@@ -1260,7 +1260,10 @@ async fn fold_probes(pool: &PgPool, o: &Org) -> sqlx::Result<Vec<(&'static str, 
             format!("SELECT cogmap_readable_by_profile('{d}','{eng_map}')"),
         ),
         (
-            "edges_visible_to",
+            // The fold site is in the set of readable homes `edges_visible_to` reads. The probe asks
+            // through `edges_visible_to`, the name callers use; the sabotage lands on the body that
+            // owns the fold.
+            "edge_homes_readable_by",
             format!("SELECT EXISTS (SELECT 1 FROM edges_visible_to('{d}') e WHERE e.edge_id='{cogmap_edge}')"),
         ),
         (

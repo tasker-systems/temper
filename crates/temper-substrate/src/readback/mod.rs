@@ -3774,7 +3774,7 @@ pub struct BlobRelationRow {
 /// read surface that answers "what relates to this blob" (D3). The gate is
 /// `blob_readable_by_profile` (existence first, its own query: a non-owner gets `None`,
 /// which the surface renders 404 — the S3 lesson that a filter that empties a set is not a
-/// gate), then `edges_visible_to` narrows the edges: an edge is listed only where BOTH the
+/// gate), then `edges_visible_among` narrows the edges: an edge is listed only where BOTH the
 /// edge's home and the blob endpoint are readable, the same terms every edge listing reads
 /// under. Walks never come here — an edge listing may render a blob endpoint; a walk never
 /// materializes one (the deliberate D3 exclusion, restated in the 20260903000030
@@ -3814,7 +3814,12 @@ pub async fn blob_relations(
                   e.weight         AS "weight!",
                   e.created        AS "created!"
              FROM kb_edges e
-             JOIN edges_visible_to($1) v ON v.edge_id = e.id
+             JOIN edges_visible_among($1, ARRAY(
+                    SELECT t.id FROM kb_edges t
+                     WHERE NOT t.is_folded
+                       AND ((t.source_table = 'kb_blobs' AND t.source_id = $2)
+                         OR (t.target_table = 'kb_blobs' AND t.target_id = $2)))) v
+               ON v.edge_id = e.id
              LEFT JOIN kb_resources r
                ON (CASE WHEN e.source_id = $2 THEN e.target_table ELSE e.source_table END)
                    = 'kb_resources'

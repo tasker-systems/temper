@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT EXISTS (\n            SELECT 1 FROM edges_visible_to($1) v WHERE v.edge_id = $2\n        ) AS \"visible!\"",
+  "query": "SELECT EXISTS (\n            SELECT 1 FROM edges_visible_among($1, ARRAY[$2::uuid]) v WHERE v.edge_id = $2\n        ) AS \"visible!\"",
   "describe": {
     "columns": [
       {
@@ -19,5 +19,5 @@
       null
     ]
   },
-  "hash": "0b5f355d5bed3215dbb6688481ead1a6a50730d3c46cc31f2669c867f771e2ba"
+  "hash": "e1927325a91953ea283ce9406b33a39a66d939a00817f58d99201d52dcf1ff49"
 }

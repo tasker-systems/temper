@@ -31,6 +31,10 @@
 //! the source and the target arm — the scalar oracle covers them through
 //! `endpoint_readable_by_profile`'s `kb_blobs` arm → `blob_readable_by_profile`, the
 //! function through its `readable_blobs` set, and the equality now has something to bite.
+//!
+//! **Asked about a few edges.** `edges_visible_among` holds the rule and `edges_visible_to` is that rule
+//! over every edge. Reads of one resource's edges name theirs, so the same oracle checks each edge asked
+//! about alone, and all of them asked about together with an id that names no edge.
 #![cfg(feature = "test-db")]
 
 mod common;
@@ -216,6 +220,18 @@ async fn function_edges(pool: &PgPool, profile: Uuid) -> HashSet<Uuid> {
         .fetch_all(pool)
         .await
         .expect("edges_visible_to query")
+        .into_iter()
+        .collect()
+}
+
+/// The edges the reader may see among the ones named.
+async fn among(pool: &PgPool, profile: Uuid, ids: &[Uuid]) -> HashSet<Uuid> {
+    sqlx::query_scalar::<_, Uuid>("SELECT edge_id FROM edges_visible_among($1, $2)")
+        .bind(profile)
+        .bind(ids)
+        .fetch_all(pool)
+        .await
+        .expect("edges_visible_among query")
         .into_iter()
         .collect()
 }
@@ -649,6 +665,35 @@ async fn edges_visible_to_matches_per_row_oracle(pool: PgPool) {
             "{who}: edges_visible_to must equal the per-row scalar-gate oracle\n  fn-only: {:?}\n  oracle-only: {:?}",
             via_fn.difference(&via_oracle).collect::<Vec<_>>(),
             via_oracle.difference(&via_fn).collect::<Vec<_>>(),
+        );
+    }
+
+    // The same guard for a named few. Folded and unreadable edges are named too, so naming an edge
+    // must not admit it.
+    let every: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM kb_edges")
+        .fetch_all(&pool)
+        .await
+        .expect("every edge id");
+    for (who, profile) in [("viewer", viewer), ("other", other)] {
+        let oracle = oracle_edges(&pool, profile).await;
+        for edge in &every {
+            let expected: HashSet<Uuid> = oracle.get(edge).copied().into_iter().collect();
+            assert_eq!(
+                among(&pool, profile, &[*edge]).await,
+                expected,
+                "{who}: edge {edge} asked about alone"
+            );
+        }
+        let mut with_a_stranger = every.clone();
+        with_a_stranger.push(Uuid::now_v7());
+        assert_eq!(
+            among(&pool, profile, &with_a_stranger).await,
+            oracle,
+            "{who}: all, by name"
+        );
+        assert!(
+            among(&pool, profile, &[]).await.is_empty(),
+            "{who}: none asked about, none answered"
         );
     }
 

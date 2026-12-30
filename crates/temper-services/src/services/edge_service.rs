@@ -22,7 +22,7 @@ use temper_workflow::types::graph::{GraphEdgeRow, ResourceConnections};
 
 /// List the edges incident to a resource, scoped to profile visibility.
 ///
-/// Reads the substrate `kb_edges` + `edges_visible_to`. Returns
+/// Reads the substrate `kb_edges` + `edges_visible_among`. Returns
 /// [`GraphEdgeRow`] for the `/edges` handler. §9-non-invariant shaping:
 /// - the peer is polymorphic: a resource peer carries its title + derived slug
 ///   (§7-dissolved in the substrate, so derived here — matching Rust
@@ -82,9 +82,8 @@ pub async fn list_resource_edges(
     // this view — and the walk surfaces stay node-typed (D3's exclusion unchanged): this
     // widened the edge LISTING, never a node universe.
     //
-    // The negative face rides the same gate, never a restatement: `edges_visible_to` carries
-    // the `readable_blobs` set mirroring `blob_readable_by_profile` branch-for-branch
-    // (20260903000030), so an edge whose blob endpoint the caller cannot read is not admitted
+    // The negative face rides the same gate, never a restatement: `edges_visible_among` admits a
+    // blob end exactly when `blob_readable_by_profile` does (20261230000010), so an edge whose blob endpoint the caller cannot read is not admitted
     // at all — a reader who cannot see a blob learns nothing of it from this listing.
     let edges = sqlx::query!(
         r#"SELECT
@@ -103,7 +102,12 @@ pub async fn list_resource_edges(
             e.weight AS weight,
             e.created AS created
           FROM kb_edges e
-          JOIN edges_visible_to($1) v ON v.edge_id = e.id
+          JOIN edges_visible_among($1, ARRAY(
+                 SELECT t.id FROM kb_edges t
+                  WHERE NOT t.is_folded
+                    AND ((t.source_table = 'kb_resources' AND t.source_id = $2)
+                      OR (t.target_table = 'kb_resources' AND t.target_id = $2)))) v
+            ON v.edge_id = e.id
           LEFT JOIN kb_resources peer
             ON (CASE WHEN e.source_id = $2 THEN e.target_table ELSE e.source_table END)
                 = 'kb_resources'
@@ -141,8 +145,12 @@ pub async fn list_resource_edges(
 /// `limit`, with the filtered total stated (spec D-F4: the bound lives at the read, with
 /// declared disclosure; the incumbent endpoint is untouched).
 ///
+/// **The gate is asked about this resource's edges only.** `edges_visible_among` takes their ids, so a
+/// resource with six connections costs six edges' worth of checking. Joining `edges_visible_to`, the
+/// reader's whole edge set, works that set out again for each connection when Postgres expects few.
+///
 /// **The count rides the same gate as the rows — never a parallel predicate.** Both queries
-/// here share one FROM, one `edges_visible_to` join and one WHERE; the LEFT JOIN of the peer
+/// here share one FROM, one `edges_visible_among` join and one WHERE; the LEFT JOIN of the peer
 /// is the only clause the count omits, because the peer's title is selected, never filtered
 /// on. The duplication is textual (the `query!` macros need literals), so what holds it
 /// together is this paragraph plus the witness: an edge the gate excludes must be absent from
@@ -211,7 +219,12 @@ pub async fn list_resource_connections(
     let total: i64 = sqlx::query_scalar!(
         r#"SELECT count(*) AS "total!"
            FROM kb_edges e
-           JOIN edges_visible_to($1) v ON v.edge_id = e.id
+           JOIN edges_visible_among($1, ARRAY(
+                  SELECT t.id FROM kb_edges t
+                   WHERE NOT t.is_folded
+                     AND ((t.source_table = 'kb_resources' AND t.source_id = $2)
+                       OR (t.target_table = 'kb_resources' AND t.target_id = $2)))) v
+             ON v.edge_id = e.id
           WHERE (e.source_id = $2 OR e.target_id = $2)
             AND (CASE WHEN e.source_id = $2 THEN e.target_table ELSE e.source_table END)
                   IN ('kb_resources', 'kb_blobs')"#,
@@ -242,7 +255,12 @@ pub async fn list_resource_connections(
             e.weight AS weight,
             e.created AS created
           FROM kb_edges e
-          JOIN edges_visible_to($1) v ON v.edge_id = e.id
+          JOIN edges_visible_among($1, ARRAY(
+                 SELECT t.id FROM kb_edges t
+                  WHERE NOT t.is_folded
+                    AND ((t.source_table = 'kb_resources' AND t.source_id = $2)
+                      OR (t.target_table = 'kb_resources' AND t.target_id = $2)))) v
+            ON v.edge_id = e.id
           LEFT JOIN kb_resources peer
             ON (CASE WHEN e.source_id = $2 THEN e.target_table ELSE e.source_table END)
                 = 'kb_resources'
@@ -286,7 +304,7 @@ pub async fn list_resource_connections(
 
 /// List the live properties owned by one edge, scoped to profile visibility.
 ///
-/// The read gate is `edges_visible_to` — the same predicate `list_resource_edges` applies and the
+/// The read gate is `edges_visible_among` — the same predicate `list_resource_edges` applies and the
 /// same one the edge-authorship clauses answer to. Reading an edge's facets is not a wider
 /// disclosure than reading the edge: the facet qualifies a link the caller can already see.
 /// An edge that is absent *or* invisible is `NotFound`, so the endpoint never becomes an existence
@@ -295,7 +313,7 @@ pub async fn list_resource_connections(
 /// Folded rows are excluded. Since folding an edge cascades to the properties it owns
 /// (`_project_relationship_folded`), a live row here always belongs to a live edge.
 ///
-/// **A folded edge is `NotFound`, not an empty list** — `edges_visible_to` is `WHERE NOT
+/// **A folded edge is `NotFound`, not an empty list** — `edges_visible_among` reads `WHERE NOT
 /// e.is_folded`, so a retracted relationship is invisible and so are its facets. That falls out of
 /// the incumbent predicate rather than being a rule for facets, which is why it is not special-cased
 /// here.
@@ -319,7 +337,7 @@ pub async fn list_resource_connections(
 /// never computes any of this: traversal answers *which edges are qualified*, this read answers
 /// *what the qualification states and whether it agrees*.
 ///
-/// **Disclosure rests on the gate invariant**: `edges_visible_to` requires the edge's home AND
+/// **Disclosure rests on the gate invariant**: `edges_visible_among` requires the edge's home AND
 /// both endpoints readable, and any well-formed anchor's addressed resource IS one of those
 /// endpoints — so the block read's refused face (its `Absent` arm, or its not-found error for a
 /// home the caller cannot read) collapses no-such-block and unreadable-home into one arm that
@@ -332,7 +350,7 @@ pub async fn list_edge_facets(
     // `visible!`: `EXISTS` is never NULL (see the matching gate in `list_resource_edges`).
     let visible: bool = sqlx::query_scalar!(
         r#"SELECT EXISTS (
-            SELECT 1 FROM edges_visible_to($1) v WHERE v.edge_id = $2
+            SELECT 1 FROM edges_visible_among($1, ARRAY[$2::uuid]) v WHERE v.edge_id = $2
         ) AS "visible!""#,
         profile_id,
         edge_id,

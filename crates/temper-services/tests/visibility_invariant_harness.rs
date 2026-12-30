@@ -17,8 +17,8 @@
 //!   `*_readable/authorable_by_profile` family). The harness holds each gate to its set:
 //!   read-duality (`can(read) ⇔ set membership`), write⇒read (bit-CHECK-backed, asserted here
 //!   through the derived paths), and gate⇔`can()` dispatch agreement.
-//! - **Restatement sites** restate some authority's rule inline (`edges_visible_to`'s
-//!   `readable_cogmaps`, `resources_in_team_scope`'s five arms, the search boundary in
+//! - **Restatement sites** restate some authority's rule inline (`edge_homes_readable_by`'s
+//!   cognitive maps, `resources_in_team_scope`'s five arms, the search boundary in
 //!   `query_find_*`, which hands `resources_visible_to`'s set across to an ungated core). These
 //!   are the drift surface — the bite test mutates one and watches the harness go red.
 //! - **Composed surfaces** delegate or compute analytics over visible sets (the `graph_*` family,
@@ -1136,6 +1136,57 @@ async fn i1_read_duality(pool: &PgPool, w: &World) -> sqlx::Result<Vec<Violation
             );
         }
 
+        // edges: the two sets the edge conjunction reads are the set forms of the anchor and
+        // endpoint gates, over every home and every kind of end an edge can have.
+        for (set, gate, table, ids) in [
+            (
+                "edge_homes_readable_by",
+                "anchor",
+                "kb_contexts",
+                &w.contexts,
+            ),
+            ("edge_homes_readable_by", "anchor", "kb_cogmaps", &w.cogmaps),
+            (
+                "edge_ends_readable_by",
+                "endpoint",
+                "kb_resources",
+                &w.resources,
+            ),
+            (
+                "edge_ends_readable_by",
+                "endpoint",
+                "kb_cogmaps",
+                &w.cogmaps,
+            ),
+            ("edge_ends_readable_by", "endpoint", "kb_blobs", &blob_ids),
+        ] {
+            let in_set = point_answers(
+                pool,
+                &format!("('{table}'::text, c.id) IN (SELECT * FROM {set}($1::uuid))"),
+                profile,
+                ids,
+            )
+            .await?;
+            let by_gate = point_answers(
+                pool,
+                &format!("{gate}_readable_by_profile($1::uuid, '{table}', c.id)"),
+                profile,
+                ids,
+            )
+            .await?;
+            for ((id, member), (_, answer)) in in_set.iter().zip(&by_gate) {
+                check_duality(
+                    &mut violations,
+                    "I1.edge_sets",
+                    &format!("{set} vs {gate}_readable_by_profile[{who}]"),
+                    table,
+                    *id,
+                    *member,
+                    *answer,
+                );
+            }
+        }
+
         // composed surfaces: region anchors and steward candidates are unions of the sets.
         let region = scalar_set(
             pool,
@@ -1747,6 +1798,21 @@ async fn i3_deny_is_absence(pool: &PgPool, w: &World) -> sqlx::Result<Vec<Violat
         )
         .await?;
 
+        // Naming edges narrows the question and never the rule: every edge named at once, live and
+        // folded alike, is the reader's whole set.
+        let named_edges: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT edge_id FROM edges_visible_among($1, ARRAY(SELECT id FROM kb_edges)) ORDER BY 1",
+        )
+        .bind(profile)
+        .fetch_all(pool)
+        .await?;
+        if named_edges != visible_edges {
+            violations.push(format!(
+                "I3.edges: edges_visible_among[{who}] over every edge id answered {named_edges:?}, \
+                 edges_visible_to answers {visible_edges:?}"
+            ));
+        }
+
         let team_edges: Vec<Uuid> = sqlx::query_scalar(
             "SELECT id FROM graph_traverse_scoped($1, $2, $3, 3, NULL) ORDER BY 1",
         )
@@ -2200,7 +2266,12 @@ const ENROLLED: &[&str] = &[
     "profile_explicit_grant",
     "derived_access_profile",
     // restatement sites
+    // edges_visible_among holds the edge rule, over the two sets below it; edges_visible_to is that
+    // rule over every edge. The sets are held to the scalar gates by I1, the named form by I3.
     "edges_visible_to",
+    "edges_visible_among",
+    "edge_homes_readable_by",
+    "edge_ends_readable_by",
     "resources_in_team_scope",
     "resources_in_cogmap_scope",
     "query_find_exact",
@@ -2395,7 +2466,8 @@ const VISIBILITY_VOCABULARY: &str =
      cogmap_readable_by_profile|context_readable_by_profile|context_visible_to|\
      resources_accessible_to_cogmap|anchor_readable_by_profile|endpoint_readable_by_profile|\
      can_modify_resource|profile_reachable_teams|resources_in_team_scope|resources_in_cogmap_scope|\
-     edges_visible_to|derived_access_profile|profile_explicit_grant|\\mcan\\()";
+     edges_visible_to|edges_visible_among|edge_homes_readable_by|edge_ends_readable_by|\
+     derived_access_profile|profile_explicit_grant|\\mcan\\()";
 
 #[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
 async fn the_enrollment_roster_covers_every_visibility_touching_function(
