@@ -1,0 +1,31 @@
+title    = "Word search accepts long runs of minus signs, and scores questions of five or more words faster"
+pr       = "self"
+classes  = ["additive", "behavioral"]
+surfaces = ["http", "mcp", "cli-stdout", "clients"]
+status   = "signal-only"
+body = '''
+This is the word half of a search: `/api/search`'s exact arm and the `find-exact` act of `/api/query`.
+
+A question holding a long run of minus signs, as a pasted divider or Markdown table does, or a NUL
+character is answered instead of failing. A run means what it does at any length: each sign negates the
+next, so an odd number of signs excludes the word that follows and an even number does not. A NUL reads as
+a space.
+
+The question is parsed once per search. For a question of five or more different words, a resource that
+holds them in more than 512 places is first scored on the words it holds most. When those bring its
+nearness score to within 0.005 of the top for its length, it gets the top. A hyphenated word counts as the
+whole and each of its parts.
+
+Who observes it:
+- Every caller: the same resources. `fts_norm` can be up to 0.005 higher than it was for such a resource,
+  so two resources whose scores are that close can change places. Every other score is what it was.
+- A caller whose question holds a long run of minus signs or a NUL: an answer.
+
+Migration `20261230000100` replaces the body of one function at the same signature. Deploy order does
+not matter. `scoring_revision` does not move: `fts_norm` measures the same thing on the same scale. Some
+resources are still scored in full, and take about as long as before. A general time limit on searches is
+separate work.
+
+User-visible: yes, for the questions now accepted. Release relevance: additive for those, behavioral for
+the scores.
+'''
