@@ -312,6 +312,33 @@ describe("turnSettled", () => {
     ]);
   });
 
+  it("still tells the asker, and only the asker, when eve's default throws", async () => {
+    // FAILS IF: the notice waits on the default succeeding. A failed turn whose cleanup also
+    // failed would then end in silence.
+    const { ctx, request, post } = fakeCtx();
+    const next = vi.fn(async () => {
+      throw new Error("cleanup failed");
+    });
+
+    await expect(
+      turnSettled(
+        fact("turn.settled", {
+          turnId: "t1",
+          outcome: "failed",
+          error: { code: "boom", message: "SECRET ROW" },
+        }) as AnyArgs,
+        ctx as AnyArgs,
+        next as AnyArgs,
+      ),
+    ).rejects.toThrow("cleanup failed");
+
+    expect(operations(request)).toEqual(["chat.postEphemeral"]);
+    const body = request.mock.calls[0]?.[1] as { text: string; user: string };
+    expect(body.user).toBe("U_AUTH");
+    expect(body.text).not.toContain("SECRET");
+    expect(post).not.toHaveBeenCalled();
+  });
+
   it.each([["completed"], ["cancelled"]])(
     "hands the cleanup to eve's default and sends nothing for a %s turn",
     async (outcome) => {

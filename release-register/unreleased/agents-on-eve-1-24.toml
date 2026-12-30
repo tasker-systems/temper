@@ -11,6 +11,9 @@ processing where the Slack app supports it. Both end when the turn does: the age
 end-of-turn cleanup, with any failure removed first, so an error is still told only to the person who
 asked.
 
+A turn of either agent now ends after 200 steps, failed with `TURN_STEP_LIMIT`; there was no limit
+before. For the steward that bounds one scheduled run.
+
 Unchanged: who the agent answers, the account-link and mint calls, and that answers are private to
 the asker. No request or answer shape moves.
 

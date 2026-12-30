@@ -16,4 +16,5 @@ import { otlpSpanProcessors } from "@tasker-systems/temper-telemetry-ts";
  */
 export default otelIntegration({
   spanProcessors: otlpSpanProcessors({ mcpEndpoint: process.env.TEMPER_MCP_URL }),
+  runtimeContext: () => ({}), // stops eve building its own exporter from OTEL_* when our list is empty
 });

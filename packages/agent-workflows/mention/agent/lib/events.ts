@@ -216,6 +216,8 @@ export const callSettled: NonNullable<SlackRendererEvents["call.settled"]> = asy
  * to a finished thread. It is handed `completed` with no error, whatever the real
  * outcome, because `failed` is what makes it post.
  *
+ * If the default throws, the asker is still told, and the throw goes on to eve.
+ *
  * Error text can quote the model's own output or a tool's response, both of
  * which are reach-derived. So the ephemeral says only that it failed.
  */
@@ -225,18 +227,21 @@ export const turnSettled: NonNullable<SlackRendererEvents["turn.settled"]> = asy
   next,
 ) => {
   const { error: _error, ...data } = event.data;
-  await next({ ...event, data: { ...data, outcome: "completed" } });
-  if (event.data.outcome !== "failed") return;
-
-  await deliverToTriggeringUser(
-    ctx,
-    [
-      "I hit an error while handling your request.",
-      "",
-      "Please try again, rephrase, or reach out if it keeps failing.",
-    ].join("\n"),
-    "turn.settled",
-  );
+  try {
+    await next({ ...event, data: { ...data, outcome: "completed" } });
+  } finally {
+    if (event.data.outcome === "failed") {
+      await deliverToTriggeringUser(
+        ctx,
+        [
+          "I hit an error while handling your request.",
+          "",
+          "Please try again, rephrase, or reach out if it keeps failing.",
+        ].join("\n"),
+        "turn.settled",
+      );
+    }
+  }
 };
 
 /**
