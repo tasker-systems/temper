@@ -1,29 +1,41 @@
-title    = "Connections, analytics, follow-from and the context cursor work out what the caller may see once per read"
+title    = "Reads work out what the caller may see once per statement, not once per row"
 pr       = "self"
 classes  = ["additive"]
 surfaces = ["schema"]
 status   = "signal-only"
 body = '''
-Four migrations change how reads test access, and no answer. Every field, row, order, count and page
-stays as it was for every caller.
+Eight migrations change how the reads named here test access, and no answer. Every field, row, order,
+count and page stays as it was for every caller.
 
-- 20261230000010 adds `edges_visible_among(reader, edge ids)`, the one definition of which edges a
-  reader may see, and the two sets it reads. `edges_visible_to` answers through it.
+- 20261230000010 puts the rule for which edges a reader may see in `_edges_visible`, with the two sets
+  it reads. `edges_visible_to(reader)` answers it for every edge, as before. The new
+  `edges_visible_among(reader, edge ids)` answers it for the edges named; no ids, or NULL, names none.
 - 20261230000020 replaces the body of `anchor_staleness`.
 - 20261230000030 replaces the body of the follow-from walk, `__temper_ungated_follow_from_homed`.
 - 20261230000040 replaces the bodies of `context_changes_after` and `context_cursor`.
+- 20261230000050 replaces the bodies of `graph_home_contexts`, `graph_home_teams` and
+  `resources_in_team_scope`, and adds `resources_in_team_scopes(reader, team ids)`.
+- 20261230000060 replaces the bodies of `graph_context_containers`, `graph_context_residual_counts` and
+  `graph_context_residual_members`.
+- 20261230000070 replaces the body of `graph_atlas_nodes`.
+- 20261230000080 replaces the bodies of `audit_drift_sweep` and `resource_stale_citations_multi`.
 
 Who observes it, as time only, over HTTP, MCP, the CLI and the SDKs:
 - Callers of `GET /api/resources/{id}/connections`, `/edges`, relationship facets, blob relations and
   the graph reads.
+- Callers of the graph home and of a context's panorama and composition.
 - Callers of a context's or cognitive map's analytics.
+- Callers of `GET /api/auditor/sweep` and `POST /api/auditor/dispatch`.
 - Callers of the `follow-from` act in `POST /api/query`.
 - Callers of `GET /api/events/{context}/cursor` and `/changes`, which `temper pull` reads.
 The gain grows with how much the caller can see. On a small account the times are about the same.
 
-An operator applying the migrations sees nothing: they replace functions, take no table lock and read
-no table. A binary from before them keeps working, because every signature is unchanged. This release's
-binary needs 20261230000010, which the deploy applies first.
+One request is still slow on a large context: a panorama that asks for `goal`, `task` and `decision`
+containers together at depth 3.
+
+An operator applying the migrations sees nothing: they add and replace functions, take no table lock
+and read no table. A binary from before them keeps working, because every existing signature is
+unchanged. This release's binary needs 20261230000010, which the deploy applies first.
 
 User-visible: no. Release relevance: additive.
 '''
