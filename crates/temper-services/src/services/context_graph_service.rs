@@ -8,7 +8,7 @@
 //! for edges) inside the SQL functions themselves — deny-as-absence: an invisible resource
 //! is simply absent from the result, never a leaked count or a forbidden-but-exists signal.
 
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use temper_core::types::graph_atlas::AtlasSubgraph;
@@ -18,6 +18,7 @@ use temper_core::types::graph_context::{
 use temper_core::types::graph_territory::{Territory, TerritoryKind};
 use temper_core::types::ids::{ContextId, ProfileId};
 
+use crate::backend::substrate_read::begin_planned_per_call;
 use crate::error::ApiResult;
 
 /// Tier-0 of the context door: goal-rooted container territories plus the residual tray.
@@ -32,6 +33,9 @@ pub async fn context_panorama(
     container_types: &[String],
     depth: i32,
 ) -> ApiResult<ContextPanorama> {
+    // Contexts differ in size by thousands of times, so a plan made for no context in particular joins
+    // a large one row by row.
+    let mut tx = begin_planned_per_call(pool).await?;
     // `id!`: the body's `containers` CTE reads `c.id` out of `ctx`, which is
     // `JOIN kb_resources r` — `kb_resources.id` is the PK. `member_count!`:
     // `count(DISTINCT rr.node_id)::int - 1` in the `sizes` CTE, inner-joined, and `count() - 1`
@@ -49,7 +53,7 @@ pub async fn context_panorama(
         container_types,
         depth,
     )
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await?
     .into_iter()
     .map(|c| Territory {
@@ -78,7 +82,7 @@ pub async fn context_panorama(
         container_types,
         depth,
     )
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await?
     .into_iter()
     .map(|r| ResidualBucket {
@@ -87,7 +91,8 @@ pub async fn context_panorama(
     })
     .collect();
 
-    let group_keys = available_group_keys(pool, profile_id, context_id).await?;
+    let group_keys = available_group_keys(&mut tx, profile_id, context_id).await?;
+    tx.commit().await?;
 
     Ok(ContextPanorama {
         containers,
@@ -103,7 +108,7 @@ pub async fn context_panorama(
 /// candidate key covers. Visibility-scoped: only keys carried by resources the profile can
 /// see are considered, so this leaks nothing about resources outside the profile's reach.
 async fn available_group_keys(
-    pool: &PgPool,
+    conn: &mut PgConnection,
     profile_id: ProfileId,
     context_id: ContextId,
 ) -> ApiResult<Vec<GroupKeyMeta>> {
@@ -126,7 +131,7 @@ async fn available_group_keys(
         profile_id.as_uuid(),
         *context_id,
     )
-    .fetch_all(pool)
+    .fetch_all(conn)
     .await?
     .into_iter()
     .map(|r| GroupKeyMeta {
@@ -161,7 +166,8 @@ pub async fn residual_member_ids(
 ) -> ApiResult<Vec<Uuid>> {
     // `id!`: nullable only because it comes from a set-returning function — the body projects
     // `c.id`, which traces back to `kb_resources.id` (the primary key).
-    Ok(sqlx::query_scalar!(
+    let mut tx = begin_planned_per_call(pool).await?;
+    let ids = sqlx::query_scalar!(
         r#"SELECT id AS "id!" FROM graph_context_residual_members($1, $2, $3, $4, $5, $6)"#,
         query.profile_id.as_uuid(),
         *query.context_id,
@@ -170,8 +176,10 @@ pub async fn residual_member_ids(
         query.container_types,
         query.depth,
     )
-    .fetch_all(pool)
-    .await?)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(ids)
 }
 
 /// Tier-1 of the context door: the force-graph composition of a container's (or bucket's)

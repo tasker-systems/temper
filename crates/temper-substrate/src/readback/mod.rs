@@ -65,7 +65,7 @@ use anyhow::Result;
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::{Map, Value};
-use sqlx::{PgPool, Row};
+use sqlx::{PgExecutor, PgPool, Row};
 use temper_core::types::data_artifact::ArtifactCursor;
 use temper_core::types::home::HomeAnchor;
 use temper_core::types::resource_view::ByteBlock;
@@ -392,7 +392,7 @@ pub async fn meta(
 /// and the newest-wins rule are subtle enough that a second copy would drift, and a drift here means
 /// two doors disagreeing about what a resource's open tier IS.
 pub async fn meta_batch(
-    pool: &PgPool,
+    executor: impl PgExecutor<'_>,
     principal: ProfileId,
     ids: &[ResourceId],
 ) -> std::result::Result<std::collections::HashMap<ResourceId, ReconstructedMeta>, ReadbackError> {
@@ -416,7 +416,7 @@ pub async fn meta_batch(
         principal.uuid(),
         &raw,
     )
-    .fetch_all(pool)
+    .fetch_all(executor)
     .await?;
 
     let mut grouped: Vec<(ResourceId, Vec<(String, Value)>)> = Vec::new();
@@ -2335,12 +2335,16 @@ pub async fn search_wide(
 /// *do* hold is the half that can be held: that the admitted row set is unchanged
 /// (`the_redundant_gate_predicate_does_not_change_who_can_see_what`). The performance half rests
 /// on the comment in the SQL and on this note.
+///
+/// **Reading a long list, pass a connection whose statements are planned for each call's own ids.**
+/// Postgres may settle on one plan for every call of a prepared statement, and the one it settles on
+/// after a few short lists joins row by row.
 pub async fn hit_identities(
-    pool: &PgPool,
+    executor: impl PgExecutor<'_>,
     principal: ProfileId,
     ids: &[ResourceId],
 ) -> Result<Vec<ResourceView>> {
-    hit_identities_with(pool, principal, ids, false).await
+    hit_identities_with(executor, principal, ids, false).await
 }
 
 /// One resource as [`hit_identities`] reads it, plus [`ResourceView::reach`]: how the principal
@@ -2366,7 +2370,7 @@ pub async fn show_identity(
 /// the SQL as a `CASE` guard, which Postgres evaluates in order, so a batch read never calls the
 /// reach function at all.
 async fn hit_identities_with(
-    pool: &PgPool,
+    executor: impl PgExecutor<'_>,
     principal: ProfileId,
     ids: &[ResourceId],
     with_reach: bool,
@@ -2450,7 +2454,7 @@ async fn hit_identities_with(
         &managed_keys,
         with_reach,
     )
-    .fetch_all(pool)
+    .fetch_all(executor)
     .await?;
 
     rows.into_iter()

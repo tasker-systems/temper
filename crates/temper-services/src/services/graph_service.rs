@@ -6,6 +6,7 @@
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::backend::substrate_read::begin_planned_per_call;
 use crate::error::{ApiError, ApiResult};
 use temper_core::types::graph::{EdgeKind, Polarity};
 use temper_core::types::graph_atlas::{
@@ -109,6 +110,10 @@ pub async fn cogmap_neighborhood_slice(
 
     let depth = req.depth.min(MAX_DEPTH) as i32;
 
+    // Maps differ in size by thousands of times, so a plan made for no map in particular joins a large
+    // one row by row.
+    let mut tx = begin_planned_per_call(pool).await?;
+
     // Walk: returns the edges of the induced subgraph. EdgeKind/Polarity decode
     // natively via their `sqlx::Type` derive, so req.edge_kinds binds directly as an
     // `edge_kind[]` array param — no `::text` cast round-trip.
@@ -123,7 +128,7 @@ pub async fn cogmap_neighborhood_slice(
         depth,
         &req.edge_kinds as &[EdgeKind],
     )
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await?;
 
     let edges: Vec<AtlasEdge> = walked
@@ -161,7 +166,7 @@ pub async fn cogmap_neighborhood_slice(
         cogmap_id,
         &node_ids,
     )
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await?
     .into_iter()
     .map(|n| AtlasNode {
@@ -186,6 +191,7 @@ pub async fn cogmap_neighborhood_slice(
         updated: None,
     })
     .collect();
+    tx.commit().await?;
 
     Ok(AtlasSubgraph { nodes, edges })
 }
