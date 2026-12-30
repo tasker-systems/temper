@@ -451,10 +451,10 @@ jobs:
       # The macros resolve against the committed cache, so this server needs no migrated database of
       # its own: the test's own database is the only one.
       SQLX_OFFLINE: "true"
-      # More than the test's defaults of 2 s and 4 s, which suit a fast machine: a runner can take over
-      # twice as long for the same work. The log lists the slowest reads, to set these from.
-      LARGE_ACCOUNT_STATEMENT_SECONDS: "5"
-      LARGE_ACCOUNT_READ_SECONDS: "10"
+      # More than the test's defaults of 2 s and 4 s, which suit a fast machine. In four runs here the
+      # slowest read took 2.0 to 2.7 s. The log lists the slowest reads, to set these from.
+      LARGE_ACCOUNT_STATEMENT_SECONDS: "4"
+      LARGE_ACCOUNT_READ_SECONDS: "8"
       LARGE_ACCOUNT_REPORT: ${{ github.workspace }}/large-account-reads.md
 
     steps:
