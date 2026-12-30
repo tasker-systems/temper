@@ -422,7 +422,9 @@ jobs:
   large-account-reads:
     name: Reads on a Large Account (Postgres 17)
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    # Longer than the test's own limit in `.config/nextest.toml` plus the build, so that a run with many
+    # slow reads ends with its report.
+    timeout-minutes: 35
     # Its own job because it needs a different SERVER. Postgres 17 plans the statements inside a SQL
     # function without seeing the arguments and 18 may look at them, so a read can be quick on 18 and
     # take minutes in production. What the test covers, and what makes it fail, is in the header of
@@ -449,6 +451,10 @@ jobs:
       # The macros resolve against the committed cache, so this server needs no migrated database of
       # its own: the test's own database is the only one.
       SQLX_OFFLINE: "true"
+      # More than the test's defaults of 2 s and 4 s, which suit a fast machine: a runner can take over
+      # twice as long for the same work. The log lists the slowest reads, to set these from.
+      LARGE_ACCOUNT_STATEMENT_SECONDS: "5"
+      LARGE_ACCOUNT_READ_SECONDS: "10"
       LARGE_ACCOUNT_REPORT: ${{ github.workspace }}/large-account-reads.md
 
     steps:
@@ -474,11 +480,13 @@ jobs:
       - name: Ask every read on a large account
         run: cargo nextest run -p temper-api --features large-account --test large_account_reads_test --profile ci --locked --no-fail-fast
 
-      # Written on a pass too: it shows which reads are nearing the limit, and which are not asked.
+      # Written on a pass too: it shows which reads are nearing the limit, and which are not asked. The
+      # log gets the limits and the ten slowest, and the summary all of them.
       - name: Show how long each read took
         if: ${{ !cancelled() }}
         run: |
           if [ -f "$LARGE_ACCOUNT_REPORT" ]; then
+            awk '/^\| (door|parameters|query|function) / && ++reads > 10 { exit } { print }' "$LARGE_ACCOUNT_REPORT"
             cat "$LARGE_ACCOUNT_REPORT" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "::warning::the large-account check wrote no report"

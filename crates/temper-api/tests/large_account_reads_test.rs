@@ -39,7 +39,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::future::Future;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -51,12 +51,59 @@ use temper_services::services::context_change_service;
 use temper_substrate::blob_store::InMemoryBlobStore;
 use uuid::Uuid;
 
-/// The longest one statement may run.
-const STATEMENT_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long the reads may take. [`limits`] reads it from the environment, because a slow machine needs
+/// more time for the same work and a fast one would let slow reads through with it.
+struct Limits {
+    /// The longest one statement may run.
+    statement: Duration,
+    /// The longest one read may take, however many statements it runs. A read that asks the database
+    /// once per row can stay under `statement` every time and still take minutes.
+    read: Duration,
+}
 
-/// The longest one read may take, however many statements it runs. A read that asks the database once
-/// per row can stay under [`STATEMENT_TIMEOUT`] every time and still take minutes.
-const READ_LIMIT: Duration = Duration::from_secs(4);
+impl Limits {
+    /// From whole seconds, or the default for each that is not set. A value that is not a whole number
+    /// above zero is an error, never the default: a run under limits nobody chose proves nothing.
+    fn from_seconds(statement: Option<&str>, read: Option<&str>) -> Result<Self, String> {
+        let seconds = |name: &str, value: Option<&str>, default: u64| match value {
+            None => Ok(Duration::from_secs(default)),
+            Some(text) => match text.parse::<u64>() {
+                Ok(seconds) if seconds > 0 => Ok(Duration::from_secs(seconds)),
+                _ => Err(format!(
+                    "{name} must be a whole number of seconds above zero, not {text:?}"
+                )),
+            },
+        };
+        let limits = Limits {
+            statement: seconds(STATEMENT_SECONDS, statement, 2)?,
+            read: seconds(READ_SECONDS, read, 4)?,
+        };
+        if limits.read < limits.statement {
+            return Err(format!(
+                "{READ_SECONDS} ({:?}) is less than {STATEMENT_SECONDS} ({:?})",
+                limits.read, limits.statement
+            ));
+        }
+        Ok(limits)
+    }
+}
+
+const STATEMENT_SECONDS: &str = "LARGE_ACCOUNT_STATEMENT_SECONDS";
+const READ_SECONDS: &str = "LARGE_ACCOUNT_READ_SECONDS";
+
+/// The limits of this run.
+fn limits() -> &'static Limits {
+    static LIMITS: LazyLock<Limits> = LazyLock::new(|| {
+        let set =
+            |name: &str| std::env::var_os(name).map(|value| value.to_string_lossy().into_owned());
+        Limits::from_seconds(
+            set(STATEMENT_SECONDS).as_deref(),
+            set(READ_SECONDS).as_deref(),
+        )
+        .unwrap_or_else(|why| panic!("{why}"))
+    });
+    &LIMITS
+}
 
 /// How often a read may be asked. One that runs out of time is asked again, because a shared runner
 /// can stall for a second. A read whose cost grows with the account fails every time.
@@ -449,7 +496,7 @@ const PARAMETERS: &[(&str, Option<&str>)] = &[
         "/api/graph/contexts/panorama?context_ref={c1}&container_types=goal,task,decision&depth=3",
         Some(
             "5,000 containers each walk three steps, 1,000 of them through one goal, which reaches \
-             2.7 million pairs and takes longer than the limit here. The walk has to change to answer it",
+             2.7 million pairs and takes about 3 s where the limit is 2 s. The walk has to change to answer it",
         ),
     ),
     ("/api/graph/contexts/panorama?context_ref={c1}&group_by=tags", None),
@@ -834,7 +881,7 @@ const FUNCTIONS_SKIPPED: &[(&str, &str)] = &[
     ("sensitivity_expire_erased_fingerprints()", "writes, through a function in another schema"),
     (
     "graph_traverse_scoped(uuid,uuid,uuid[],integer,edge_kind[])",
-    "only tests call it. It checks each edge's home per row and takes longer than the limit here; a \
+    "only tests call it. It checks each edge's home per row and takes over 2 s, the default limit; a \
      door that starts to use it must fix that first",
     ),
 ];
@@ -858,7 +905,7 @@ impl Asked {
     /// Whether it failed after the statement timeout had passed, which is worth another try. A refusal
     /// or a broken read fails sooner, and the same way each time.
     fn ran_out_of_time(&self) -> bool {
-        self.fault.is_some() && self.took >= STATEMENT_TIMEOUT
+        self.fault.is_some() && self.took >= limits().statement
     }
 }
 
@@ -920,8 +967,27 @@ fn report_path() -> String {
     })
 }
 
+#[test]
+fn a_limit_that_is_not_a_whole_number_above_zero_is_refused() {
+    let seconds = |statement, read| {
+        Limits::from_seconds(statement, read).map(|l| (l.statement.as_secs(), l.read.as_secs()))
+    };
+    assert_eq!(seconds(None, None), Ok((2, 4)), "the defaults");
+    assert_eq!(seconds(Some("5"), Some("10")), Ok((5, 10)));
+    for bad in ["", "0", "-1", "2.5", "5s", " 5"] {
+        assert!(seconds(Some(bad), Some("10")).is_err(), "statement {bad:?}");
+        assert!(seconds(Some("5"), Some(bad)).is_err(), "read {bad:?}");
+    }
+    assert!(
+        seconds(Some("5"), None).is_err(),
+        "a read may not have less time than one of its statements"
+    );
+}
+
 #[sqlx::test(migrator = "temper_api::MIGRATOR")]
 async fn every_read_answers_a_large_account_in_time(pool: PgPool) {
+    // First, so that a limit nobody can use stops the run before the account is made.
+    let _ = limits();
     let version: i32 =
         sqlx::query_scalar("SELECT current_setting('server_version_num')::int / 10000")
             .fetch_one(&pool)
@@ -972,14 +1038,14 @@ async fn every_read_answers_a_large_account_in_time(pool: PgPool) {
     );
 }
 
-/// Connections that stop a statement at [`STATEMENT_TIMEOUT`].
+/// Connections that stop a statement at [`Limits::statement`].
 async fn bounded_pool(pool: &PgPool, expecting: &Expecting) -> PgPool {
     PgPoolOptions::new()
         .max_connections(8)
         .connect_with(pool.connect_options().as_ref().clone().options([
             (
                 "statement_timeout",
-                STATEMENT_TIMEOUT.as_millis().to_string(),
+                limits().statement.as_millis().to_string(),
             ),
             // Compiling a plan costs half a second here whatever the account's size, and more on a
             // slow runner. It would hide which reads are close to the limit.
@@ -1179,7 +1245,7 @@ async fn app(pool: &PgPool) -> common::TestApp {
 }
 
 /// Ask one door. Anything but a success is a fault: a statement the timeout stopped answers 5xx. So is
-/// no answer within [`READ_LIMIT`].
+/// no answer within [`Limits::read`].
 async fn send(
     app: &common::TestApp,
     group: &'static str,
@@ -1198,7 +1264,7 @@ async fn send(
             .body(with_ids(&app.pool, body).await),
     };
     let started = Instant::now();
-    let answer = tokio::time::timeout(READ_LIMIT, async {
+    let answer = tokio::time::timeout(limits().read, async {
         let response = request
             .bearer_auth(token)
             .send()
@@ -1210,7 +1276,7 @@ async fn send(
     .await;
     let took = started.elapsed();
     let (fault, empty) = match answer {
-        Err(_) => (Some(format!("no answer within {READ_LIMIT:?}")), false),
+        Err(_) => (Some(format!("no answer within {:?}", limits().read)), false),
         Ok((status, text)) => {
             let value = serde_json::from_str::<Value>(&text).ok();
             let refused = group == "query" && value.as_ref().is_some_and(all_refused);
@@ -1400,20 +1466,22 @@ async fn call_read_only(pool: &PgPool, sql: &str) -> Result<(i64, i64), sqlx::Er
 
 fn report(asked: &[Asked], finished: bool) -> String {
     let mut out = format!(
-        "## Reads on a large account, Postgres 17\n\n{}{} reads asked, each under a limit of {STATEMENT_TIMEOUT:?} a statement and {READ_LIMIT:?} in all. Reads are asked again for each thing Postgres is told to expect: see `EXPECTING` in the test.\n\n\
+        "## Reads on a large account, Postgres 17\n\n{}{} reads asked, each under a limit of {:?} a statement and {:?} in all. Reads are asked again for each thing Postgres is told to expect: see `EXPECTING` in the test.\n\n\
          | read | expecting | ms | |\n|---|---|---:|---|\n",
         if finished {
             ""
         } else {
             "**Not finished.** The run was still going when this was written.\n\n"
         },
-        asked.len()
+        asked.len(),
+        limits().statement,
+        limits().read,
     );
     let mut slowest: Vec<&Asked> = asked.iter().collect();
     slowest.sort_by_key(|a| std::cmp::Reverse(a.took));
     for a in slowest {
         let mut note = match (&a.fault, a.empty) {
-            (None, _) if a.took >= STATEMENT_TIMEOUT => {
+            (None, _) if a.took >= limits().statement => {
                 "longer than one statement may take".to_string()
             }
             (Some(_), _) => "**failed**".to_string(),

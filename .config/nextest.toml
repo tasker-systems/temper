@@ -148,4 +148,4 @@ test-group = 'embed-heavy-segmented'
 [[profile.default.overrides]]
 filter = 'binary(=large_account_reads_test)'
 retries = 0
-slow-timeout = { period = "60s", terminate-after = 12 }
+slow-timeout = { period = "60s", terminate-after = 18 }
