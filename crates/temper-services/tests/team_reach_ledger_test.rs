@@ -339,20 +339,29 @@ async fn the_admin_arm_stops_at_someone_elses_personal_space(pool: PgPool) {
     );
 }
 
-/// Undoing a map's only shared binding makes the map its person's own space again. The record of the
-/// reach it had stays with the system admin who reads it, on every axis.
+/// The team side decides alone too: a shared team's context, which is nobody's personal space, shared
+/// into Pat's personal team.
 #[sqlx::test(migrator = "temper_services::MIGRATOR")]
-async fn an_unbound_map_keeps_its_shared_history(pool: PgPool) {
+async fn a_share_into_a_personal_team_is_left_out_for_the_admin(pool: PgPool) {
     let s = scene(&pool).await;
+    let pats_team = test_support::profile::personal_team(&pool, s.pat).await;
+    share(&pool, s.pat, s.plans, pats_team).await;
+    let context = on(AnchorTable::Contexts, s.plans);
+    assert_eq!(reads(&pool, s.admin, context).await, Some(0));
+    assert_eq!(reads(&pool, s.pat, context).await, Some(1));
+}
+
+/// So does the map side. Whose space a map is follows who holds it now: unbound from its only shared
+/// team it is Pat's own again, and the records of that binding are left out on the team's page.
+#[sqlx::test(migrator = "temper_services::MIGRATOR")]
+async fn an_unbound_maps_records_are_left_out_for_the_admin(pool: PgPool) {
+    let s = scene(&pool).await;
+    let team = on(AnchorTable::Teams, s.dst);
     bind(&pool, s.pat, s.map, s.dst).await;
+    assert_eq!(reads(&pool, s.admin, team).await, Some(1), "while bound");
     unbind(&pool, s.pat, s.map, s.dst).await;
-    for subject in [
-        on(AnchorTable::Teams, s.dst),
-        on(AnchorTable::Cogmaps, s.map),
-    ] {
-        assert_eq!(reads(&pool, s.admin, subject).await, Some(2), "{subject:?}");
-    }
-    assert_eq!(audits(&pool, s.admin, s.pat).await, 2);
+    assert_eq!(reads(&pool, s.admin, team).await, Some(0));
+    assert_eq!(reads(&pool, s.pat, team).await, Some(2));
 }
 
 /// Holding a manager's role on the root team does not make a system admin its ordinary reader: a

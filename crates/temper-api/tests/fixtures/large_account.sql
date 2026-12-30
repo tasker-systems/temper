@@ -3,7 +3,7 @@
 -- Every id is `md5(<kind><n>)::uuid`, so the test names a row without looking it up:
 --   p profile · t team · c context · m cognitive map · r resource · e edge · g region
 --   v event · w the event behind an edge · b block · k chunk · l blob · a data artifact
---   z artifact shape · i invocation
+--   z artifact shape · i invocation · u admin-ledger event
 -- Edges are in four sets: e the bulk of them · o tasks advancing r10 · d a line of derivations from r1
 -- · f resources derived from blobs.
 --
@@ -17,6 +17,8 @@
 --     planner that the contexts are fewer, so that it expects a set past that size.
 --   * r1 has 200 connections, so a read that recomputes per connection pays for all of them.
 --   * m2 and c1 home thousands of edges, for the reads that check each edge's ends.
+--   * p2 wrote 30,000 share and grant records, nine in ten naming a context that is someone's personal
+--     space, so an admin's read of p2's acts that asks whose space it is for every record pays for all.
 --   * 320 readable contexts, so a read that works out the visible set once per context pays for it.
 --
 -- Triggers and foreign keys are off (`session_replication_role = replica`): the rows are written in
@@ -137,6 +139,25 @@ SELECT pg_temp.id('v', n), pg_temp.ev('resource_created'), pg_temp.id('n', 1 + n
        jsonb_build_object('resource_id', pg_temp.id('r', n), 'title', 'Title ' || n),
        now() - (50001 - n) * interval '5 minutes', now() - (50001 - n) * interval '5 minutes'
   FROM generate_series(1, 50000) n JOIN kb_resource_homes h ON h.resource_id = pg_temp.id('r', n);
+
+-- The admin ledger: p2's shares and grants in turn, of other people's contexts (c41..c300) and, one in
+-- ten, of a context team 36 owns. Written as the ledger's own writers write them, anchored to nothing.
+INSERT INTO kb_events (id, event_type_id, emitter_entity_id, payload, "references", occurred_at, created)
+SELECT pg_temp.id('u', n), pg_temp.ev(CASE WHEN n % 2 = 0 THEN 'context_share_changed' ELSE 'grant_created' END),
+       pg_temp.id('n', 2),
+       CASE WHEN n % 2 = 0
+            THEN jsonb_build_object('context_id', x.context, 'team_id', x.team, 'act', 'shared', 'actor', pg_temp.id('p', 2))
+            ELSE jsonb_build_object('subject_table', 'kb_contexts', 'subject_id', x.context,
+                                    'principal_table', 'kb_teams', 'principal_id', x.team, 'can_read', true,
+                                    'granted_by_profile_id', pg_temp.id('p', 2)) END,
+       jsonb_build_array(
+         jsonb_build_object('rel', 'subject', 'target', jsonb_build_object('kind', 'kb_contexts', 'id', x.context)),
+         jsonb_build_object('rel', CASE WHEN n % 2 = 0 THEN 'subject' ELSE 'principal' END,
+                            'target', jsonb_build_object('kind', 'kb_teams', 'id', x.team))),
+       now() - n * interval '10 minutes', now() - n * interval '10 minutes'
+  FROM generate_series(1, 30000) n
+ CROSS JOIN LATERAL (SELECT pg_temp.id('c', CASE WHEN n % 20 IN (1, 2) THEN 311 + n % 10 ELSE 41 + n % 260 END) AS context,
+                            pg_temp.id('t', 1 + (n / 2) % 14) AS team) x;
 
 INSERT INTO kb_edges (id, source_table, source_id, target_table, target_id, edge_kind, label,
                       home_anchor_table, home_anchor_id, asserted_by_event_id, last_event_id, created)

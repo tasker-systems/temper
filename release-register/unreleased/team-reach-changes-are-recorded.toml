@@ -10,9 +10,10 @@ did it. An act that changes nothing records nothing. `temper admin ledger --subj
 records on either side, for `kb_contexts:<uuid>`, `kb_cogmaps:<uuid>` and `kb_teams:<uuid>`.
 
 Who reads them: whoever administers the context or the map, the team's managers, and a system admin,
-whose reach stops at someone else's personal context and personal team, as it does on a context's
-share list. A record of a map's binding to a shared team stays readable to a system admin after the
-map is unbound.
+whose reach stops at someone else's personal context, map or team, as it does on a context's share
+list. The rule follows who holds the object now, not who held it when the act happened. For example,
+a map bound only to one shared team is its person's own again once it is unbound, and a system admin
+then no longer reads the records of that binding.
 
 Behavioral: a person who administers a context now gets an answer on its ledger where they got a
 `404`, and a team's managers see these records on the team's page.

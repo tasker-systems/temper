@@ -465,32 +465,40 @@ async fn fetch(
 ) -> ApiResult<Vec<AdminLedgerEntry>> {
     // Compile-time-checked. The `$2::jsonb IS NULL OR …` / `$3::uuid IS NULL OR …` shape is a
     // NULL-passthrough parameter, not dynamic SQL: the statement text is a single static literal
-    // and both axes are binds, so nothing is interpolated and the macro handles it. No column needs
-    // a nullability override — every one is a plain reference to a NOT NULL column except
-    // `e.correlation_id`, which is genuinely nullable and stays `Option`. The `AS` aliases are
-    // required only because `e.id`/`p.id` and the rest would otherwise collide as field names.
+    // and both axes are binds, so nothing is interpolated and the macro handles it. The `AS` aliases
+    // are required because `e.id`/`p.id` and the rest would otherwise collide as field names.
+    //
+    // The personal-space tests run after the sort, so a page asks them of the rows it reads and not of
+    // every row that matches. `OFFSET 0` is what keeps Postgres from moving them back inside.
     let rows = sqlx::query!(
-        r#"SELECT e.id            AS event_id,
-                  t.name          AS event_type,
-                  p.id            AS actor_profile_id,
-                  p.handle        AS actor_handle,
-                  e.occurred_at   AS occurred_at,
-                  e.payload       AS payload,
-                  e."references"  AS refs,
-                  e.correlation_id AS correlation_id
-             FROM kb_events e
-             JOIN kb_event_types t ON t.id = e.event_type_id
-             JOIN kb_entities   en ON en.id = e.emitter_entity_id
-             JOIN kb_profiles    p ON p.id = en.profile_id
-            WHERE t.name = ANY($1)
-              AND ($2::jsonb IS NULL OR e."references" @> $2::jsonb)
-              AND ($3::uuid  IS NULL OR p.id = $3::uuid)
+        r#"SELECT s.event_id, s.event_type, s.actor_profile_id, s.actor_handle, s.occurred_at,
+                  s.payload, s.refs, s.correlation_id
+             FROM (
+               SELECT e.id            AS event_id,
+                      t.name          AS event_type,
+                      p.id            AS actor_profile_id,
+                      p.handle        AS actor_handle,
+                      e.occurred_at   AS occurred_at,
+                      e.payload       AS payload,
+                      e."references"  AS refs,
+                      e.correlation_id AS correlation_id
+                 FROM kb_events e
+                 JOIN kb_event_types t ON t.id = e.event_type_id
+                 JOIN kb_entities   en ON en.id = e.emitter_entity_id
+                 JOIN kb_profiles    p ON p.id = en.profile_id
+                WHERE t.name = ANY($1)
+                  AND ($2::jsonb IS NULL OR e."references" @> $2::jsonb)
+                  AND ($3::uuid  IS NULL OR p.id = $3::uuid)
+                ORDER BY e.occurred_at DESC, e.id DESC
+               OFFSET 0
+             ) s
               -- An audit of someone else's acts does not reach personal space (task `01a191b4`):
               -- a grant whose subject is a personal context, a resource homed in one, or a
-              -- personal cognitive map (task `01a1933d`) is its owner's business.
-              AND NOT ($6::uuid IS NOT NULL AND t.name IN ('grant_created', 'grant_revoked')
+              -- personal cognitive map (task `01a1933d`) is its owner's business. Whose space an
+              -- object is follows who holds it now, not who held it when the act happened.
+            WHERE NOT ($6::uuid IS NOT NULL AND s.event_type IN ('grant_created', 'grant_revoked')
                    AND EXISTS (
-                    SELECT 1 FROM jsonb_array_elements(e."references") r
+                    SELECT 1 FROM jsonb_array_elements(s.refs) r
                      WHERE r->>'rel' = 'subject'
                        AND ((r->'target'->>'kind' = 'kb_resources'
                              AND resource_personal_owner((r->'target'->>'id')::uuid) <> $6)
@@ -499,22 +507,22 @@ async fn fetch(
                          OR (r->'target'->>'kind' = 'kb_cogmaps'
                              AND cogmap_personal_owner((r->'target'->>'id')::uuid) <> $6))))
               -- The same line for a share or a binding, whose subjects are the object and the team:
-              -- someone else's personal context, or their personal team. A map is judged by the
-              -- team alone: `cogmap_personal_owner` reads the bindings that stand now, so asking it
-              -- would drop a shared team's records the moment its last binding is undone.
+              -- someone else's personal context or map, or their personal team.
               AND NOT ($7::uuid IS NOT NULL
-                   AND t.name IN ('context_share_changed', 'cogmap_team_binding_changed')
+                   AND s.event_type IN ('context_share_changed', 'cogmap_team_binding_changed')
                    AND EXISTS (
-                    SELECT 1 FROM jsonb_array_elements(e."references") r
+                    SELECT 1 FROM jsonb_array_elements(s.refs) r
                      WHERE r->>'rel' = 'subject'
                        AND ((r->'target'->>'kind' = 'kb_contexts'
                              AND context_personal_owner((r->'target'->>'id')::uuid) <> $7)
+                         OR (r->'target'->>'kind' = 'kb_cogmaps'
+                             AND cogmap_personal_owner((r->'target'->>'id')::uuid) <> $7)
                          OR (r->'target'->>'kind' = 'kb_teams'
                              AND EXISTS (SELECT 1 FROM kb_teams pt
                                           WHERE pt.id = (r->'target'->>'id')::uuid
                                             AND profile_is_person(pt.personal_of)
                                             AND pt.personal_of <> $7)))))
-            ORDER BY e.occurred_at DESC, e.id DESC
+            ORDER BY s.occurred_at DESC, s.event_id DESC
             LIMIT $4 OFFSET $5"#,
         // The authorized set, NOT ADMIN_EVENT_TYPES. Binding the catalogue here would make the gate
         // decorative — it would compute a type set and then query for every type anyway.

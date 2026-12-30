@@ -139,7 +139,7 @@ context_share_read|file:crates/temper-services/src/authz/context_share_read.rs;f
 grant|file:crates/temper-services/src/authz/grant.rs;block:enum:GrantAuthority:crates/temper-services/src/services/access_service.rs
 machine|file:crates/temper-services/src/authz/machine.rs;block:enum:MachineRegistrationAuthority:crates/temper-services/src/services/machine_authz.rs;block:const:MAX_MACHINE_TEAM_ROLE:crates/temper-services/src/services/machine_authz.rs;block:fn:authorize_registration:crates/temper-services/src/services/machine_authz.rs;block:fn:contain_target_team:crates/temper-services/src/services/machine_authz.rs;block:fn:contain_reach:crates/temper-services/src/services/machine_authz.rs
 read_gates|file:crates/temper-services/src/authz/read_gates.rs
-ledger_subject|block:fn:readable_event_types:crates/temper-services/src/services/admin_ledger_service.rs
+ledger_subject|block:fn:readable_event_types:crates/temper-services/src/services/admin_ledger_service.rs;block:fn:administered_reach_type:crates/temper-services/src/services/admin_ledger_service.rs;block:fn:hide_personal_reach:crates/temper-services/src/services/admin_ledger_service.rs
 subscription|file:crates/temper-services/src/authz/subscription.rs
 two_sided|file:crates/temper-services/src/authz/two_sided.rs
 reconcile_regime|block:fn:authorize_reconcile:crates/temper-services/src/backend/db_backend.rs;block:fn:check_cogmap_authorable_in_tx:crates/temper-services/src/backend/db_backend.rs;block:fn:cogmap_write_requires_admin:crates/temper-services/src/services/access_service.rs
@@ -637,12 +637,20 @@ current_gates() {
 # each revocation and under `is_system_admin_locked` at each ledger write. `admin_slack.rs`'s
 # existing claim (`disconnect_remote`, over `require_system_admin` in `handlers/slack_disconnect.rs`)
 # holds too, so the file is now bound. No over-claim.
-# REVIEWED 2026-12-30 (share and binding records, review fixes, #1522) — `ledger_subject`
-# d8755a41368a -> fc7040eb1629: the object arm for `context_share_changed` and
-# `cogmap_team_binding_changed` moved into `administered_reach_type`, which asks the same two probes;
-# who may read what is unchanged. The bound claims in `handlers/admin_ledger.rs` and `openapi.rs` were
-# re-read and hold. One new claim (`admin_ledger_service.rs` 1 -> 2), `hide_personal_reach`'s doc:
-# only the system-admin arm reads the root or gating team, which is `MembershipAuthority`'s rule.
+# REVIEWED 2026-12-30 (share and binding records, #1522) — `ledger_subject` b13d3929eb94 -> current,
+# and its fingerprint now also covers `administered_reach_type` and `hide_personal_reach`.
+# `readable_event_types` admits two families more. Whoever administers a context or may administer
+# grants on a map (`administered_reach_type`) reads `context_share_changed` or
+# `cogmap_team_binding_changed` on that object, and the team arm pushes both for the subject team's
+# managers; before, a caller with no grant authority there got a 404. `hide_personal_reach` NARROWS the
+# system-admin arm: it leaves out the records that touch someone else's personal context, map or team,
+# unless the admin also reads as a manager or administrator of the subject. Managing the root or gating
+# team is not that. `handlers/admin_ledger.rs`'s subject-axis description states both, and that the rule
+# follows who holds the object now; its module doc names no family. The five claims in `openapi.rs` name
+# the ledger generically and still hold. Two claims are new to the baseline, both in
+# `hide_personal_reach`'s doc and both read against this gate: the system-admin arm stops at someone
+# else's personal space, and only that arm reads the root or gating team, which is
+# `MembershipAuthority`'s rule. No over-claim.
 read -r -d '' BASELINE <<'EOF' || true
 claim crates/temper-api/src/handlers/access.rs 44 is_system_admin
 claim crates/temper-api/src/handlers/admin_directory.rs 4 is_system_admin
@@ -724,7 +732,7 @@ gate context_share_read b4c7e3789b00
 gate grant bccea040b6cf
 gate machine 7069748d6812
 gate read_gates 6a6ce4847fbc
-gate ledger_subject fc7040eb1629
+gate ledger_subject b9c39e4f6d72
 gate subscription f45d76e9be69
 gate two_sided 92995b75cab8
 gate reconcile_regime 5339d74ce2eb
