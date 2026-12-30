@@ -2362,7 +2362,7 @@ const ENROLLED: &[&str] = &[
     "edge_homes_readable_by",
     "edge_ends_readable_by",
     // resources_in_team_scopes holds the team-scope rule; resources_in_team_scope is that rule for one
-    // team. I3 holds the two to each other, team by team.
+    // team. I3 holds each to the rule written out in full, team by team.
     "resources_in_team_scope",
     "resources_in_team_scopes",
     "resources_in_cogmap_scope",

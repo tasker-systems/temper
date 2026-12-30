@@ -12,6 +12,9 @@
 -- itself, or two between the same pair) adds nothing. Which edges count, live and visible between two
 -- resources of the context, is decided before the walk, and is as it was in 20261117000050.
 --
+-- `graph_context_residual_members` now answers in id order.
+-- Its caller walks on from the first 250, and which came first was left to the plan.
+--
 -- What a later edit must not break:
 --   * `graph_context_residual_counts` and `graph_context_residual_members` are two spellings of one set, so
 --     their walks stay the same as each other.
@@ -199,12 +202,14 @@ AS $$
       FROM ctx c
       LEFT JOIN grp g ON g.rid = c.id
      WHERE COALESCE(g.gv, '(none)') = p_group_value
-       AND NOT EXISTS (SELECT 1 FROM reached d WHERE d.node_id = c.id);
+       AND NOT EXISTS (SELECT 1 FROM reached d WHERE d.node_id = c.id)
+     ORDER BY c.id;
 $$;
 
 SELECT declare_migration(
     20261230000060,
     'additive',
     'Replaces the bodies of graph_context_containers, graph_context_residual_counts and graph_context_residual_members at unchanged '
-    'signatures. Columns and rows are unchanged, so a binary written for the earlier bodies reads the same answers.'
+    'signatures. Columns and rows are unchanged, and graph_context_residual_members now has an order, so a binary written for the earlier bodies '
+    'reads the same answers.'
 );
