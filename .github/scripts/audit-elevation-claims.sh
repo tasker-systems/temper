@@ -690,6 +690,7 @@ claim crates/temper-mcp/src/tools/reblock.rs 3 -
 claim crates/temper-mcp/src/tools/teams.rs 7 -
 claim crates/temper-services/src/services/access_service.rs 11 is_system_admin
 claim crates/temper-services/src/services/admin_directory_service.rs 1 is_system_admin
+claim crates/temper-services/src/services/admin_ledger_service.rs 1 ledger_subject
 claim crates/temper-services/src/services/cogmap_service.rs 4 two_sided
 claim crates/temper-services/src/services/connection_service.rs 8 connection
 claim crates/temper-services/src/services/context_service.rs 19 context_admin,context_share_read
@@ -717,7 +718,7 @@ gate context_share_read b4c7e3789b00
 gate grant bccea040b6cf
 gate machine 7069748d6812
 gate read_gates 6a6ce4847fbc
-gate ledger_subject b13d3929eb94
+gate ledger_subject d8755a41368a
 gate subscription f45d76e9be69
 gate two_sided 92995b75cab8
 gate reconcile_regime 5339d74ce2eb
