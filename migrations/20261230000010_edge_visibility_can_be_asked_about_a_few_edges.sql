@@ -2,9 +2,10 @@
 -- about all of them. A resource's connections are a handful of rows; answering for those costs the
 -- reader's visible set once, whatever the number of edges in the account.
 --
--- `edges_visible_among(reader, ids)` holds the rule. `edges_visible_to(reader)` is that rule over
--- every edge. The rule itself is unchanged: live edge, readable home, both ends readable. The two sets
--- it tests against, readable homes and readable ends, are functions of their own.
+-- `_edges_visible(reader, ids, every)` holds the rule. `edges_visible_among(reader, ids)` asks it about
+-- the edges named and `edges_visible_to(reader)` about every edge. The rule itself is unchanged: live
+-- edge, readable home, both ends readable. The two sets it tests against, readable homes and readable
+-- ends, are functions of their own.
 --
 -- What a later edit must not break:
 --   * The set tests stay `(table, id) IN (SELECT …)` joined by top-level ANDs, so Postgres joins to
@@ -13,9 +14,10 @@
 --     for every edge.
 --   * `edges_visible_to` keeps its answer in a MATERIALIZED CTE. Without it a caller that joins the
 --     function can have the whole answer worked out again for each of its own rows.
---   * A NULL `p_edge_ids` means every edge the reader may see. It widens the question, never the rule.
+--   * Asking about every edge is a flag of its own. A list that is NULL or empty names no edge, so a
+--     caller whose list came to nothing gets nothing.
 --
--- Additive: three new functions, and CREATE OR REPLACE at an unchanged signature returning the same rows.
+-- Additive: four new functions, and CREATE OR REPLACE at an unchanged signature returning the same rows.
 
 CREATE FUNCTION edge_homes_readable_by(p_profile uuid)
 RETURNS TABLE(home_table text, home_id uuid)
@@ -73,7 +75,7 @@ COMMENT ON FUNCTION edge_ends_readable_by(uuid) IS
 resources_visible_to, the readable cognitive maps, and the blobs that have content and a readable home.
 The set form of endpoint_readable_by_profile: a row is here exactly when that function says yes.';
 
-CREATE FUNCTION edges_visible_among(p_profile uuid, p_edge_ids uuid[])
+CREATE FUNCTION _edges_visible(p_profile uuid, p_edge_ids uuid[], p_every boolean)
 RETURNS TABLE(edge_id uuid)
 LANGUAGE sql
 STABLE
@@ -89,12 +91,12 @@ AS $$
         SELECT e.id, e.home_anchor_table, e.home_anchor_id,
                e.source_table, e.source_id, e.target_table, e.target_id
           FROM kb_edges e
-         WHERE p_edge_ids IS NULL AND NOT e.is_folded
+         WHERE p_every AND NOT e.is_folded
         UNION ALL
         SELECT e.id, e.home_anchor_table, e.home_anchor_id,
                e.source_table, e.source_id, e.target_table, e.target_id
           FROM kb_edges e
-         WHERE e.id = ANY(p_edge_ids) AND NOT e.is_folded
+         WHERE NOT p_every AND e.id = ANY(p_edge_ids) AND NOT e.is_folded
     )
     SELECT a.id
       FROM asked a
@@ -103,12 +105,23 @@ AS $$
        AND (a.target_table::text, a.target_id) IN (SELECT r.end_table, r.end_id FROM ends r);
 $$;
 
+COMMENT ON FUNCTION _edges_visible(uuid, uuid[], boolean) IS
+'The one definition of edge visibility: the edge is live, its home context or cognitive map is
+readable, and both ends are readable (a resource in resources_visible_to, a readable cognitive map, or
+a blob that has content and a readable home). Asks about every edge when p_every, otherwise about those
+in p_edge_ids. Call edges_visible_among or edges_visible_to.';
+
+CREATE FUNCTION edges_visible_among(p_profile uuid, p_edge_ids uuid[])
+RETURNS TABLE(edge_id uuid)
+LANGUAGE sql
+STABLE
+AS $$
+    SELECT v.edge_id FROM _edges_visible(p_profile, p_edge_ids, false) v;
+$$;
+
 COMMENT ON FUNCTION edges_visible_among(uuid, uuid[]) IS
-'Which of the edges named in p_edge_ids the reader may see; NULL asks about every edge. The one
-definition of edge visibility: the edge is live, its home context or cognitive map is readable, and
-both ends are readable (a resource in resources_visible_to, a readable cognitive map, or a blob that
-has content and a readable home). Use this for the edges of one resource, blob or edge id, passing the
-ids as ARRAY(SELECT …), and edges_visible_to for the reader''s whole set.';
+'Which of the edges named in p_edge_ids the reader may see. A NULL or empty list names none. Use this
+for the edges of one resource, blob or edge id, and edges_visible_to for the reader''s whole set.';
 
 CREATE OR REPLACE FUNCTION edges_visible_to(p_profile uuid)
 RETURNS TABLE(edge_id uuid)
@@ -116,18 +129,18 @@ LANGUAGE sql
 STABLE
 AS $$
     WITH visible AS MATERIALIZED (
-        SELECT a.edge_id FROM edges_visible_among(p_profile, NULL::uuid[]) a
+        SELECT v.edge_id FROM _edges_visible(p_profile, NULL, true) v
     )
     SELECT edge_id FROM visible;
 $$;
 
 COMMENT ON FUNCTION edges_visible_to(uuid) IS
-'Every edge the reader may see: edges_visible_among over all edges, worked out once per use. A read
-about the edges of one resource, blob or edge id should ask edges_visible_among for those instead.';
+'Every edge the reader may see, worked out once per use. A read about the edges of one resource, blob or
+edge id should ask edges_visible_among for those instead.';
 
 SELECT declare_migration(
     20261230000010,
     'additive',
-    'Adds edges_visible_among and the two sets it reads, and has edges_visible_to answer through it. The signature, columns and rows '
+    'Adds edges_visible_among, the rule it shares with edges_visible_to and the two sets that rule reads. The signature, columns and rows '
     'of edges_visible_to are unchanged, so a binary written for the earlier body reads the same answers.'
 );

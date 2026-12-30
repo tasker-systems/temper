@@ -19,8 +19,8 @@
 //! from [`CLASSIFIED`], or classified but gone. Each overload, keyed `name/arity`, is in exactly
 //! one class:
 //!
-//! - [`Class::Definition`]: `edges_visible_among`, the one set-based definition. `edges_visible_to`
-//!   is that function over every edge, and reads no edge itself.
+//! - [`Class::Definition`]: `_edges_visible`, the one set-based definition. `edges_visible_among` asks it
+//!   about named edges and `edges_visible_to` about every edge. Neither reads an edge itself.
 //! - [`Class::Delegates`]: every `edges_visible_to(..)` or `edges_visible_among(..)` call in the
 //!   body names as its reader one of the function's own `p_*` parameters (never NULL, never a literal), and the body's direct
 //!   `kb_edges` references are pinned to a count. A second direct read changes the count and
@@ -68,7 +68,7 @@ use uuid::Uuid;
 /// What a function overload that reads `kb_edges` is, with respect to the conjunction.
 #[derive(Debug, Clone, Copy)]
 enum Class {
-    /// `edges_visible_among`: the definition everything else must agree with.
+    /// `_edges_visible`: the definition everything else must agree with.
     Definition,
     /// Calls `edges_visible_to` or `edges_visible_among` with its own principal parameter; its direct `kb_edges`
     /// references, comments stripped, number exactly this many.
@@ -87,7 +87,7 @@ const THIS_FILE: &str = include_str!("edge_conjunction_harness.rs");
 
 /// Every `public` function overload whose body names `kb_edges`, keyed `name/arity`, classified.
 const CLASSIFIED: &[(&str, Class)] = &[
-    ("edges_visible_among/2", Class::Definition),
+    ("_edges_visible/3", Class::Definition),
     // ── Delegates ─────────────────────────────────────────────────────────────────────────────
     (
         "_resource_contradiction_balance/3",
@@ -459,23 +459,26 @@ async fn every_public_function_that_reads_kb_edges_is_classified(pool: PgPool) -
         .collect();
 
     assert!(
-        scanned.contains_key("edges_visible_among/2") && scanned.len() > 10,
+        scanned.contains_key("_edges_visible/3") && scanned.len() > 10,
         "the scan returned {} overload(s) — the vocabulary no longer matches, so this gate is \
          vacuous",
         scanned.len()
     );
 
-    // edges_visible_to is the definition over every edge, for the principal it was given.
-    let whole: String = sqlx::query_scalar(
-        "SELECT prosrc FROM pg_proc WHERE oid = 'public.edges_visible_to(uuid)'::regprocedure",
-    )
-    .fetch_one(&pool)
-    .await?;
-    assert_eq!(
-        first_args(&whole, "edges_visible_among"),
-        ["p_profile"],
-        "edges_visible_to must answer through edges_visible_among for its own principal"
-    );
+    // Both names a caller uses answer through the definition, for the principal they were given.
+    for (name, signature) in EDGE_VISIBILITY.iter().zip(["(uuid)", "(uuid, uuid[])"]) {
+        let body: String = sqlx::query_scalar(
+            "SELECT prosrc FROM pg_proc WHERE oid = ('public.' || $1)::regprocedure",
+        )
+        .bind(format!("{name}{signature}"))
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(
+            first_args(&body, "_edges_visible"),
+            ["p_profile"],
+            "{name} must answer through _edges_visible for its own principal"
+        );
+    }
 
     let classified: BTreeMap<&str, Class> = CLASSIFIED.iter().copied().collect();
     assert_eq!(

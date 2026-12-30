@@ -83,8 +83,9 @@ pub async fn list_resource_edges(
     // widened the edge LISTING, never a node universe.
     //
     // The negative face rides the same gate, never a restatement: `edges_visible_among` admits a
-    // blob end exactly when `blob_readable_by_profile` does (20261230000010), so an edge whose blob endpoint the caller cannot read is not admitted
-    // at all — a reader who cannot see a blob learns nothing of it from this listing.
+    // blob end exactly when `blob_readable_by_profile` does (20261230000010), so an edge whose blob
+    // endpoint the caller cannot read is not admitted at all — a reader who cannot see a blob learns
+    // nothing of it from this listing.
     let edges = sqlx::query!(
         r#"SELECT
             e.id AS edge_id,
