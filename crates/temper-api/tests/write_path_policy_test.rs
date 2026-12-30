@@ -342,6 +342,7 @@ async fn derived_rebuild_sentinel_skips_the_policy(pool: PgPool) {
                 content_hash: None,
                 chunks_packed: Some(pack_chunks(&rebuilt).expect("pack")),
                 sources: Vec::new(),
+                append: None,
                 content_block: None,
             }),
             managed_meta: None,

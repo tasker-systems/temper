@@ -88,6 +88,10 @@ context is `update_resource`'s `context_to`.
 - **A content write replaces the whole body.** No tool edits one block's text in place, and
   `annotate_resource` never touches text. Re-read just before writing; for metadata alone use
   `update_resource_meta`. Once a resource has more than one block, name the `content_block`.
+- **To add at the end of a body, send `body_append`, not `content`.** The server adds the text to the
+  body as it stands then, so concurrent appends all land. Start the text with a blank line for a new
+  paragraph. Send an `idempotency_key` (one new UUID per append) to retry safely. The `body_token`
+  answered covers text you may not have read: re-read before replacing `content`.
 - **A move or a conversion keeps the resource.** `update_resource`'s `context_to` changes only its
   home; `type_to` changes only its doc type. The id, body and both meta tiers are kept. What each
   refuses:

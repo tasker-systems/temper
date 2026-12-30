@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO kb_body_append_keys\n                 (resource_id, profile_id, idempotency_key, request_hash, body_token)\n             VALUES ($1, $2, $3, $4, $5)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "cbc8c5010af33d1644a8d4df38b2a31ad02a6bcf545cca4be2dd75734f7299c7"
+}

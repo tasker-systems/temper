@@ -90,6 +90,7 @@ async fn loop_created(backend: &DbBackend, context: Uuid, content: &str, cite: &
                         .iter()
                         .map(|id| ProvenanceSource::Resource(*id))
                         .collect(),
+                    append: None,
                     content_block: None,
                 }),
                 managed_meta: ManagedMeta::default(),

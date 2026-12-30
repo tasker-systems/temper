@@ -39,6 +39,7 @@ class ResourceUpdateRequest(BaseModel):
     persona: Optional[StrictStr] = Field(default=None, description="The persona/role the author acted as. Authorship field — requires `confidence`. At most 256 bytes.")
     rationale: Optional[StrictStr] = Field(default=None, description="Structured rationale for the act. Authorship field — requires `confidence`. At most 16384 bytes.")
     reasoning: Optional[StrictStr] = Field(default=None, description="Free-text reasoning for the act. Authorship field — requires `confidence`. At most 16384 bytes.")
+    body_append: Optional[StrictStr] = Field(default=None, description="Markdown to add at the end of the body, without sending the body. The server adds it to the body the resource holds when the write lands, so two callers appending at once both land, in one order or the other. A line break goes in between when the body does not end in one; nothing else is added. `sources` attribute the sections that hold the added text. Refused with 400 beside `content`, `content_block` or `chunks_packed`, or when blank.  `ts(skip)`-ped like `sources`: the SvelteKit UI does not send it.")
     chunks_packed: Optional[StrictStr] = Field(default=None, description="Pre-computed chunks (base64-encoded MessagePack). Required iff `content` is `Some`.")
     clear_goal: Optional[StrictBool] = Field(default=None, description="Goal-clear: when `Some(true)`, the server folds the resource's current `advances`→goal edge, leaving it goal-less. The tri-state complement to `goal` (absent = untouched, `goal` = set/replace, `clear_goal` = retract). Forwarded from the CLI `--clear-goal` flag.")
     content: Optional[StrictStr] = Field(default=None, description="New body markdown. Required iff `content_hash` and `chunks_packed` are also `Some` (all-or-nothing trio).")
@@ -47,13 +48,14 @@ class ResourceUpdateRequest(BaseModel):
     context_to: Optional[StrictStr] = Field(default=None, description="Context move ref: a bare UUID or `@owner/slug` decorated form. Bare names (no `@`/`+` prefix, not a UUID) are rejected 400 by the server (Decision 1). When present the server resolves the ref to a `ContextId` (visibility-gated to the principal) and re-homes the resource. Forwarded verbatim from the CLI `--context-to` flag.")
     expect: Optional[ResourceExpect] = Field(default=None, description="What this update expects the resource to hold now: meta values per key (`null`: absent), and the body's token. If any expectation does not hold, nothing is written and the answer is `412 PRECONDITION_FAILED` with each failed expectation and what is there now. Judged under the resource's writer lock, in the update's own transaction. Absent: the update is unconditional, exactly as before. See [`ResourceExpect`](crate::types::precondition::ResourceExpect) for the rules.  `ts(skip)`-ped like `sources` and `content_block`: a conditional write is a CLI/agent path the SvelteKit UI does not send.")
     goal: Optional[UUID] = Field(default=None, description="Goal-set: the resolved goal `ResourceId` (as UUID) to link this resource to. When present the server folds any existing `advances`→goal edge and asserts a new one. Mutually exclusive with `clear_goal` (the CLI rejects both together). Forwarded from the CLI `--goal <ref>` flag (resolved client-side).")
+    idempotency_key: Optional[UUID] = Field(default=None, description="Makes a retried `body_append` safe: mint one UUID per append, before the first attempt, and send it on every retry. The same request sent again with its key writes nothing and answers the resource as it stands; a different request under a used key is refused with 409. A key is yours alone, and belongs to the one resource. What the update expects (`expect`, `If-Match`) is not compared, and is not judged on a repeat. Refused with 400 without `body_append`.")
     managed_meta: Optional[ManagedMeta] = Field(default=None, description="Partial managed_meta — only fields with `Some` apply. Untouched fields preserve their stored value. There is no in-band signal for \"clear this field\"; field-clearing is reserved for a future PUT endpoint.")
     open_meta: Optional[Any] = None
     open_meta_add: Optional[Any] = None
-    sources: Optional[List[ProvenanceSource]] = Field(default=None, description="Block-provenance sources this body was distilled from — recorded against the resource's body block, position → accretion `seq`. Sent without `content`, they are refused with 400: there is no body revise to attribute.  `ts(skip)`-ped: `ProvenanceSource` is a `{kind,value}`-tagged enum with no ts-rs `export_to`, and the SvelteKit UI never sends provenance (this is a CLI/agent write path, exactly like `act` below). Skipping keeps the generated TS honest — the UI cannot set provenance — and avoids emitting a dangling `ProvenanceSource` import. (Precedent: the `act` field below, likewise `ts(skip)`-ped.)")
+    sources: Optional[List[ProvenanceSource]] = Field(default=None, description="Block-provenance sources this body was distilled from — recorded against the resource's body block, position → accretion `seq`. Sent with neither `content` nor `body_append`, they are refused with 400: there is no body write to attribute.  `ts(skip)`-ped: `ProvenanceSource` is a `{kind,value}`-tagged enum with no ts-rs `export_to`, and the SvelteKit UI never sends provenance (this is a CLI/agent write path, exactly like `act` below). Skipping keeps the generated TS honest — the UI cannot set provenance — and avoids emitting a dangling `ProvenanceSource` import. (Precedent: the `act` field below, likewise `ts(skip)`-ped.)")
     title: Optional[StrictStr] = None
     type_to: Optional[StrictStr] = Field(default=None, description="Type-move: convert the resource to a new doc-type. Forwarded from the CLI `--type-to` flag; the server rewrites the authoritative `doc_type` via `MoveSpec.type_to`. First-class since Phase 2 (type is no longer carried as a `temper-type` key inside `managed_meta`).")
-    __properties: ClassVar[List[str]] = ["confidence", "correlation_id", "invocation_id", "model", "persona", "rationale", "reasoning", "chunks_packed", "clear_goal", "content", "content_block", "content_hash", "context_to", "expect", "goal", "managed_meta", "open_meta", "open_meta_add", "sources", "title", "type_to"]
+    __properties: ClassVar[List[str]] = ["confidence", "correlation_id", "invocation_id", "model", "persona", "rationale", "reasoning", "body_append", "chunks_packed", "clear_goal", "content", "content_block", "content_hash", "context_to", "expect", "goal", "idempotency_key", "managed_meta", "open_meta", "open_meta_add", "sources", "title", "type_to"]
 
     model_config = ConfigDict(
         validate_by_name=True,
@@ -142,6 +144,11 @@ class ResourceUpdateRequest(BaseModel):
         if self.reasoning is None and "reasoning" in self.model_fields_set:
             _dict['reasoning'] = None
 
+        # set to None if body_append (nullable) is None
+        # and model_fields_set contains the field
+        if self.body_append is None and "body_append" in self.model_fields_set:
+            _dict['body_append'] = None
+
         # set to None if chunks_packed (nullable) is None
         # and model_fields_set contains the field
         if self.chunks_packed is None and "chunks_packed" in self.model_fields_set:
@@ -181,6 +188,11 @@ class ResourceUpdateRequest(BaseModel):
         # and model_fields_set contains the field
         if self.goal is None and "goal" in self.model_fields_set:
             _dict['goal'] = None
+
+        # set to None if idempotency_key (nullable) is None
+        # and model_fields_set contains the field
+        if self.idempotency_key is None and "idempotency_key" in self.model_fields_set:
+            _dict['idempotency_key'] = None
 
         # set to None if managed_meta (nullable) is None
         # and model_fields_set contains the field
@@ -226,6 +238,7 @@ class ResourceUpdateRequest(BaseModel):
             "persona": obj.get("persona"),
             "rationale": obj.get("rationale"),
             "reasoning": obj.get("reasoning"),
+            "body_append": obj.get("body_append"),
             "chunks_packed": obj.get("chunks_packed"),
             "clear_goal": obj.get("clear_goal"),
             "content": obj.get("content"),
@@ -234,6 +247,7 @@ class ResourceUpdateRequest(BaseModel):
             "context_to": obj.get("context_to"),
             "expect": ResourceExpect.from_dict(obj["expect"]) if obj.get("expect") is not None else None,
             "goal": obj.get("goal"),
+            "idempotency_key": obj.get("idempotency_key"),
             "managed_meta": ManagedMeta.from_dict(obj["managed_meta"]) if obj.get("managed_meta") is not None else None,
             "open_meta": obj.get("open_meta"),
             "open_meta_add": obj.get("open_meta_add"),

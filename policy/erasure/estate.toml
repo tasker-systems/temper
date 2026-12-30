@@ -513,6 +513,10 @@ reason = "a row is keyed by profile id and names the granting profile by id, wit
 kind = "declared-out"
 reason = "apparatus: a row holds the owning profile's id, a client-minted opaque key and the id of the resource the key made, never the request's content. The ids are pseudonymous references, and an erasure keeps the row"
 
+[tables.kb_body_append_keys.grain]
+kind = "declared-out"
+reason = "apparatus: a row holds the resource's id, the appending profile's id, a client-minted opaque key and two SHA-256 digests (the request, salted with the key, and the body it left), never text. The ids are pseudonymous references, and an erasure keeps the row"
+
 [tables.kb_saml_principal_reconcile.grain]
 kind = "declared-out"
 reason = "apparatus: a row is keyed by profile id and the identity provider's key, and records when the principal was last reconciled. It holds references and timestamps, not the identifiers the profile's tombstone removes. An erasure keeps it"

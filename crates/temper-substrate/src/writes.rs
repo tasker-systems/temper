@@ -791,8 +791,39 @@ pub async fn refuse_incomplete_ingest(
 /// [`update_resource_in_tx`] with the body already prepared ([`prepare_update_body`]).
 pub async fn update_resource_in_tx_prepared(
     conn: &mut sqlx::PgConnection,
+    p: UpdateParams<'_>,
+    prepared_body: Option<PreparedBlock>,
+    ctx: EventContext,
+) -> Result<UpdateOutcome> {
+    update_resource_in_tx_from(conn, p, prepared_body, 0, ctx).await
+}
+
+/// The body an append leaves, and the byte at which the appended text starts in it, past any white
+/// space it opens with: a leading blank line closes the section before it, and adds nothing there. A
+/// line break is put between the two only when `current` has text and does not already end in one.
+pub fn append_to_body(current: &str, text: &str) -> (String, usize) {
+    let mut body = String::with_capacity(current.len() + 1 + text.len());
+    body.push_str(current);
+    if !current.is_empty() && !current.ends_with('\n') {
+        body.push('\n');
+    }
+    let appended_at = body.len() + (text.len() - text.trim_start().len());
+    body.push_str(text);
+    (body, appended_at)
+}
+
+/// [`update_resource_in_tx_prepared`], where `p.sources` attribute only the sections of a whole-body
+/// write that hold bytes from `sources_from` on: 0 for a rewrite, the start of the added text for an
+/// append ([`append_to_body`] gives it).
+///
+/// An append's `p.body` is the whole body it leaves, composed under [`lock_resource_for_write`], or a
+/// concurrent write is lost. Its `prepared_body` may be of an earlier reading: chunks are matched by
+/// content, and one with no match lands without its vector, for the embed backfill to fill.
+pub async fn update_resource_in_tx_from(
+    conn: &mut sqlx::PgConnection,
     mut p: UpdateParams<'_>,
     mut prepared_body: Option<PreparedBlock>,
+    sources_from: usize,
     ctx: EventContext,
 ) -> Result<UpdateOutcome> {
     lock_resource_for_write(conn, p.resource).await?;
@@ -916,7 +947,10 @@ pub async fn update_resource_in_tx_prepared(
                 &live_chunks,
                 &attributions,
                 base.chunks,
-                &update_sources,
+                CallerSources {
+                    sources: &update_sources,
+                    from: sources_from,
+                },
             )?;
             if let Some(plan) = plan {
                 fire_with(
@@ -1653,6 +1687,14 @@ struct ReplacePlan {
     chunks: Vec<crate::content::PreparedChunk>,
 }
 
+/// The caller's sources on a whole-body write, and the first byte of the body they speak for: 0 for
+/// a rewrite, the start of the added text for an append.
+#[derive(Debug, Clone, Copy)]
+struct CallerSources<'a> {
+    sources: &'a [payloads::Incorporation],
+    from: usize,
+}
+
 /// The replace-shaped partition (whole-body write, spec 2026-09-08): sections chunk the caller's
 /// NEW body and are compared against the PRE-update incumbents by CONTENT, never by ordinal —
 /// the shipped op's drift check is what proves its two index spaces identical before ranges are
@@ -1676,8 +1718,9 @@ struct ReplacePlan {
 ///   false`), SKIPPING sources the survivor already holds (the union adds nothing). This arm
 ///   retires the shipped delta's latent kept-section drop (the shipped delta is consumed by
 ///   created sections only).
-/// - CALLER WHOLE-BODY SOURCES are body-grain over the new chunk space: `carried` is true on a
-///   multi-section body, false on a single-section one (the shipped single-block posture). They
+/// - CALLER WHOLE-BODY SOURCES are body-grain over the new chunk space: they land on every section
+///   that holds bytes from [`CallerSources::from`] on (all of them, unless the write is an append),
+///   `carried` true when that is more than one section, false when it is one. They
 ///   APPEND across events on kept blocks — the same semantic as `block_mutate`'s incorporated
 ///   rows — but within one manifest each source lands once per block, deduped by the same sort.
 /// - NO-OP: everything kept at unchanged seqs AND no new assertions — the exact twin of the
@@ -1689,8 +1732,9 @@ fn compute_replace_partition(
     live_chunks: &[LiveChunk],
     attributions: &[AttributionRow],
     prepared: Vec<crate::content::PreparedChunk>,
-    sources: &[payloads::Incorporation],
+    caller: CallerSources<'_>,
 ) -> Result<Option<ReplacePlan>> {
+    let sources = caller.sources;
     let Some((sections, expected)) = partition_sections(body) else {
         // Unreachable through the arm (a chunkless body is refused before this runs) — a
         // headings-only body here would mean the caller contract broke.
@@ -1879,14 +1923,22 @@ fn compute_replace_partition(
             }
         }
     }
-    // Caller whole-body sources: body-grain over the NEW chunk space — carried iff the body is
-    // multi-section; landed on every section, kept or created.
+    // Caller whole-body sources: body-grain over the NEW chunk space, landed on every section, kept
+    // or created, that reaches past `caller.from`; carried iff that is more than one.
+    let mut end = 0usize;
+    let first_attributed = sections
+        .iter()
+        .position(|(text, _)| {
+            end += text.len();
+            end > caller.from
+        })
+        .unwrap_or(sections.len());
     for inc in sources {
-        for k in 0..sections.len() {
+        for k in first_attributed..sections.len() {
             delta.entry(k).or_default().push(DeltaEntry {
                 source: inc.source.clone(),
                 seq: inc.seq,
-                carried: sections.len() > 1,
+                carried: sections.len() - first_attributed > 1,
                 from_caller: true,
             });
         }

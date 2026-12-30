@@ -10989,6 +10989,16 @@ export interface components {
         /** @description Request body for updating a resource. */
         ResourceUpdateRequest: components["schemas"]["ActInput"] & {
             /**
+             * @description Markdown to add at the end of the body, without sending the body. The server adds it to
+             *     the body the resource holds when the write lands, so two callers appending at once both
+             *     land, in one order or the other. A line break goes in between when the body does not end
+             *     in one; nothing else is added. `sources` attribute the sections that hold the added text.
+             *     Refused with 400 beside `content`, `content_block` or `chunks_packed`, or when blank.
+             *
+             *     `ts(skip)`-ped like `sources`: the SvelteKit UI does not send it.
+             */
+            body_append?: string | null;
+            /**
              * @description Pre-computed chunks (base64-encoded MessagePack). Required iff
              *     `content` is `Some`.
              */
@@ -11036,6 +11046,16 @@ export interface components {
              *     Forwarded from the CLI `--goal <ref>` flag (resolved client-side).
              */
             goal?: string | null;
+            /**
+             * Format: uuid
+             * @description Makes a retried `body_append` safe: mint one UUID per append, before the first attempt, and
+             *     send it on every retry. The same request sent again with its key writes nothing and answers
+             *     the resource as it stands; a different request under a used key is refused with 409. A key
+             *     is yours alone, and belongs to the one resource. What the update expects (`expect`,
+             *     `If-Match`) is not compared, and is not judged on a repeat. Refused with 400 without
+             *     `body_append`.
+             */
+            idempotency_key?: string | null;
             managed_meta?: components["schemas"]["ManagedMeta"] | null;
             /**
              * @description Partial open_meta — incoming keys win; absent keys preserved. An explicit **`null`
@@ -11061,8 +11081,8 @@ export interface components {
             open_meta_add?: unknown;
             /**
              * @description Block-provenance sources this body was distilled from — recorded against the
-             *     resource's body block, position → accretion `seq`. Sent without `content`, they are
-             *     refused with 400: there is no body revise to attribute.
+             *     resource's body block, position → accretion `seq`. Sent with neither `content` nor
+             *     `body_append`, they are refused with 400: there is no body write to attribute.
              *
              *     `ts(skip)`-ped: `ProvenanceSource` is a `{kind,value}`-tagged enum with no ts-rs
              *     `export_to`, and the SvelteKit UI never sends provenance (this is a CLI/agent
@@ -21599,7 +21619,7 @@ export interface operations {
                     "application/json": components["schemas"]["ResourceView"];
                 };
             };
-            /** @description Bad request (e.g. unknown open_meta key, content sent without server-side pipeline, a malformed `expect`, an `If-Match` that is `*`, unparseable or disagreeing with `expect.body`, a malformed `expect.body`, or, for a caller who reads the resource, a weak `If-Match` tag naming its current body, code BAD_REQUEST), or a precondition header this route does not honour (code PRECONDITION_NOT_HONOURED: `If-None-Match`, `If-Unmodified-Since`) */
+            /** @description Bad request (e.g. unknown open_meta key, content sent without server-side pipeline, a malformed `expect`, a `body_append` that is blank or sent beside `content` or `content_block`, an `If-Match` that is `*`, unparseable or disagreeing with `expect.body`, a malformed `expect.body`, or, for a caller who reads the resource, a weak `If-Match` tag naming its current body, code BAD_REQUEST), or a precondition header this route does not honour (code PRECONDITION_NOT_HONOURED: `If-None-Match`, `If-Unmodified-Since`) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -21628,6 +21648,15 @@ export interface operations {
             };
             /** @description Not found; also the answer to a caller who cannot read the resource for any well-formed `expect` or `If-Match`, matching or not. A malformed one (`If-Match: *`, unparseable, disagreeing with `expect.body`, or a malformed `expect.body`) is the 400 above, decided from the request alone */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The `idempotency_key` was already used on this resource for a different request; nothing was written */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

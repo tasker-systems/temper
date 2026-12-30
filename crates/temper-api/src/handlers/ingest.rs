@@ -84,6 +84,7 @@ pub async fn create(
             chunks_packed: None,
             sources: payload.sources,
             // Ingest create writes a single body block; per-block addressing is the PATCH surface.
+            append: None,
             content_block: None,
         })
     };
@@ -167,6 +168,7 @@ pub async fn update(
             chunks_packed: payload.chunks_packed,
             sources: payload.sources,
             // Ingest update revises the resource's sole body block; per-block addressing is the PATCH surface.
+            append: None,
             content_block: None,
         })
     };

@@ -286,10 +286,23 @@ pub struct UpdateResourceInput {
     /// New markdown content. Replaces existing content and triggers
     /// re-processing.
     pub content: Option<String>,
+    /// Markdown to add at the end of the body, without reading or resending the body. It is added
+    /// to the body the resource holds when the write lands, so two callers appending at once both
+    /// land. A line break goes in between when the body does not end in one; start the text with
+    /// a blank line if it should be a new paragraph. Not with `content` or `content_block`. The
+    /// `body_token` answered is of the whole body, which may hold text you have not read: read the
+    /// resource before replacing its `content` on that token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body_append: Option<String>,
+    /// Makes a retried `body_append` safe: mint one UUID per append and send it on every attempt.
+    /// The same call sent again with its key writes nothing; a different call under a used key is
+    /// refused. Only with `body_append`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idempotency_key: Option<Uuid>,
     /// Block-provenance sources this body was distilled from: resource refs (UUID or decorated) or
     /// external http/https URLs. Each becomes a provenance record on the resource's body block (list
-    /// position → accretion `seq`). Requires `content` — with no body update there is nothing to
-    /// attribute.
+    /// position → accretion `seq`). Requires `content` or `body_append` — with no body update there
+    /// is nothing to attribute.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sources: Option<Vec<String>>,
     /// Which content block the body revise + `sources` target (a block UUID). Omit to address the
@@ -1077,6 +1090,8 @@ pub async fn update_resource(
         open_meta: input.open_meta,
         open_meta_add: input.open_meta_add,
         content: input.content,
+        body_append: input.body_append,
+        idempotency_key: input.idempotency_key,
         sources: resolve_sources(input.sources)?,
         content_block: input.content_block,
         // Sent as written: the server parses and resolves the ref (a bare name is a 400 naming
@@ -1119,6 +1134,10 @@ pub async fn update_resource(
         | ClientError::BadRequest { message } => {
             rmcp::ErrorData::invalid_params(api_error_cause(&message).to_string(), None)
         }
+        // An append key already used for a different update: the caller's to correct.
+        ClientError::Conflict { message } => {
+            rmcp::ErrorData::invalid_params(api_error_cause(&message).to_string(), None)
+        }
         other => {
             rmcp::ErrorData::internal_error(format!("Failed to update resource: {other}"), None)
         }
@@ -1127,7 +1146,7 @@ pub async fn update_resource(
     // Return the enriched current state, read back through the same door `get_resource` uses.
     // The body token is the write's own, from the PATCH answer, never this re-read's: it was
     // computed inside the write's transaction and describes exactly the body the write left. A
-    // write that sent no `content` answers none.
+    // write that sent no `content` and no `body_append` answers none.
     let (mut enriched, _) = enriched_view(&client, input.id, false).await?;
     enriched.body_token = written.body_token;
     Ok(CallToolResult::success(vec![

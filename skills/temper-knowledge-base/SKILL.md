@@ -31,7 +31,8 @@ tool call against a Temper server, which is authoritative — there is no local 
 - **`get_resource` returns the body only with `"include_content": true`.** Read it that way before
   any rewrite.
 - **`update_resource`'s `content` replaces the whole body.** Re-read immediately before writing,
-  assert at BOTH ends of a splice — discipline, not a lock. When only frontmatter changes, use
+  assert at BOTH ends of a splice — discipline, not a lock. To add at the end, send `body_append`
+  instead: no read, no resend, and concurrent appends all land. When only frontmatter changes, use
   `update_resource_meta`: it takes both tiers, each a per-key patch, so `"open_meta": {}` touches
   nothing.
 - **Two writers to one meta key overwrite each other unless the write says what it expects.**

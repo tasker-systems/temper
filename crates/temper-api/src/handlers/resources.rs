@@ -431,10 +431,11 @@ pub async fn create(
     security(("bearer_auth" = [])),
     responses(
         (status = 200, description = "Updated resource", body = ResourceView),
-        (status = 400, description = "Bad request (e.g. unknown open_meta key, content sent without server-side pipeline, a malformed `expect`, an `If-Match` that is `*`, unparseable or disagreeing with `expect.body`, a malformed `expect.body`, or, for a caller who reads the resource, a weak `If-Match` tag naming its current body, code BAD_REQUEST), or a precondition header this route does not honour (code PRECONDITION_NOT_HONOURED: `If-None-Match`, `If-Unmodified-Since`)", body = ErrorBody),
+        (status = 400, description = "Bad request (e.g. unknown open_meta key, content sent without server-side pipeline, a malformed `expect`, a `body_append` that is blank or sent beside `content` or `content_block`, an `If-Match` that is `*`, unparseable or disagreeing with `expect.body`, a malformed `expect.body`, or, for a caller who reads the resource, a weak `If-Match` tag naming its current body, code BAD_REQUEST), or a precondition header this route does not honour (code PRECONDITION_NOT_HONOURED: `If-None-Match`, `If-Unmodified-Since`)", body = ErrorBody),
         (status = 401, description = "Unauthorized", body = ErrorBody),
         (status = 403, description = "Forbidden", body = ErrorBody),
         (status = 404, description = "Not found; also the answer to a caller who cannot read the resource for any well-formed `expect` or `If-Match`, matching or not. A malformed one (`If-Match: *`, unparseable, disagreeing with `expect.body`, or a malformed `expect.body`) is the 400 above, decided from the request alone", body = ErrorBody),
+        (status = 409, description = "The `idempotency_key` was already used on this resource for a different request; nothing was written", body = ErrorBody),
         (status = 410, description = "The resource was erased (code RESOURCE_ERASED); answered only to a caller who held standing on it, everyone else gets 403", body = ErrorBody),
         (status = 412, description = "An `expect` or `If-Match` did not hold (code PRECONDITION_FAILED); nothing was written, and `error.precondition` lists each failed expectation with what is there now (a `body` entry's `current` is the current body's token)", body = ErrorBody),
         (status = 429, description = "Too many resource write requests: this principal's budget is spent (per-principal budget configured by the operator; default unlimited)", body = ErrorBody),
@@ -457,13 +458,22 @@ pub async fn update(
     // Client-supplied chunks_packed (+ content_hash) are HONORED: the client did the
     // extract→chunk→embed locally, so the server carries them verbatim and only embeds
     // server-side as a fallback when they are absent. (Reverses PR#71's discard contract.)
-    let body = req.content.map(|content| BodyUpdate {
-        content,
-        content_hash: req.content_hash,
-        chunks_packed: req.chunks_packed,
-        sources: req.sources,
-        content_block: req.content_block,
-    });
+    // `check_update_request` refused a request that both replaces and appends.
+    let body = match (req.content, req.body_append) {
+        (Some(content), _) => Some(BodyUpdate {
+            content,
+            content_hash: req.content_hash,
+            chunks_packed: req.chunks_packed,
+            sources: req.sources,
+            content_block: req.content_block,
+            append: None,
+        }),
+        (None, Some(text)) => Some(BodyUpdate {
+            sources: req.sources,
+            ..BodyUpdate::appending(text, req.idempotency_key)
+        }),
+        (None, None) => None,
+    };
 
     // Identity (title) travels first-class on the cmd; managed_meta is Property-only and
     // passes through untouched. Slug is §7-dissolved and not a caller input — the backend

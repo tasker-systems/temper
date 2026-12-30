@@ -38,9 +38,31 @@ pub struct BodyUpdate {
     /// belong to the resource and be non-folded); also the escape hatch for a multi-block resource.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content_block: Option<uuid::Uuid>,
+    /// `Some` adds `content` at the end of the body the resource holds when the write lands,
+    /// instead of replacing it. Never set together with `content_block` or `chunks_packed`: the
+    /// server chunks the body an append leaves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub append: Option<BodyAppend>,
+}
+
+/// How a [`BodyUpdate`] that appends is made safe to send again.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BodyAppend {
+    /// The caller's key for this append. Sent again with the same request, it writes nothing; with
+    /// a different one, it is refused `409`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idempotency_key: Option<uuid::Uuid>,
 }
 
 impl BodyUpdate {
+    /// Text to add at the end of the body.
+    pub fn appending(text: impl Into<String>, idempotency_key: Option<uuid::Uuid>) -> Self {
+        Self {
+            append: Some(BodyAppend { idempotency_key }),
+            ..Self::new(text)
+        }
+    }
+
     pub fn new(content: impl Into<String>) -> Self {
         Self {
             content: content.into(),
@@ -48,6 +70,7 @@ impl BodyUpdate {
             chunks_packed: None,
             sources: Vec::new(),
             content_block: None,
+            append: None,
         }
     }
 }

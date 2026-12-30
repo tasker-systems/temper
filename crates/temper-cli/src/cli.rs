@@ -1093,6 +1093,19 @@ pub enum ResourceAction {
         /// untouched.
         #[arg(long)]
         body: Option<String>,
+        /// Add text at the end of the body without reading or resending the body:
+        /// `@<path>` reads a file, `-` reads stdin. The server adds it to the body as it
+        /// stands when the write lands, so two appends at once both land. A line break goes
+        /// in between when the body does not end in one; start the text with a blank line
+        /// to begin a new paragraph. Piped stdin is ignored unless this is `-`.
+        #[arg(long, value_name = "SOURCE", conflicts_with_all = ["body", "content_block"])]
+        body_append: Option<String>,
+        /// Make a retried --body-append safe: mint one UUID per append, before the first
+        /// attempt, and send it on every retry. The same command sent again with its key
+        /// writes nothing; a different one under a used key is refused. Omitted: a retry
+        /// after a lost answer may append twice.
+        #[arg(long, value_name = "UUID", requires = "body_append")]
+        idempotency_key: Option<uuid::Uuid>,
         /// Provenance sources this body was distilled from — comma-separated resource
         /// refs (UUID or decorated) or http(s) URLs. Each becomes a block-provenance
         /// record on the addressed block. Requires a body update.

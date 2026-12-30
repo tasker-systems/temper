@@ -1,0 +1,29 @@
+title    = "An update can add to the end of a resource's body without sending the body"
+pr       = "self"
+classes  = ["additive"]
+surfaces = ["http", "mcp", "cli-stdout", "clients", "schema", "erasure-policy"]
+status   = "signal-only"
+body = '''
+`PATCH /api/resources/{id}` takes `body_append`, the MCP tool `update_resource` takes the same field,
+and the CLI has `temper resource update --body-append`. The server adds the text to the body the
+resource holds when the write lands, so two appends at once both land. A line break goes in between
+when the body does not end in one. `sources` sent with it attribute only the sections holding the
+added text, and `expect.body` still guards it.
+
+`idempotency_key` (`--idempotency-key`) makes a retry safe: the same request sent again with its key
+writes nothing and answers the first write's `body_token`; a different request under a used key is
+refused with `409`, which this route did not answer before. A key is its caller's own, for one
+resource.
+
+Refused with `400`: a blank `body_append`; one beside `content`, `content_hash`, `chunks_packed` or
+`content_block`; an `idempotency_key` with no `body_append`. An append to a body whose upload has not
+finished is refused as any body write is.
+
+Skew: a server that predates this ignores both fields and answers `200` having appended nothing. The
+CLI tells that apart, because such an answer has no `body_token`, and fails. Other clients should
+check for the token.
+
+The migration adds one table, `kb_body_append_keys`: a resource id, a profile id, the key and two
+SHA-256 digests, and no text. The erasure policy declares it out, as it does the create path's keys.
+Unchanged: every update that sends neither field. Release relevance: signal-only.
+'''

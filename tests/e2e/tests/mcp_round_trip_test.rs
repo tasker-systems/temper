@@ -379,6 +379,7 @@ async fn mcp_update_resource_changes_content_and_reindexes(pool: sqlx::PgPool) {
             content_hash: Some(updated_hash.clone()),
             chunks_packed: Some(updated_packed),
             sources: Vec::new(),
+            append: None,
             content_block: None,
         }),
         managed_meta: None,

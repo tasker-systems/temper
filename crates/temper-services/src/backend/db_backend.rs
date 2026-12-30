@@ -12,6 +12,7 @@ use crate::authz::{
     authorize, citation_subject, require_machine_principal, AuditAuthority, AuditorJobAuthority,
     Principal,
 };
+use crate::backend::body_append::AppendKey;
 use crate::backend::precondition;
 use crate::backend::region_clocks;
 use crate::backend::write_floor;
@@ -72,7 +73,7 @@ use temper_substrate::writes;
 /// value past a storage limit (`54000`, `crate::error::exceeded_program_limit`) answers
 /// [`TemperError::BadRequest`] (`400`). Classified HERE, at the bridge every door uses, so no
 /// door's mapping can flatten either to a `500`.
-fn api_err<E: Into<anyhow::Error>>(e: E) -> TemperError {
+pub(super) fn api_err<E: Into<anyhow::Error>>(e: E) -> TemperError {
     let e = e.into();
     if write_floor::hit_lock_bound(&e) {
         return TemperError::ResourceBusy;
@@ -942,6 +943,61 @@ impl DbBackend {
             Ok(()) => Ok(tx),
             Err(refusal) => Err(write_floor::rollback_with(tx, refusal).await),
         }
+    }
+
+    /// Whether `key`'s append already landed on R, asked under R's writer lock and after GET's read
+    /// predicate: the token it answered then, or the refusal to roll back with.
+    async fn landed_append(
+        &self,
+        conn: &mut sqlx::PgConnection,
+        resource: ResourceId,
+        key: &AppendKey,
+    ) -> Result<Option<String>, TemperError> {
+        writes::lock_resource_for_write(&mut *conn, resource)
+            .await
+            .map_err(api_err)?;
+        readback::ensure_visible(&mut *conn, self.profile_id, resource)
+            .await
+            .map_err(map_readback_err)?;
+        key.landed(conn, resource, self.profile_id).await
+    }
+
+    /// The body an append adds to: R's readable body under R's writer lock. An ingest that has not
+    /// completed is refused before its partial body is read.
+    async fn body_to_append_to(
+        &self,
+        conn: &mut sqlx::PgConnection,
+        resource: ResourceId,
+    ) -> Result<String, TemperError> {
+        writes::lock_resource_for_write(&mut *conn, resource)
+            .await
+            .map_err(api_err)?;
+        readback::ensure_visible(&mut *conn, self.profile_id, resource)
+            .await
+            .map_err(map_readback_err)?;
+        writes::refuse_incomplete_ingest(&mut *conn, resource)
+            .await
+            .map_err(write_err)?;
+        Ok(readback::body_on(conn, resource)
+            .await
+            .map_err(map_readback_err)?
+            .content)
+    }
+
+    /// Answer an update that had already landed: roll back, write nothing, run nothing that follows
+    /// a write (clocks, reconcile, standing, embed), and answer the resource as it stands with the
+    /// token the caller is owed.
+    async fn answer_without_writing(
+        &self,
+        tx: sqlx::Transaction<'_, sqlx::Postgres>,
+        resource: uuid::Uuid,
+        token: String,
+    ) -> Result<CommandOutput<ResourceView>, TemperError> {
+        write_floor::rollback_with(tx, ()).await;
+        let mut view =
+            native_resource_view(&self.pool, self.profile_id, ResourceId::from(resource)).await?;
+        view.body_token = Some(token);
+        Ok(CommandOutput::new(view))
     }
 
     /// Judge an update's expectations on its own transaction, under R's writer lock: take the
@@ -3085,6 +3141,8 @@ impl DbBackend {
         )
         .map_err(TemperError::BadRequest)?;
         let conditional = cmd.expect.is_some() || body_condition.is_some();
+        let appends = cmd.body.as_ref().is_some_and(|b| b.append.is_some());
+        let append_key = AppendKey::of(&cmd)?;
         // F-2, re-home arm. The gate above authorizes the resource being MOVED; it says nothing about
         // where it is moved TO. A context-move destination arrives resolved through the surfaces'
         // READ-gated `resolve_context_ref`, so without this a caller who may modify R and may merely
@@ -3105,7 +3163,7 @@ impl DbBackend {
             .await
             .map_err(api_err)?;
 
-        let body = cmd.body.as_ref().map(|b| b.content.clone());
+        let mut body = cmd.body.as_ref().map(|b| b.content.clone());
         // Honor caller-supplied precomputed chunks on the revise too (client did extract→chunk→embed):
         // carry the vectors verbatim instead of re-embedding server-side. Absent ⇒ server chunks +
         // embeds `body` (fallback). Reverses PR#71's discard contract.
@@ -3263,9 +3321,22 @@ impl DbBackend {
                     || rehome_to.is_some()
                     || cmd.goal.is_some(),
             )?;
+        }
+        // An append asks for read standing too, guarded or not: it is composed from the body as it
+        // stands, and a caller told 404 after it landed would send it again.
+        if conditional || appends {
             readback::ensure_visible(&self.pool, self.profile_id, ResourceId::from(new_id))
                 .await
                 .map_err(map_readback_err)?;
+        }
+        // The body an append would leave now, so that it can be prepared before the transaction as
+        // any body is. The one it does leave is composed again under the lock, below.
+        if let (true, Some(text)) = (appends, body.as_mut()) {
+            let mut conn = self.pool.acquire().await.map_err(tx_err)?;
+            let now = readback::body_on(&mut conn, ResourceId::from(new_id))
+                .await
+                .map_err(map_readback_err)?;
+            *text = writes::append_to_body(&now.content, text).0;
         }
 
         // A retried body save that already landed may be answered `200` without writing, but only
@@ -3276,7 +3347,8 @@ impl DbBackend {
             .body
             .as_ref()
             .filter(|b| {
-                b.content_block.is_none()
+                b.append.is_none()
+                    && b.content_block.is_none()
                     && b.sources.is_empty()
                     && !b.content.is_empty()
                     && properties.is_empty()
@@ -3296,6 +3368,8 @@ impl DbBackend {
         let defer = incoming_chunks.is_none()
             && body.as_deref().is_some_and(|b| !b.is_empty())
             && crate::services::embed_service::async_embed_enabled();
+        // Declared before `params`, which borrows it.
+        let landing: (String, usize);
         let mut params = writes::UpdateParams {
             resource: ResourceId::from(new_id),
             body: body.as_deref(),
@@ -3336,6 +3410,21 @@ impl DbBackend {
                 return Err(write_floor::rollback_with(tx, refusal).await);
             }
         }
+        // A keyed append that already landed is answered before anything is judged: its own write
+        // moved the body, so a guard it was first sent with no longer holds.
+        if let Some(key) = &append_key {
+            match self
+                .landed_append(&mut tx, ResourceId::from(new_id), key)
+                .await
+            {
+                Ok(None) => {}
+                // The token is the first answer's, not the current body's: text added since is text
+                // this caller has not been told of, and a save guarded by this token must not
+                // replace it.
+                Ok(Some(token)) => return self.answer_without_writing(tx, new_id, token).await,
+                Err(refusal) => return Err(write_floor::rollback_with(tx, refusal).await),
+            }
+        }
         // The precondition, under R's writer lock (see `judge_precondition`). The body is already
         // prepared above, so a save refused here has still paid for its chunking and any inline
         // embed: the guard can be judged only under the lock, and the embed must not be.
@@ -3351,18 +3440,28 @@ impl DbBackend {
                 .await;
             match judged {
                 Ok(None) => {}
-                Ok(Some(token)) => {
-                    // A retried save that already landed: nothing is written, and nothing after
-                    // the write (clocks, reconcile, standing, embed) runs.
-                    write_floor::rollback_with(tx, ()).await;
-                    let mut view =
-                        native_resource_view(&self.pool, self.profile_id, ResourceId::from(new_id))
-                            .await?;
-                    view.body_token = Some(token);
-                    return Ok(CommandOutput::new(view));
-                }
+                // A retried save that already landed.
+                Ok(Some(token)) => return self.answer_without_writing(tx, new_id, token).await,
                 Err(refusal) => return Err(write_floor::rollback_with(tx, refusal).await),
             }
+        }
+        // An append lands on the body as it stands under the lock, not on the one read above. If
+        // another write came between, the chunks that differ have no vector yet: the backfill
+        // embeds them, because nothing is embedded while the lock is held.
+        let mut embed_later = defer;
+        let mut sources_from = 0;
+        if let (true, Some(added)) = (appends, cmd.body.as_ref()) {
+            let now = match self
+                .body_to_append_to(&mut tx, ResourceId::from(new_id))
+                .await
+            {
+                Ok(now) => now,
+                Err(refusal) => return Err(write_floor::rollback_with(tx, refusal).await),
+            };
+            landing = writes::append_to_body(&now, &added.content);
+            embed_later |= params.body != Some(landing.0.as_str());
+            params.body = Some(&landing.0);
+            sources_from = landing.1;
         }
         let wrote_body = params.body.is_some();
         // The home a move left, as the write reports it: read under the resource's row lock before
@@ -3370,11 +3469,16 @@ impl DbBackend {
         // still count the resource as a member, so it is settled after the commit as a deletion's
         // home is (below). None when the update moved nothing, or moved the resource to the home
         // it was already in.
-        let left_home =
-            writes::update_resource_in_tx_prepared(&mut tx, params, prepared, act_ctx.clone())
-                .await
-                .map_err(write_err)?
-                .left_home;
+        let left_home = writes::update_resource_in_tx_from(
+            &mut tx,
+            params,
+            prepared,
+            sources_from,
+            act_ctx.clone(),
+        )
+        .await
+        .map_err(write_err)?
+        .left_home;
 
         // Project the goal-edge patch (issue 019f3d55). `Set` folds any existing `advances`→goal
         // edge and asserts the new one (replace-in-place); `Clear` folds without re-asserting;
@@ -3434,9 +3538,17 @@ impl DbBackend {
         } else {
             None
         };
+        if let (Some(key), Some(token)) = (&append_key, &body_token) {
+            if let Err(e) = key
+                .record(&mut tx, ResourceId::from(new_id), self.profile_id, token)
+                .await
+            {
+                return Err(write_floor::rollback_with(tx, e).await);
+            }
+        }
         tx.commit().await.map_err(tx_err)?;
 
-        if defer {
+        if embed_later {
             // Enqueue the off-request backfill for the revised chunks. Resource-id single-flight means a
             // re-enqueue over an in-flight embed dedups; the reaper covers a lost one. A failed enqueue
             // never fails the revise (the body is FTS-searchable now).

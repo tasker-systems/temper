@@ -23,6 +23,18 @@ pub const SOURCES_WITHOUT_CONTENT: &str =
 pub const CONTENT_BLOCK_WITHOUT_CONTENT: &str =
     "content_block supplied without content — there is no body revise to address";
 
+/// An append adds to the end of the whole body, so it cannot also replace the body or name a block.
+pub const APPEND_WITH_CONTENT: &str =
+    "body_append adds to the end of the body; send it without content, content_hash, \
+     chunks_packed or content_block";
+
+/// An append must add something.
+pub const BLANK_APPEND: &str = "body_append is blank — there is nothing to append";
+
+/// Only an append takes a key on this route: every other update is already safe to repeat.
+pub const KEY_WITHOUT_APPEND: &str =
+    "idempotency_key supplied without body_append — on an update it keys an append only";
+
 /// A create has exactly one home.
 pub const TWO_HOMES: &str =
     "context_ref and home_cogmap_id are mutually exclusive; supply exactly one home";
@@ -43,13 +55,32 @@ pub fn check_ingest_payload(payload: &IngestPayload) -> Result<(), TemperError> 
 }
 
 /// Refuse a `ResourceUpdateRequest` (`PATCH /api/resources/{id}`) that carries body-addressing
-/// fields with no `content`: there is no body revise for them to ride on.
+/// fields with no `content`: there is no body revise for them to ride on. And one whose
+/// `body_append` is blank, or comes with a field that replaces the body or addresses a block.
 ///
 /// Only an absent `content` is refused. A present but empty `content` is a body write the backend
 /// judges itself, so it is not second-guessed here.
 pub fn check_update_request(req: &ResourceUpdateRequest) -> Result<(), TemperError> {
+    match &req.body_append {
+        Some(text) => {
+            if req.content.is_some()
+                || req.content_hash.is_some()
+                || req.chunks_packed.is_some()
+                || req.content_block.is_some()
+            {
+                return Err(TemperError::BadRequest(APPEND_WITH_CONTENT.to_owned()));
+            }
+            if text.trim().is_empty() {
+                return Err(TemperError::BadRequest(BLANK_APPEND.to_owned()));
+            }
+        }
+        None if req.idempotency_key.is_some() => {
+            return Err(TemperError::BadRequest(KEY_WITHOUT_APPEND.to_owned()));
+        }
+        None => {}
+    }
     if req.content.is_none() {
-        if !req.sources.is_empty() {
+        if !req.sources.is_empty() && req.body_append.is_none() {
             return Err(TemperError::BadRequest(SOURCES_WITHOUT_CONTENT.to_owned()));
         }
         if req.content_block.is_some() {
