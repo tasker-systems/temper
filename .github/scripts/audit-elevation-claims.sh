@@ -637,6 +637,12 @@ current_gates() {
 # each revocation and under `is_system_admin_locked` at each ledger write. `admin_slack.rs`'s
 # existing claim (`disconnect_remote`, over `require_system_admin` in `handlers/slack_disconnect.rs`)
 # holds too, so the file is now bound. No over-claim.
+# REVIEWED 2026-12-30 (share and binding records, review fixes, #1522) — `ledger_subject`
+# d8755a41368a -> fc7040eb1629: the object arm for `context_share_changed` and
+# `cogmap_team_binding_changed` moved into `administered_reach_type`, which asks the same two probes;
+# who may read what is unchanged. The bound claims in `handlers/admin_ledger.rs` and `openapi.rs` were
+# re-read and hold. One new claim (`admin_ledger_service.rs` 1 -> 2), `hide_personal_reach`'s doc:
+# only the system-admin arm reads the root or gating team, which is `MembershipAuthority`'s rule.
 read -r -d '' BASELINE <<'EOF' || true
 claim crates/temper-api/src/handlers/access.rs 44 is_system_admin
 claim crates/temper-api/src/handlers/admin_directory.rs 4 is_system_admin
@@ -690,7 +696,7 @@ claim crates/temper-mcp/src/tools/reblock.rs 3 -
 claim crates/temper-mcp/src/tools/teams.rs 7 -
 claim crates/temper-services/src/services/access_service.rs 11 is_system_admin
 claim crates/temper-services/src/services/admin_directory_service.rs 1 is_system_admin
-claim crates/temper-services/src/services/admin_ledger_service.rs 1 ledger_subject
+claim crates/temper-services/src/services/admin_ledger_service.rs 2 ledger_subject
 claim crates/temper-services/src/services/cogmap_service.rs 4 two_sided
 claim crates/temper-services/src/services/connection_service.rs 8 connection
 claim crates/temper-services/src/services/context_service.rs 19 context_admin,context_share_read
@@ -718,7 +724,7 @@ gate context_share_read b4c7e3789b00
 gate grant bccea040b6cf
 gate machine 7069748d6812
 gate read_gates 6a6ce4847fbc
-gate ledger_subject d8755a41368a
+gate ledger_subject fc7040eb1629
 gate subscription f45d76e9be69
 gate two_sided 92995b75cab8
 gate reconcile_regime 5339d74ce2eb
