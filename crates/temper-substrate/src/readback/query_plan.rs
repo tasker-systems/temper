@@ -33,6 +33,8 @@ use temper_core::types::query::{
 use temper_core::types::resource::SortOrder;
 use uuid::Uuid;
 
+use super::word_query::word_query;
+
 /// A compiled statement and its ordered binds. The SQL text is never concatenated with a caller
 /// value — every value is a positional bind.
 #[derive(Debug, Clone)]
@@ -660,7 +662,7 @@ fn emit_act_body(
                 )
             })?;
             let qi = binds.len() + 1;
-            binds.push(QueryBind::Text(q.to_string()));
+            binds.push(QueryBind::Text(word_query(q).into_owned()));
             let call = emit_ungated_core_call(&CoreCall::Find {
                 core: EMIT_FIND_EXACT,
                 doc_type: doc_type.clone(),
