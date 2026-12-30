@@ -1617,3 +1617,66 @@ async fn the_walk_clamps_its_own_depth_and_still_honours_a_smaller_request(pool:
          got: {shallow:?}"
     );
 }
+
+/// The walk looks each edge's two ends up in the visible set, by hash.
+///
+/// Postgres cannot know how many ids an array argument holds. Given a join to the array it plans for a
+/// few, and then compares every edge with every visible id. The plan read is the walk's own statement,
+/// taken from the function, so it cannot drift from it.
+///
+/// FAILS IF: either end is joined to `admitted` instead of looked up in it.
+#[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
+async fn the_walk_looks_its_ends_up_in_the_visible_set(pool: sqlx::PgPool) {
+    const WALK: &str = "__temper_ungated_follow_from_homed";
+    let body: String = sqlx::query_scalar("SELECT prosrc FROM pg_proc WHERE proname = $1")
+        .bind(WALK)
+        .fetch_one(&pool)
+        .await
+        .expect("one walk body");
+    let arguments: String = sqlx::query_scalar(
+        "SELECT string_agg(format('%s %s', a.name, format_type(a.type, NULL)), ', ' ORDER BY a.i) \
+           FROM pg_proc p, unnest(p.proargnames, p.proargtypes::oid[]) WITH ORDINALITY a(name, type, i) \
+          WHERE p.proname = $1 AND a.i <= p.pronargs",
+    )
+    .bind(WALK)
+    .fetch_one(&pool)
+    .await
+    .expect("the walk's arguments");
+
+    // The body with each argument as a prepared statement's parameter: how a SQL function plans it.
+    let mut statement = body;
+    let mut types = Vec::new();
+    for (i, argument) in arguments.split(", ").enumerate() {
+        let (name, ty) = argument.split_once(' ').expect("a name and a type");
+        assert!(
+            name.starts_with("p_"),
+            "an argument the body can be searched for: {name}"
+        );
+        statement = statement.replace(name, &format!("${}", i + 1));
+        types.push(ty.to_string());
+    }
+    let nulls = vec!["NULL"; types.len()].join(", ");
+    let mut conn = pool.acquire().await.unwrap();
+    for sql in [
+        "SET plan_cache_mode = force_generic_plan".to_string(),
+        format!("PREPARE walk({}) AS {statement}", types.join(", ")),
+    ] {
+        sqlx::raw_sql(&sql).execute(&mut *conn).await.unwrap();
+    }
+    let plan: Vec<String> = sqlx::query_scalar(&format!("EXPLAIN EXECUTE walk({nulls})"))
+        .fetch_all(&mut *conn)
+        .await
+        .unwrap();
+    let plan = plan.join("\n");
+    let lookup = plan
+        .lines()
+        .find(|line| {
+            line.contains("source_id") && line.contains("target_id") && line.contains("Filter")
+        })
+        .unwrap_or_else(|| panic!("no filter tests both ends:\n{plan}"));
+    assert_eq!(
+        lookup.matches("hashed SubPlan").count(),
+        2,
+        "each end is one hashed lookup:\n{plan}"
+    );
+}

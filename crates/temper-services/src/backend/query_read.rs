@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::backend::substrate_read::{embed_query_texts, QueryEmbedBatch};
+use crate::backend::substrate_read::{begin_planned_per_call, embed_query_texts, QueryEmbedBatch};
 use crate::error::{ApiError, ApiResult};
 use temper_core::types::artifact_ask::{AskSession, ShapeContext, ShapeSuccessor, ValidatedAsk};
 use temper_core::types::ids::{ProfileId, ResourceId, ShapeId};
@@ -449,7 +449,9 @@ async fn hydrate(
         return Ok(Hydrated::default());
     }
 
-    let views = readback::hit_identities(pool, principal, &ids)
+    // A survey can return thousands of resources where most acts return at most fifty.
+    let mut tx = begin_planned_per_call(pool).await?;
+    let views = readback::hit_identities(&mut *tx, principal, &ids)
         .await
         .map_err(|e| opaque(anyhow::anyhow!(e)))?;
 
@@ -461,7 +463,7 @@ async fn hydrate(
         .iter()
         .any(|r| r.with.contains(&ResourceSection::OpenMeta))
     {
-        readback::meta_batch(pool, principal, &ids)
+        readback::meta_batch(&mut *tx, principal, &ids)
             .await
             .map_err(|e| opaque(anyhow::anyhow!(e)))?
             .into_iter()
@@ -470,6 +472,7 @@ async fn hydrate(
     } else {
         HashMap::new()
     };
+    tx.commit().await?;
 
     Ok(Hydrated {
         views: views.into_iter().map(|v| (v.id.uuid(), v)).collect(),

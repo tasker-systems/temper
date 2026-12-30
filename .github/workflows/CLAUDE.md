@@ -5,7 +5,8 @@
 Jobs are split by **intention** (what they need from the environment), never by feature
 flag: **Unit** (no DB) · **Integration & E2E** (Postgres + LFS — the whole DB-backed
 workspace in ONE `--workspace` command) · **Substrate Artifacts** (a different feature
-set). Coverage is nightly (`coverage.yml`), out of the PR path, so an instrumented-build
+set) · **Reads on a Large Account** (Postgres 17, production's version; every other job runs
+18). Coverage is nightly (`coverage.yml`), out of the PR path, so an instrumented-build
 OOM can never block a merge.
 
 There is **no "the job with ONNX"** any more — that was a historical constraint and it is

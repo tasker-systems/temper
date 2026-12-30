@@ -779,6 +779,12 @@ sql_relations_current() {
 #   byte-identical signature. The review is the SQL_BASELINE entry of the same date.
 # Reviewed 2026-12-29, migration 20261229000070: it REDEFINES `__temper_ungated_find_exact` at a
 #   byte-identical signature. The review is the SQL_BASELINE entry of the same date.
+# Reviewed 2026-12-29, migration 20261230000030: it REDEFINES `__temper_ungated_follow_from_homed` at a
+#   byte-identical signature. The verdict is unchanged: `p_visible_ids` is still the only source of
+#   `admitted`, and an edge still needs both ends in it. The two joins to `admitted` become
+#   `(end IN (SELECT id FROM admitted)) IS TRUE`, which keeps the same rows: a NULL is not TRUE, as it
+#   matched no join. The home test and every narrowing are untouched. No emitter or Rust call shape
+#   changed.
 read -r -d '' SQL_FILES_BASELINE <<'EOF' || true
 20260808000030_composable_find_family.sql
 20260810000010_anchor_readability_both_kinds.sql
@@ -809,6 +815,7 @@ read -r -d '' SQL_FILES_BASELINE <<'EOF' || true
 20261229000040_exact_search_matches_any_word.sql
 20261229000060_search_arms_rank_as_before.sql
 20261229000070_exact_search_checks_the_context_once.sql
+20261230000030_follow_from_looks_up_each_end_in_the_visible_set.sql
 EOF
 
 # ── THE RELATION WATCH — derived from what the cores READ, not what names them ──

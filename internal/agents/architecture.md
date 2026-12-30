@@ -32,7 +32,10 @@ the facts below are the ones a reader would otherwise get wrong.
   not declared additive. *(gated: the deploy build itself)* See `DEPLOYING.md`.
 - **`api/internal.rs` is a separate function only for its longer `maxDuration`** (the embed crons).
   `create_app` mounts the same routes, so single-process deploys serve everything.
-- **Postgres is 18 locally and in CI, 17 on Neon.** Migrations must be version-portable.
+- **Postgres is 18 locally and in CI, 17 on Neon.** Migrations must be version-portable, and so must
+  plans: 17 plans the statements inside a SQL function without seeing the arguments. One CI job runs
+  17 and asks every read on a large account; see "Reads on a large account" in
+  [build-and-test.md](build-and-test.md). *(gated: `test-rust.yml#large-account-reads`)*
 
 ## Telemetry
 
