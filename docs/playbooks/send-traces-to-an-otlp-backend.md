@@ -30,7 +30,7 @@ Temper-specific variable, and no vendor name, appears in the code.
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Where spans go — **the base**, to which the SDK appends `/v1/traces`. Use this one. Must be `https`: plaintext `http` is accepted only for `localhost`, `127.0.0.0/8` and `[::1]`, because the headers below carry your vendor credential. Any other `http` endpoint, or one that does not parse, turns export off with a warning naming the variable; the process keeps serving. |
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | The trace endpoint **verbatim** — nothing is appended. Copying a vendor's base URL into this variable POSTs to `/` and 404s. Avoid unless you need the verbatim form. |
 | `OTEL_EXPORTER_OTLP_HEADERS` | `key=value,key=value`. **This is where vendor auth lives** — which is what makes the setup vendor-agnostic. |
-| `OTEL_SERVICE_NAME` | Which deployable this is — for the **Node** hops. Rust functions name themselves in code (`temper-api` / `temper-mcp` / `temper-internal`), which the SDK ranks above this variable. On a project that also runs Node lambdas, set this to name the Node half. On a Rust-only project, leave it unset. |
+| `OTEL_SERVICE_NAME` | Which deployable this is — for the **Node** hops. Rust functions name themselves in code (`temper-api` / `temper-mcp` / `temper-internal`), which the SDK ranks above this variable. It replaces the name each Node hop gives itself (`temper-sign-in` for the sign-in routes, `temper-ui` for the web UI). Leave it unset unless you want another name. |
 | `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | Sampling. |
 | `OTEL_SDK_DISABLED` | Turn the exporter off without a deploy. Only the literal value `true` (case-insensitive) disables export; `1` and `yes` deliberately do not. |
 
@@ -43,7 +43,6 @@ Compression is supported via `OTEL_EXPORTER_OTLP_COMPRESSION=gzip`.
 ```bash
 OTEL_EXPORTER_OTLP_ENDPOINT="https://otlp-gateway-<region>.grafana.net/otlp"
 OTEL_EXPORTER_OTLP_HEADERS="Authorization=Basic <base64 of instanceID:token>"
-OTEL_SERVICE_NAME="temper-ui"   # names the Node half; Rust functions self-name in code
 ```
 
 **Honeycomb**
@@ -51,7 +50,6 @@ OTEL_SERVICE_NAME="temper-ui"   # names the Node half; Rust functions self-name 
 ```bash
 OTEL_EXPORTER_OTLP_ENDPOINT="https://api.honeycomb.io"
 OTEL_EXPORTER_OTLP_HEADERS="x-honeycomb-team=<ingest key>"
-OTEL_SERVICE_NAME="temper-ui"   # names the Node half; Rust functions self-name in code
 ```
 
 ## Set the variables on Vercel
@@ -63,16 +61,19 @@ share them.
 ```bash
 vercel env add OTEL_EXPORTER_OTLP_ENDPOINT production
 vercel env add OTEL_EXPORTER_OTLP_HEADERS production   # secret — the ingest key lives here
-vercel env add OTEL_SERVICE_NAME production            # names the Node half only
 ```
 
 Redeploy after adding the variables.
 
 > **`service.name` for the Rust functions is set in code, not by `OTEL_SERVICE_NAME`.** A
-> project that runs both Rust functions and Node lambdas cannot name both halves distinctly
+> project that runs both Rust functions and Node functions cannot name both halves distinctly
 > from one env var. Each Rust binary claims its own name in code, and the OTel SDK ranks that
-> code-set value above `OTEL_SERVICE_NAME`. Set `OTEL_SERVICE_NAME` to whatever the **Node**
-> half should be called; it does not touch the Rust spans.
+> code-set value above `OTEL_SERVICE_NAME`.
+>
+> **The Node functions name themselves too, and there `OTEL_SERVICE_NAME` wins.** The API
+> project's Node functions are the sign-in routes, which call themselves `temper-sign-in`. If
+> `OTEL_SERVICE_NAME` is set on that project to a name meant for something else, such as
+> `temper-ui`, remove it, or the sign-in spans arrive under that name.
 
 ### Tracing the CLI
 
@@ -109,7 +110,8 @@ temper resource list
 ### Check the backend
 
 Open your vendor's trace explorer and filter by `service.name` — `temper-api`, `temper-mcp`, or
-`temper-internal` for the Rust surfaces. A root span should appear within seconds.
+`temper-internal` for the Rust surfaces, `temper-sign-in` for the sign-in routes. A root span
+should appear within seconds.
 
 If nothing arrives:
 
@@ -131,6 +133,53 @@ If nothing arrives:
   500 ms. [Telemetry](../concepts/telemetry.md) describes both paths.
 - **Remember `RUST_LOG=off` is not a kill switch.** It silences logs but still exports spans.
   If you intended to stop export, use `OTEL_SDK_DISABLED=true` or unset the endpoint.
+
+### Watch sign-ins
+
+Every request to a sign-in route is one server span with an `outcome`. The routes are
+`/.well-known/oauth-authorization-server`, `/oauth/authorize`, `/oauth/clients`, `/oauth/jwks`,
+`/oauth/logout`, `/oauth/token`, `/oauth/saml/*`, `/oauth/oidc/*` and `/api/auth/*`.
+
+| `outcome` | Meaning | Span status |
+|---|---|---|
+| `ok` | The route did its part. | unset |
+| `refused` | The request, the person or the provider's answer was turned down: an expired code, an unregistered client, a sign-in cancelled at the provider. | unset |
+| `failed` | Temper or something it depends on could not do its part: the database, the identity provider, this deployment's configuration. | error |
+
+Anything but `ok` also carries an `error_code` from a fixed list. Read `outcome`, not the HTTP
+status: a failed sign-in is often answered with a redirect that carries the error back to the app.
+
+**Are sign-ins failing?** Alert on this TraceQL metrics query. Anyone can call these routes, and an
+odd request can cause a failure of its own, so alert on a rate that lasts several minutes, not on one:
+
+```
+{ kind = server && span.outcome = "failed" } | rate() by (span.http.route, span.error_code)
+```
+
+**Is everyone being turned down?** Some faults look from here like answers that are not acceptable:
+`refused`, not `failed`. A SAML identity provider that has changed its signing certificate is one. So
+alert as well when `assertion_rejected`, `provider_answer_rejected`, `invalid_client` or
+`unverified_provider_failure` keeps arriving while no sign-in completes. The first two queries below
+show both sides.
+
+```
+# Sign-ins completed
+{ span.http.route = "/oauth/token" && span.grant_type = "authorization_code" && span.outcome = "ok" } | rate()
+
+# Refusals, by reason
+{ kind = server && span.outcome = "refused" } | rate() by (span.http.route, span.error_code)
+
+# Failed calls to the database, the identity provider and temper-api. Some do not fail the request:
+# profile and group updates at sign-in, and ending the provider's session at sign-out, are best effort
+{ kind = client && resource.service.name = "temper-sign-in" && status = error } | rate() by (name, span.error_code)
+```
+
+One unsuccessful sign-in can count on two routes: `/oauth/oidc/callback` sends the error to the CLI
+through `/api/auth/cli-callback`, which counts it as `refused`. A relay cannot tell who wrote the
+error it passes on, so a provider failure it is told of is `unverified_provider_failure`.
+
+These queries see a request that reached a function. A function that never starts makes no span, so
+pair the alert with an outside check of `/.well-known/oauth-authorization-server`.
 
 ### Confirm export is off when unset
 

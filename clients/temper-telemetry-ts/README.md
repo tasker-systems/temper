@@ -1,7 +1,7 @@
 # temper-telemetry-ts
 
 Shared OpenTelemetry span-export bootstrap + W3C trace-context helpers for Temper's
-Node hops (temper-ui, and the eve agents). The TypeScript analog of the Rust
+Node hops (temper-ui, the sign-in routes in `packages/temper-cloud`, and the eve agents). The TypeScript analog of the Rust
 `temper-telemetry` crate: consumers resolve OTLP config and W3C context one same way.
 
 Published to npm as `@tasker-systems/temper-telemetry-ts`. Consumers inside this repository use

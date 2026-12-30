@@ -1,0 +1,28 @@
+title    = "The sign-in routes export traces: one server span per request, with its outcome and a fixed error code"
+pr       = "self"
+classes  = ["additive"]
+surfaces = ["internal"]
+status   = "signal-only"
+body = '''
+What changed: the Node functions behind `/.well-known/oauth-authorization-server`, `/oauth/authorize`,
+`/oauth/clients`, `/oauth/jwks`, `/oauth/logout`, `/oauth/token`, `/oauth/saml/*`, `/oauth/oidc/*` and
+`/api/auth/*` send OpenTelemetry spans to the backend the deployment's `OTEL_EXPORTER_OTLP_*` variables
+already name. Each request is one server span with its method, route, status, duration, `outcome`
+(`ok`, `refused`, `failed`) and, unless it is `ok`, an `error_code` from a fixed list. Database
+statements, calls to the identity provider and calls to temper-api are child spans. Calls to
+temper-api now carry a `traceparent` header; calls to the identity provider do not.
+
+No code, token, state, cookie, assertion, address, name, email or error text is recorded: a span
+carries only listed attributes whose values pass a check.
+
+No route answers differently. The spans are sent after the response, within 5 s, and a backend that
+is slow or down changes no answer.
+
+Who observes: operators with an OTLP endpoint configured on the API project, who get a new
+`service.name`, `temper-sign-in`, and its span volume. If `OTEL_SERVICE_NAME` is set on that project
+it names these spans instead; remove it unless that is the name you want. With no endpoint, or with
+`OTEL_SDK_DISABLED=true`, nothing is exported. "Watch sign-ins" in
+`docs/playbooks/send-traces-to-an-otlp-backend.md` has the query to alert on.
+
+Release relevance: signal-only.
+'''
