@@ -1,0 +1,29 @@
+title    = "Connections, analytics, follow-from and the context cursor work out what the caller may see once per read"
+pr       = "self"
+classes  = ["additive"]
+surfaces = ["schema"]
+status   = "signal-only"
+body = '''
+Four migrations change how reads test access, and no answer. Every field, row, order, count and page
+stays as it was for every caller.
+
+- 20261230000010 adds `edges_visible_among(reader, edge ids)`, the one definition of which edges a
+  reader may see, and the two sets it reads. `edges_visible_to` answers through it.
+- 20261230000020 replaces the body of `anchor_staleness`.
+- 20261230000030 replaces the body of the follow-from walk, `__temper_ungated_follow_from_homed`.
+- 20261230000040 replaces the bodies of `context_changes_after` and `context_cursor`.
+
+Who observes it, as time only, over HTTP, MCP, the CLI and the SDKs:
+- Callers of `GET /api/resources/{id}/connections`, `/edges`, relationship facets, blob relations and
+  the graph reads.
+- Callers of a context's or cognitive map's analytics.
+- Callers of the `follow-from` act in `POST /api/query`.
+- Callers of `GET /api/events/{context}/cursor` and `/changes`, which `temper pull` reads.
+The gain grows with how much the caller can see. On a small account the times are about the same.
+
+An operator applying the migrations sees nothing: they replace functions, take no table lock and read
+no table. A binary from before them keeps working, because every signature is unchanged. This release's
+binary needs 20261230000010, which the deploy applies first.
+
+User-visible: no. Release relevance: additive.
+'''
