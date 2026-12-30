@@ -31,7 +31,7 @@ class ActName(BaseModel):
     """
 
     # data type: str
-    anyof_schema_1_validator: Optional[StrictStr] = Field(default=None, description="*I know some of the words it uses.*")
+    anyof_schema_1_validator: Optional[StrictStr] = Field(default=None, description="*I can quote the exact words.*")
     # data type: str
     anyof_schema_2_validator: Optional[StrictStr] = Field(default=None, description="*A concept, no exact words; search everything I can see.*")
     # data type: str

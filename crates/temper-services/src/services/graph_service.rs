@@ -6,6 +6,7 @@
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::backend::substrate_read::begin_planned_per_call;
 use crate::error::{ApiError, ApiResult};
 use temper_core::types::graph::{EdgeKind, Polarity};
 use temper_core::types::graph_atlas::{
@@ -109,6 +110,10 @@ pub async fn cogmap_neighborhood_slice(
 
     let depth = req.depth.min(MAX_DEPTH) as i32;
 
+    // Maps differ in size by thousands of times, so a plan made for no map in particular joins a large
+    // one row by row.
+    let mut tx = begin_planned_per_call(pool).await?;
+
     // Walk: returns the edges of the induced subgraph. EdgeKind/Polarity decode
     // natively via their `sqlx::Type` derive, so req.edge_kinds binds directly as an
     // `edge_kind[]` array param — no `::text` cast round-trip.
@@ -123,7 +128,7 @@ pub async fn cogmap_neighborhood_slice(
         depth,
         &req.edge_kinds as &[EdgeKind],
     )
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await?;
 
     let edges: Vec<AtlasEdge> = walked
@@ -161,7 +166,7 @@ pub async fn cogmap_neighborhood_slice(
         cogmap_id,
         &node_ids,
     )
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await?
     .into_iter()
     .map(|n| AtlasNode {
@@ -186,6 +191,7 @@ pub async fn cogmap_neighborhood_slice(
         updated: None,
     })
     .collect();
+    tx.commit().await?;
 
     Ok(AtlasSubgraph { nodes, edges })
 }
@@ -491,9 +497,9 @@ pub async fn atlas_home(pool: &PgPool, profile_id: ProfileId) -> ApiResult<Atlas
     // From `\sf graph_home_contexts`: `id`/`name`/`slug` are NOT NULL on `kb_contexts`, reached
     // through `JOIN kb_contexts c ON c.id = cand.context_id`. `owner_ref` is a TOTAL `CASE` —
     // every arm is a literal, a `IS NOT NULL`-guarded concat, or `COALESCE(…, 'shared')` — so
-    // it cannot be NULL. `resource_count` is `(SELECT count(*) …)::int`, a scalar aggregate
-    // subquery that always returns a row. `last_active_at` is `(SELECT max(rr.updated) …)`,
-    // which IS NULL for a context with no visible active resource — it stays optional.
+    // it cannot be NULL. `resource_count` is `COALESCE(seen.resource_count, 0)`.
+    // `last_active_at` comes from the same LEFT JOIN and IS NULL for a context with no visible
+    // active resource — it stays optional.
     let build: Vec<HomeContext> = sqlx::query!(
         r#"SELECT context_id AS "context_id!", name AS "name!", slug AS "slug!",
                   owner_ref AS "owner_ref!", resource_count AS "resource_count!",

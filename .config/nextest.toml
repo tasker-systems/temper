@@ -139,3 +139,13 @@ embed-heavy-segmented = { max-threads = 1 }
 [[profile.default.overrides]]
 filter = 'binary(=byte_exact_roundtrip_test) | binary(=cli_verbatim_readback_e2e) | binary(=streaming_ingest_test)'
 test-group = 'embed-heavy-segmented'
+
+# `large_account_reads_test` generates a 50,000-resource account and asks every read on it: about 2.5 min
+# on a 12-core Mac, more on a CI runner. When a few reads are slow it waits out the limit on each, up
+# to three times, so that the failure names them; the default bound would kill it before it had. It prints
+# each slow read as it finishes, so a run that is killed has still said which. It asks a slow read again
+# itself, so the CI profile's retry of the whole test would only double the wait.
+[[profile.default.overrides]]
+filter = 'binary(=large_account_reads_test)'
+retries = 0
+slow-timeout = { period = "60s", terminate-after = 18 }

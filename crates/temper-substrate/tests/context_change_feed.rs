@@ -2254,3 +2254,66 @@ async fn the_staleness_clock_answers_a_deletion_and_a_move_alike(pool: PgPool) {
     }
     assert_eq!(answers, vec![true, true], "the two exits answer alike");
 }
+
+/// The clock asks what the reader may read once per call, however many edges the context homes.
+///
+/// It counts calls of `endpoint_readable_by_profile`, the check of one edge end: the clock reads the
+/// reader's whole set instead, so there are none.
+///
+/// The generic plan is forced because PostgreSQL 17 always uses one for a SQL function's statement.
+///
+/// FAILS IF: `anchor_staleness` checks each edge's ends with a function call: the five edges make ten.
+#[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
+async fn the_anchor_clock_asks_what_is_visible_once(pool: PgPool) {
+    const PER_END: &str =
+        "SELECT coalesce(sum(calls), 0)::bigint FROM pg_stat_xact_user_functions \
+                            WHERE funcname::text = 'endpoint_readable_by_profile'";
+    let (owner, emitter, _) = setup(&pool).await;
+    let ctx = ContextId::from(
+        common::insert_context(&pool, "kb_profiles", owner.uuid(), "clock", "clock")
+            .await
+            .unwrap(),
+    );
+    let elsewhere = ContextId::from(
+        common::insert_context(&pool, "kb_profiles", owner.uuid(), "elsewhere", "elsewhere")
+            .await
+            .unwrap(),
+    );
+    // Ends homed elsewhere, so that being homed here cannot settle the test first.
+    let hub = create(&pool, owner, emitter, elsewhere, "hub", "hub", &[]).await;
+    for i in 0..5 {
+        let title = format!("leaf-{i}");
+        let leaf = create(&pool, owner, emitter, elsewhere, &title, "leaf", &[]).await;
+        edge(&pool, emitter, ctx, hub, leaf).await;
+    }
+
+    let mut tx = pool.begin().await.unwrap();
+    for setting in [
+        "SET LOCAL track_functions = 'all'",
+        "SET LOCAL plan_cache_mode = force_generic_plan",
+    ] {
+        sqlx::query(setting).execute(&mut *tx).await.unwrap();
+    }
+    // The counter can carry an earlier transaction's calls on a reused connection.
+    let before: i64 = sqlx::query_scalar(PER_END)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    let touch: Option<chrono::DateTime<chrono::Utc>> = sqlx::query_scalar(
+        "SELECT latest_touch FROM anchor_staleness('kb_contexts', $1, 'profile', $2)",
+    )
+    .bind(ctx.uuid())
+    .bind(owner.uuid())
+    .fetch_one(&mut *tx)
+    .await
+    .expect("the owner reads the context's clock");
+    let after: i64 = sqlx::query_scalar(PER_END)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert!(
+        touch.is_some(),
+        "the edges are readable, so they move the clock"
+    );
+    assert_eq!(after - before, 0, "no check per edge end");
+}

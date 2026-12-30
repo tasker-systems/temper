@@ -31,9 +31,9 @@ class ScoreKind(BaseModel):
     """
 
     # data type: str
-    anyof_schema_1_validator: Optional[StrictStr] = Field(default=None, description="Each word's `ts_rank`, weighted by how few of the resources the stage matched carry it, in `[0,1)`. Comparable only within one answer. `find-exact`.")
+    anyof_schema_1_validator: Optional[StrictStr] = Field(default=None, description="`ts_rank` flag 33 — `rank/(rank+1)` plus log-length division — in `[0,1)`. `find-exact`.")
     # data type: str
-    anyof_schema_2_validator: Optional[StrictStr] = Field(default=None, description="The nearest chunk's pgvector cosine distance rescaled as `1 - d/2`, less what the best of the resource's many chunks gains by chance, in `[0,1]`. Both `find-about-*` acts.")
+    anyof_schema_2_validator: Optional[StrictStr] = Field(default=None, description="pgvector cosine distance rescaled as `1 - d/2`, in `[0,1]`. Both `find-about-*` acts.")
     # data type: str
     anyof_schema_3_validator: Optional[StrictStr] = Field(default=None, description="Product of edge weights along the best path. UNBOUNDED. `follow-from`.")
     # data type: str

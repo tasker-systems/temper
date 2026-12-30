@@ -60,6 +60,10 @@ test-db = ["temper-services/test-db"]
 # temper-substrate → temper-ingest(embed), so no dep/feature plumbing is needed
 # here — this only flags which tests require the model to be present.
 test-embed = []
+# Gates `large_account_reads_test`, which generates a 50,000-resource account and refuses to run on
+# anything but Postgres 17. OFF by default so the `--workspace` jobs, which run on 18, compile it to
+# empty; enabled only in the "Reads on a Large Account" CI job (test-rust.yml).
+large-account = ["test-db"]
 
 [dev-dependencies]
 # The tests' JWKS harness builds `JwksKeyStore::with_static_key`, which is cfg-gated to

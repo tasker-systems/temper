@@ -60,12 +60,13 @@
 
 pub mod query_exec;
 pub mod query_plan;
+pub mod word_query;
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::{Map, Value};
-use sqlx::{PgPool, Row};
+use sqlx::{PgExecutor, PgPool, Row};
 use temper_core::types::data_artifact::ArtifactCursor;
 use temper_core::types::home::HomeAnchor;
 use temper_core::types::resource_view::ByteBlock;
@@ -392,7 +393,7 @@ pub async fn meta(
 /// and the newest-wins rule are subtle enough that a second copy would drift, and a drift here means
 /// two doors disagreeing about what a resource's open tier IS.
 pub async fn meta_batch(
-    pool: &PgPool,
+    executor: impl PgExecutor<'_>,
     principal: ProfileId,
     ids: &[ResourceId],
 ) -> std::result::Result<std::collections::HashMap<ResourceId, ReconstructedMeta>, ReadbackError> {
@@ -416,7 +417,7 @@ pub async fn meta_batch(
         principal.uuid(),
         &raw,
     )
-    .fetch_all(pool)
+    .fetch_all(executor)
     .await?;
 
     let mut grouped: Vec<(ResourceId, Vec<(String, Value)>)> = Vec::new();
@@ -1365,9 +1366,9 @@ pub async fn find_edge(
 /// search read floor. Reads the stored `kb_resource_search_index` tsvector and returns the matching
 /// resource **ids** ranked by `ts_rank DESC`.
 ///
-/// The query is parsed with `websearch_to_tsquery` (issue #356), so `"quoted phrases"`, `OR`, and
-/// `-negation` are expressible. Every plain word must match here; the exact arm of `/api/search`
-/// needs only one of them. Plain unquoted input parses identically to `plainto_tsquery`, so this is fully
+/// The query is parsed with `websearch_to_tsquery` (issue #356) — mirroring the `search_exact` SQL
+/// function, which the exact arm of `/api/search` runs — so `"quoted phrases"`, `OR`, and `-negation` are
+/// expressible. Plain unquoted input parses identically to `plainto_tsquery`, so this is fully
 /// backward-compatible (the `fts_search_parity_with_inline_recipe` test keeps a `plainto_tsquery`
 /// oracle precisely to pin that equivalence).
 ///
@@ -2126,16 +2127,15 @@ pub(crate) async fn neighbors(
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct ExactHit {
     pub resource_id: ResourceId,
-    /// Each word's length-normalized `ts_rank`, weighted by how few of the matched resources carry
-    /// the word and rescaled as `s/(s+1)`, so it lies in `[0,1)`. Comparable only within one answer.
+    /// `ts_rank` with flag 33 — 32's `rank/(rank+1)` normalization plus flag 1's log-length
+    /// division — so it lies in `[0,1)`.
     pub fts_norm: f32,
 }
 
 /// One hit from the **wide** arm (`search_wide`).
 ///
-/// `vec_norm` rescales the nearest chunk's pgvector cosine DISTANCE (which spans `[0,2]`) as
-/// `1 - d/2` and takes off what the best of many chunks gains by chance (`shrunk_best_of_n`), landing
-/// in `[0,1]`. Note that `wayfind_region_scores.query_cos` rescales the SAME operator as `1 - d`,
+/// `vec_norm` rescales the pgvector cosine DISTANCE (which spans `[0,2]`) as `1 - d/2`, landing in
+/// `[0,1]`. Note that `wayfind_region_scores.query_cos` rescales the SAME operator as `1 - d`,
 /// spanning `[-1,1]` — the two are not one quantity and neither column name says so.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct WideHit {
@@ -2194,6 +2194,7 @@ pub async fn search_exact(
     query: Option<&str>,
     arm: ArmQuery<'_>,
 ) -> Result<Vec<ExactHit>> {
+    let query = query.map(word_query::word_query);
     // Calls `query_find_exact`, NOT the `search_exact` of the same name as this function. Both are
     // gated and there is one body beneath them — `search_exact` (7 args) is literally
     // `query_find_exact` with `p_bound_ids => NULL` (`20260808000030`), so this is not a change of
@@ -2212,7 +2213,7 @@ pub async fn search_exact(
         r#"SELECT resource_id AS "resource_id!", fts_norm AS "fts_norm!"
              FROM query_find_exact($1, $2, $3, $4, $5, $6, $7, $8)"#,
         arm.principal.uuid(),
-        query,
+        query.as_deref(),
         arm.bound_ids,
         arm.anchor.map(|a| a.table()),
         arm.anchor.map(|a| a.uuid()),
@@ -2247,7 +2248,7 @@ pub const WIDE_DRAW_K: i32 = 400;
 /// than `wide_exhaustive_ceiling()` chunks and more resources than the page reaches; every other call
 /// scores all it may return and ignores it.
 /// [`ArmQuery::limit`] is a different unit — it bounds the answer in RESOURCES, after aggregation, on
-/// every path. Collapsing the two would change what the length correction is computed over.
+/// every path. Collapsing the two would change what the shrinkage factor is computed over.
 pub async fn search_wide(
     pool: &PgPool,
     embedding: Option<&[f32]>,
@@ -2336,12 +2337,16 @@ pub async fn search_wide(
 /// *do* hold is the half that can be held: that the admitted row set is unchanged
 /// (`the_redundant_gate_predicate_does_not_change_who_can_see_what`). The performance half rests
 /// on the comment in the SQL and on this note.
+///
+/// **Reading a long list, pass a connection whose statements are planned for each call's own ids.**
+/// Postgres may settle on one plan for every call of a prepared statement, and the one it settles on
+/// after a few short lists joins row by row.
 pub async fn hit_identities(
-    pool: &PgPool,
+    executor: impl PgExecutor<'_>,
     principal: ProfileId,
     ids: &[ResourceId],
 ) -> Result<Vec<ResourceView>> {
-    hit_identities_with(pool, principal, ids, false).await
+    hit_identities_with(executor, principal, ids, false).await
 }
 
 /// One resource as [`hit_identities`] reads it, plus [`ResourceView::reach`]: how the principal
@@ -2367,7 +2372,7 @@ pub async fn show_identity(
 /// the SQL as a `CASE` guard, which Postgres evaluates in order, so a batch read never calls the
 /// reach function at all.
 async fn hit_identities_with(
-    pool: &PgPool,
+    executor: impl PgExecutor<'_>,
     principal: ProfileId,
     ids: &[ResourceId],
     with_reach: bool,
@@ -2451,7 +2456,7 @@ async fn hit_identities_with(
         &managed_keys,
         with_reach,
     )
-    .fetch_all(pool)
+    .fetch_all(executor)
     .await?;
 
     rows.into_iter()
@@ -3775,7 +3780,7 @@ pub struct BlobRelationRow {
 /// read surface that answers "what relates to this blob" (D3). The gate is
 /// `blob_readable_by_profile` (existence first, its own query: a non-owner gets `None`,
 /// which the surface renders 404 — the S3 lesson that a filter that empties a set is not a
-/// gate), then `edges_visible_to` narrows the edges: an edge is listed only where BOTH the
+/// gate), then `edges_visible_among` narrows the edges: an edge is listed only where BOTH the
 /// edge's home and the blob endpoint are readable, the same terms every edge listing reads
 /// under. Walks never come here — an edge listing may render a blob endpoint; a walk never
 /// materializes one (the deliberate D3 exclusion, restated in the 20260903000030
@@ -3815,7 +3820,12 @@ pub async fn blob_relations(
                   e.weight         AS "weight!",
                   e.created        AS "created!"
              FROM kb_edges e
-             JOIN edges_visible_to($1) v ON v.edge_id = e.id
+             JOIN edges_visible_among($1, ARRAY(
+                    SELECT t.id FROM kb_edges t
+                     WHERE NOT t.is_folded
+                       AND ((t.source_table = 'kb_blobs' AND t.source_id = $2)
+                         OR (t.target_table = 'kb_blobs' AND t.target_id = $2)))) v
+               ON v.edge_id = e.id
              LEFT JOIN kb_resources r
                ON (CASE WHEN e.source_id = $2 THEN e.target_table ELSE e.source_table END)
                    = 'kb_resources'

@@ -10,7 +10,7 @@ Search the knowledge base
 Usage: temper search [OPTIONS] <QUERY>
 
 Arguments:
-  <QUERY>  Search query text. Word matching uses its first 64 distinct words, those inside quoted phrases included; the phrases and `-word` hold at any length
+  <QUERY>  Search query text
 
 Options:
       --context <CONTEXT>    Filter by context ref (UUID or @owner/slug, e.g. @me/temper or +team/general)

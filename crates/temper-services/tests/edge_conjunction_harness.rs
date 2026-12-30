@@ -19,14 +19,15 @@
 //! from [`CLASSIFIED`], or classified but gone. Each overload, keyed `name/arity`, is in exactly
 //! one class:
 //!
-//! - [`Class::Definition`]: `edges_visible_to` itself, the one set-based definition.
-//! - [`Class::Delegates`]: every `edges_visible_to(..)` call in the body passes one of the
-//!   function's own `p_*` parameters (never NULL, never a literal), and the body's direct
+//! - [`Class::Definition`]: `_edges_visible`, the one set-based definition. `edges_visible_among` asks it
+//!   about named edges and `edges_visible_to` about every edge. Neither reads an edge itself.
+//! - [`Class::Delegates`]: every `edges_visible_to(..)` or `edges_visible_among(..)` call in the
+//!   body names as its reader one of the function's own `p_*` parameters (never NULL, never a literal), and the body's direct
 //!   `kb_edges` references are pinned to a count. A second direct read changes the count and
 //!   fails the scan until it is reviewed.
 //!   What the text check cannot see: a function whose body ALSO admits edges through some other
 //!   principal arm (a new `p_principal_kind` branch over `kb_edges`, conditioned on anything but
-//!   `edges_visible_to`) still passes it, because the pinned count only moves if that arm adds a
+//!   those two) still passes it, because the pinned count only moves if that arm adds a
 //!   direct `kb_edges` reference. Such arms are guarded by their probes alone:
 //!   `cogmap_regulation_admits_only_visible_edges` and `standing_scores_only_edges_the_reader_sees`
 //!   exercise every principal kind each function accepts.
@@ -67,9 +68,9 @@ use uuid::Uuid;
 /// What a function overload that reads `kb_edges` is, with respect to the conjunction.
 #[derive(Debug, Clone, Copy)]
 enum Class {
-    /// `edges_visible_to`: the definition everything else must agree with.
+    /// `_edges_visible`: the definition everything else must agree with.
     Definition,
-    /// Calls `edges_visible_to` with its own principal parameter; its direct `kb_edges`
+    /// Calls `edges_visible_to` or `edges_visible_among` with its own principal parameter; its direct `kb_edges`
     /// references, comments stripped, number exactly this many.
     Delegates { kb_edges_refs: usize },
     /// Caller-facing, spells the conjunction itself; names the probe test that proves it.
@@ -86,7 +87,7 @@ const THIS_FILE: &str = include_str!("edge_conjunction_harness.rs");
 
 /// Every `public` function overload whose body names `kb_edges`, keyed `name/arity`, classified.
 const CLASSIFIED: &[(&str, Class)] = &[
-    ("edges_visible_to/1", Class::Definition),
+    ("_edges_visible/3", Class::Definition),
     // ── Delegates ─────────────────────────────────────────────────────────────────────────────
     (
         "_resource_contradiction_balance/3",
@@ -382,10 +383,20 @@ struct Overload {
     params: Vec<String>,
 }
 
-/// The arguments of every `edges_visible_to(..)` call in `body`.
-fn edges_visible_to_args(body: &str) -> Vec<String> {
+/// The two names a caller asks the edge conjunction by.
+const EDGE_VISIBILITY: [&str; 2] = ["edges_visible_to", "edges_visible_among"];
+
+/// The principal passed in every `edges_visible_to(..)` and `edges_visible_among(..)` call in `body`.
+fn edge_visibility_principals(body: &str) -> Vec<String> {
+    EDGE_VISIBILITY
+        .iter()
+        .flat_map(|name| first_args(body, name))
+        .collect()
+}
+
+/// The first argument of every `needle(..)` call in `body`.
+fn first_args(body: &str, needle: &str) -> Vec<String> {
     let mut out = Vec::new();
-    let needle = "edges_visible_to";
     let mut from = 0;
     while let Some(i) = body[from..].find(needle) {
         let start = from + i;
@@ -396,8 +407,8 @@ fn edges_visible_to_args(body: &str) -> Vec<String> {
         };
         let trimmed = after.trim_start();
         if prev_ok && trimmed.starts_with('(') {
-            if let Some(close) = trimmed.find(')') {
-                out.push(trimmed[1..close].trim().to_string());
+            if let Some(end) = trimmed.find([',', ')']) {
+                out.push(trimmed[1..end].trim().to_string());
             }
         }
         from = start + needle.len();
@@ -448,11 +459,26 @@ async fn every_public_function_that_reads_kb_edges_is_classified(pool: PgPool) -
         .collect();
 
     assert!(
-        scanned.contains_key("edges_visible_to/1") && scanned.len() > 10,
+        scanned.contains_key("_edges_visible/3") && scanned.len() > 10,
         "the scan returned {} overload(s) — the vocabulary no longer matches, so this gate is \
          vacuous",
         scanned.len()
     );
+
+    // Both names a caller uses answer through the definition, for the principal they were given.
+    for (name, signature) in EDGE_VISIBILITY.iter().zip(["(uuid)", "(uuid, uuid[])"]) {
+        let body: String = sqlx::query_scalar(
+            "SELECT prosrc FROM pg_proc WHERE oid = ('public.' || $1)::regprocedure",
+        )
+        .bind(format!("{name}{signature}"))
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(
+            first_args(&body, "_edges_visible"),
+            ["p_profile"],
+            "{name} must answer through _edges_visible for its own principal"
+        );
+    }
 
     let classified: BTreeMap<&str, Class> = CLASSIFIED.iter().copied().collect();
     assert_eq!(
@@ -470,7 +496,7 @@ async fn every_public_function_that_reads_kb_edges_is_classified(pool: PgPool) -
         "{} overload(s) read kb_edges and are not classified: {unclassified:?}\n\n\
          Every function that returns, traverses, counts or scores edges for a caller must admit an \
          edge only if it is live, its home is readable and both endpoints are readable. Call \
-         edges_visible_to with your own principal (DELEGATES), or add a probe here (PROBED or \
+         edges_visible_to or edges_visible_among with your own principal (DELEGATES), or add a probe here (PROBED or \
          HISTORY), or say why it is not a caller's read (NOT_CALLER_FACING).",
         unclassified.len()
     );
@@ -486,17 +512,18 @@ async fn every_public_function_that_reads_kb_edges_is_classified(pool: PgPool) -
 
     for (key, class) in CLASSIFIED {
         let o = &scanned[*key];
-        let args = edges_visible_to_args(&o.body);
+        let args = edge_visibility_principals(&o.body);
         match class {
             Class::Delegates { kb_edges_refs: n } => {
                 assert!(
                     !args.is_empty(),
-                    "{key} is classified DELEGATES but its body does not call edges_visible_to"
+                    "{key} is classified DELEGATES but its body does not call edges_visible_to \
+                     or edges_visible_among"
                 );
                 for arg in &args {
                     assert!(
                         o.params.iter().any(|p| p == arg),
-                        "{key} calls edges_visible_to({arg}): DELEGATES must pass its own \
+                        "{key} asks which edges {arg} may see: DELEGATES must pass its own \
                          principal parameter, one of {:?}",
                         o.params
                     );
@@ -511,7 +538,7 @@ async fn every_public_function_that_reads_kb_edges_is_classified(pool: PgPool) -
             Class::Probed(probe) | Class::History(probe) => {
                 assert!(
                     args.is_empty(),
-                    "{key} now calls edges_visible_to: reclassify it as DELEGATES"
+                    "{key} now delegates edge visibility: reclassify it as DELEGATES"
                 );
                 assert!(
                     THIS_FILE.contains(&format!("async fn {probe}(")),
@@ -521,7 +548,7 @@ async fn every_public_function_that_reads_kb_edges_is_classified(pool: PgPool) -
             Class::NotCallerFacing(reason) => {
                 assert!(
                     args.is_empty(),
-                    "{key} now calls edges_visible_to: reclassify it as DELEGATES"
+                    "{key} now delegates edge visibility: reclassify it as DELEGATES"
                 );
                 assert!(
                     !reason.trim().is_empty(),
@@ -1478,7 +1505,8 @@ async fn standing_scores_only_edges_the_reader_sees(pool: PgPool) {
 /// conjunction inline says where.
 #[derive(Debug, Clone, Copy)]
 enum RustClass {
-    /// The enclosing fn reaches edges through `edges_visible_to` (verified in its text).
+    /// The enclosing fn reaches edges through `edges_visible_to` or `edges_visible_among` (verified
+    /// in its text).
     Delegates,
     /// The query spells the conjunction (home readable, both endpoints readable) inline.
     InlineConjunction(&'static str),
@@ -1490,13 +1518,13 @@ const RUST_CLASSIFIED: &[(&str, &str, usize, RustClass)] = &[
     (
         "crates/temper-services/src/services/edge_service.rs",
         "list_resource_edges",
-        1,
+        2,
         RustClass::Delegates,
     ),
     (
         "crates/temper-services/src/services/edge_service.rs",
         "list_resource_connections",
-        2,
+        4,
         RustClass::Delegates,
     ),
     (
@@ -1508,7 +1536,7 @@ const RUST_CLASSIFIED: &[(&str, &str, usize, RustClass)] = &[
     (
         "crates/temper-substrate/src/readback/mod.rs",
         "blob_relations",
-        1,
+        2,
         RustClass::Delegates,
     ),
     (
@@ -1795,7 +1823,8 @@ fn strip_comments_nests_and_never_joins() {
 }
 
 /// Every Rust-side table reference to `kb_edges` is classified, counted per fn, and nothing
-/// classified is stale. A DELEGATES fn must really reach `edges_visible_to`.
+/// classified is stale. A DELEGATES fn must really reach `edges_visible_to`
+/// or `edges_visible_among`.
 #[test]
 fn every_rust_side_kb_edges_read_is_classified() {
     let found = rust_side_reads();
@@ -1832,10 +1861,14 @@ fn every_rust_side_kb_edges_read_is_classified() {
             "{key:?} now reads kb_edges {seen} time(s), not {count}: classify the new read"
         );
         match class {
-            RustClass::Delegates => assert!(
-                strip_comments(body).contains("edges_visible_to"),
-                "{key:?} is classified Delegates but never reaches edges_visible_to"
-            ),
+            RustClass::Delegates => {
+                let sql = strip_comments(body);
+                assert!(
+                    EDGE_VISIBILITY.iter().any(|name| sql.contains(name)),
+                    "{key:?} is classified Delegates but never reaches edges_visible_to or \
+                     edges_visible_among"
+                )
+            }
             RustClass::InlineConjunction(r) | RustClass::NotCallerFacing(r) => {
                 assert!(!r.trim().is_empty(), "{key:?}: give the reason")
             }

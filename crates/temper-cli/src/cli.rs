@@ -461,8 +461,7 @@ pub enum Commands {
 
     /// Search the knowledge base
     Search {
-        /// Search query text. Word matching uses its first 64 distinct words, those inside quoted
-        /// phrases included; the phrases and `-word` hold at any length
+        /// Search query text
         query: String,
         /// Filter by context ref (UUID or @owner/slug, e.g. @me/temper or +team/general)
         #[arg(long)]

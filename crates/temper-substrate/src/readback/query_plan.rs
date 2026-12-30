@@ -33,6 +33,8 @@ use temper_core::types::query::{
 use temper_core::types::resource::SortOrder;
 use uuid::Uuid;
 
+use super::word_query::word_query;
+
 /// A compiled statement and its ordered binds. The SQL text is never concatenated with a caller
 /// value — every value is a positional bind.
 #[derive(Debug, Clone)]
@@ -660,7 +662,7 @@ fn emit_act_body(
                 )
             })?;
             let qi = binds.len() + 1;
-            binds.push(QueryBind::Text(q.to_string()));
+            binds.push(QueryBind::Text(word_query(q).into_owned()));
             let call = emit_ungated_core_call(&CoreCall::Find {
                 core: EMIT_FIND_EXACT,
                 doc_type: doc_type.clone(),
@@ -1895,10 +1897,16 @@ fn fragment_for(act: &temper_core::types::query::ActName) -> Option<&'static str
 
 /// A set combinator over its inputs — **membership only, and the quantity must not enter it.**
 ///
-/// `UNION`, `INTERSECT` and `EXCEPT` compare WHOLE ROWS, and one resource carries a different score in
-/// each stage that found it. Two acts score on different scales, and two `find-exact` stages differ
-/// too: a word's weight counts what each stage matched, so a bound or another query moves it. With the
-/// quantity projected, an intersection would come back empty and a union would count a resource twice.
+/// `[fixed — 2026-08-09]` This selected `id, kind, quantity`, and `UNION`/`INTERSECT` compare WHOLE
+/// ROWS. A resource found by two different acts carries two different scores — `fts_norm` from the
+/// exact arm, `vec_norm` from the wide one — so it was two distinct rows: `intersect` across two
+/// acts was ALWAYS empty, and `union` counted the same resource twice. Measured: a two-resource
+/// corpus where stage `a` matched one and stage `b` matched both gave `a ∩ b` = 0 rows, reported as
+/// `disposition: empty, extent: complete`, when the true answer was one resource.
+///
+/// It survived because one `Intention` is threaded to every stage, so two `find-exact` stages score
+/// identically and a same-act combinator appears to work — and because no test below temper-core
+/// has ever constructed a `StageNode::Combine` at all.
 ///
 /// Projecting to `(id, kind)` is also what the stage contract already required: a quantity never
 /// crosses a stage boundary, and a set operation is the clearest case of that rule. It stays

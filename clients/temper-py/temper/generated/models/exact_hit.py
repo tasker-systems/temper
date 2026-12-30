@@ -26,9 +26,9 @@ from pydantic_core import to_jsonable_python
 
 class ExactHit(BaseModel):
     """
-    One hit from the **exact** arm. It carries nothing under a leading minus, and every quoted phrase. When no phrase is quoted it carries at least one plain word, if the query has any. With `OR`, that holds for at least one side.  Ordered by `fts_norm` and carrying no other quantity. A second number here would be something to rank it against, which is the category error this whole shape exists to make unrepresentable.
+    One hit from the **exact** arm: you could quote the words.  Ordered by `fts_norm` and carrying no other quantity. A second number here would be something to rank it against, which is the category error this whole shape exists to make unrepresentable.
     """ # noqa: E501
-    fts_norm: Union[StrictFloat, StrictInt] = Field(description="How well the resource matches the words, in `[0,1)`: each word's `ts_rank`, weighted by how few of the resources this search matched carry that word. Comparable only within one answer, because the weights change with the caller, the scope and the other words asked for.")
+    fts_norm: Union[StrictFloat, StrictInt] = Field(description="`ts_rank` flag 33 — `rank/(rank+1)` normalization plus log-length division — in `[0,1)`.")
     resource: ResourceView = Field(description="The resource this hit names — the same shape `list`, `show`, `create`, `update` and `annotate` all answer in.")
     __properties: ClassVar[List[str]] = ["fts_norm", "resource"]
 

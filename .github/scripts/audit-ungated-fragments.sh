@@ -359,11 +359,31 @@ PREFIX='__temper_ungated_'
 #   EMITTER: unchanged.
 #   RESIDUE: unchanged and accepted.
 #
-#   THE SCORE NOW COUNTS RESOURCES, and that is the thing to check: both counts, how many are eligible
-#   and how many of the matched ones carry the word, are taken over the set already narrowed to the
-#   verdict. A
-#   later edit that counted over the instance would let a score tell a caller how common a word is in
-#   content they cannot see. `word_rarity_never_counts_what_the_caller_cannot_see` fails on it.
+# REVIEWED 2026-12-29 (migration 20261229000060: both arms rank as they did before 20261229000040 and
+# 20261229000050). The SQL-file set grows by one; the function-NAME set and the Rust half do not move.
+#   VERDICT: `__temper_ungated_find_exact` has the body of 20260810000010 again, byte for byte:
+#     `p_visible_ids` is the only resource gate, joined through `unnest`, and the anchor guard keeps
+#     COALESCE(..., false). No score counts other resources.
+#   EMITTER: unchanged.
+#   RESIDUE: unchanged and accepted.
+#
+# REVIEWED 2026-12-29 (migration 20261229000070: the exact arm checks its anchor once per search). The
+# SQL-file set grows by one; the function-NAME set and the Rust half do not move.
+#   VERDICT: unchanged. `p_visible_ids` is still the only resource gate. The anchor guard is the same
+#     call with the same COALESCE(..., false), read through a subquery that names no column, so a NULL
+#     reader, a NULL or unknown anchor kind, or an unreadable anchor still admits nothing. A NULL
+#     anchor id is still unscoped, over `p_visible_ids` alone.
+#   EMITTER: unchanged.
+#   RESIDUE: unchanged and accepted.
+#
+# REVIEWED 2026-12-29 (migration 20261230000100: the exact arm parses the question once per search and
+# scores a resource that holds its words in many places from those it holds most). The SQL-file set grows by
+# one; the function-NAME set and the Rust half do not move.
+#   VERDICT: unchanged. `p_visible_ids` is still the only resource gate and the anchor guard is not
+#     touched. The match reads the question as asked. A score is computed from the question and the
+#     resource's own vector, and reads no other resource.
+#   EMITTER: unchanged in shape. The text it binds as `p_query` has passed through `word_query`.
+#   RESIDUE: unchanged and accepted.
 read -r -d '' SQL_BASELINE <<'EOF' || true
 __temper_ungated_artifact_ask_counts
 __temper_ungated_artifact_ask_population
@@ -764,6 +784,18 @@ sql_relations_current() {
 #   byte-identical signature. The review is the SQL_BASELINE entry of the same date.
 # Reviewed 2026-12-29, migration 20261229000040: it REDEFINES `__temper_ungated_find_exact` at a
 #   byte-identical signature. The review is the SQL_BASELINE entry of the same date.
+# Reviewed 2026-12-29, migration 20261229000060: it REDEFINES `__temper_ungated_find_exact` at a
+#   byte-identical signature. The review is the SQL_BASELINE entry of the same date.
+# Reviewed 2026-12-29, migration 20261229000070: it REDEFINES `__temper_ungated_find_exact` at a
+#   byte-identical signature. The review is the SQL_BASELINE entry of the same date.
+# Reviewed 2026-12-29, migration 20261230000030: it REDEFINES `__temper_ungated_follow_from_homed` at a
+#   byte-identical signature. The verdict is unchanged: `p_visible_ids` is still the only source of
+#   `admitted`, and an edge still needs both ends in it. The two joins to `admitted` become
+#   `(end IN (SELECT id FROM admitted)) IS TRUE`, which keeps the same rows: a NULL is not TRUE, as it
+#   matched no join. The home test and every narrowing are untouched. No emitter or Rust call shape
+#   changed.
+# Reviewed 2026-12-29, migration 20261230000100: it REDEFINES `__temper_ungated_find_exact` at a
+#   byte-identical signature. The review is the SQL_BASELINE entry of the same date.
 read -r -d '' SQL_FILES_BASELINE <<'EOF' || true
 20260808000030_composable_find_family.sql
 20260810000010_anchor_readability_both_kinds.sql
@@ -792,6 +824,10 @@ read -r -d '' SQL_FILES_BASELINE <<'EOF' || true
 20261228000010_wide_search_answers_a_page_past_the_end_at_once.sql
 20261228000020_wide_search_skips_a_draw_that_cannot_fill_the_page.sql
 20261229000040_exact_search_matches_any_word.sql
+20261229000060_search_arms_rank_as_before.sql
+20261229000070_exact_search_checks_the_context_once.sql
+20261230000030_follow_from_looks_up_each_end_in_the_visible_set.sql
+20261230000100_exact_search_parses_the_question_once.sql
 EOF
 
 # ── THE RELATION WATCH — derived from what the cores READ, not what names them ──

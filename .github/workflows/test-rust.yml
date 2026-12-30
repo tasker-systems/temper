@@ -17,10 +17,14 @@ name: Rust Tests
 #                so those `--workspace` runs compile it to EMPTY (not filtered out — rule 2 intact),
 #                enabled only here. The intention is COST-isolation; the feature is the mechanism,
 #                exactly as `artifact-tests` is for Artifacts.
+#   Large Account  needs Postgres 17, the version production runs; every other job runs 18. One test
+#                generates a 50,000-resource account and asks every read on it under a time limit.
+#                Gated behind the `large-account` feature, because it fails on any other major.
 #
 # ── Two rules that keep this honest ────────────────────────────────────────────────────────────────
 #
-# 1. **EVERY test job enables `test-embed`.** ONNX is installed in all of them (see the `install-onnx`
+# 1. **EVERY job that selects tests by `--workspace` enables `test-embed`.** (The others each run one
+#    crate or one test, under a feature of their own.) ONNX is installed in all of them (see the `install-onnx`
 #    action), so "the job that has ONNX" stopped being a meaningful category some time ago — it was a
 #    historical constraint and it is gone. Confining `test-embed` to a single job is exactly what let
 #    `streaming_ingest_test` rot: its tests were COMPILED OUT of the integration job (test-db only) and
@@ -414,6 +418,85 @@ jobs:
         uses: ./.github/actions/collect-junit
         with:
           name: seal-proof
+
+  large-account-reads:
+    name: Reads on a Large Account (Postgres 17)
+    runs-on: ubuntu-latest
+    # Longer than the test's own limit in `.config/nextest.toml` plus the build, so that a run with many
+    # slow reads ends with its report.
+    timeout-minutes: 35
+    # Its own job because it needs a different SERVER. Postgres 17 plans the statements inside a SQL
+    # function without seeing the arguments and 18 may look at them, so a read can be quick on 18 and
+    # take minutes in production. What the test covers, and what makes it fail, is in the header of
+    # `crates/temper-api/tests/large_account_reads_test.rs`.
+
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.2-pg17-trixie
+        env:
+          POSTGRES_DB: temper_development
+          POSTGRES_USER: temper
+          POSTGRES_PASSWORD: temper
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5437:5432
+        options: >-
+          --health-cmd "pg_isready -U temper -d temper_development"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 5
+
+    env:
+      DATABASE_URL: postgresql://temper:temper@localhost:5437/temper_development
+      # The macros resolve against the committed cache, so this server needs no migrated database of
+      # its own: the test's own database is the only one.
+      SQLX_OFFLINE: "true"
+      # More than the test's defaults of 2 s and 4 s, which suit a fast machine. In five runs here the
+      # slowest read took 2.5 to 3.5 s. The log lists the slowest reads, to set these from.
+      LARGE_ACCOUNT_STATEMENT_SECONDS: "5"
+      LARGE_ACCOUNT_READ_SECONDS: "10"
+      LARGE_ACCOUNT_REPORT: ${{ github.workspace }}/large-account-reads.md
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        # No `lfs`: the test sends its own vectors and never embeds.
+
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-prefix: large-account-v1
+          tools: nextest
+
+      - uses: ./.github/actions/install-onnx
+
+      - uses: ./.github/actions/tune-test-postgres
+        with:
+          container: ${{ job.services.postgres.id }}
+
+      # Every `#[sqlx::test]` database is a copy of template1.
+      - name: Give the test-database template a uuidv7()
+        run: psql "postgresql://temper:temper@localhost:5437/template1" -v ON_ERROR_STOP=1 -f crates/temper-api/tests/fixtures/pg17_uuidv7.sql
+
+      - name: Ask every read on a large account
+        run: cargo nextest run -p temper-api --features large-account --test large_account_reads_test --profile ci --locked --no-fail-fast
+
+      # Written on a pass too: it shows which reads are nearing the limit, and which are not asked. The
+      # log gets the limits and the ten slowest, and the summary all of them.
+      - name: Show how long each read took
+        if: ${{ !cancelled() }}
+        run: |
+          if [ -f "$LARGE_ACCOUNT_REPORT" ]; then
+            awk '/^\| (door|parameters|query|function) / && ++reads > 10 { exit } { print }' "$LARGE_ACCOUNT_REPORT"
+            cat "$LARGE_ACCOUNT_REPORT" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::the large-account check wrote no report"
+          fi
+
+      - name: Collect JUnit
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/collect-junit
+        with:
+          name: large-account-reads
 
   package-temperkb-mcp:
     name: Package temperkb-mcp (publish dry run)

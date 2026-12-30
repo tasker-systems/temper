@@ -37,7 +37,7 @@ class SearchParams(BaseModel):
     embedding: Optional[Annotated[List[Union[StrictFloat, StrictInt]], Field(max_length=768)]] = Field(default=None, description="Pre-computed 768-dim embedding vector. At most 768 components.")
     limit: Optional[StrictInt] = Field(default=None, description="Maximum results (default 10, max 50).")
     offset: Optional[StrictInt] = Field(default=None, description="Offset for pagination.")
-    query: Optional[Annotated[str, Field(strict=True, max_length=4096)]] = Field(default=None, description="Plain-text query for full-text search. At most 4096 bytes. The exact arm finds and ranks by the first 64 distinct words, in the order given and counting those inside quoted phrases; the phrases themselves, a leading minus and `OR` hold at any length.")
+    query: Optional[Annotated[str, Field(strict=True, max_length=4096)]] = Field(default=None, description="Plain-text query for full-text search. At most 4096 bytes.")
     search_config: Optional[Annotated[str, Field(strict=True, max_length=256)]] = Field(default=None, description="Postgres text-search configuration (default \"english\").  NOTE: reserved/inert — FTS is hardcoded `'english'` in the `search_exact` SQL function (Beat 1 kept multilingual storage-only); this param does not affect results yet.")
     __properties: ClassVar[List[str]] = ["bound_ids", "cogmap_id", "cogmap_ids", "context_ref", "doc_type", "embedding", "limit", "offset", "query", "search_config"]
 
