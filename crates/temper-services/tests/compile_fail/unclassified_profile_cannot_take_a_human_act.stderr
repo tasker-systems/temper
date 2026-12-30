@@ -9,7 +9,7 @@ error[E0308]: mismatched types
    = note: expected reference `&HumanPrincipal`
               found reference `&AuthenticatedProfile`
 note: function defined here
- --> src/services/context_service.rs
-  |
-  | pub async fn share(
-  |              ^^^^^
+  --> src/services/context_service.rs
+   |
+   | pub async fn share(
+   |              ^^^^^
