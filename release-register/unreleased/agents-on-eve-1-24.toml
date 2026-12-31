@@ -14,6 +14,9 @@ asked.
 A turn of either agent now ends after 200 steps, failed with `TURN_STEP_LIMIT`; there was no limit
 before. For the steward that bounds one scheduled run.
 
+`OTEL_SDK_DISABLED` now works on both agents. Before, any value at all stopped the agent from starting.
+Now `true` starts it with trace export and Vercel Agent Runs both off, and any other value leaves both on.
+
 Unchanged: who the agent answers, the account-link and mint calls, and that answers are private to
 the asker. No request or answer shape moves.
 

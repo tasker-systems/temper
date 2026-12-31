@@ -1,5 +1,6 @@
+import { disableInstrumentation } from "eve/instrumentation";
 import { otelIntegration } from "eve/instrumentation/otel";
-import { otlpSpanProcessors } from "@tasker-systems/temper-telemetry-ts";
+import { isSdkDisabled, otlpSpanProcessors } from "@tasker-systems/temper-telemetry-ts";
 
 /**
  * OTLP span export to Grafana via the SAME `OTEL_EXPORTER_OTLP_*` env the Rust side uses, through
@@ -14,7 +15,9 @@ import { otlpSpanProcessors } from "@tasker-systems/temper-telemetry-ts";
  * stays visible. Read straight from the env rather than through `requireEnv` because a missing
  * value must degrade telemetry, never fail startup; the connections already require it.
  */
-export default otelIntegration({
-  spanProcessors: otlpSpanProcessors({ mcpEndpoint: process.env.TEMPER_MCP_URL }),
-  runtimeContext: () => ({}), // stops eve building its own exporter from OTEL_* when our list is empty
-});
+export default isSdkDisabled()
+  ? disableInstrumentation()
+  : otelIntegration({
+      spanProcessors: otlpSpanProcessors({ mcpEndpoint: process.env.TEMPER_MCP_URL }),
+      runtimeContext: () => ({}), // stops eve building its own exporter from OTEL_* when our list is empty
+    });

@@ -1,5 +1,6 @@
+import { disableInstrumentation } from "eve/instrumentation";
 import { otelIntegration } from "eve/instrumentation/otel";
-import { otlpSpanProcessors } from "@tasker-systems/temper-telemetry-ts";
+import { isSdkDisabled, otlpSpanProcessors } from "@tasker-systems/temper-telemetry-ts";
 
 /**
  * OTLP span export to Grafana via the shared `temper-telemetry-ts` and the standard
@@ -12,7 +13,9 @@ import { otlpSpanProcessors } from "@tasker-systems/temper-telemetry-ts";
  * response shape and the endpoint, never on which agent made the call, so it covers every MCP
  * client we run. See `mcp-negotiation.ts`.
  */
-export default otelIntegration({
-  spanProcessors: otlpSpanProcessors({ mcpEndpoint: process.env.TEMPER_MCP_URL }),
-  runtimeContext: () => ({}), // stops eve building its own exporter from OTEL_* when our list is empty
-});
+export default isSdkDisabled()
+  ? disableInstrumentation()
+  : otelIntegration({
+      spanProcessors: otlpSpanProcessors({ mcpEndpoint: process.env.TEMPER_MCP_URL }),
+      runtimeContext: () => ({}), // stops eve building its own exporter from OTEL_* when our list is empty
+    });

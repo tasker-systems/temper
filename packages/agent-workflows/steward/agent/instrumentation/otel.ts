@@ -1,10 +1,16 @@
+import { disableInstrumentation } from "eve/instrumentation";
 import { otel } from "eve/instrumentation/otel";
 import {
   httpInstrumentations,
+  isSdkDisabled,
   NEVER_RECORD_MODEL_IO,
   shouldExportSpans,
   telemetrySampler,
 } from "@tasker-systems/temper-telemetry-ts";
+
+// `false`, `1` and the like leave export on under our rule, but would still stop eve's tracer from
+// registering. This runs before eve registers it.
+if (!isSdkDisabled()) delete process.env.OTEL_SDK_DISABLED;
 
 /**
  * Process-wide OpenTelemetry settings for the steward (and its declared auditor subagent).
@@ -38,9 +44,17 @@ import {
  *
  * **`sampler` — always-on**, deliberately ignoring an inbound `sampled` flag, as `initTelemetry` did
  * (see `telemetrySampler`). It never thins: eve's default would otherwise follow a remote parent.
+ *
+ * **`OTEL_SDK_DISABLED`** — eve's bundled `@vercel/otel` registers no tracer when this holds ANY
+ * non-blank value, and eve then refuses to start. So `true` turns off every OpenTelemetry provider:
+ * this file, `./otlp.ts` and `./agent-runs.ts`.
+ * `eve dev` still needs it unset: there eve adds a local trace writer that no file here can turn off
+ * without turning it on in production.
  */
-export default otel({
-  tracePolicy: () => ({ emit: true, ...NEVER_RECORD_MODEL_IO }),
-  sampler: telemetrySampler(),
-  instrumentations: shouldExportSpans() ? await httpInstrumentations() : [],
-});
+export default isSdkDisabled()
+  ? disableInstrumentation()
+  : otel({
+      tracePolicy: () => ({ emit: true, ...NEVER_RECORD_MODEL_IO }),
+      sampler: telemetrySampler(),
+      instrumentations: shouldExportSpans() ? await httpInstrumentations() : [],
+    });

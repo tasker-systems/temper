@@ -14,6 +14,7 @@ import otelSettings from "../agent/instrumentation/otel.js";
  * `recordInputs`/`recordOutputs` on the instrumentation definition were removed — so the
  * assertions read the decision the policy returns, for every audience it can be asked about.
  */
+if (!("options" in otelSettings)) throw new Error("otel.ts is disabled: is OTEL_SDK_DISABLED set?");
 const policy = otelSettings.options.tracePolicy;
 const CONTEXTS = (["public", "private", "unknown"] as const).flatMap((audience) =>
 	(["development", "preview", "production"] as const).map(
