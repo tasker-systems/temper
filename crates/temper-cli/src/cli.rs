@@ -1109,7 +1109,7 @@ pub enum ResourceAction {
         /// attempt, and send it on every retry. The same command sent again with its key
         /// writes nothing; a different one under a used key is refused. Omitted: a retry
         /// after a lost answer may append twice. Keys are never removed while the resource
-        /// exists; after its block history is scrubbed, any repeat is refused.
+        /// exists; after its block history or a field of it is scrubbed, any repeat is refused.
         #[arg(long, value_name = "UUID", requires = "body_append")]
         idempotency_key: Option<uuid::Uuid>,
         /// Provenance sources this body was distilled from — comma-separated resource

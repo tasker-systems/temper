@@ -11055,10 +11055,10 @@ export interface components {
              *     send it on every retry. The same request sent again with its key writes nothing and answers
              *     the resource as it stands, with the first write's `body_token`; a different request under a
              *     used key is refused with 409. A key is yours alone, belongs to the one resource, and is never
-             *     removed while the resource exists. Once the resource's block history is scrubbed, any repeat
-             *     is refused with 409, because what the key added is no longer known. What the update expects (`expect`,
-             *     `If-Match`) is not compared, and is not judged on a repeat. Refused with 400 without
-             *     `body_append`.
+             *     removed while the resource exists. Once the resource's block history or a field of it is
+             *     scrubbed, any repeat is refused with 409, because what the key was sent with is no longer
+             *     known. What the update expects (`expect`, `If-Match`) is not compared, and is not judged on a
+             *     repeat. Refused with 400 without `body_append`.
              */
             idempotency_key?: string | null;
             managed_meta?: components["schemas"]["ManagedMeta"] | null;
@@ -21660,7 +21660,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description The `idempotency_key` was already used on this resource for a different request, or before its block history was scrubbed; or `body_append` was sent for a body still uploading, or one saved before its exact text was kept. Nothing was written */
+            /** @description The `idempotency_key` was already used on this resource for a different request, or before its block history or a field of it was scrubbed; or `body_append` was sent for a body still uploading, or one saved before its exact text was kept. Nothing was written */
             409: {
                 headers: {
                     [name: string]: unknown;

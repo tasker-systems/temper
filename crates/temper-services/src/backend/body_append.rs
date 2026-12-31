@@ -21,7 +21,7 @@ pub const KEY_REUSED: &str =
     "idempotency_key was already used on this resource for a different update; nothing was \
      written. Mint a new key for a new append";
 
-/// A key that landed on a resource whose block history was scrubbed since. What it was sent with is
+/// A key that landed on a resource whose block history, or a field of it, was scrubbed since. What it was sent with is
 /// no longer known, so a repeat cannot be told from a different request: it is refused, never sent on
 /// to append again.
 pub const KEY_CLEARED: &str =

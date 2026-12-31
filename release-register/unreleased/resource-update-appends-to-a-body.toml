@@ -20,15 +20,16 @@ Refused with `400`: a blank `body_append`; one that would leave a body of headin
 `content`, `content_hash`, `chunks_packed` or `content_block`; an `idempotency_key` with no
 `body_append`. Refused with `409`: an append to a body whose upload has not finished; one to a body
 saved before temper kept exact text, which reads back as a reconstruction (saving it once with
-`content` clears that); a repeat of any key used before the resource's block history was scrubbed.
+`content` clears that); a repeat of any key used before the resource's
+block history, or a field of it, was scrubbed.
 
 Skew: a server that predates this ignores both fields and answers `200` having appended nothing. The
 CLI and the MCP tool tell that apart, because such an answer has no `body_token`, and fail. Other
 clients should check for the token.
 
 The migration adds one table, `kb_body_append_keys`: a resource id, a profile id, the key and two
-SHA-256 digests, and no text. Erasing a resource deletes its rows; scrubbing its block history clears
-both digests and keeps the key.
+SHA-256 digests, and no text. Erasing a resource deletes its rows; scrubbing its block history
+or a field of it clears both digests and keeps the key.
 Changed for updates that send neither field: chunks a caller prepared itself are stored with the
 heading path the server reads from the body, not the one the caller sent. Release relevance: signal-only.
 '''

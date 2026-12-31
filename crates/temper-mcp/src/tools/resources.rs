@@ -298,7 +298,8 @@ pub struct UpdateResourceInput {
     pub body_append: Option<String>,
     /// Makes a retried `body_append` safe: mint one UUID per append and send it on every attempt.
     /// The same call sent again with its key writes nothing; a different call under a used key is
-    /// refused, and so is any repeat after the resource's block history was scrubbed. Keys are never
+    /// refused, and so is any repeat after the resource's block history or a field of it was
+    /// scrubbed. Keys are never
     /// removed while the resource exists. Only with `body_append`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub idempotency_key: Option<Uuid>,

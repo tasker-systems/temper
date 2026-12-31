@@ -788,6 +788,45 @@ async fn a_key_from_before_a_scrub_is_refused(pool: PgPool) {
     assert_eq!(content(&pool, owner, resource).await.0, "one\ntwo\nthree\n");
 }
 
+/// A field scrub clears them too, in both modes: the request digest covers the title and properties
+/// sent with the append. Another resource's keys keep theirs.
+#[sqlx::test(migrator = "temper_services::MIGRATOR")]
+async fn a_key_from_before_a_field_scrub_is_refused(pool: PgPool) {
+    let (owner, context) = seed_profile(&pool, "field@example.com").await;
+    let other = create(&pool, owner, context, "one\n").await;
+    sent(&pool, owner, append(other, "two\n", Some(Uuid::now_v7()))).await;
+    let (profile, emitter) = operator(&pool).await;
+    for clear in [false, true] {
+        let resource = create(&pool, owner, context, "one\n").await;
+        let key = Some(Uuid::now_v7());
+        let titled = |title: &str| UpdateResource {
+            title: Some(title.to_string()),
+            ..append(resource, "two\n", key)
+        };
+        sent(&pool, owner, titled("a title to scrub")).await;
+        assert_eq!(digests_kept(&pool, resource).await, [(true, true)]);
+        sqlx::query("SELECT resource_field_scrub_execute($1, 'title', NULL, $2, $3, $4, $5)")
+            .bind(Uuid::from(resource))
+            .bind(clear)
+            .bind(profile)
+            .bind(emitter)
+            .bind(Uuid::now_v7())
+            .execute(&pool)
+            .await
+            .expect("the scrub completes");
+        assert_eq!(digests_kept(&pool, resource).await, [(false, false)]);
+        for title in ["a title to scrub", "another title"] {
+            let answer = backend(&pool, owner).update_resource(titled(title)).await;
+            assert!(
+                matches!(answer, Err(TemperError::Conflict(ref why)) if why.contains("scrubbed")),
+                "{answer:?}"
+            );
+        }
+        assert_eq!(content(&pool, owner, resource).await.0, "one\ntwo\n");
+    }
+    assert_eq!(digests_kept(&pool, other).await, [(true, true)]);
+}
+
 // ── refusals ─────────────────────────────────────────────────────────────────────────────────────
 
 /// An append to a body still arriving is a `409` that says why, not a server fault.

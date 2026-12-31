@@ -565,7 +565,7 @@ Options:
           Add text at the end of the body without reading or resending the body: `@<path>` reads a file, `-` reads stdin. The server adds it to the body as it stands when the write lands, so two appends at once both land. A line break goes in between when the body does not end in one; start the text with a blank line to begin a new paragraph. Piped stdin is ignored unless this is `-`. Refused while the body is still uploading, on a body saved before its exact text was kept (save it once with `--body`), and when it would leave a body of headings alone
 
       --idempotency-key <UUID>
-          Make a retried --body-append safe: mint one UUID per append, before the first attempt, and send it on every retry. The same command sent again with its key writes nothing; a different one under a used key is refused. Omitted: a retry after a lost answer may append twice. Keys are never removed while the resource exists; after its block history is scrubbed, any repeat is refused
+          Make a retried --body-append safe: mint one UUID per append, before the first attempt, and send it on every retry. The same command sent again with its key writes nothing; a different one under a used key is refused. Omitted: a retry after a lost answer may append twice. Keys are never removed while the resource exists; after its block history or a field of it is scrubbed, any repeat is refused
 
       --sources <SOURCES>
           Provenance sources this body was distilled from — comma-separated resource refs (UUID or decorated) or http(s) URLs. Each becomes a block-provenance record on the addressed block. Requires a body update

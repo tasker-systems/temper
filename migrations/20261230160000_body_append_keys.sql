@@ -13,10 +13,12 @@
 --   * no text is stored, and neither digest outlives the text it was made from. They are digests of
 --     bytes, as kb_block_content.content_hash is (20261127000010), not chunk hashes, which are kept.
 --     _resource_erasure_apply_redaction deletes an erased resource's rows, and clears both digests on
---     a block-history scrub;
+--     a block-history scrub. _resource_field_scrub_rewrite_projection clears both on a field scrub;
 --   * a row is otherwise never removed. One without its digests still marks its key as used.
 --
--- The function is its live definition (20261127000010), changed only at step (3a).
+-- Two functions are replaced, each its live definition with one step added:
+-- _resource_erasure_apply_redaction (20261127000010) at step (3a), and
+-- _resource_field_scrub_rewrite_projection (20261018100020) at its end.
 --
 -- lock_timeout: the foreign keys take SHARE ROW EXCLUSIVE on kb_resources and kb_profiles, which
 -- every write reads or locks; a bounded wait fails the deploy instead of queueing it.
@@ -38,7 +40,7 @@ CREATE TABLE kb_body_append_keys (
 COMMENT ON TABLE kb_body_append_keys IS
     'The keys of body appends that landed, per resource and caller. A repeat of one writes nothing.';
 COMMENT ON COLUMN kb_body_append_keys.request_hash IS
-    'SHA-256 of the key and the update it came with, expectations left out. A different update under the same key is refused. NULL once the resource''s block history was scrubbed: any repeat is then refused.';
+    'SHA-256 of the key and the update it came with, expectations left out. A different update under the same key is refused. NULL once the resource''s block history or a field of it was scrubbed: any repeat is then refused.';
 COMMENT ON COLUMN kb_body_append_keys.body_token IS
     'Token of the body the append left, answered again on a repeat. NULL with request_hash.';
 
@@ -507,8 +509,60 @@ BEGIN
 END;
 $function$;
 
+-- The field scrub's one projection step, called by resource_field_scrub_execute in both its modes, under
+-- the resource's row lock.
+CREATE OR REPLACE FUNCTION _resource_field_scrub_rewrite_projection(p_resource uuid, p_plan jsonb,
+                                                         p_redact jsonb)
+RETURNS integer
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+    v_rows integer;
+BEGIN
+    UPDATE kb_properties p
+       SET property_key   = t.new_key,
+           property_value = t.new_value
+      FROM (
+        SELECT q.id, k.new_key,
+               CASE
+                   WHEN r ->> 'event_type' = 'resource_created'
+                       THEN _property_value_normalized(k.new_key, r #> '{payload,doc_type}')
+                   WHEN q.property_key = 'facet' AND jsonb_typeof(q.property_value) = 'object'
+                       THEN jsonb_build_object(
+                                r -> 'inner_keys' ->> (SELECT min(ok) FROM jsonb_object_keys(q.property_value) ok),
+                                'erased')
+                   ELSE _property_value_normalized(k.new_key, r #> '{payload,value}')
+               END AS new_value
+          FROM jsonb_array_elements(p_plan -> 'folded_rows') fr
+          JOIN kb_properties q ON q.id = (fr #>> '{}')::uuid
+          JOIN jsonb_array_elements(p_redact) r ON (r ->> 'event')::uuid = q.asserted_by_event_id
+         CROSS JOIN LATERAL (SELECT CASE WHEN r ->> 'event_type' = 'resource_created'
+                                         THEN q.property_key
+                                         ELSE r #>> '{payload,property_key}' END AS new_key) k
+         WHERE q.owner_table = 'kb_resources' AND q.owner_id = p_resource AND q.is_folded
+      ) t
+     WHERE p.id = t.id;
+    GET DIAGNOSTICS v_rows = ROW_COUNT;
+    IF v_rows <> jsonb_array_length(p_plan -> 'folded_rows') THEN
+        RAISE EXCEPTION '_resource_field_scrub_rewrite_projection: % of the plan''s % rows are folded rows of resource % asserted by a redacted event',
+            v_rows, jsonb_array_length(p_plan -> 'folded_rows'), p_resource;
+    END IF;
+
+    -- Body-append keys: a request digest covers the title and properties sent with the append, so it
+    -- would confirm a guess at a value this act removes. Every row, whatever the field: a row does
+    -- not say which fields its request named. The rows stay, as at step (3a) above.
+    UPDATE kb_body_append_keys k
+       SET request_hash = NULL,
+           body_token   = NULL
+     WHERE k.resource_id = p_resource
+       AND k.request_hash IS NOT NULL;
+    RETURN v_rows;
+END;
+$$;
+
 SELECT declare_migration(
     20261230160000,
     'additive',
-    'New table kb_body_append_keys, and _resource_erasure_apply_redaction (signature unchanged) also clears it. Only an update that carries an idempotency_key writes the table, so an older binary runs unchanged.'
+    'New table kb_body_append_keys, and _resource_erasure_apply_redaction and _resource_field_scrub_rewrite_projection (signatures unchanged) also clear it. Only an update that carries an idempotency_key writes the table, so an older binary runs unchanged.'
 );

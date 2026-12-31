@@ -12775,7 +12775,7 @@
             }
           },
           "409": {
-            "description": "The `idempotency_key` was already used on this resource for a different request, or before its block history was scrubbed; or `body_append` was sent for a body still uploading, or one saved before its exact text was kept. Nothing was written",
+            "description": "The `idempotency_key` was already used on this resource for a different request, or before its block history or a field of it was scrubbed; or `body_append` was sent for a body still uploading, or one saved before its exact text was kept. Nothing was written",
             "content": {
               "application/json": {
                 "schema": {
@@ -29143,7 +29143,7 @@
                   "null"
                 ],
                 "format": "uuid",
-                "description": "Makes a retried `body_append` safe: mint one UUID per append, before the first attempt, and\nsend it on every retry. The same request sent again with its key writes nothing and answers\nthe resource as it stands, with the first write's `body_token`; a different request under a\nused key is refused with 409. A key is yours alone, belongs to the one resource, and is never\nremoved while the resource exists. Once the resource's block history is scrubbed, any repeat\nis refused with 409, because what the key added is no longer known. What the update expects (`expect`,\n`If-Match`) is not compared, and is not judged on a repeat. Refused with 400 without\n`body_append`."
+                "description": "Makes a retried `body_append` safe: mint one UUID per append, before the first attempt, and\nsend it on every retry. The same request sent again with its key writes nothing and answers\nthe resource as it stands, with the first write's `body_token`; a different request under a\nused key is refused with 409. A key is yours alone, belongs to the one resource, and is never\nremoved while the resource exists. Once the resource's block history or a field of it is\nscrubbed, any repeat is refused with 409, because what the key was sent with is no longer\nknown. What the update expects (`expect`, `If-Match`) is not compared, and is not judged on a\nrepeat. Refused with 400 without `body_append`."
               },
               "managed_meta": {
                 "oneOf": [

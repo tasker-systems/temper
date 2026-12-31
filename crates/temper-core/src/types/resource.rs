@@ -537,10 +537,10 @@ pub struct ResourceUpdateRequest {
     /// send it on every retry. The same request sent again with its key writes nothing and answers
     /// the resource as it stands, with the first write's `body_token`; a different request under a
     /// used key is refused with 409. A key is yours alone, belongs to the one resource, and is never
-    /// removed while the resource exists. Once the resource's block history is scrubbed, any repeat
-    /// is refused with 409, because what the key added is no longer known. What the update expects (`expect`,
-    /// `If-Match`) is not compared, and is not judged on a repeat. Refused with 400 without
-    /// `body_append`.
+    /// removed while the resource exists. Once the resource's block history or a field of it is
+    /// scrubbed, any repeat is refused with 409, because what the key was sent with is no longer
+    /// known. What the update expects (`expect`, `If-Match`) is not compared, and is not judged on a
+    /// repeat. Refused with 400 without `body_append`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "typescript", ts(skip))]
     pub idempotency_key: Option<Uuid>,
