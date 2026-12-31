@@ -62,6 +62,15 @@ serializes  = "a keyed append against a person erasure of its caller, whose tomb
 rank        = 100
 alternative = "leaving it to the key row's foreign key, which takes the same lock at the end of the append: by then the append's events hold the caller's kb_entities row, which the erasure renames after it has the profile, so the two deadlock. Taken after the resource's row and before any event, the order an erasure takes them in"
 
+[[site]]
+site        = "sql function _upsert_remote_source/1 :: FOR KEY SHARE on kb_remote_sources"
+count       = 1
+key         = "the kb_remote_sources row of one web address a write cites"
+mode        = "FOR KEY SHARE, no NOWAIT; bounded by the write's lock_timeout and held to the end of its transaction"
+serializes  = "a citation against a resource erasure, which locks an address FOR UPDATE before it deletes one nobody cites; citers of an address already there share it"
+rank        = 200
+alternative = "a lookup with no lock: it can return a row an erasure is about to delete, and the citation would point at nothing. The update it replaces kept the erasure out but made every citer of an address wait for the one before it. Taken after the resource's row; a block's addresses are taken in one order, because a missing one is inserted, and inserts of one address do wait for each other"
+
 [baseline]
 "crates/temper-services/src/auth/mod.rs :: is_system_admin_locked_raw :: FOR KEY SHARE on kb_principal_governance" = 1
 "crates/temper-services/src/authz/team_membership.rs :: lock_team :: FOR NO KEY UPDATE on kb_teams" = 1
