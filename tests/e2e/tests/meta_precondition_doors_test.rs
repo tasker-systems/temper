@@ -575,10 +575,13 @@ async fn all_or_nothing_through_mcp(pool: PgPool) {
 }
 
 /// Every event type recorded after the first `after` events, in order.
+///
+/// `seq` is the append order. An id is not: two made in one millisecond may sort either way. Seeded
+/// events have no `seq` and come first.
 async fn event_types_since(pool: &PgPool, after: i64) -> Vec<String> {
     sqlx::query_scalar(
         "SELECT t.name FROM kb_events e JOIN kb_event_types t ON t.id = e.event_type_id \
-          ORDER BY e.id OFFSET $1",
+          ORDER BY e.seq NULLS FIRST, e.id OFFSET $1",
     )
     .bind(after)
     .fetch_all(pool)
