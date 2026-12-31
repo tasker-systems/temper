@@ -40,12 +40,9 @@ Verification marks, identical in meaning to the drain file's:
 | **`[shape]`** | The *aggregation form* was executed live and works — but this exact query has not returned data |
 | **`[blind]`** | Written against the design, never executed |
 
-**Every query below is `[shape]`, and will stay that way until a login on the enterprise deployment
-runs the cron at least once.** The forms were executed against production Tempo on 2026-08-28 and
-parse and run; they return an empty series because the spans do not exist yet. The control run in
-the same session — `{ name = "region_dispatch" } | count_over_time()` returning **59** — is what
-distinguishes *"this query is wrong"* from *"this span has not shipped"*. Re-run and re-mark each as
-its case actually occurs.
+The cron's spans reach production Tempo, so H2 is `[live]`. The others stay `[shape]`: each needs a
+case that has not occurred there, or has not been re-run since the spans arrived. Re-run and re-mark
+each as its case occurs.
 
 **These spans are `internal` kind**, so none of this appears in `traces_spanmetrics_*`. That is by
 design, exactly as for the drains: they are observations, not request boundaries, and TraceQL
@@ -56,18 +53,25 @@ metrics reads any span.
 ## H1 — Is any channel sustained? `[shape]`
 
 ```traceql
-{ name = "internal_call_health" && span.state = "sustained" } | count_over_time()
+{ name = "internal_call_health" && span.state = "sustained" } | count_over_time() with(exemplars=false)
 ```
 
 **The alert rule's own query.** Non-zero means de-provisioning through that channel has stopped.
 
-## H2 — What is each channel's state right now? `[shape]`
+> **Keep `with(exemplars=false)` in any TraceQL query an alert rule reads.** Without it, a query that
+> matches spans also returns a table of exemplars, and the rule's next step fails with *"input data
+> must be a wide series but got type long"*. A query that matches nothing does not fail, so the rule
+> looks healthy until the moment it should fire. Test a new rule with a filter that matches real
+> spans. Explore draws the same query correctly either way, so it does not show the fault.
+
+## H2 — What is each channel's state right now? `[live]`
 
 ```traceql
 { name = "internal_call_health" } | count_over_time() by (span.channel, span.state)
 ```
 
-The orientation query, and the five states it can return:
+The orientation query. On 2026-12-31 it returned `no_attempt_recorded` for both sign-in channels, as
+it should where nobody has signed in through them. The five states it can return:
 
 | `state` | Means | Alerts? |
 |---|---|---|
@@ -132,8 +136,8 @@ from inside the code, and a threshold belongs here, where it changes without a d
 ## The alert
 
 **Created 2026-08-28.** Folder `Temper alerts` (`temper-alerts`), group `internal-call-health`,
-rule uid `dfwhxiq8y7d34c`, `for: 15m`, `severity=critical`. Its query is H1; `noDataState` and
-`execErrState` are both `OK`.
+rule uid `dfwhxiq8y7d34c`, `for: 15m`, `severity=critical`. Its query is H1; `noDataState` is
+`OK` and `execErrState` is `Error`, so a query that fails is reported and not read as health.
 
 ### Where it goes, and how to change that
 
@@ -165,11 +169,10 @@ which is a different mechanism from this one.
 ### What is still unobserved
 
 Every hop of the chain now exists — record → cron → span → Tempo → rule → policy → contact point —
-and each was verified by a test or by reading the live configuration back. **None of it has carried
-a real signal**, because the spans have not shipped: no `internal_call_health` span has ever reached
-Tempo, so the rule has never had data to evaluate against and no notification has ever been sent.
-That is what keeps every query above at `[shape]`. One login on the enterprise deployment after a
-deploy settles it, and re-marking them is the next honest step.
+and each was verified by a test or by reading the live configuration back. The spans reach Tempo, and
+the rule's query, reduce and threshold steps were run on 2026-12-31 without the `sustained` filter:
+they evaluated real spans and crossed the threshold. **No channel has been `sustained`**, so this rule
+has not fired and has sent no notification. That keeps H1 and H3 at `[shape]`.
 
 ---
 
