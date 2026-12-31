@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ContextShareChanged",
+  "description": "`context_share_changed` — a context shared into, or unshared from, a team (#1522). Written only\nby `_admin_context_share_write`, in the same statement as the `kb_team_contexts` row.\n\nA share is read reach: every member of the team, and of every team beneath it, reads the context.\nSo who opened it, and who closed it, is an authority record like a grant. Both the context and\nthe team are `subject` references, so whoever administers either side reads it. An act that\nchanges nothing (sharing twice, unsharing what is not shared) is not recorded.",
+  "type": "object",
+  "properties": {
+    "act": {
+      "$ref": "#/$defs/ContextShareAct"
+    },
+    "actor": {
+      "$ref": "#/$defs/ProfileId"
+    },
+    "context_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "team_id": {
+      "type": "string",
+      "format": "uuid"
+    }
+  },
+  "required": [
+    "context_id",
+    "team_id",
+    "act",
+    "actor"
+  ],
+  "$defs": {
+    "ContextShareAct": {
+      "description": "What happened to a [`ContextShareChanged`] share.",
+      "oneOf": [
+        {
+          "description": "The team gained read reach of the context.",
+          "type": "string",
+          "const": "shared"
+        },
+        {
+          "description": "The team lost the read reach the share gave it.",
+          "type": "string",
+          "const": "unshared"
+        }
+      ]
+    },
+    "ProfileId": {
+      "description": "A `kb_profiles.id` value.",
+      "type": "string",
+      "format": "uuid"
+    }
+  }
+}

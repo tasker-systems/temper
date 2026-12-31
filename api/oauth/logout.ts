@@ -8,13 +8,16 @@
 
 async function dispatch(req: Request): Promise<Response> {
   // Dynamic import to avoid ESM/CJS conflict in Vercel's hybrid runtime — see api/oauth/token.ts.
-  const { isTemperAsMode } = await import("../../packages/temper-cloud/src/oauth/env.js");
-  if (!isTemperAsMode()) {
-    return new Response("Not Found", { status: 404 });
-  }
-  const { handleEndSession } = await import("../../packages/temper-cloud/src/oauth/end-session.js");
-  const { getDb } = await import("../../packages/temper-cloud/src/db.js");
-  return handleEndSession(req, getDb());
+  const { traceRequest } = await import("../../packages/temper-cloud/src/tracing.js");
+  return traceRequest(req, "/oauth/logout", async () => {
+    const { isTemperAsMode } = await import("../../packages/temper-cloud/src/oauth/env.js");
+    if (!isTemperAsMode()) {
+      return new Response("Not Found", { status: 404 });
+    }
+    const { handleEndSession } = await import("../../packages/temper-cloud/src/oauth/end-session.js");
+    const { getDb } = await import("../../packages/temper-cloud/src/db.js");
+    return handleEndSession(req, getDb());
+  });
 }
 
 export async function GET(req: Request): Promise<Response> {

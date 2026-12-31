@@ -227,6 +227,10 @@ This is deliberate: read inherits down the team tree, from each ancestor to the 
 access to the shared body of work, but reach granted to a team is read-only — a team that
 does not own a context never writes into it.
 
+Every share and unshare is recorded on the admin ledger, as is every binding of a cognitive map to a
+team. Whoever administers the context or the map reads the record there
+(`temper admin ledger --subject kb_contexts:<uuid>`), and the team's managers read it on the team.
+
 ## Further reading
 
 - **The context model that teams own and share:**

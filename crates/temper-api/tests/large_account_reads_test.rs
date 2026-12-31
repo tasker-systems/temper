@@ -513,6 +513,8 @@ const PARAMETERS: &[(&str, Option<&str>)] = &[
     ("/api/graph/traverse?from={r1}&depth=3", None),
     ("/api/graph/entry?in={c1},{m2}", None),
     ("/api/resources/{r1}/lineage?depth=16", None),
+    // Another person's acts, most of them on someone's personal context.
+    ("/api/admin/ledger?actor={p2}", None),
 ];
 
 /// Every `POST` that writes. `openapi.json` has no mark that tells it from a `POST` that reads, so a new

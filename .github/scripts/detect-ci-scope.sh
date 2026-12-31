@@ -480,8 +480,8 @@ fi
 # through a contract, which is in the trigger set.
 #
 # clients/temper-telemetry-ts is here too: it is the shared OTel bootstrap package the
-# eve agents (and temper-ui) consume as a `file:` dependency, and it carries its own
-# typecheck+vitest job in this workflow. temper-ui rebuilds against it through the
+# eve agents (and temper-ui and temper-cloud) consume as a `file:` dependency, and it carries its own
+# typecheck+vitest job in this workflow. Those two rebuild against it through the
 # always-on test-typescript job (RUN_TEST_TYPESCRIPT fires on any non-docs change), so
 # no separate key is needed there.
 HAS_AGENTS_TS=false

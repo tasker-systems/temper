@@ -1,3 +1,4 @@
+import { createPublicKey } from "node:crypto";
 import { type Profile, SAML } from "@node-saml/node-saml";
 import type { MintedClaims } from "../oauth/mint.js";
 import { type SamlIdpRow, toSamlConfig } from "./config.js";
@@ -109,6 +110,38 @@ export async function buildLoginRedirect(idp: SamlIdpRow, relayState: string): P
  */
 interface AssertionIdContainer {
   Assertion?: { $?: { ID?: string } };
+}
+
+/**
+ * Asks node-saml for the keys it checks signatures with, so that the answer is its own. The method
+ * is protected in version 5 and announced as private in the next major version.
+ */
+class KeyReader extends SAML {
+  read(): Promise<string[]> {
+    return this.getKeyInfosAsPem();
+  }
+}
+
+/**
+ * Whether node-saml can check a signature with the configured certificates. It needs to parse every
+ * entry, and then one that is a key: it passes over the others. Without that it refuses every
+ * assertion, so a refusal says nothing about the assertion. Never throws.
+ */
+export async function signingKeysUsable(idp: SamlIdpRow): Promise<boolean> {
+  try {
+    return (await new KeyReader(toSamlConfig(idp)).read()).some(isPublicKey);
+  } catch {
+    return false;
+  }
+}
+
+function isPublicKey(pem: string): boolean {
+  try {
+    createPublicKey(pem);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**

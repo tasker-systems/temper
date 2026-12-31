@@ -18,6 +18,9 @@
   "dependencies": {
     "@neondatabase/serverless": "^1",
     "@node-saml/node-saml": "^5",
+    "@opentelemetry/api": "^1.10.0",
+    "@tasker-systems/temper-telemetry-ts": "file:../../clients/temper-telemetry-ts",
+    "@vercel/functions": "^4.0.7",
     "jose": "^6",
     "pino": "^10.4.0"
   },

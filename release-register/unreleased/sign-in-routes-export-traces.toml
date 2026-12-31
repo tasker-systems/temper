@@ -1,0 +1,39 @@
+title    = "The sign-in routes export traces: one server span per request, with its outcome and a fixed error code"
+pr       = "self"
+classes  = ["additive"]
+surfaces = ["internal"]
+status   = "signal-only"
+body = '''
+What changed: the Node functions behind `/.well-known/oauth-authorization-server`, `/oauth/authorize`,
+`/oauth/clients`, `/oauth/jwks`, `/oauth/logout`, `/oauth/token`, `/oauth/saml/*`, `/oauth/oidc/*` and
+`/api/auth/*` send OpenTelemetry spans to the backend the deployment's `OTEL_EXPORTER_OTLP_*` variables
+already name. Each request is one server span, and each database statement, call to the identity
+provider and call to temper-api is a child span. Calls to temper-api now carry a `traceparent` header;
+calls to the identity provider do not.
+
+What a span carries, beside its name, times and ids:
+
+- Request: `method`, `http.route`, `status`, `latency_ms`, `outcome` (`ok`, `refused`, `failed`) and,
+  unless it is `ok`, `error_code` from a fixed list. A request that needs a SAML or OpenID
+  Connect connection where none of that kind is active is `refused`, with `no_active_connection`.
+- Request, when known: `grant_type`; `client_id`, for a client that is registered or proved its secret;
+  and, when the caller sent a `traceparent`, the caller's own ids as `trace_id`, `parent_span_id` and
+  `trace_sampled`.
+- Call to the provider or temper-api: `peer.service`, `status`, `error_code`.
+- Database statement: `db.system.name`, `db.operation.name`, `db.collection.name` (the table) and, on an
+  error, `error_code` and `db.response.status_code` (the SQLSTATE).
+
+No code, token, state, cookie, assertion, address, name, email or error text is recorded: a span
+carries only listed attributes whose values pass a check.
+
+No route answers differently. The spans are sent after the response, within 5 s, and a backend that
+is slow or down changes no answer.
+
+Who observes: operators with an OTLP endpoint configured on the API project, who get a new
+`service.name`, `temper-sign-in`, and its span volume. If `OTEL_SERVICE_NAME` is set on that project
+it names these spans instead; remove it unless that is the name you want. With no endpoint, or with
+`OTEL_SDK_DISABLED=true`, nothing is exported. "Watch sign-ins" in
+`docs/playbooks/send-traces-to-an-otlp-backend.md` has the query to alert on.
+
+Release relevance: signal-only.
+'''

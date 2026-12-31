@@ -57,7 +57,8 @@ nothing. Every trace worth joining is one Temper sent itself, so refusing everyt
 nothing. **The temper-ui hop is the deliberate exception**: its server span *is* parented on
 the inbound `traceparent` so the browser request and the proxied API call share one trace id —
 but the sampler it exports with ignores the parent entirely (next paragraph), so parenting
-stitches without handing the caller a sampling vote.
+stitches without handing the caller a sampling vote. The sign-in routes follow the Rust rule: anyone
+can call them, so each request roots its own trace and the inbound ids are inert attributes.
 
 **The inbound `sampled` flag is recorded, never obeyed.** Honoring it would let anyone set the
 sampled bit on flood traffic and bill you for exporting every span of it — and the reverse
@@ -91,7 +92,11 @@ takes depends on whether the host can keep an invocation alive after its respons
   later flush. Past the budget the response goes out, and the span rides the next flush or is
   lost. Losing a span is the right trade against stalling a request.
 
-What each path can log, quoted as the code writes it:
+The Node functions that serve the sign-in routes also flush after the response, through
+`waitUntil`, and stop holding the invocation after 5 s. A flush that is given up on logs *"tracing:
+span flush exceeded its limit; its spans may be lost"*.
+
+What each path can log on the Rust side, quoted as the code writes it:
 
 | Line | Level | Path | What it means |
 |---|---|---|---|
@@ -175,6 +180,17 @@ response status. Page titles, slugs, handles, and resource ids do not export: th
 appears nowhere in the span. A handler exception is recorded as an OTel exception (message +
 stack of temper's own code).
 
+**Sign-in routes** (`packages/temper-cloud/src/tracing.ts`, service `temper-sign-in`): a server span
+named `{method} {route}` with `method`; `http.route`; `status`; `latency_ms`; `outcome` and
+`error_code`, both from fixed lists; `grant_type`, one of the three served or `other`; `client_id`,
+only for a client this instance registered or one that proved its secret; and the inbound trace
+fields. Client spans for each database statement (its verb, its first `kb_` table and, on an error,
+the SQLSTATE), each call to the identity provider and each call to temper-api (a fixed name, the
+status, a fixed failure code). An attribute is recorded only if that file lists it and its check
+accepts the value, so codes, tokens, state, cookies, assertions, names, email addresses, URLs and
+error text have no way in. Exceptions are not recorded. Calls to temper-api carry `traceparent`;
+calls to the identity provider do not.
+
 **eve agents**: undici auto-instrumentation registers **process-wide**, so every outbound
 `fetch` emits a client span with its URL: the configured MCP endpoint, plus the agents' REST
 calls to the API — `/api/steward/dispatch`, `/api/cognitive-maps/{id}/materialize`,
@@ -224,8 +240,9 @@ the destination:
 
 - **The OTLP endpoint** — which backend receives spans.
 - **The auth headers** — vendor credentials, read from `OTEL_EXPORTER_OTLP_HEADERS`.
-- **The service name** — for the Node hops; Rust functions self-name in code.
-- **Sampling** — from `OTEL_TRACES_SAMPLER` / `OTEL_TRACES_SAMPLER_ARG`.
+- **The service name** — optional, and for the Node hops only; every hop names itself in code.
+- **Sampling** — from `OTEL_TRACES_SAMPLER` / `OTEL_TRACES_SAMPLER_ARG`, for the Rust functions only.
+  The Node hops export every span.
 - **Whether export is on at all** — `OTEL_SDK_DISABLED=true`, or simply unsetting the endpoint.
 
 Two defaults are Temper's rather than the SDK's, and both are operator-visible:

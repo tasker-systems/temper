@@ -1,4 +1,5 @@
 import { logger } from "../logger.js";
+import { type CallNotes, internalTraceHeaders, traceCall } from "../tracing.js";
 import {
   RESOLVE_DOOR,
   refuseMachineShapedSubject,
@@ -7,7 +8,7 @@ import {
   signedHeaders,
   transportDetail,
 } from "./reconcile.js";
-import { InternalCallError } from "./reconcile-health.js";
+import { InternalCallError, internalCallStepFailure } from "./reconcile-health.js";
 
 /** Ceiling on an internal server-to-server call, so a slow dependency fails open rather than hanging. */
 const INTERNAL_CALL_TIMEOUT_MS = 5000;
@@ -55,8 +56,19 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  * `SubjectRefused`, for a subject the API would refuse whatever the channel's health, which the
  * recorder skips.
  */
-export async function resolvePrincipal(
+export function resolvePrincipal(
   payload: ResolvePrincipalRequest,
+): Promise<ResolvePrincipalResponse> {
+  return traceCall(
+    "principal resolve",
+    (notes) => postResolve(payload, notes),
+    internalCallStepFailure,
+  );
+}
+
+async function postResolve(
+  payload: ResolvePrincipalRequest,
+  notes: CallNotes,
 ): Promise<ResolvePrincipalResponse> {
   refuseMachineShapedSubject(payload.external_user_id);
   const url = requireDoorUrl("INTERNAL_RESOLVE_URL", RESOLVE_DOOR);
@@ -67,6 +79,7 @@ export async function resolvePrincipal(
   // Built before the `try`, so a failure to construct the request is never recorded as transport.
   const headers = {
     "content-type": "application/json",
+    ...internalTraceHeaders(),
     ...signedHeaders(secret, RESOLVE_DOOR, timestamp, body),
   };
   let res: Response;
@@ -75,6 +88,9 @@ export async function resolvePrincipal(
       method: "POST",
       headers,
       body,
+      // Not followed: the signed headers and body are for temper-api alone. A redirect is then an
+      // answer that is not a success, and is recorded with its status.
+      redirect: "manual",
       // Fail-open is only a mercy if it fails FAST. Both callers catch and carry on, but an
       // unbounded fetch does not reach the catch — it holds the request until the platform's own
       // function timeout, turning a degraded dependency into a stalled login or rotation. Since
@@ -91,6 +107,7 @@ export async function resolvePrincipal(
       "principal resolve call did not reach the endpoint",
     );
   }
+  notes.status(res.status);
   if (!res.ok) {
     // 401/403: the signature was refused or the door is not served. Conclusive, as on the
     // reconcile channel; see `reconcileMemberships` for what it covers.

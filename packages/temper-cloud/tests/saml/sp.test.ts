@@ -1,3 +1,4 @@
+import { X509Certificate } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import type { Profile } from "@node-saml/node-saml";
 import { describe, expect, it } from "vitest";
@@ -7,6 +8,7 @@ import {
   extractGroups,
   groupProvisioningConfigured,
   mapProfileToClaims,
+  signingKeysUsable,
   validateAssertion,
 } from "../../src/saml/sp.js";
 import {
@@ -407,5 +409,49 @@ describe("a malformed slot never vetoes a usable one", () => {
     }).samlResponseB64;
 
     await expect(validateAssertion(idp, signedBySecond)).resolves.toBeTruthy();
+  });
+});
+
+describe("signingKeysUsable", () => {
+  const pem = idpCertPem.trim();
+  const bare = pem.replace(/-----[^-]+-----|\s/g, "");
+  const publicKey = String(
+    new X509Certificate(pem).publicKey.export({ type: "spki", format: "pem" }),
+  ).trim();
+  const junk = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----";
+  const junkKey = publicKey.replace(/\n[^-]+\n/, "\nAAAA\n");
+
+  // Each answer is held to what node-saml does with an assertion the identity provider signed.
+  it.each<[string, string, string | null, boolean]>([
+    ["a PEM certificate", pem, null, true],
+    ["bare base64", bare, null, true],
+    ["a PEM public key", publicKey, null, true],
+    ["a bundle", `${nextCertPem.trim()}\n${pem}`, null, true],
+    ["a usable second slot", nextCertPem, pem, true],
+    ["an ignored second slot", pem, "not a certificate", true],
+    ["a junk body", junk, null, false],
+    ["a bundle with a junk entry", `${pem}\n${junk}`, null, false],
+    ["a junk second slot", pem, junk, false],
+    ["newlines turned to spaces", pem.replace(/\n/g, " "), null, false],
+    ["escaped newlines", pem.replace(/\n/g, "\\n"), null, false],
+    ["a missing footer", pem.replace(/\n-----END.*$/, ""), null, false],
+    ["quoted base64", `"${bare}"`, null, false],
+    ["a junk public key", junkKey, null, false],
+    ["a junk public key and a usable second slot", junkKey, pem, true],
+    ["no certificate", "", null, false],
+  ])("%s", async (_case, idp_cert, idp_cert_secondary, usable) => {
+    const idp = fakeIdp({ idp_cert, idp_cert_secondary });
+    const { samlResponseB64 } = makeSignedSamlResponse({
+      spEntityId: idp.sp_entity_id,
+      acsUrl: idp.acs_url,
+      nameId: "someone",
+      idpKeyPem,
+      idpCertPem,
+    });
+    const accepted = await validateAssertion(idp, samlResponseB64).then(
+      () => true,
+      () => false,
+    );
+    expect([await signingKeysUsable(idp), accepted]).toEqual([usable, usable]);
   });
 });

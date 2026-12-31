@@ -72,6 +72,8 @@ fn payload_schemas_match_snapshots() {
     check::<p::EdgeErased>("edge_erased");
     check::<p::TeamMembershipChanged>("team_membership_changed");
     check::<p::TeamParentLinkChanged>("team_parent_link_changed");
+    check::<p::ContextShareChanged>("context_share_changed");
+    check::<p::CogmapTeamBindingChanged>("cogmap_team_binding_changed");
     check::<p::TeamLifecycleChanged>("team_lifecycle_changed");
     check::<p::SamlGroupMappingChanged>("saml_group_mapping_changed");
     check::<p::OidcConnectorChanged>("oidc_connector_changed");
@@ -253,6 +255,13 @@ fn the_migration_literal_matches_the_committed_fixture() {
         (
             "20261222000030_slack_vault_retire.sql",
             &["slack_vault_retire.v1.schema.json"],
+        ),
+        (
+            "20261230145845_team_reach_changes_are_recorded.sql",
+            &[
+                "context_share_changed.v1.schema.json",
+                "cogmap_team_binding_changed.v1.schema.json",
+            ],
         ),
     ] {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../migrations/");

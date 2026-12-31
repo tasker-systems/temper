@@ -31,6 +31,7 @@
  */
 
 import type { NeonClient } from "../db.js";
+import { type FailureCode, failedWith, failingWith } from "../tracing.js";
 import { isRedirectUriAllowed, loadClientRegistry } from "./clients.js";
 import { isTemperAsMode, optionalEnv } from "./env.js";
 import { hashToken, newOpaqueToken } from "./mint.js";
@@ -55,11 +56,14 @@ interface RegistrationRequest {
 interface RegistrationResponse {
   status: number;
   body: Record<string, unknown>;
+  /** Why this is an error, for the request's span. */
+  failure?: FailureCode;
 }
 
-function error(status: number, code: string, description?: string): RegistrationResponse {
+function error(status: number, code: FailureCode, description?: string): RegistrationResponse {
   return {
     status,
+    failure: code,
     body: description ? { error: code, error_description: description } : { error: code },
   };
 }
@@ -244,7 +248,12 @@ export async function handleClientRegistration(req: Request, db: NeonClient): Pr
     return respond(error(400, "invalid_client_metadata", "body must be JSON"));
   }
 
-  const klass = classifyRegistration(parsed);
+  let klass: ClientClass;
+  try {
+    klass = classifyRegistration(parsed);
+  } catch (err) {
+    throw failingWith("invalid_client_metadata", err);
+  }
 
   if (klass === "mcp-compat") {
     return respond(mcpCompatResponse(parsed));
@@ -307,14 +316,23 @@ export async function handleClientRegistration(req: Request, db: NeonClient): Pr
     "DCR: Connect-class client registered",
   );
 
-  await persistDcrClient(
-    db,
-    clientId,
-    hashToken(clientSecret),
-    parsed,
-    stringArray(parsed.grant_types) ?? [],
-    redirects,
-  );
+  try {
+    await persistDcrClient(
+      db,
+      clientId,
+      hashToken(clientSecret),
+      parsed,
+      stringArray(parsed.grant_types) ?? [],
+      redirects,
+    );
+  } catch (storeErr) {
+    // The row may exist. Its secret was never sent, so nobody can use it, and a retry gets a new id.
+    logger.error(
+      { err: storeErr instanceof Error ? storeErr.message : String(storeErr) },
+      "DCR: the client could not be stored; answering temporarily_unavailable",
+    );
+    return respond(error(503, "temporarily_unavailable"));
+  }
 
   return respond(
     connectResponse(
@@ -328,11 +346,12 @@ export async function handleClientRegistration(req: Request, db: NeonClient): Pr
 }
 
 function respond(r: RegistrationResponse): Response {
-  return new Response(JSON.stringify(r.body), {
+  const response = new Response(JSON.stringify(r.body), {
     status: r.status,
     headers: {
       "content-type": "application/json",
       "cache-control": "no-store",
     },
   });
+  return r.failure ? failedWith(r.failure, response) : response;
 }

@@ -48,13 +48,31 @@
  */
 
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from "node:crypto";
+import {
+  type FailureCode,
+  failedWith,
+  noteClient,
+  noteGrantType,
+  traceCall,
+  wireError,
+} from "../tracing.js";
 import { isTemperAsMode, optionalEnv, requireEnv } from "./env.js";
+import { isProviderFailure } from "./provider-errors.js";
 
 /** The relay URL that Auth0 redirects to after login. */
 const RELAY_PATH = "/api/auth/mcp-callback";
 
 /** How long a stashed state token is valid (10 minutes, matching PENDING_FLOW_TTL_SECONDS). */
 const STATE_TTL_MS = 10 * 60 * 1000;
+
+/**
+ * Ceiling on the token call to Auth0, from sending it to reading the last of its answer. It is the only
+ * call of its request, and Auth0 may have spent the code or rotated the refresh token by the time it
+ * is abandoned, so it is given longer than the 10 s the website waits on a provider. It ends before
+ * the website's proxy gives up on this server (`UPSTREAM_CONNECT_TIMEOUT_MS`, 20 s, in
+ * `packages/temper-ui/src/lib/server/proxy.ts`), so that the caller gets this server's answer.
+ */
+export const TOKEN_CALL_LIMIT_MS = 15_000;
 
 /** AES-256-GCM key length in bytes. */
 const KEY_LEN = 32;
@@ -193,11 +211,14 @@ function badRequest(reason: string): Response {
  * it prescribes the relation and prints no value.
  */
 function proxySecretUnavailable(): Response {
-  return new Response(
-    `MCP_PROXY_SECRET is unset or shorter than ${MIN_PROXY_SECRET_LEN} characters. ` +
-      "The Auth0 loopback proxy derives its state-token key from that secret alone, " +
-      "and serves no request that needs the key without it.",
-    { status: 503, headers: { "cache-control": "no-store" } },
+  return failedWith(
+    "misconfigured",
+    new Response(
+      `MCP_PROXY_SECRET is unset or shorter than ${MIN_PROXY_SECRET_LEN} characters. ` +
+        "The Auth0 loopback proxy derives its state-token key from that secret alone, " +
+        "and serves no request that needs the key without it.",
+      { status: 503, headers: { "cache-control": "no-store" } },
+    ),
   );
 }
 
@@ -450,6 +471,7 @@ export async function proxyAuthorize(req: Request): Promise<Response> {
   const clientId = params.get("client_id");
   const redirectUri = params.get("redirect_uri");
 
+  noteClient(req, clientId);
   const { response, census } = decideAuthorize(params);
   emitCensus(Date.now(), () => ({
     event: REDIRECT_CENSUS_EVENT,
@@ -519,7 +541,10 @@ export function handleMcpCallback(req: Request): Response {
   const error = url.searchParams.get("error");
   if (error) {
     const description = url.searchParams.get("error_description") ?? "unknown error";
-    return new Response(`Authentication failed: ${error} — ${description}`, { status: 400 });
+    return failedWith(
+      isProviderFailure(error) ? "unverified_provider_failure" : "provider_refused",
+      new Response(`Authentication failed: ${error} — ${description}`, { status: 400 }),
+    );
   }
 
   const code = url.searchParams.get("code");
@@ -535,7 +560,7 @@ export function handleMcpCallback(req: Request): Response {
   try {
     original = decodeStashedState(key, stashed);
   } catch {
-    return badRequest("Invalid or expired state token");
+    return failedWith("flow_expired", badRequest("Invalid or expired state token"));
   }
 
   // Defense-in-depth: even if the encryption key were compromised, the relay must
@@ -554,6 +579,29 @@ export function handleMcpCallback(req: Request): Response {
   return redirect(target.toString());
 }
 
+const providerIsFailing = (status: number): boolean => status >= 500 || status === 429;
+
+/** What a token request Auth0 answered with an error is called in the request's span. */
+function tokenFailure(status: number, body: string): FailureCode {
+  return providerIsFailing(status) ? "provider_failed" : (wireError(body) ?? "provider_refused");
+}
+
+/** The answer to a token request Auth0 did not answer. */
+async function providerUnavailable(err: unknown): Promise<Response> {
+  const { logger } = await import("../logger.js");
+  logger.error(
+    { err: err instanceof Error ? err.message : String(err) },
+    "token proxy: the external provider did not answer",
+  );
+  return failedWith(
+    "provider_failed",
+    Response.json(
+      { error: "temporarily_unavailable" },
+      { status: 503, headers: { "cache-control": "no-store" } },
+    ),
+  );
+}
+
 /**
  * `POST /oauth/token` — Auth0 proxy token endpoint.
  *
@@ -566,6 +614,9 @@ export function handleMcpCallback(req: Request): Response {
  * for the client's own redirect_uri while the census window is open (see
  * `REDIRECT_CENSUS_TOKEN_EVENT`). Its `client_id` is the form body's: the `Authorization`
  * header is not forwarded to Auth0, so a client_id carried there is never checked.
+ *
+ * When Auth0 does not answer, the client is told `temporarily_unavailable`, never `invalid_grant`:
+ * nothing is known about its grant. The call is not made again here, since Auth0 may have honoured it.
  */
 export async function proxyToken(req: Request): Promise<Response> {
   const auth0Domain = requireEnv("AUTH_ISSUER").replace(/\/+$/, "");
@@ -577,6 +628,8 @@ export async function proxyToken(req: Request): Promise<Response> {
   // The client's own values, read before the loopback rewrite below replaces redirect_uri.
   const clientId = params.get("client_id");
   const clientRedirectUri = params.get("redirect_uri");
+  noteGrantType(req, grantType);
+  noteClient(req, clientId);
   // Auth0 compares a redirect_uri only when exactly one is sent and forwarded unchanged. When a
   // parameter the line reads or relies on is repeated, the logged first value may not be the
   // one Auth0 read.
@@ -593,13 +646,29 @@ export async function proxyToken(req: Request): Promise<Response> {
     }
   }
 
-  const tokenResp = await fetch(`${auth0Domain}/oauth/token`, {
-    method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
-    body: params.toString(),
-  });
-
-  const respBody = await tokenResp.text();
+  const answered = await traceCall(
+    "token proxy",
+    async (notes) => {
+      const tokenResp = await fetch(`${auth0Domain}/oauth/token`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: params.toString(),
+        // Never followed: a redirected POST would carry the code or the refresh token elsewhere.
+        redirect: "error",
+        signal: AbortSignal.timeout(TOKEN_CALL_LIMIT_MS),
+      });
+      notes.status(tokenResp.status);
+      if (!tokenResp.ok) {
+        notes.failed(providerIsFailing(tokenResp.status) ? "unavailable" : "rejected");
+      }
+      return { tokenResp, respBody: await tokenResp.text() };
+    },
+    () => "unavailable",
+  ).catch(providerUnavailable);
+  if (answered instanceof Response) {
+    return answered;
+  }
+  const { tokenResp, respBody } = answered;
 
   // A 200 to an authorization_code exchange took a real login. Auth0 compared the
   // redirect_uri only when the proxy forwarded it unchanged; a loopback one reached Auth0 as
@@ -612,11 +681,12 @@ export async function proxyToken(req: Request): Promise<Response> {
     }));
   }
 
-  return new Response(respBody, {
+  const response = new Response(respBody, {
     status: tokenResp.status,
     headers: {
       "content-type": tokenResp.headers.get("content-type") ?? "application/json",
       "cache-control": "no-store",
     },
   });
+  return tokenResp.ok ? response : failedWith(tokenFailure(tokenResp.status, respBody), response);
 }
