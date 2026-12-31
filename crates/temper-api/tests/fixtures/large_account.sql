@@ -17,8 +17,9 @@
 --     planner that the contexts are fewer, so that it expects a set past that size.
 --   * r1 has 200 connections, so a read that recomputes per connection pays for all of them.
 --   * m2 and c1 home thousands of edges, for the reads that check each edge's ends.
---   * p2 wrote 30,000 share and grant records, nine in ten naming a context that is someone's personal
+--   * p2 wrote 200,000 share and grant records, nine in ten naming a context that is someone's personal
 --     space, so an admin's read of p2's acts that asks whose space it is for every record pays for all.
+--     The count is what makes that read outlast CI's limit as well as the default one.
 --   * 320 readable contexts, so a read that works out the visible set once per context pays for it.
 --
 -- Triggers and foreign keys are off (`session_replication_role = replica`): the rows are written in
@@ -155,7 +156,7 @@ SELECT pg_temp.id('u', n), pg_temp.ev(CASE WHEN n % 2 = 0 THEN 'context_share_ch
          jsonb_build_object('rel', CASE WHEN n % 2 = 0 THEN 'subject' ELSE 'principal' END,
                             'target', jsonb_build_object('kind', 'kb_teams', 'id', x.team))),
        now() - n * interval '10 minutes', now() - n * interval '10 minutes'
-  FROM generate_series(1, 30000) n
+  FROM generate_series(1, 200000) n
  CROSS JOIN LATERAL (SELECT pg_temp.id('c', CASE WHEN n % 20 IN (1, 2) THEN 311 + n % 10 ELSE 41 + n % 260 END) AS context,
                             pg_temp.id('t', 1 + (n / 2) % 14) AS team) x;
 

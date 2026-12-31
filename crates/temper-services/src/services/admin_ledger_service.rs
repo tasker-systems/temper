@@ -470,6 +470,8 @@ async fn fetch(
     //
     // The personal-space tests run after the sort, so a page asks them of the rows it reads and not of
     // every row that matches. `OFFSET 0` is what keeps Postgres from moving them back inside.
+    // The rows a page reads include every hidden row before the page is full, so an actor whose records
+    // are all hidden still costs a check per record.
     let rows = sqlx::query!(
         r#"SELECT s.event_id, s.event_type, s.actor_profile_id, s.actor_handle, s.occurred_at,
                   s.payload, s.refs, s.correlation_id

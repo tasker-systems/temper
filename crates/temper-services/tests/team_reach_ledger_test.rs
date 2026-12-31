@@ -364,6 +364,24 @@ async fn an_unbound_maps_records_are_left_out_for_the_admin(pool: PgPool) {
     assert_eq!(reads(&pool, s.pat, team).await, Some(2));
 }
 
+/// A record left out takes no place on the page. The newest record on the team is of Pat's diary, so a
+/// page of one still holds the share before it.
+#[sqlx::test(migrator = "temper_services::MIGRATOR")]
+async fn a_record_left_out_takes_no_place_on_the_page(pool: PgPool) {
+    let s = scene(&pool).await;
+    let diary = test_support::context::insert_personal(&pool, s.pat, "diary", "Diary").await;
+    assert!(share(&pool, s.pat, s.plans, s.dst).await);
+    assert!(share(&pool, s.pat, diary, s.dst).await);
+    let admin = test_support::human_principal_for(&pool, s.admin).await;
+    let team = on(AnchorTable::Teams, s.dst);
+    let page = admin_ledger_service::list_by_subject(&pool, &admin, team, 1, 0)
+        .await
+        .expect("the admin reads the team");
+    assert_eq!(page.len(), 1);
+    assert_eq!(page[0].event_type, "context_share_changed");
+    assert_eq!(page[0].payload["context_id"], serde_json::json!(s.plans));
+}
+
 /// Holding a manager's role on the root team does not make a system admin its ordinary reader: a
 /// personal context shared into it stays left out, as it does for an admin with no role there.
 #[sqlx::test(migrator = "temper_services::MIGRATOR")]
