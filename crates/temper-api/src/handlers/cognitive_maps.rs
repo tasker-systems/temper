@@ -337,12 +337,14 @@ pub async fn analytics(
 pub async fn bind_team(
     State(state): State<AppState>,
     auth: AuthUser,
+    RequestSurface(surface): RequestSurface,
     Path(cogmap_id): Path<Uuid>,
     Json(body): Json<BindTeamRequest>,
 ) -> ApiResult<Json<BindTeamOutcome>> {
     // Auth before writes lives in the service (`TwoSidedAuthority`), so every surface —
     // MCP included, which binds to these same routes — is gated identically.
-    let outcome = cogmap_service::bind_team(&state.pool, &auth.0, cogmap_id, &body).await?;
+    let outcome =
+        cogmap_service::bind_team(&state.pool, &auth.0, cogmap_id, &body, surface).await?;
     Ok(Json(outcome))
 }
 
@@ -364,9 +366,11 @@ pub async fn bind_team(
 pub async fn unbind_team(
     State(state): State<AppState>,
     auth: AuthUser,
+    RequestSurface(surface): RequestSurface,
     Path((cogmap_id, team_id)): Path<(Uuid, Uuid)>,
 ) -> ApiResult<Json<UnbindTeamOutcome>> {
-    let outcome = cogmap_service::unbind_team(&state.pool, &auth.0, cogmap_id, team_id).await?;
+    let outcome =
+        cogmap_service::unbind_team(&state.pool, &auth.0, cogmap_id, team_id, surface).await?;
     Ok(Json(outcome))
 }
 

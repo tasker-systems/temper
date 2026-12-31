@@ -56,6 +56,13 @@ Act spans take the **method name** as the span name (`update_resource`, `set_fac
 uniform `act`, because the command is the most useful thing to see in a trace UI. The gate keys on
 fields, not names, so adding a write command needs no gate edit.
 
+The sign-in routes are Node, so they have no `root_span!`. `packages/temper-cloud/src/tracing.ts` is
+their one definition: it lists every attribute with the check its value must pass, and names spans
+the way the exported Rust spans are named (`{METHOD} {route template}`). Its span status differs in
+one respect from the rule below: `ERROR` means `outcome = failed`, which includes a failure answered
+with a redirect or a 400, as OAuth and SAML require. Its gate is
+`packages/temper-cloud/tests/integration/oauth/tracing.test.ts`.
+
 ### Span kind is a request boundary, not a field
 
 Both root spans stamp `otel.kind = "server"` in `root_span!`; the outbound client span

@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CogmapTeamBindingChanged",
+  "description": "`cogmap_team_binding_changed` — a cognitive map bound to, or unbound from, a team (#1522).\nWritten only by `_admin_cogmap_team_binding_write`, in the same statement as the\n`kb_team_cogmaps` row.\n\nA binding is read reach, as a context share is, and one to an instance team also makes the map\nadmin-write. Both the map and the team are `subject` references. An act that changes nothing is\nnot recorded.",
+  "type": "object",
+  "properties": {
+    "act": {
+      "$ref": "#/$defs/CogmapTeamBindingAct"
+    },
+    "actor": {
+      "$ref": "#/$defs/ProfileId"
+    },
+    "cogmap_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "team_id": {
+      "type": "string",
+      "format": "uuid"
+    }
+  },
+  "required": [
+    "cogmap_id",
+    "team_id",
+    "act",
+    "actor"
+  ],
+  "$defs": {
+    "CogmapTeamBindingAct": {
+      "description": "What happened to a [`CogmapTeamBindingChanged`] binding.",
+      "oneOf": [
+        {
+          "description": "The map was bound to the team.",
+          "type": "string",
+          "const": "bound"
+        },
+        {
+          "description": "The map was unbound from the team.",
+          "type": "string",
+          "const": "unbound"
+        }
+      ]
+    },
+    "ProfileId": {
+      "description": "A `kb_profiles.id` value.",
+      "type": "string",
+      "format": "uuid"
+    }
+  }
+}

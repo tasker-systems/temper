@@ -184,6 +184,14 @@ pub enum EventKind {
     /// `admin`, NULL-anchored, written only by `_admin_team_parent_link_write` in the same statement
     /// as the `kb_teams_parents` row.
     TeamParentLinkChanged,
+    /// A context shared into, or unshared from, a team (#1522). Category `admin`, NULL-anchored,
+    /// written only by `_admin_context_share_write` in the same statement as the
+    /// `kb_team_contexts` row.
+    ContextShareChanged,
+    /// A cognitive map bound to, or unbound from, a team (#1522). Category `admin`, NULL-anchored,
+    /// written only by `_admin_cogmap_team_binding_write` in the same statement as the
+    /// `kb_team_cogmaps` row.
+    CogmapTeamBindingChanged,
     /// A team created, soft-deleted, restored, slug-renamed or auto-join-changed (team DAG and
     /// lifecycle doors D8). Category `admin`, NULL-anchored, written only by
     /// `_admin_team_lifecycle_write` in the same statement as the `kb_teams` change.
@@ -319,6 +327,8 @@ impl EventKind {
             EventKind::EdgeErased => "edge_erased",
             EventKind::TeamMembershipChanged => "team_membership_changed",
             EventKind::TeamParentLinkChanged => "team_parent_link_changed",
+            EventKind::ContextShareChanged => "context_share_changed",
+            EventKind::CogmapTeamBindingChanged => "cogmap_team_binding_changed",
             EventKind::TeamLifecycleChanged => "team_lifecycle_changed",
             EventKind::SamlGroupMappingChanged => "saml_group_mapping_changed",
             EventKind::OidcConnectorChanged => "oidc_connector_changed",
@@ -397,6 +407,8 @@ impl EventKind {
             "edge_erased" => EventKind::EdgeErased,
             "team_membership_changed" => EventKind::TeamMembershipChanged,
             "team_parent_link_changed" => EventKind::TeamParentLinkChanged,
+            "context_share_changed" => EventKind::ContextShareChanged,
+            "cogmap_team_binding_changed" => EventKind::CogmapTeamBindingChanged,
             "team_lifecycle_changed" => EventKind::TeamLifecycleChanged,
             "saml_group_mapping_changed" => EventKind::SamlGroupMappingChanged,
             "oidc_connector_changed" => EventKind::OidcConnectorChanged,

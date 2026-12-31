@@ -1,9 +1,17 @@
 // The upstream half of an OpenID Connect sign-in: discovery, the authorization redirect, the code
 // exchange, and id_token verification. Endpoints and keys are discovered from the connector's
 // pinned issuer and from nowhere else.
-import { createRemoteJWKSet, errors, type JWTPayload, jwtVerify } from "jose";
+import {
+  createRemoteJWKSet,
+  customFetch,
+  errors,
+  type FetchImplementation,
+  type JWTPayload,
+  jwtVerify,
+} from "jose";
 import { PENDING_FLOW_TTL_SECONDS } from "../oauth/flow.js";
 import type { MintedClaims } from "../oauth/mint.js";
+import { type CallNotes, traceCall } from "../tracing.js";
 import type { OidcConnector } from "./connector.js";
 
 /**
@@ -168,18 +176,25 @@ export async function discover(issuer: string): Promise<OidcDiscovery> {
   if (cached && Date.now() - cached.fetchedAt < DISCOVERY_TTL_MS) {
     return cached.doc;
   }
-  const doc = await orUnavailable(() => fetchDiscovery(issuer));
+  const doc = await orUnavailable(() =>
+    traceCall(
+      "oidc discovery",
+      (notes) => fetchDiscovery(issuer, notes),
+      () => "unavailable",
+    ),
+  );
   discoveryCache.set(issuer, { doc, fetchedAt: Date.now() });
   return doc;
 }
 
-async function fetchDiscovery(issuer: string): Promise<OidcDiscovery> {
+async function fetchDiscovery(issuer: string, notes: CallNotes): Promise<OidcDiscovery> {
   const url = `${issuer.replace(/\/+$/, "")}/.well-known/openid-configuration`;
   const res = await fetch(url, {
     headers: { accept: "application/json" },
     redirect: "error",
     signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
   });
+  notes.status(res.status);
   if (!res.ok) {
     throw new Error(`OIDC discovery answered ${res.status}`);
   }
@@ -200,10 +215,29 @@ async function fetchDiscovery(issuer: string): Promise<OidcDiscovery> {
   };
 }
 
+/** jose's own fetch of the provider's keys, with a span. */
+function fetchKeys(...[url, options]: Parameters<FetchImplementation>): Promise<Response> {
+  return traceCall(
+    "oidc keys",
+    async (notes) => {
+      const res = await fetch(url, options);
+      notes.status(res.status);
+      if (res.status !== 200) {
+        notes.failed("unavailable");
+      }
+      return res;
+    },
+    () => "unavailable",
+  );
+}
+
 function jwksFor(jwksUri: string): ReturnType<typeof createRemoteJWKSet> {
   let jwks = jwksCache.get(jwksUri);
   if (!jwks) {
-    jwks = createRemoteJWKSet(new URL(jwksUri), { timeoutDuration: UPSTREAM_TIMEOUT_MS });
+    jwks = createRemoteJWKSet(new URL(jwksUri), {
+      timeoutDuration: UPSTREAM_TIMEOUT_MS,
+      [customFetch]: fetchKeys,
+    });
     jwksCache.set(jwksUri, jwks);
   }
   return jwks;
@@ -260,10 +294,23 @@ export interface CodeExchange {
  * (OpenID Connect Discovery §3). Throws `UpstreamUnavailable` when the provider could not answer, and
  * another error when it refused the code.
  */
-export async function exchangeCode(
+export function exchangeCode(
   discovery: OidcDiscovery,
   connector: OidcConnector,
   exchange: CodeExchange,
+): Promise<string> {
+  return traceCall(
+    "oidc code exchange",
+    (notes) => postCode(discovery, connector, exchange, notes),
+    (err) => (err instanceof UpstreamUnavailable ? "unavailable" : "rejected"),
+  );
+}
+
+async function postCode(
+  discovery: OidcDiscovery,
+  connector: OidcConnector,
+  exchange: CodeExchange,
+  notes: CallNotes,
 ): Promise<string> {
   const body = new URLSearchParams({
     grant_type: "authorization_code",
@@ -298,6 +345,7 @@ export async function exchangeCode(
       signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
     }),
   );
+  notes.status(res.status);
   if (!res.ok) {
     const answered = `OIDC token endpoint answered ${res.status}`;
     throw (await isProviderFailure(res)) ? new UpstreamUnavailable(answered) : new Error(answered);

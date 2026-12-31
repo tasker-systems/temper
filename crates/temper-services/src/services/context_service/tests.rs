@@ -1,4 +1,5 @@
 use super::*;
+use temper_workflow::operations::Surface;
 use uuid::Uuid;
 
 /// Seed two profiles, a team, and a context owned by profile 1. Profile 1 is made a system
@@ -86,6 +87,7 @@ async fn share_is_admin_gated_and_idempotent(pool: PgPool) {
         &crate::test_support::human_principal_for(&pool, non_admin.uuid()).await,
         *context_id,
         &req,
+        Surface::ApiHttp,
     )
     .await;
     assert!(matches!(denied, Err(ApiError::Forbidden)));
@@ -96,6 +98,7 @@ async fn share_is_admin_gated_and_idempotent(pool: PgPool) {
         &crate::test_support::human_principal_for(&pool, admin.uuid()).await,
         *context_id,
         &req,
+        Surface::ApiHttp,
     )
     .await
     .unwrap();
@@ -105,6 +108,7 @@ async fn share_is_admin_gated_and_idempotent(pool: PgPool) {
         &crate::test_support::human_principal_for(&pool, admin.uuid()).await,
         *context_id,
         &req,
+        Surface::ApiHttp,
     )
     .await
     .unwrap();
@@ -116,6 +120,7 @@ async fn share_is_admin_gated_and_idempotent(pool: PgPool) {
         &crate::test_support::human_principal_for(&pool, admin.uuid()).await,
         *context_id,
         team_id,
+        Surface::ApiHttp,
     )
     .await
     .unwrap();
@@ -125,6 +130,7 @@ async fn share_is_admin_gated_and_idempotent(pool: PgPool) {
         &crate::test_support::human_principal_for(&pool, admin.uuid()).await,
         *context_id,
         team_id,
+        Surface::ApiHttp,
     )
     .await
     .unwrap();
@@ -376,6 +382,7 @@ async fn the_root_is_a_target_for_admins_only_when_it_is_not_the_gating_team(poo
         &authed,
         alice_ctx,
         &ShareContextRequest { team_id: root },
+        Surface::ApiHttp,
     )
     .await
     .unwrap_err();
@@ -416,6 +423,7 @@ async fn the_root_is_a_target_for_admins_only_when_it_is_not_the_gating_team(poo
         &authed,
         alice_ctx,
         &ShareContextRequest { team_id: ordinary },
+        Surface::ApiHttp,
     )
     .await
     .expect("control: a share into an ordinary team the caller maintains");
@@ -438,7 +446,7 @@ async fn a_personal_team_target_is_its_owners_alone(pool: PgPool) {
 
     let as_alice = crate::test_support::human_principal_for(&pool, alice.uuid()).await;
     assert!(
-        share(&pool, &as_alice, alice_ctx, &req)
+        share(&pool, &as_alice, alice_ctx, &req, Surface::ApiHttp)
             .await
             .unwrap()
             .shared
@@ -447,9 +455,11 @@ async fn a_personal_team_target_is_its_owners_alone(pool: PgPool) {
     let as_admin = crate::test_support::human_principal_for(&pool, admin.uuid()).await;
     // Refused, and told what they hit (task `01a1933d`).
     let told = |err: &ApiError| matches!(err, ApiError::ForbiddenDetail(m) if m.starts_with("this team is @alice's personal team"));
-    let err = share(&pool, &as_admin, *admin_ctx, &req).await.unwrap_err();
+    let err = share(&pool, &as_admin, *admin_ctx, &req, Surface::ApiHttp)
+        .await
+        .unwrap_err();
     assert!(told(&err), "got {err:?}");
-    let err = unshare(&pool, &as_admin, alice_ctx, personal)
+    let err = unshare(&pool, &as_admin, alice_ctx, personal, Surface::ApiHttp)
         .await
         .unwrap_err();
     assert!(told(&err), "got {err:?}");
@@ -1531,6 +1541,7 @@ async fn a_system_admin_does_not_act_on_or_list_someone_elses_personal_context(p
             &as_admin,
             ctx,
             &ShareContextRequest { team_id: acme },
+            Surface::ApiHttp,
         )
         .await
         .unwrap_err();

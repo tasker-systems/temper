@@ -5,6 +5,8 @@
  * target depends only on `state`, so this is host-neutral — the `host` argument
  * is used solely as a parse base when `rawUrl` is relative.
  */
+import { isProviderFailure } from "./oauth/provider-errors.js";
+import { failedWith } from "./tracing.js";
 
 /** The most of an error that is relayed: it arrives in an address anyone can write. */
 const MAX_ERROR_LENGTH = 128;
@@ -47,9 +49,12 @@ export function buildCliCallbackResponse(rawUrl: string, host: string | null): R
       MAX_DESCRIPTION_LENGTH,
     );
     // Told, so that the CLI stops waiting. It shows the error in the browser and the terminal.
-    return port === null
-      ? plain(`Authentication failed: ${error} — ${description}`, 400)
-      : toCli(port, new URLSearchParams({ error, error_description: description }).toString());
+    return failedWith(
+      isProviderFailure(error) ? "unverified_provider_failure" : "provider_refused",
+      port === null
+        ? plain(`Authentication failed: ${error} — ${description}`, 400)
+        : toCli(port, new URLSearchParams({ error, error_description: description }).toString()),
+    );
   }
 
   const code = url.searchParams.get("code");

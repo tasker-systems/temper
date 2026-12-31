@@ -11,8 +11,11 @@
  */
 
 export async function GET(req: Request): Promise<Response> {
-  const { handleMcpCallback } = await import(
-    "../../packages/temper-cloud/src/oauth/auth0-proxy.js"
-  );
-  return handleMcpCallback(req);
+  const { traceRequest } = await import("../../packages/temper-cloud/src/tracing.js");
+  return traceRequest(req, "/api/auth/mcp-callback", async () => {
+    const { handleMcpCallback } = await import(
+      "../../packages/temper-cloud/src/oauth/auth0-proxy.js"
+    );
+    return handleMcpCallback(req);
+  });
 }

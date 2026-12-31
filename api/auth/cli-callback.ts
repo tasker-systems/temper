@@ -9,8 +9,11 @@ export async function GET(req: Request): Promise<Response> {
   // repo root), but the target lives under temper-cloud, which is `"type":
   // "module"`. A static value import would compile to `require()` of an ESM file
   // (ERR_REQUIRE_ESM). See api/upload.ts for the same pattern.
-  const { buildCliCallbackResponse } = await import(
-    "../../packages/temper-cloud/src/cli-callback.js"
-  );
-  return buildCliCallbackResponse(req.url, req.headers.get("host"));
+  const { traceRequest } = await import("../../packages/temper-cloud/src/tracing.js");
+  return traceRequest(req, "/api/auth/cli-callback", async () => {
+    const { buildCliCallbackResponse } = await import(
+      "../../packages/temper-cloud/src/cli-callback.js"
+    );
+    return buildCliCallbackResponse(req.url, req.headers.get("host"));
+  });
 }
