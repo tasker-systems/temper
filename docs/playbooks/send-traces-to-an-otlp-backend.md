@@ -32,7 +32,7 @@ Temper-specific variable, and no vendor name, appears in the code.
 | `OTEL_EXPORTER_OTLP_HEADERS` | `key=value,key=value`. **This is where vendor auth lives** — which is what makes the setup vendor-agnostic. |
 | `OTEL_SERVICE_NAME` | Which deployable this is — for the **Node** hops. Rust functions name themselves in code (`temper-api` / `temper-mcp` / `temper-internal`), which the SDK ranks above this variable. It replaces the name each Node hop gives itself (`temper-sign-in` for the sign-in routes, `temper-ui` for the web UI). Leave it unset unless you want another name. |
 | `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | Sampling, for the **Rust** functions. The Node hops export every span whatever these say: the sign-in routes, where anyone's request adds spans, and the web UI. |
-| `OTEL_SDK_DISABLED` | Turn the exporter off without a deploy. Only the literal value `true` (case-insensitive) disables export; `1` and `yes` deliberately do not. |
+| `OTEL_SDK_DISABLED` | Turn the exporter off without a deploy. Only the literal value `true` (case-insensitive) disables export; `1` and `yes` deliberately do not. On the steward and mention agents, Vercel Agent Runs stays on, without model content. |
 
 Compression is supported via `OTEL_EXPORTER_OTLP_COMPRESSION=gzip`.
 

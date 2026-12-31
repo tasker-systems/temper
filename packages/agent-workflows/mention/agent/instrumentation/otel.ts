@@ -1,10 +1,20 @@
 import { otel } from "eve/instrumentation/otel";
 import {
   httpInstrumentations,
+  isSdkDisabled,
   NEVER_RECORD_MODEL_IO,
   shouldExportSpans,
   telemetrySampler,
 } from "@tasker-systems/temper-telemetry-ts";
+
+// `true` turns export off by removing the endpoint, so eve keeps running with the content rule below in
+// force. The variable itself always goes: eve's tracer refuses to register while it holds any value.
+// Both must happen before eve registers its tracer, which is after it loads this file.
+if (isSdkDisabled()) {
+  delete process.env.OTEL_EXPORTER_OTLP_ENDPOINT;
+  delete process.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT;
+}
+delete process.env.OTEL_SDK_DISABLED;
 
 /**
  * Process-wide OpenTelemetry settings for the mention agent — the same shape as the steward's
@@ -32,6 +42,12 @@ import {
  * unambiguously the sole injector.
  *
  * **`sampler`** — always-on, deliberately ignoring an inbound `sampled` flag (`telemetrySampler`).
+ *
+ * **`OTEL_SDK_DISABLED`** — `true` stops our OTLP export and nothing else. This file stays on because
+ * eve takes `tracePolicy` from it for more than spans: without it eve falls back to its own default,
+ * which allows content for public audiences, and so stops asking the AI gateway not to keep
+ * transcripts, stops setting run-data retention to 0, and stops redacting failed model calls in its
+ * error log. Vercel Agent Runs stays on too, still without model content.
  */
 export default otel({
   tracePolicy: () => ({ emit: true, ...NEVER_RECORD_MODEL_IO }),

@@ -16,7 +16,7 @@
  *
  * eve's Slack channel mints `principalId` in FOUR shapes, because `teamId` is
  * nullable and bots get an extra segment (verified in
- * `eve/dist/src/public/channels/slack/auth.js`):
+ * `eve/dist/src/channels/slack/auth.js`):
  *
  * | teamId | author | principalId                | principalType |
  * | ------ | ------ | -------------------------- | ------------- |
