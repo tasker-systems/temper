@@ -439,6 +439,79 @@ async fn a_repeated_section_keeps_its_own_citation(pool: PgPool) {
     );
 }
 
+/// A heading opened by one append and filled by later ones is a section of its own, which cites
+/// nothing it was not given; the section before it keeps its citation as it was.
+///
+/// FAILS IF a replaced block is located by its bytes alone: the heading's bytes were in it.
+#[sqlx::test(migrator = "temper_services::MIGRATOR")]
+async fn a_section_opened_by_a_bare_heading_cites_nothing(pool: PgPool) {
+    let (owner, context) = seed_profile(&pool, "tuesday@example.com").await;
+    let s = create(&pool, owner, context, "# S\n\ns\n").await;
+    let resource = create(&pool, owner, context, "").await;
+    sent(
+        &pool,
+        owner,
+        citing(resource, "# Monday\n\ndrawn from S\n", s),
+    )
+    .await;
+    for text in ["\n# Tuesday\n", "\nnot from S\n", "more, not from S\n"] {
+        sent(&pool, owner, append(resource, text, None)).await;
+    }
+    assert_eq!(
+        citations(&pool, resource).await,
+        [(
+            "# Monday\n\ndrawn from S\n\n".to_string(),
+            Uuid::from(s),
+            false
+        )]
+    );
+}
+
+/// Sources are for the prose sent with them. A heading with none of its own is stored with the
+/// section before it, which must not come to cite them.
+#[sqlx::test(migrator = "temper_services::MIGRATOR")]
+async fn a_leading_bare_heading_does_not_cite_the_section_before(pool: PgPool) {
+    let (owner, context) = seed_profile(&pool, "morning@example.com").await;
+    let s = create(&pool, owner, context, "# S\n\ns\n").await;
+    let resource = create(&pool, owner, context, "# Monday\n\nwritten by hand\n").await;
+    let text = "\n# Tuesday\n\n## Morning\n\ndrawn from S\n";
+    sent(&pool, owner, citing(resource, text, s)).await;
+    assert_eq!(
+        citations(&pool, resource).await,
+        [(
+            "## Morning\n\ndrawn from S\n".to_string(),
+            Uuid::from(s),
+            false
+        )]
+    );
+}
+
+/// One source over two sections is a carried copy on each, and stays one when a later line grows the
+/// last. Citing it there directly makes that one direct.
+#[sqlx::test(migrator = "temper_services::MIGRATOR")]
+async fn a_carried_citation_stays_carried(pool: PgPool) {
+    let (owner, context) = seed_profile(&pool, "carried@example.com").await;
+    let s = create(&pool, owner, context, "# S\n\ns\n").await;
+    let resource = create(&pool, owner, context, "").await;
+    sent(&pool, owner, citing(resource, "# A\n\na\n\n# B\n\nb\n", s)).await;
+    let cited = |last: &str, carried: bool| {
+        [
+            ("# A\n\na\n\n".to_string(), Uuid::from(s), true),
+            (last.to_string(), Uuid::from(s), carried),
+        ]
+    };
+    sent(&pool, owner, append(resource, "unrelated\n", None)).await;
+    assert_eq!(
+        citations(&pool, resource).await,
+        cited("# B\n\nb\nunrelated\n", true)
+    );
+    sent(&pool, owner, citing(resource, "from S\n", s)).await;
+    assert_eq!(
+        citations(&pool, resource).await,
+        cited("# B\n\nb\nunrelated\nfrom S\n", false)
+    );
+}
+
 // ── concurrency ──────────────────────────────────────────────────────────────────────────────────
 
 /// **Two appends at once both land.** Both writers are seen waiting on the resource's row lock, so
@@ -619,9 +692,105 @@ async fn a_refused_append_does_not_use_its_key(pool: PgPool) {
     assert_eq!(content(&pool, owner, resource).await.0, "one\ntwo\n");
 }
 
+// ── erasure ──────────────────────────────────────────────────────────────────────────────────────
+
+/// What `kb_body_append_keys` holds for `resource`: whether each digest is there.
+async fn digests_kept(pool: &PgPool, resource: ResourceId) -> Vec<(bool, bool)> {
+    sqlx::query_as(
+        "SELECT request_hash IS NOT NULL, body_token IS NOT NULL \
+           FROM kb_body_append_keys WHERE resource_id = $1",
+    )
+    .bind(Uuid::from(resource))
+    .fetch_all(pool)
+    .await
+    .expect("read the keys")
+}
+
+/// The operator and emitter the erasure acts are recorded under.
+async fn operator(pool: &PgPool) -> (Uuid, Uuid) {
+    sqlx::query_as(
+        "SELECT p.id, e.id FROM kb_profiles p JOIN kb_entities e ON e.profile_id = p.id \
+          WHERE p.handle = 'system' AND e.name = 'system'",
+    )
+    .fetch_one(pool)
+    .await
+    .expect("the system operator")
+}
+
+/// Erasing a resource leaves no digest of its text, here or for another resource to lose. A repeat is
+/// refused, as every write to it is.
+#[sqlx::test(migrator = "temper_services::MIGRATOR")]
+async fn an_erased_resource_keeps_no_key(pool: PgPool) {
+    let (owner, context) = seed_profile(&pool, "erased@example.com").await;
+    let resource = create(&pool, owner, context, "one\n").await;
+    let other = create(&pool, owner, context, "one\n").await;
+    let key = Some(Uuid::now_v7());
+    for r in [resource, other] {
+        sent(&pool, owner, append(r, "two\n", key)).await;
+    }
+    let (profile, emitter) = operator(&pool).await;
+    sqlx::query("SELECT resource_erasure_execute($1, $2, $3, $4)")
+        .bind(Uuid::from(resource))
+        .bind(profile)
+        .bind(emitter)
+        .bind(Uuid::now_v7())
+        .execute(&pool)
+        .await
+        .expect("the erasure completes");
+    assert_eq!(digests_kept(&pool, resource).await, []);
+    assert_eq!(digests_kept(&pool, other).await, [(true, true)]);
+    let answer = backend(&pool, owner)
+        .update_resource(append(resource, "two\n", key))
+        .await;
+    assert!(answer.is_err(), "{answer:?}");
+}
+
+/// Scrubbing a resource's block history clears the digests, which name bodies the scrub removed, and
+/// keeps the key. A repeat is a `409`, whatever it asks, and never a second copy; a new key appends.
+#[sqlx::test(migrator = "temper_services::MIGRATOR")]
+async fn a_key_from_before_a_scrub_is_refused(pool: PgPool) {
+    let (owner, context) = seed_profile(&pool, "scrubbed@example.com").await;
+    let resource = create(&pool, owner, context, "one\n").await;
+    let key = Some(Uuid::now_v7());
+    sent(&pool, owner, append(resource, "two\n", key)).await;
+    let (profile, emitter) = operator(&pool).await;
+    let live: Vec<Uuid> = blocks(&pool, resource)
+        .await
+        .into_iter()
+        .map(|b| b.0)
+        .collect();
+    sqlx::query("SELECT block_history_scrub_execute($1, $2, $3, $4, $5)")
+        .bind(Uuid::from(resource))
+        .bind(live)
+        .bind(profile)
+        .bind(emitter)
+        .bind(Uuid::now_v7())
+        .execute(&pool)
+        .await
+        .expect("the scrub completes");
+    assert_eq!(digests_kept(&pool, resource).await, [(false, false)]);
+    for text in ["two\n", "other\n"] {
+        let answer = backend(&pool, owner)
+            .update_resource(append(resource, text, key))
+            .await;
+        assert!(
+            matches!(answer, Err(TemperError::Conflict(ref why)) if why.contains("scrubbed")),
+            "{answer:?}"
+        );
+    }
+    assert_eq!(content(&pool, owner, resource).await.0, "one\ntwo\n");
+    sent(
+        &pool,
+        owner,
+        append(resource, "three\n", Some(Uuid::now_v7())),
+    )
+    .await;
+    assert_eq!(content(&pool, owner, resource).await.0, "one\ntwo\nthree\n");
+}
+
 // ── refusals ─────────────────────────────────────────────────────────────────────────────────────
 
-/// An append to a body still arriving is refused, as any whole-body write is.
+/// An append to a body still arriving is a `409` that says why, not a server fault.
 #[sqlx::test(migrator = "temper_services::MIGRATOR")]
 async fn an_unfinished_ingest_is_refused(pool: PgPool) {
     let (owner, context) = seed_profile(&pool, "ingest@example.com").await;
@@ -636,7 +805,7 @@ async fn an_unfinished_ingest_is_refused(pool: PgPool) {
         .update_resource(append(resource, "two\n", None))
         .await;
     assert!(
-        matches!(answer, Err(ref e) if e.to_string().contains("not complete")),
+        matches!(answer, Err(TemperError::Conflict(ref why)) if why.contains("not finished")),
         "{answer:?}"
     );
     assert_eq!(events(&pool).await, before);
@@ -676,19 +845,21 @@ async fn a_body_without_its_exact_text_is_refused_until_saved(pool: PgPool) {
     );
 }
 
-/// Headings alone are no body, so an append of them to an empty one is the caller's to correct. On a
-/// body with text they land.
+/// Headings alone are no body, so an append that would leave only those is the caller's to correct,
+/// whether the body was empty or headings already. On a body with text they land.
 #[sqlx::test(migrator = "temper_services::MIGRATOR")]
 async fn headings_alone_do_not_start_a_body(pool: PgPool) {
     let (owner, context) = seed_profile(&pool, "headings@example.com").await;
-    let empty = create(&pool, owner, context, "").await;
-    let answer = backend(&pool, owner)
-        .update_resource(append(empty, "# Log\n", None))
-        .await;
-    assert!(
-        matches!(answer, Err(TemperError::BadRequest(_))),
-        "{answer:?}"
-    );
+    for body in ["", " \n", "# Title\n"] {
+        let bare = create(&pool, owner, context, body).await;
+        let answer = backend(&pool, owner)
+            .update_resource(append(bare, "# Log\n", None))
+            .await;
+        assert!(
+            matches!(answer, Err(TemperError::BadRequest(_))),
+            "onto {body:?}: {answer:?}"
+        );
+    }
     let started = create(&pool, owner, context, "one\n").await;
     sent(&pool, owner, append(started, "# Log\n", None)).await;
     assert_eq!(content(&pool, owner, started).await.0, "one\n# Log\n");

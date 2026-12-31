@@ -96,6 +96,18 @@ fn an_update_with_empty_content_sends_no_revise() {
     assert!(req.content.is_none());
 }
 
+/// FAILS IF an empty `content` beside an append is dropped here: the MCP tool would then append
+/// where HTTP refuses the same two fields.
+#[test]
+fn an_empty_content_beside_an_append_is_the_servers_to_refuse() {
+    let sent = shape_update(UpdateInput {
+        content: Some(String::new()),
+        body_append: Some("more".to_string()),
+        ..Default::default()
+    });
+    assert_eq!(sent.content.as_deref(), Some(""));
+}
+
 #[test]
 fn an_update_with_an_empty_managed_tier_sends_none() {
     let req = shape_update(UpdateInput {

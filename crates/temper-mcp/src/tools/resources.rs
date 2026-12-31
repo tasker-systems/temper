@@ -289,14 +289,17 @@ pub struct UpdateResourceInput {
     /// Markdown to add at the end of the body, without reading or resending the body. It is added
     /// to the body the resource holds when the write lands, so two callers appending at once both
     /// land. A line break goes in between when the body does not end in one; start the text with
-    /// a blank line if it should be a new paragraph. Not with `content` or `content_block`. The
+    /// a blank line if it should be a new paragraph. Not with `content` or `content_block`, and
+    /// not headings alone when the body has no other text. Refused while the body is still
+    /// uploading, and on a body saved before its exact text was kept, until `content` saves it once. The
     /// `body_token` answered is of the whole body, which may hold text you have not read: read the
     /// resource before replacing its `content` on that token.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body_append: Option<String>,
     /// Makes a retried `body_append` safe: mint one UUID per append and send it on every attempt.
     /// The same call sent again with its key writes nothing; a different call under a used key is
-    /// refused. Only with `body_append`.
+    /// refused, and so is any repeat after the resource's block history was scrubbed. Keys are never
+    /// removed while the resource exists. Only with `body_append`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub idempotency_key: Option<Uuid>,
     /// Block-provenance sources this body was distilled from: resource refs (UUID or decorated) or
@@ -1092,7 +1095,9 @@ pub async fn update_resource(
         open_meta_add: input.open_meta_add,
         content: input.content,
         body_append: input.body_append,
-        idempotency_key: input.idempotency_key,
+        // The relay retries a failed write itself, so an append always goes out with a key. One minted
+        // here covers that retry alone: a caller that calls again needs its own.
+        idempotency_key: input.idempotency_key.or_else(|| appends.then(Uuid::now_v7)),
         sources: resolve_sources(input.sources)?,
         content_block: input.content_block,
         // Sent as written: the server parses and resolves the ref (a bare name is a 400 naming
@@ -1135,8 +1140,8 @@ pub async fn update_resource(
         | ClientError::BadRequest { message } => {
             rmcp::ErrorData::invalid_params(api_error_cause(&message).to_string(), None)
         }
-        // An append key already used for a different update, or a body that cannot be appended to
-        // yet: the caller's to correct.
+        // Every `409` this route answers is the caller's to correct: an append key already used, or
+        // a body that cannot be appended to yet.
         ClientError::Conflict { message } => {
             rmcp::ErrorData::invalid_params(api_error_cause(&message).to_string(), None)
         }

@@ -60,7 +60,7 @@ pub fn resolve_flag_source<R: Read>(
                 .map_err(|e| TemperError::Vault(format!("read {name} @{path}: {e}")))?;
             if content.is_empty() {
                 return Err(TemperError::Project(format!(
-                    "{name} @{path} resolved to empty content; refusing to write empty body"
+                    "{name} @{path} resolved to empty content; nothing to write"
                 )));
             }
             Ok(Some(content))
@@ -77,7 +77,7 @@ pub fn resolve_flag_source<R: Read>(
                 .map_err(|e| TemperError::Vault(format!("read stdin: {e}")))?;
             if buf.is_empty() {
                 return Err(TemperError::Project(format!(
-                    "{name} - resolved to empty stdin; refusing to write empty body"
+                    "{name} - resolved to empty stdin; nothing to write"
                 )));
             }
             Ok(Some(buf))

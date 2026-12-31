@@ -1100,13 +1100,16 @@ pub enum ResourceAction {
         /// `@<path>` reads a file, `-` reads stdin. The server adds it to the body as it
         /// stands when the write lands, so two appends at once both land. A line break goes
         /// in between when the body does not end in one; start the text with a blank line
-        /// to begin a new paragraph. Piped stdin is ignored unless this is `-`.
+        /// to begin a new paragraph. Piped stdin is ignored unless this is `-`. Refused while
+        /// the body is still uploading, on a body saved before its exact text was kept (save it
+        /// once with `--body`), and when it would leave a body of headings alone.
         #[arg(long, value_name = "SOURCE", conflicts_with_all = ["body", "content_block"])]
         body_append: Option<String>,
         /// Make a retried --body-append safe: mint one UUID per append, before the first
         /// attempt, and send it on every retry. The same command sent again with its key
         /// writes nothing; a different one under a used key is refused. Omitted: a retry
-        /// after a lost answer may append twice.
+        /// after a lost answer may append twice. Keys are never removed while the resource
+        /// exists; after its block history is scrubbed, any repeat is refused.
         #[arg(long, value_name = "UUID", requires = "body_append")]
         idempotency_key: Option<uuid::Uuid>,
         /// Provenance sources this body was distilled from — comma-separated resource

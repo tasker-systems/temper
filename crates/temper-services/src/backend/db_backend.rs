@@ -135,7 +135,11 @@ const APPEND_TO_DERIVED_BODY: &str =
     "this body was saved before its exact text was kept, so nothing was appended. Read it, save it \
      once with content, then append";
 
-/// An append that would leave an empty body holding headings or white space alone.
+/// An append to a body whose upload has not finished.
+const APPEND_TO_UNFINISHED_BODY: &str =
+    "this body has not finished uploading, so nothing was appended. Finish the upload, then append";
+
+/// An append that would leave a body of headings or white space alone.
 const APPEND_WITHOUT_PROSE: &str =
     "body_append would leave a body of headings alone; add some text under them";
 
@@ -969,14 +973,21 @@ impl DbBackend {
             .map_err(map_readback_err)
     }
 
-    /// The body an append adds to, exactly as stored. A body whose bytes were never stored reads
-    /// back as a reconstruction that can lose headings and spacing; adding to that would save the
-    /// loss unseen, so it is refused until a caller has saved the body whole.
+    /// The body an append adds to, exactly as stored. One still arriving is refused before it is
+    /// read. One whose bytes were never stored reads back as a reconstruction that can lose headings
+    /// and spacing; adding to that would save the loss unseen, so it is refused until a caller has
+    /// saved the body whole.
     async fn body_to_append_to(
         &self,
         conn: &mut sqlx::PgConnection,
         resource: ResourceId,
     ) -> Result<String, TemperError> {
+        if !writes::ingest_is_complete(&mut *conn, resource)
+            .await
+            .map_err(write_err)?
+        {
+            return Err(TemperError::Conflict(APPEND_TO_UNFINISHED_BODY.to_owned()));
+        }
         let read = readback::body_on(conn, resource)
             .await
             .map_err(map_readback_err)?;
@@ -987,7 +998,7 @@ impl DbBackend {
     }
 
     /// The body an append leaves and where the added text starts in it, composed under R's writer
-    /// lock. An ingest that has not completed is refused before its partial body is read.
+    /// lock.
     async fn compose_append(
         &self,
         conn: &mut sqlx::PgConnection,
@@ -995,12 +1006,9 @@ impl DbBackend {
         added: &str,
     ) -> Result<(String, usize), TemperError> {
         self.lock_and_ensure_visible(&mut *conn, resource).await?;
-        writes::refuse_incomplete_ingest(&mut *conn, resource)
-            .await
-            .map_err(write_err)?;
         let now = self.body_to_append_to(conn, resource).await?;
         let composed = writes::append_to_body(&now, added);
-        if now.is_empty() && !writes::has_prose(&composed.0) {
+        if !writes::has_prose(&composed.0) {
             return Err(TemperError::BadRequest(APPEND_WITHOUT_PROSE.to_owned()));
         }
         Ok(composed)
@@ -1026,7 +1034,7 @@ impl DbBackend {
         match temper_substrate::embed::embed_resource_chunks(
             &self.pool,
             resource,
-            temper_substrate::embed::EMBED_CHUNK_BUDGET,
+            temper_substrate::embed::resolve_chunk_budget(),
         )
         .await
         {
@@ -3520,7 +3528,7 @@ impl DbBackend {
         // still count the resource as a member, so it is settled after the commit as a deletion's
         // home is (below). None when the update moved nothing, or moved the resource to the home
         // it was already in.
-        let left_home = writes::update_resource_in_tx_from(
+        let left_home = writes::update_resource_in_tx_prepared(
             &mut tx,
             params,
             prepared,

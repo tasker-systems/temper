@@ -513,9 +513,12 @@ reason = "a row is keyed by profile id and names the granting profile by id, wit
 kind = "declared-out"
 reason = "apparatus: a row holds the owning profile's id, a client-minted opaque key and the id of the resource the key made, never the request's content. The ids are pseudonymous references, and an erasure keeps the row"
 
+[tables.kb_body_append_keys]
+note = "the keys of a resource's body appends, with digests of the request and of the body it left; deleted with the resource's text (20261230160000)"
+
 [tables.kb_body_append_keys.grain]
-kind = "declared-out"
-reason = "apparatus: a row holds the resource's id, the appending profile's id, a client-minted opaque key and two SHA-256 digests (the request with its key, and the body it left), never text. The ids are pseudonymous references, and an erasure keeps the row"
+kind = "covered"
+parent = { table = "kb_resources", link = { fk = "resource_id" } }
 
 [tables.kb_saml_principal_reconcile.grain]
 kind = "declared-out"

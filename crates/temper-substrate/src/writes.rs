@@ -743,7 +743,7 @@ pub async fn update_resource_in_tx(
     defer: bool,
 ) -> Result<UpdateOutcome> {
     let prepared = prepare_update_body(&mut p, defer)?;
-    update_resource_in_tx_prepared(conn, p, prepared, ctx).await
+    update_resource_in_tx_prepared(conn, p, prepared, 0, ctx).await
 }
 
 /// An update's body, chunked and (unless deferred or caller-chunked) embedded: a function of the
@@ -764,6 +764,27 @@ pub fn prepare_update_body(p: &mut UpdateParams<'_>, defer: bool) -> Result<Opti
     })
 }
 
+const INGEST_COMPLETE: &str = "complete";
+
+async fn ingest_state(conn: &mut sqlx::PgConnection, resource: ResourceId) -> Result<String> {
+    sqlx::query_scalar!(
+        "SELECT ingest_state FROM kb_resources WHERE id = $1",
+        resource.uuid()
+    )
+    .fetch_one(&mut *conn)
+    .await
+    .with_context(|| format!("update_resource: resource {resource} not found"))
+}
+
+/// Whether the whole of `resource`'s body has arrived. For a door that says so to its caller;
+/// [`refuse_incomplete_ingest`] is the write's own guard.
+pub async fn ingest_is_complete(
+    conn: &mut sqlx::PgConnection,
+    resource: ResourceId,
+) -> Result<bool> {
+    Ok(ingest_state(conn, resource).await? == INGEST_COMPLETE)
+}
+
 /// The whole-body write's refusal of a resource whose ingest has not completed: a partition
 /// decision over a body still arriving, or one whose ingest ended before it finalized, would be a
 /// guess. Public so a door that answers a whole-body save without reaching the write (a retried
@@ -772,30 +793,14 @@ pub async fn refuse_incomplete_ingest(
     conn: &mut sqlx::PgConnection,
     resource: ResourceId,
 ) -> Result<()> {
-    let ingest_state: String = sqlx::query_scalar!(
-        "SELECT ingest_state FROM kb_resources WHERE id = $1",
-        resource.uuid()
-    )
-    .fetch_one(&mut *conn)
-    .await
-    .with_context(|| format!("update_resource: resource {resource} not found"))?;
-    if ingest_state != "complete" {
+    let ingest_state = ingest_state(conn, resource).await?;
+    if ingest_state != INGEST_COMPLETE {
         anyhow::bail!(
             "update_resource: resource {resource} ingest is {ingest_state}, not complete — a \
              partition decision over an incomplete body would be a guess"
         );
     }
     Ok(())
-}
-
-/// [`update_resource_in_tx`] with the body already prepared ([`prepare_update_body`]).
-pub async fn update_resource_in_tx_prepared(
-    conn: &mut sqlx::PgConnection,
-    p: UpdateParams<'_>,
-    prepared_body: Option<PreparedBlock>,
-    ctx: EventContext,
-) -> Result<UpdateOutcome> {
-    update_resource_in_tx_from(conn, p, prepared_body, 0, ctx).await
 }
 
 /// The body an append leaves, and the byte at which the appended text starts in it, past any white
@@ -818,14 +823,14 @@ pub fn has_prose(body: &str) -> bool {
     partition_sections(body).is_some()
 }
 
-/// [`update_resource_in_tx_prepared`], where `p.sources` attribute only the sections of a whole-body
-/// write that hold bytes from `sources_from` on: 0 for a rewrite, the start of the added text for an
-/// append ([`append_to_body`] gives it).
+/// [`update_resource_in_tx`] with the body already prepared ([`prepare_update_body`]). On a whole-body
+/// write `p.sources` attribute only the sections with prose from byte `sources_from` on: 0 for a
+/// rewrite, the start of the added text for an append ([`append_to_body`] gives it).
 ///
 /// An append's `p.body` is the whole body it leaves, composed under [`lock_resource_for_write`], or a
 /// concurrent write is lost. Its `prepared_body` may be of an earlier reading: chunks are matched by
 /// content, and one with no match lands without its vector, for the embed backfill to fill.
-pub async fn update_resource_in_tx_from(
+pub async fn update_resource_in_tx_prepared(
     conn: &mut sqlx::PgConnection,
     mut p: UpdateParams<'_>,
     mut prepared_body: Option<PreparedBlock>,
@@ -1258,6 +1263,7 @@ struct AttributionRow {
     block_id: Uuid,
     source: ProvenanceSource,
     accretion_seq: i32,
+    is_carried: bool,
 }
 
 /// The PRE-update reads both partition computations share — the direct op and the whole-body
@@ -1319,7 +1325,7 @@ async fn read_attributions(
 ) -> Result<Vec<AttributionRow>> {
     sqlx::query!(
         r#"SELECT p.block_id, p.source_kind::text AS "source_kind!",
-                  p.source_id, p.accretion_seq, r.uri AS "uri: Option<String>"
+                  p.source_id, p.accretion_seq, p.is_carried, r.uri AS "uri: Option<String>"
              FROM kb_block_provenance p
              JOIN kb_content_blocks b ON b.id = p.block_id
              LEFT JOIN kb_remote_sources r ON p.source_kind = 'remote' AND r.id = p.source_id
@@ -1343,6 +1349,7 @@ async fn read_attributions(
             block_id: r.block_id,
             source,
             accretion_seq: r.accretion_seq,
+            is_carried: r.is_carried,
         })
     })
     .collect()
@@ -1695,7 +1702,8 @@ struct ReplacePlan {
 }
 
 /// The caller's sources on a whole-body write, and the first byte of the body they speak for: 0 for
-/// a rewrite, the start of the added text for an append.
+/// a rewrite, the start of the added text for an append. They attribute prose, so a section that
+/// gained only a heading there is not cited.
 #[derive(Debug, Clone, Copy)]
 struct CallerSources<'a> {
     sources: &'a [payloads::Incorporation],
@@ -1723,20 +1731,75 @@ impl Home {
         }
     }
 
-    /// By content: whole when the section holds every chunk hash as often as the incumbent does.
-    fn by_hashes(incumbent: &[&str], section: &std::collections::HashMap<&str, usize>) -> Self {
-        if !incumbent.iter().any(|h| section.contains_key(h)) {
-            return Self::Absent;
-        }
-        let whole = incumbent.iter().all(|h| {
-            let need = incumbent.iter().filter(|other| *other == h).count();
-            section.get(h).is_some_and(|held| *held >= need)
-        });
-        if whole {
+    /// By content: `needed` counts the incumbent's chunk hashes, and the section is whole when it
+    /// holds each at least that often.
+    fn by_hashes(needed: &HashCounts<'_>, section: &HashCounts<'_>) -> Self {
+        if !needed.keys().any(|h| section.contains_key(h)) {
+            Self::Absent
+        } else if needed
+            .iter()
+            .all(|(h, need)| section.get(h).is_some_and(|held| held >= need))
+        {
             Self::Whole
         } else {
             Self::Part
         }
+    }
+
+    /// In the body an append leaves. The incumbent's text is all there, where it was, but its last
+    /// section may have grown, or a heading it ended with may have opened a section of its own. So
+    /// the first section at its place that still holds all its chunks is its one home: what its
+    /// block cited was that prose, and the heading cites nothing. Only when its prose has changed,
+    /// by growing, is it located by its bytes alone.
+    fn after_append(by_bytes: Vec<Self>, by_hashes: &[Self]) -> Vec<Self> {
+        let unchanged = by_bytes
+            .iter()
+            .zip(by_hashes)
+            .position(|(place, held)| *place != Self::Absent && *held == Self::Whole);
+        match unchanged {
+            Some(home) => (0..by_bytes.len())
+                .map(|k| if k == home { Self::Whole } else { Self::Absent })
+                .collect(),
+            None => by_bytes,
+        }
+    }
+}
+
+/// Chunk hashes, each with how often it occurs.
+type HashCounts<'a> = std::collections::HashMap<&'a str, usize>;
+
+fn count_hashes<'a>(hashes: impl IntoIterator<Item = &'a str>) -> HashCounts<'a> {
+    let mut counts = HashCounts::new();
+    for hash in hashes {
+        *counts.entry(hash).or_default() += 1;
+    }
+    counts
+}
+
+/// The first section with prose from byte `from` of `body` on. Only the section `from` falls in can
+/// lack it, when what it gained is headings; the last section is then the answer if none follows.
+fn first_section_with_new_prose(
+    body: &str,
+    from: usize,
+    sections: &[(String, Vec<temper_ingest::chunk::ChunkData>)],
+    spans: &[std::ops::Range<usize>],
+) -> usize {
+    let last = sections.len().saturating_sub(1);
+    let Some(k) = spans.iter().position(|s| s.end > from) else {
+        return last;
+    };
+    let before = body
+        .get(spans[k].start..from)
+        .and_then(partition_sections)
+        .map_or_else(Vec::new, |(_, chunks)| chunks);
+    let gained_prose = !before
+        .iter()
+        .map(|c| &c.content_hash)
+        .eq(sections[k].1.iter().map(|c| &c.content_hash));
+    if gained_prose {
+        k
+    } else {
+        (k + 1).min(last)
     }
 }
 
@@ -1779,13 +1842,14 @@ fn incumbent_ranges(
 /// - CONTENT-GONE (ruled, 2026-09-08): an incumbent whose hashes appear in no section describes
 ///   deleted content — there is no honest live target, so its rows stay history on the folded
 ///   row. Not redistributed is not lost. An append deletes nothing, so its incumbents are located
-///   by their bytes instead ([`incumbent_ranges`]): the section that grew keeps what it cited.
+///   by where their bytes are ([`Home::after_append`]): the section that grew keeps what it cited,
+///   a carried copy stays carried, and no section gains a citation its text never had.
 /// - ABSORBED-INTO-KEPT: a folded duplicate's rows union onto the kept survivor (`carried =
 ///   false`), SKIPPING sources the survivor already holds (the union adds nothing). This arm
 ///   retires the shipped delta's latent kept-section drop (the shipped delta is consumed by
 ///   created sections only).
 /// - CALLER WHOLE-BODY SOURCES are body-grain over the new chunk space: they land on every section
-///   that holds bytes from [`CallerSources::from`] on (all of them, unless the write is an append),
+///   with prose from [`CallerSources::from`] on (all of them, unless the write is an append),
 ///   `carried` true when that is more than one section, false when it is one. They
 ///   APPEND across events on kept blocks — the same semantic as `block_mutate`'s incorporated
 ///   rows — but within one manifest each source lands once per block, deduped by the same sort.
@@ -1911,46 +1975,52 @@ fn compute_replace_partition(
     }
 
     // ── The attribution delta, CONTENT-grounded ──
-    // Incumbent chunk-hash runs (multiplicity-aware) and per-section hash count maps.
-    let mut block_hashes: std::collections::HashMap<Uuid, Vec<&str>> =
+    // Per-incumbent and per-section counts of chunk hashes.
+    let mut block_hashes: std::collections::HashMap<Uuid, HashCounts<'_>> =
         std::collections::HashMap::new();
     for c in live_chunks {
-        block_hashes
+        *block_hashes
             .entry(c.block_id)
             .or_default()
-            .push(c.content_hash.as_str());
+            .entry(c.content_hash.as_str())
+            .or_default() += 1;
     }
-    let section_counts: Vec<std::collections::HashMap<&str, usize>> = sections
+    let section_counts: Vec<HashCounts<'_>> = sections
         .iter()
-        .map(|(_, chunks)| {
-            let mut m: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
-            for c in chunks {
-                *m.entry(c.content_hash.as_str()).or_default() += 1;
-            }
-            m
-        })
+        .map(|(_, chunks)| count_hashes(chunks.iter().map(|c| c.content_hash.as_str())))
         .collect();
 
-    // Where each section holds a folded incumbent's content. An append deletes nothing, so there it
-    // is read off the bytes: a section that grew has new chunk hashes, and by hash its old text
-    // would look deleted. A rewrite has only the hashes to go by.
+    // Where each section holds a folded incumbent's content, worked out once per incumbent. An
+    // append deletes nothing, so there its place in the bytes says so: a section that grew has new
+    // chunk hashes, and by hash its old text would look deleted. A rewrite has only the hashes.
     let ranges = incumbent_ranges(live_blocks, body, caller.from);
     let mut spans: Vec<std::ops::Range<usize>> = Vec::with_capacity(sections.len());
     for (text, _) in &sections {
         let start = spans.last().map_or(0, |s| s.end);
         spans.push(start..start + text.len());
     }
-    let homes_of = |block: Uuid| -> Vec<Home> {
-        if let Some(range) = ranges.as_ref().and_then(|r| r.get(&block)) {
-            return spans.iter().map(|s| Home::by_bytes(range, s)).collect();
-        }
-        // A chunkless incumbent has no content to locate.
-        let hashes = block_hashes.get(&block).map_or(&[][..], Vec::as_slice);
-        section_counts
-            .iter()
-            .map(|counts| Home::by_hashes(hashes, counts))
-            .collect()
-    };
+    let chunkless = HashCounts::new();
+    let homes: std::collections::HashMap<Uuid, Vec<Home>> = live_blocks
+        .iter()
+        .filter(|b| !claimed.contains(&b.id))
+        .map(|b| {
+            // A chunkless incumbent has no content to locate.
+            let needed = block_hashes.get(&b.id).unwrap_or(&chunkless);
+            let by_hashes: Vec<Home> = section_counts
+                .iter()
+                .map(|held| Home::by_hashes(needed, held))
+                .collect();
+            let found = match ranges.as_ref().and_then(|r| r.get(&b.id)) {
+                Some(range) => Home::after_append(
+                    spans.iter().map(|s| Home::by_bytes(range, s)).collect(),
+                    &by_hashes,
+                ),
+                None => by_hashes,
+            };
+            (b.id, found)
+        })
+        .collect();
+    let homes_of = |block: Uuid| homes.get(&block).into_iter().flatten().copied();
 
     /// One delta entry for section k. `from_caller` discriminates a caller whole-body assertion
     /// (appends across events) from an absorbed union of a folded incumbent (skipped when the
@@ -1977,23 +2047,21 @@ fn compute_replace_partition(
         }
         // Content-gone (ruled): content the caller deleted has no home in any section. Its rows
         // stay history on the folded row, because there is no honest live target.
-        for (k, home) in homes_of(a.block_id).into_iter().enumerate() {
+        for (k, home) in homes_of(a.block_id).enumerate() {
             if home != Home::Absent {
                 delta.entry(k).or_default().push(DeltaEntry {
                     source: a.source.clone(),
                     seq: a.accretion_seq,
-                    carried: home == Home::Part,
+                    // On an append a carried copy stays one: the text did not move.
+                    carried: home == Home::Part || (ranges.is_some() && a.is_carried),
                     from_caller: false,
                 });
             }
         }
     }
     // Caller whole-body sources: body-grain over the NEW chunk space, landed on every section, kept
-    // or created, that reaches past `caller.from`; carried iff that is more than one.
-    let first_attributed = spans
-        .iter()
-        .position(|s| s.end > caller.from)
-        .unwrap_or(spans.len());
+    // or created, with prose past `caller.from`; carried iff that is more than one.
+    let first_attributed = first_section_with_new_prose(body, caller.from, &sections, &spans);
     for inc in sources {
         for k in first_attributed..sections.len() {
             delta.entry(k).or_default().push(DeltaEntry {
@@ -2054,18 +2122,22 @@ fn compute_replace_partition(
                     _ => seat.caller = Some(e),
                 }
             } else {
+                // On an append a block may hold one source both direct and carried: direct wins.
+                let rank = |d: &DeltaEntry| (ranges.is_some() && d.carried, d.seq);
                 match &seat.union {
-                    Some(prev) if prev.seq <= e.seq => {}
+                    Some(prev) if rank(prev) <= rank(&e) => {}
                     _ => seat.union = Some(e),
                 }
             }
         }
         let mut resolved: Vec<DeltaEntry> = by_source
             .into_iter()
-            .filter_map(|seat| match seat.union {
-                Some(u) if !survivor_holds(&u) => Some(u),
-                Some(_) => seat.caller, // union held: the caller's append is the fallback
-                None => seat.caller,
+            .filter_map(|seat| match (seat.union, seat.caller) {
+                // An append that cites directly what the section only carried makes it direct.
+                (Some(u), Some(c)) if ranges.is_some() && u.carried && !c.carried => Some(c),
+                (Some(u), _) if !survivor_holds(&u) => Some(u),
+                // No union, or one the survivor holds: the caller's assertion, if any.
+                (_, caller) => caller,
             })
             .collect();
         resolved.sort_by_key(|e| (e.carried, e.seq));
@@ -4267,6 +4339,7 @@ mod reblock_tests {
             block_id: blocks[0].id,
             source: source.clone(),
             accretion_seq: 3,
+            is_carried: false,
         }];
         let plan = compute_reblock_partition(
             ResourceId::from(Uuid::now_v7()),
@@ -4307,11 +4380,13 @@ mod reblock_tests {
                 block_id: blocks[0].id,
                 source: s1.clone(),
                 accretion_seq: 0,
+                is_carried: false,
             },
             AttributionRow {
                 block_id: blocks[1].id,
                 source: s2.clone(),
                 accretion_seq: 1,
+                is_carried: false,
             },
         ];
         let plan = compute_reblock_partition(
@@ -4338,6 +4413,58 @@ mod reblock_tests {
         assert_ne!(
             created.attribution[0].source, s1,
             "the kept block's own source is never re-listed under the new event"
+        );
+    }
+
+    /// FAILS IF a chunk keeps the heading path it was prepared with. An append's chunks may have been
+    /// prepared from an earlier body, and a caller's own may name any path at all.
+    #[test]
+    fn a_prepared_chunk_takes_the_heading_it_has_in_this_body() {
+        let body = format!("{SECTION_A}{SECTION_B}");
+        let expected = chunk_markdown(&body);
+        let vector = vec![0.5; 768];
+        let prepared: Vec<crate::content::PreparedChunk> = expected
+            .iter()
+            .map(|c| crate::content::PreparedChunk {
+                chunk_id: ChunkId::from(Uuid::now_v7()),
+                chunk_index: 0,
+                content_hash: c.content_hash.clone(),
+                content: c.content.clone(),
+                embedding: Some(vector.clone()),
+                embedded_with: None,
+                header_path: Some("Elsewhere".to_string()),
+                heading_depth: Some(4),
+            })
+            .collect();
+        let plan = compute_replace_partition(
+            ResourceId::from(Uuid::now_v7()),
+            &body,
+            &[],
+            &[],
+            &[],
+            prepared,
+            CallerSources {
+                sources: &[],
+                from: 0,
+            },
+        )
+        .unwrap()
+        .expect("a plan");
+        let found: Vec<_> = plan
+            .chunks
+            .iter()
+            .map(|c| (c.header_path.clone(), c.heading_depth))
+            .collect();
+        let wanted: Vec<_> = expected
+            .iter()
+            .map(|c| crate::content::map_heading(c.header_path.clone(), c.heading_depth))
+            .collect();
+        assert_eq!(found, wanted);
+        assert!(
+            plan.chunks
+                .iter()
+                .all(|c| c.embedding.as_ref() == Some(&vector)),
+            "and keeps its vector"
         );
     }
 

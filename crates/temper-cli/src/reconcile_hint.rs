@@ -23,9 +23,9 @@
 //!   duplicate. For those the recovery is **reconcile first**: confirm server state
 //!   before re-issuing.
 //!
-//! The hint fires only for those two commands and only on a genuine transport
-//! error — not on a 4xx/5xx the server actually returned, where the failure is
-//! unambiguous and no reconcile is needed.
+//! The hint fires only for those two commands, on a genuine transport error. A keyed create and a
+//! body append get theirs on a server 5xx too, which a gateway can answer after the write landed. A
+//! 4xx is unambiguous and gets none.
 //!
 //! [issue #581]: https://github.com/tasker-systems/temper/issues/581
 //!
@@ -69,9 +69,10 @@ and an `update` takes one only with `--body-append`, so reconcile first and re-i
   • create — `temper resource list --title-contains <title>` to see whether the resource is present
   • update — `temper resource show <ref>` (add `--edges` for a `--goal`/link change) to see whether the mutation applied";
 
-/// The guidance printed after a body append sent without a key fails with a network error.
+/// The guidance printed after a body append sent without a key fails with a network error or a server
+/// 5xx: either can hide an append that landed.
 pub const APPEND_RECONCILE_HINT: &str = "\
-note: the append may have landed even though no answer came back — a network error cannot say.
+note: the append may have landed even though it was not confirmed — the error cannot say.
 Sent again as it is, it would add the text twice. Read the end of the body first (`temper resource show <ref>`)
 and re-issue only if the text is not there. With `--idempotency-key <uuid>` from the start, a retry is safe.";
 
@@ -254,8 +255,9 @@ pub fn lost_ack_prone(command: &Commands) -> Option<LostAckProne> {
 /// a network error or a server 5xx: both can hide a create that landed, and the replay is safe.
 pub fn reconcile_hint(prone: Option<LostAckProne>, err: &TemperError) -> Option<Cow<'static, str>> {
     let network = matches!(err, TemperError::Network(_));
-    // A gateway can answer 5xx after the server committed, so a keyed create's outcome is as
-    // unknown there as after a dropped connection. Replaying its key is safe either way.
+    // A gateway can answer 5xx after the server committed, so the outcome is as unknown there as
+    // after a dropped connection. Replaying a key is safe either way, and an append without one is
+    // the write a blind retry does visible harm to.
     let unknown_outcome =
         network || matches!(err, TemperError::ServerError { status, .. } if *status >= 500);
     let unrefused = !matches!(err, TemperError::Conflict(_) | TemperError::BadRequest(_));
@@ -272,7 +274,7 @@ pub fn reconcile_hint(prone: Option<LostAckProne>, err: &TemperError) -> Option<
         } => unknown_outcome.then(|| Cow::Owned(keyed_append_hint(key))),
         LostAckProne::ResourceAppend {
             idempotency_key: None,
-        } => network.then_some(Cow::Borrowed(APPEND_RECONCILE_HINT)),
+        } => unknown_outcome.then_some(Cow::Borrowed(APPEND_RECONCILE_HINT)),
         LostAckProne::ErasureAct => unrefused.then_some(Cow::Borrowed(ERASURE_RECONCILE_HINT)),
         LostAckProne::FieldScrubAct => {
             unrefused.then_some(Cow::Borrowed(FIELD_SCRUB_RECONCILE_HINT))
@@ -467,11 +469,16 @@ mod tests {
             assert!(hint.contains(&format!("--idempotency-key {key}")), "{hint}");
         }
         let unkeyed = lost_ack_prone(&update(&["--body-append", "@x.md"]));
-        assert_eq!(
-            reconcile_hint(unkeyed, &network).as_deref(),
-            Some(APPEND_RECONCILE_HINT)
-        );
-        assert_eq!(reconcile_hint(unkeyed, &gateway), None);
+        for err in [&network, &gateway] {
+            assert_eq!(
+                reconcile_hint(unkeyed, err).as_deref(),
+                Some(APPEND_RECONCILE_HINT)
+            );
+        }
+        for prone in [keyed, unkeyed] {
+            let refused = TemperError::Conflict("refused".into());
+            assert_eq!(reconcile_hint(prone, &refused), None);
+        }
         assert_eq!(
             lost_ack_prone(&update(&["--title", "t"])),
             Some(LostAckProne::ResourceUpdate)

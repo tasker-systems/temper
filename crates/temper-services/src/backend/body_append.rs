@@ -21,6 +21,14 @@ pub const KEY_REUSED: &str =
     "idempotency_key was already used on this resource for a different update; nothing was \
      written. Mint a new key for a new append";
 
+/// A key that landed on a resource whose block history was scrubbed since. What it was sent with is
+/// no longer known, so a repeat cannot be told from a different request: it is refused, never sent on
+/// to append again.
+pub const KEY_CLEARED: &str =
+    "idempotency_key was already used on this resource, and the record of what it added has since \
+     been scrubbed; nothing was written now. Read the body to see what is there, and mint a new key \
+     for a new append";
+
 /// What a key stands for, as it is hashed. A field added here changes every hash, so a retry sent
 /// across that deploy is refused as a different request; leave a new field out when it is absent.
 #[derive(Serialize)]
@@ -93,7 +101,7 @@ impl AppendKey {
     }
 
     /// The token this key's append answered, if it already landed; [`KEY_REUSED`] if the key landed
-    /// with a different request.
+    /// with a different request, or [`KEY_CLEARED`] if what it landed with was scrubbed.
     pub(crate) async fn landed(
         &self,
         conn: &mut PgConnection,
@@ -111,10 +119,13 @@ impl AppendKey {
         .fetch_optional(conn)
         .await
         .map_err(api_err)?;
-        match row {
-            None => Ok(None),
-            Some(row) if row.request_hash == self.request_hash => Ok(Some(row.body_token)),
-            Some(_) => Err(TemperError::Conflict(KEY_REUSED.to_owned())),
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        match (row.request_hash, row.body_token) {
+            (Some(hash), Some(token)) if hash == self.request_hash => Ok(Some(token)),
+            (Some(_), _) => Err(TemperError::Conflict(KEY_REUSED.to_owned())),
+            (None, _) => Err(TemperError::Conflict(KEY_CLEARED.to_owned())),
         }
     }
 
@@ -142,3 +153,6 @@ impl AppendKey {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

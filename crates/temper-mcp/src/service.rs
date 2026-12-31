@@ -40,6 +40,8 @@ use crate::tools;
 /// the hop's common transient, and the CALLER's own redrive has the same double-apply
 /// property a retry would, so the single retry adds no new replay surface while sparing a
 /// round trip. Safe/idempotent-keyed requests keep temper-client's stock budget.
+/// A body append is the exception to that reasoning, since each repeat adds its text again, so
+/// `update_resource` never sends one without a key.
 const RELAY_NON_IDEMPOTENT_ATTEMPTS: u32 = 2;
 
 /// Headers the relay client sets itself — the identity it re-issues (`authorization`, the

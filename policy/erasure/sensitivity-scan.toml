@@ -103,8 +103,8 @@ declared_count = 185
 "kb_erasure_blob_deletes.content_hash"            = { disposition = "structural", note = "sha256" }
 "kb_erasure_blob_deletes.pathname"                = { disposition = "structural", note = "copy of a content-addressed blob pathname" }
 "kb_ingestion_records.source_hash"                = { disposition = "structural", note = "sha256 of the source" }
-"kb_body_append_keys.request_hash"                = { disposition = "structural", note = "sha256 of a keyed append's request, its key included" }
-"kb_body_append_keys.body_token"                  = { disposition = "structural", note = "sha256 of the body the append left" }
+"kb_body_append_keys.request_hash"                = { disposition = "structural", note = "sha256 of a keyed append's request, its key included; deleted by a resource erasure, NULL after a block-history scrub" }
+"kb_body_append_keys.body_token"                  = { disposition = "structural", note = "sha256 of the body the append left; goes with request_hash" }
 "kb_inbound_attestations_seen.replay_key"         = { disposition = "structural", note = "SHA-256 of a webhook attestation, the replay key" }
 "kb_internal_signature_nonces.nonce"              = { disposition = "structural", note = "random hex a signer made, the replay key" }
 "kb_internal_signature_nonces.door"               = { disposition = "structural", note = "a route path from internal_sig::DOORS" }

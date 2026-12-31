@@ -13,6 +13,8 @@ use sqlx::PgPool;
 use temper_core::types::ingest::IngestPayload;
 use temper_core::types::resource::ResourceUpdateRequest;
 use uuid::Uuid;
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use common::E2eTestApp;
 
@@ -177,4 +179,141 @@ async fn cli_appends_and_honours_the_key(pool: PgPool) {
         assert_eq!(answer.status.code(), Some(2), "a usage error: {refused:?}");
     }
     assert_eq!(stored(&app, id).await, "one\ntwo\n");
+}
+
+/// A server that answers every `PATCH` with `answer`.
+async fn server_answering(answer: ResponseTemplate) -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(method("PATCH"))
+        .respond_with(answer)
+        .mount(&server)
+        .await;
+    server
+}
+
+/// What a server that predates `body_append` answers: `200`, the resource, and no body token.
+async fn older_server(app: &E2eTestApp, id: Uuid) -> MockServer {
+    let view = app
+        .client
+        .resources()
+        .get(id, None)
+        .await
+        .expect("the resource");
+    let mut view = serde_json::to_value(view).expect("JSON");
+    view.as_object_mut()
+        .expect("an object")
+        .remove("body_token");
+    let answer = ResponseTemplate::new(200).set_body_json(view);
+    let server = server_answering(answer.clone()).await;
+    // The CLI reads the resource before it writes to it.
+    Mock::given(method("GET"))
+        .and(path(format!("/api/resources/{id}")))
+        .respond_with(answer)
+        .mount(&server)
+        .await;
+    server
+}
+
+fn relay_to(server: &MockServer) -> temper_mcp::service::TemperMcpService {
+    temper_mcp_server::tool_service(
+        temper_mcp_server::config::blob_door(None, false),
+        common::deployed_relay_to(&server.uri()),
+    )
+}
+
+/// An older server ignores the field and answers `200`. FAILS IF either client reports that as an
+/// append that landed.
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn an_older_server_is_not_taken_for_an_append(pool: PgPool) {
+    let app = common::setup_relay(pool).await;
+    let id = note(&app, "one\n").await;
+    let older = older_server(&app, id).await;
+
+    let input = serde_json::from_value(json!({"id": id, "body_append": "two\n"})).expect("input");
+    let refused =
+        temper_mcp::tools::resources::update_resource(&relay_to(&older), &app.relay_parts(), input)
+            .await
+            .expect_err("nothing was appended");
+    assert!(refused.message.contains("did not append"), "{refused:?}");
+
+    let config = app.vault_dir.path().join("older-server.toml");
+    std::fs::write(&config, toml::to_string(&app.config).expect("TOML")).expect("write config");
+    let text = app.vault_dir.path().join("more.md");
+    std::fs::write(&text, "two\n").expect("write text");
+    let source = format!("@{}", text.display());
+    let answer = common::run_temper_cli_with_token(
+        &older.uri(),
+        &app.token,
+        &config,
+        &[
+            "resource",
+            "update",
+            &id.to_string(),
+            "--body-append",
+            &source,
+        ],
+    )
+    .await
+    .expect("cli run");
+    let said = String::from_utf8_lossy(&answer.stderr) + String::from_utf8_lossy(&answer.stdout);
+    assert!(!answer.status.success(), "{said}");
+    assert!(said.contains("did not append"), "{said}");
+}
+
+/// The relay sends a failed write again by itself. FAILS IF an append without a key goes out without
+/// one: the first send may have landed, and the second would add the text again.
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn the_mcp_relay_never_resends_an_append_without_a_key(pool: PgPool) {
+    let app = common::setup_relay(pool).await;
+    let gateway = server_answering(ResponseTemplate::new(502)).await;
+    let given = Uuid::now_v7();
+    for key in [None, Some(given)] {
+        let input = serde_json::from_value(
+            json!({"id": Uuid::now_v7(), "body_append": "two\n", "idempotency_key": key}),
+        )
+        .expect("input");
+        temper_mcp::tools::resources::update_resource(
+            &relay_to(&gateway),
+            &app.relay_parts(),
+            input,
+        )
+        .await
+        .expect_err("the 502 surfaces");
+        let sent: Vec<Value> = gateway
+            .received_requests()
+            .await
+            .expect("recorded")
+            .iter()
+            .map(|r| r.body_json::<Value>().expect("JSON")["idempotency_key"].clone())
+            .collect();
+        gateway.reset().await;
+        Mock::given(method("PATCH"))
+            .respond_with(ResponseTemplate::new(502))
+            .mount(&gateway)
+            .await;
+        assert!(sent.len() > 1, "the relay retries: {sent:?}");
+        assert!(sent[0].is_string(), "{sent:?}");
+        assert!(sent.iter().all(|k| *k == sent[0]), "one key: {sent:?}");
+        if key.is_some() {
+            assert_eq!(sent[0], json!(given));
+        }
+    }
+}
+
+/// An empty `content` beside an append is refused through MCP as it is over HTTP.
+#[sqlx::test(migrator = "temper_api::MIGRATOR")]
+async fn mcp_refuses_an_empty_content_beside_an_append(pool: PgPool) {
+    let app = common::setup_relay(pool).await;
+    let id = note(&app, "one\n").await;
+    let input = serde_json::from_value(json!({"id": id, "content": "", "body_append": "two\n"}))
+        .expect("input");
+    let refused = temper_mcp::tools::resources::update_resource(
+        &app.mcp_relay_service().await,
+        &app.relay_parts(),
+        input,
+    )
+    .await
+    .expect_err("two body writes in one call");
+    assert_eq!(refused.code, rmcp::model::ErrorCode::INVALID_PARAMS);
+    assert_eq!(stored(&app, id).await, "one\n");
 }

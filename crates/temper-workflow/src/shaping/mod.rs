@@ -143,7 +143,11 @@ pub fn shape_update(input: UpdateInput) -> ResourceUpdateRequest {
         managed_meta: non_empty(input.managed_meta),
         open_meta: input.open_meta,
         open_meta_add: input.open_meta_add,
-        content: input.content.filter(|c| !c.is_empty()),
+        // An empty `content` is no body change, except beside an append: the two are never sent
+        // together, and the server says so.
+        content: input
+            .content
+            .filter(|c| !c.is_empty() || input.body_append.is_some()),
         content_hash: None,
         chunks_packed: None,
         body_append: input.body_append,

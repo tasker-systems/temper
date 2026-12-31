@@ -6,8 +6,8 @@
 //!
 //! These run on the wire request because the command a handler builds from it cannot express the
 //! mistake: a create's sources ride inside its body, so a create with no body has nowhere to put
-//! them, and a patch with neither `content` nor `body_append` builds no body at all. Building the command first would
-//! drop the field silently.
+//! them, and a patch with neither `content` nor `body_append` builds no body at all. Building the
+//! command first would drop the field silently.
 
 use temper_core::error::TemperError;
 use temper_core::types::ingest::IngestPayload;

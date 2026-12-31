@@ -2736,7 +2736,7 @@ pub fn update(config: &Config, params: &UpdateParams<'_>) -> Result<()> {
     if appends && updated_row.body_token.is_none() {
         return Err(TemperError::Api(
             "the server did not append: it answered without a body token, so it predates \
-             --body-append. Any other field sent with it was applied."
+             --body-append. Any other field sent with it was applied, but no reference edge was added."
                 .to_string(),
         ));
     }

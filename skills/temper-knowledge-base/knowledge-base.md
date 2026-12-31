@@ -132,7 +132,8 @@ context is `update_resource`'s `context_to`.
   comparable and there is no combined score. A hit names a resource; it carries no snippet.
 - **`segmented_ingest`:** `seq` starts at 1, since begin landed segment 0; `expected_blocks` counts
   segment 0; echo the `body_hash` verbatim — it is opaque. Re-appending a landed `seq` is a no-op.
-- **`sources` on `update_resource` needs `content`** — no body update, nothing to attribute.
+- **`sources` on `update_resource` needs `content` or `body_append`** — no body update, nothing to
+  attribute.
   `confidence` is required whenever any other authorship field is sent.
 - **The changes feed is a hint, not an invalidation guarantee.** It never announces an erasure, so
   re-read what you mirror and drop what is refused.

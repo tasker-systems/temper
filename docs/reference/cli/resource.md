@@ -562,10 +562,10 @@ Options:
           Body source, first match wins: `@<path>` reads a file (stdin ignored); `-` reads stdin explicitly (blocks; errors on a TTY or empty input); omit to auto-detect a *ready* non-TTY stdin pipe (an idle/empty pipe = no body). WARNING: implicit stdin is a body rewrite — never run this inside a `while read … done < file` loop (each call inherits the redirected file as its body); for frontmatter-only edits leave stdin untouched
 
       --body-append <SOURCE>
-          Add text at the end of the body without reading or resending the body: `@<path>` reads a file, `-` reads stdin. The server adds it to the body as it stands when the write lands, so two appends at once both land. A line break goes in between when the body does not end in one; start the text with a blank line to begin a new paragraph. Piped stdin is ignored unless this is `-`
+          Add text at the end of the body without reading or resending the body: `@<path>` reads a file, `-` reads stdin. The server adds it to the body as it stands when the write lands, so two appends at once both land. A line break goes in between when the body does not end in one; start the text with a blank line to begin a new paragraph. Piped stdin is ignored unless this is `-`. Refused while the body is still uploading, on a body saved before its exact text was kept (save it once with `--body`), and when it would leave a body of headings alone
 
       --idempotency-key <UUID>
-          Make a retried --body-append safe: mint one UUID per append, before the first attempt, and send it on every retry. The same command sent again with its key writes nothing; a different one under a used key is refused. Omitted: a retry after a lost answer may append twice
+          Make a retried --body-append safe: mint one UUID per append, before the first attempt, and send it on every retry. The same command sent again with its key writes nothing; a different one under a used key is refused. Omitted: a retry after a lost answer may append twice. Keys are never removed while the resource exists; after its block history is scrubbed, any repeat is refused
 
       --sources <SOURCES>
           Provenance sources this body was distilled from — comma-separated resource refs (UUID or decorated) or http(s) URLs. Each becomes a block-provenance record on the addressed block. Requires a body update
