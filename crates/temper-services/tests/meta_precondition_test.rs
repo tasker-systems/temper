@@ -824,6 +824,19 @@ async fn each_400_and_the_order_of_refusals(pool: PgPool) {
         Err(TemperError::NotFound(_)) => {}
         other => panic!("read standing precedes the precondition, got {other:?}"),
     }
+    // An unguarded add reads what is stored, so it asks the same standing, and asks it before the
+    // writer lock: another write holds the lock here, so an add that waited would be answered busy.
+    let mut held = pool.begin().await.expect("begin");
+    temper_substrate::writes::lock_resource_for_write(&mut held, telos)
+        .await
+        .expect("hold the resource");
+    let mut add = patch_open(telos, json!({}), None);
+    add.open_meta_add = Some(json!({"tags": ["a"]}));
+    match backend(&pool, admin).update_resource(add).await {
+        Err(TemperError::NotFound(_)) => {}
+        other => panic!("an add asks read standing before the lock, got {other:?}"),
+    }
+    held.rollback().await.expect("let go");
     failure(
         be.update_resource(patch_open(resource, json!({"x": 1}), failing))
             .await,

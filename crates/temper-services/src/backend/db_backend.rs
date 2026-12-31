@@ -553,18 +553,28 @@ fn union_list(
     base: Option<&serde_json::Value>,
     incoming: &[serde_json::Value],
 ) -> serde_json::Value {
-    let mut out: Vec<serde_json::Value> =
-        base.and_then(|v| v.as_array()).cloned().unwrap_or_default();
-    for item in incoming {
-        if !out.contains(item) {
-            out.push(item.clone());
-        }
-    }
-    serde_json::Value::Array(out)
+    let base = base
+        .and_then(|v| v.as_array())
+        .map_or(&[][..], Vec::as_slice);
+    serde_json::Value::Array(union_in_order(base, incoming))
+}
+
+/// All of `base`, then each member of `incoming` not yet present, in order. A repeat inside `base` is
+/// kept. Members are looked up in a set, so the work grows with the lists' length and not its square:
+/// the caller's list may be as long as a request allows, and this runs under a resource's writer lock.
+fn union_in_order<T: Clone + Eq + std::hash::Hash>(base: &[T], incoming: &[T]) -> Vec<T> {
+    let mut seen: std::collections::HashSet<&T> = base.iter().collect();
+    let new = incoming.iter().filter(|item| seen.insert(*item));
+    base.iter().chain(new).cloned().collect()
 }
 
 /// Turn an `open_meta_add` patch into the replace-shaped `(key, value)` property pairs the
-/// write path already asserts, by unioning each incoming list over its effective base.
+/// write path already asserts, as far as the request alone decides them: each list without repeats,
+/// and on top of the same key's `open_meta` replace when the caller sent one. A key with no such
+/// replace still has to be added to what is stored ([`DbBackend::open_meta_union`]).
+///
+/// `pending_replace` is the caller's ORIGINAL `open_meta`, nulls included, so a key deleted and added
+/// on the same PATCH reads "delete, then add fresh": the null base resolves to an empty list.
 ///
 /// A non-array value is a 400 rather than a silent overwrite. The whole point of this
 /// channel is that it cannot destroy; letting a scalar through would reintroduce exactly
@@ -572,7 +582,6 @@ fn union_list(
 fn open_meta_add_properties(
     add: &serde_json::Value,
     pending_replace: Option<&serde_json::Value>,
-    stored: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<Vec<(String, serde_json::Value)>, TemperError> {
     let Some(obj) = add.as_object() else {
         return Err(TemperError::BadRequest(
@@ -587,13 +596,19 @@ fn open_meta_add_properties(
                  list, which is what this field exists to prevent. Use open_meta to replace."
             )));
         };
-        let base = pending_replace
-            .and_then(|r| r.as_object())
-            .and_then(|r| r.get(key))
-            .or_else(|| stored.get(key));
+        let base = pending_replace.and_then(|r| r.get(key));
         out.push((key.clone(), union_list(base, items)));
     }
+    validate_added_shape(&out)?;
     Ok(out)
+}
+
+/// Shape-gate an add's lists on the same terms as a replace: a recognized open key must still land
+/// with the right shape, however it was assembled.
+fn validate_added_shape(added: &[(String, serde_json::Value)]) -> Result<(), TemperError> {
+    validate_open_meta_shape(Some(&serde_json::Value::Object(
+        added.iter().cloned().collect(),
+    )))
 }
 
 /// Refuse an empty doc-type name by name. Any non-empty name is accepted: an unrecognized one is
@@ -1060,6 +1075,39 @@ impl DbBackend {
         Err(TemperError::PreconditionFailed(
             temper_core::types::precondition::PreconditionFailure { failed },
         ))
+    }
+
+    /// Put an add's lists ([`open_meta_add_properties`]) on top of what is stored, on the write's own
+    /// transaction and under R's writer lock, so the stored lists are the ones the write replaces,
+    /// whatever this update waited for. The lock is the one `update_resource_in_tx_prepared` takes
+    /// first, so taking it here changes no lock order.
+    ///
+    /// The stored open tier is read through [`readback::meta`], so "what is stored for this key" has
+    /// one definition. It is gated on read standing: a caller who lost it while waiting gets GET's
+    /// `404`. A key `pending_replace` names is left as it is: the replace, not the store, is its base.
+    async fn open_meta_union(
+        &self,
+        conn: &mut sqlx::PgConnection,
+        resource: ResourceId,
+        mut added: Vec<(String, serde_json::Value)>,
+        pending_replace: Option<&serde_json::Value>,
+    ) -> Result<Vec<(String, serde_json::Value)>, TemperError> {
+        writes::lock_resource_for_write(&mut *conn, resource)
+            .await
+            .map_err(api_err)?;
+        let stored = readback::meta(conn, self.profile_id, resource)
+            .await
+            .map_err(map_readback_err)?
+            .open;
+        for (key, list) in &mut added {
+            if pending_replace.and_then(|r| r.get(&*key)).is_none() {
+                if let Some(items) = list.as_array() {
+                    *list = union_list(stored.get(key), items);
+                }
+            }
+        }
+        validate_added_shape(&added)?;
+        Ok(added)
     }
 
     /// The notice an uncompilable shape in force owes this committer
@@ -3056,8 +3104,8 @@ impl DbBackend {
         // Auth before any write (WS2): the caller must be able to modify this resource. This is
         // the write floor's pool-side fast-fail (`modify_floor_fast_fail`), kept because the door
         // reads the resource before its transaction opens — `native_resource_identity` and
-        // `readback::meta` below are visibility-gated and would answer an erased id `NotFound`
-        // before the in-transaction floor could classify it. Same classifier, so the same answer
+        // `readback::ensure_visible` below are visibility-gated and would answer an erased id
+        // `NotFound` before the in-transaction floor could classify it. Same classifier, so the same answer
         // (410 to a husk holder, else 403); the floor that binds the write runs again at the head
         // of the transaction below.
         self.modify_floor_fast_fail(ResourceId::from(new_id))
@@ -3210,30 +3258,18 @@ impl DbBackend {
             properties = properties_from_meta(&serde_json::Value::Null, open_sets.as_ref());
         }
 
-        // Additive open-tier keys. Read the stored open tier through the same visibility-gated
-        // readback the meta endpoint uses (`readback::meta`) rather than a bespoke query, so
-        // "what is stored for this key" has one definition. Auth already ran above
-        // (the modify floor), so this read cannot widen what the caller may touch.
-        //
-        // The union is resolved HERE, into ordinary replace-shaped property rows, so the write
-        // path below is untouched: `PropertySet` still asserts one value per key. Only the value
-        // it asserts is now "what was there, plus what was asked for".
+        // Additive open-tier keys. They are put on top of what is stored under R's writer lock, below.
+        // Everything the request alone decides is done here, before any lock: a caller who cannot
+        // read R gets GET's 404, a malformed add gets its 400, and repeats are dropped.
+        let mut added = Vec::new();
         if let Some(add) = cmd.open_meta_add.as_ref() {
-            let stored = readback::meta(&self.pool, self.profile_id, ResourceId::from(new_id))
+            readback::ensure_visible(&self.pool, self.profile_id, ResourceId::from(new_id))
                 .await
-                .map_err(map_readback_err)?
-                .open;
-            // `pending_replace` is the caller's ORIGINAL open_meta — nulls included, so a key
-            // deleted here and added on the same PATCH reads "delete, then add fresh": the null
-            // base resolves to an empty list, never to what is stored.
-            let added = open_meta_add_properties(add, cmd.open_meta.as_ref(), &stored)?;
-            // Shape-gate the union result on the same terms as a replace: a recognized open key
-            // must still land with the right shape, however it was assembled.
-            validate_open_meta_shape(Some(&serde_json::Value::Object(
-                added.iter().cloned().collect(),
-            )))?;
-            properties.extend(added);
+                .map_err(map_readback_err)?;
+            added = open_meta_add_properties(add, cmd.open_meta.as_ref())?;
         }
+        // Where the union goes among the properties: ahead of a type move's `doc_type`.
+        let add_at = properties.len();
 
         // A type-move sets the authoritative `doc_type` property; a context-move re-homes.
         let mut rehome_to = None;
@@ -3252,11 +3288,12 @@ impl DbBackend {
         // A conditional write must write something, judged on the assembled write; then the
         // caller's read standing, on the pool, before any lock is taken. A non-reader (one who may
         // modify a resource it cannot read) gets GET's 404 here and takes no lock, so no
-        // expectation is ever judged for it. The `open_meta_add` union and the managed `current`
-        // above were read before the transaction; neither is what the precondition is judged on.
+        // expectation is ever judged for it. The managed `current` above was read before the
+        // transaction; it is not what the precondition is judged on.
         if conditional {
             precondition::refuse_without_a_write(
                 !properties.is_empty()
+                    || !added.is_empty()
                     || !open_unsets.is_empty()
                     || body.is_some()
                     || title.is_some()
@@ -3301,7 +3338,8 @@ impl DbBackend {
             body: body.as_deref(),
             title: title.as_deref(),
             origin_uri: None,
-            properties: &properties,
+            // Set below, once an `open_meta_add` is resolved under the lock.
+            properties: &[],
             unset_keys: &open_unsets,
             chunks: incoming_chunks,
             sources: body_sources(cmd.body.as_ref()),
@@ -3365,6 +3403,17 @@ impl DbBackend {
             }
         }
         let wrote_body = params.body.is_some();
+        if !added.is_empty() {
+            let resource = ResourceId::from(new_id);
+            match self
+                .open_meta_union(&mut tx, resource, added, cmd.open_meta.as_ref())
+                .await
+            {
+                Ok(added) => drop(properties.splice(add_at..add_at, added)),
+                Err(refusal) => return Err(write_floor::rollback_with(tx, refusal).await),
+            }
+        }
+        params.properties = &properties;
         // The home a move left, as the write reports it: read under the resource's row lock before
         // the move fires, so a concurrent move cannot make it name the wrong home. Its regions
         // still count the resource as a member, so it is settled after the commit as a deletion's
@@ -5932,6 +5981,68 @@ fn ingest_ended_conflict(message: &str) -> TemperError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The union compares by JSON equality, as the wire's own `==` does: `1` and `1.0` are two
+    /// members, `0.0` and `-0.0` one, and an object is itself whatever order its keys were sent in.
+    #[test]
+    fn a_union_keeps_order_and_json_equality() {
+        let parse = |s: &str| serde_json::from_str::<serde_json::Value>(s).expect("json");
+        let base = parse(r#"["b", "b", 1, 0.0, {"x": 1, "y": [1]}, null]"#);
+        let incoming = parse(
+            r#"[1.0, 1, -0.0, 0, "1", {"y": [1], "x": 1}, {"x": 1, "y": [1.0]}, null, [1], [1.0],
+                [1], true, "a", "b", "a", 18446744073709551615, -1]"#,
+        );
+        let incoming = incoming.as_array().expect("a list");
+        let union = union_list(Some(&base), incoming);
+        assert_eq!(
+            union,
+            parse(
+                r#"["b", "b", 1, 0.0, {"x": 1, "y": [1]}, null, 1.0, 0, "1", {"x": 1, "y": [1.0]},
+                    [1], [1.0], true, "a", 18446744073709551615, -1]"#
+            )
+        );
+        // The same answer as looking each member up in the list itself.
+        let mut looked_up = base.as_array().expect("a list").clone();
+        for item in incoming {
+            if !looked_up.contains(item) {
+                looked_up.push(item.clone());
+            }
+        }
+        assert_eq!(union, serde_json::Value::Array(looked_up));
+        assert_eq!(
+            union_list(Some(&serde_json::json!("not a list")), &[]),
+            serde_json::json!([])
+        );
+    }
+
+    /// FAILS IF the union compares each member with every other: it runs under a writer lock, on a
+    /// list as long as the caller likes. Comparisons are counted, never timed.
+    #[test]
+    fn a_union_does_not_compare_every_pair() {
+        use std::cell::Cell;
+        thread_local!(static COMPARED: Cell<usize> = const { Cell::new(0) });
+        #[derive(Clone)]
+        struct Counted(usize);
+        impl PartialEq for Counted {
+            fn eq(&self, other: &Self) -> bool {
+                COMPARED.set(COMPARED.get() + 1);
+                self.0 == other.0
+            }
+        }
+        impl Eq for Counted {}
+        impl std::hash::Hash for Counted {
+            fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+                self.0.hash(state);
+            }
+        }
+        const N: usize = 2_000;
+        let stored: Vec<_> = (0..N).map(Counted).collect();
+        let sent: Vec<_> = (N / 2..2 * N).map(Counted).collect();
+        assert_eq!(union_in_order(&stored, &sent).len(), 2 * N);
+        // Every pair would be about 3.6 million; a set compares about once per repeat.
+        let compared = COMPARED.get();
+        assert!(compared < 5 * N, "{compared} comparisons for {N} stored");
+    }
 
     /// Resource create and update reach the wire through `tx_err` → [`api_err`]: an over-size
     /// open-meta value (`54000` from `uq_kb_properties_active`) must come back a `400`, not the
