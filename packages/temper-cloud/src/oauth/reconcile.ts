@@ -1,7 +1,8 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { logger } from "../logger.js";
+import { type CallNotes, internalTraceHeaders, traceCall } from "../tracing.js";
 import { requireEnv } from "./env.js";
-import { InternalCallError, SubjectRefused } from "./reconcile-health.js";
+import { InternalCallError, internalCallStepFailure, SubjectRefused } from "./reconcile-health.js";
 
 /** Ceiling on an internal server-to-server call, so a slow dependency fails open rather than hanging. */
 const INTERNAL_CALL_TIMEOUT_MS = 5000;
@@ -178,7 +179,15 @@ export function transportDetail(err: unknown): string {
  * (fail-open), so a provisioning hiccup never blocks login. The verifier is temper-api's
  * `require_internal_signature` middleware.
  */
-export async function reconcileMemberships(payload: ReconcileRequest): Promise<void> {
+export function reconcileMemberships(payload: ReconcileRequest): Promise<void> {
+  return traceCall(
+    "membership reconcile",
+    (notes) => postReconcile(payload, notes),
+    internalCallStepFailure,
+  );
+}
+
+async function postReconcile(payload: ReconcileRequest, notes: CallNotes): Promise<void> {
   refuseMachineShapedSubject(payload.external_user_id);
   const url = requireDoorUrl("INTERNAL_RECONCILE_URL", RECONCILE_DOOR);
   const secret = requireReconcileEnv("INTERNAL_RECONCILE_SECRET");
@@ -188,6 +197,7 @@ export async function reconcileMemberships(payload: ReconcileRequest): Promise<v
   // Built before the `try`, so a failure to construct the request is never recorded as transport.
   const headers = {
     "content-type": "application/json",
+    ...internalTraceHeaders(),
     ...signedHeaders(secret, RECONCILE_DOOR, timestamp, body),
   };
   let res: Response;
@@ -213,6 +223,7 @@ export async function reconcileMemberships(payload: ReconcileRequest): Promise<v
       "reconcile call did not reach the endpoint",
     );
   }
+  notes.status(res.status);
   if (!res.ok) {
     // 401/403 means the signature was refused or the door is not served. temper-api answers an
     // unauthenticated caller the same way whatever the reason, so this covers a wrong

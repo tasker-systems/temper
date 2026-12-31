@@ -1,14 +1,15 @@
 import type { NeonClient } from "../db.js";
 import { logger } from "../logger.js";
+import type { StepFailure } from "../tracing.js";
 
 /**
  * Whether temper-cloud's fail-open internal calls are REACHING temper-api, recorded where an
  * operator can be told about it.
  *
  * The reconcile and resolve calls are fail-open by design (spec §3.8): a provisioning failure must never block a
- * login. What that costs is that a failure leaves nothing behind but a `logger.error` on a surface
- * with no telemetry pipeline -- `logger.ts` is five lines of pino to stdout -- so de-provisioning
- * can stop for everyone with nothing anywhere saying so. This module is the positive record that
+ * login. What that costs is that a failure leaves nothing behind but a `logger.error` on stdout and,
+ * where the deployment exports traces, an errored span under a sign-in that succeeded -- so
+ * de-provisioning can stop for everyone with nothing anywhere saying so. This module is the positive record that
  * makes it sayable, and `kb_internal_call_health` (20260828000010) carries the reasoning for the
  * table's shape.
  *
@@ -110,6 +111,11 @@ export function classifyInternalCallFailure(err: unknown): {
     return { cause: err.failureCause, detail: err.failureDetail };
   }
   return { cause: "endpoint_error", detail: "unclassified" };
+}
+
+/** What a failed internal call's span is marked with: its cause, or `rejected` for a subject refused. */
+export function internalCallStepFailure(err: unknown): StepFailure {
+  return err instanceof SubjectRefused ? "rejected" : classifyInternalCallFailure(err).cause;
 }
 
 /**

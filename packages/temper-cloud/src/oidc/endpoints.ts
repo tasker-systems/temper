@@ -14,6 +14,7 @@ import {
   recordChannelSuccess,
 } from "../oauth/reconcile-health.js";
 import { resolvePrincipal } from "../oauth/resolve.js";
+import { failedWith } from "../tracing.js";
 import { bindBrowser, browserStartedAt, unbindBrowser } from "./browser-binding.js";
 import { loadActiveConnector, type ServableConnector, servableConnector } from "./connector.js";
 import { failSignIn, failureOfUpstreamError } from "./failure.js";
@@ -86,21 +87,24 @@ export function resetMissingMcpClientIdLog(): void {
 
 const messageOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
-/** The active connector with its secret, or `null` when there is none that can serve a sign-in. */
+/**
+ * The active connector with its secret or, when there is none that can serve a sign-in, what the
+ * request's span calls that.
+ */
 async function activeServableConnector(
   db: NeonClient,
   where: string,
-): Promise<ServableConnector | null> {
+): Promise<ServableConnector | "no_active_connection" | "temporarily_unavailable"> {
   let connector: Awaited<ReturnType<typeof loadActiveConnector>>;
   try {
     connector = await loadActiveConnector(db);
   } catch (err) {
     logger.error({ err: messageOf(err) }, `${where}: the OIDC connector could not be read`);
-    return null;
+    return "temporarily_unavailable";
   }
   if (!connector) {
     logger.error({}, `${where}: no OIDC connector is active`);
-    return null;
+    return "no_active_connection";
   }
   const servable = servableConnector(connector);
   if ("refused" in servable) {
@@ -108,7 +112,7 @@ async function activeServableConnector(
       { connector_key: connector.connector_key, reason: servable.refused },
       `${where}: the OIDC connector cannot serve a sign-in`,
     );
-    return null;
+    return "temporarily_unavailable";
   }
   return servable.servable;
 }
@@ -141,8 +145,8 @@ async function login(req: Request, db: NeonClient): Promise<Response> {
   }
 
   const active = await activeServableConnector(db, "OIDC login");
-  if (!active) {
-    return failSignIn("unavailable", await readFlowClient(db, rs));
+  if (typeof active === "string") {
+    return failedWith(active, failSignIn("unavailable", await readFlowClient(db, rs)));
   }
   const { connector } = active;
 
@@ -159,7 +163,7 @@ async function login(req: Request, db: NeonClient): Promise<Response> {
     discovery = await discover(connector.issuer);
   } catch (err) {
     logger.error({ err: messageOf(err) }, "OIDC login: upstream discovery failed");
-    return failSignIn("unavailable", flow);
+    return failedWith("provider_failed", failSignIn("unavailable", flow));
   }
 
   return redirect(
@@ -200,7 +204,14 @@ async function callback(req: Request, db: NeonClient): Promise<Response> {
       { error: upstreamError.slice(0, 64) },
       "OIDC callback: the upstream provider answered with an error",
     );
-    return failSignIn(failureOfUpstreamError(upstreamError), startedAt === null ? null : flow);
+    const failure = failureOfUpstreamError(upstreamError);
+    const answer = failSignIn(failure, startedAt === null ? null : flow);
+    if (failure !== "unavailable") {
+      return answer;
+    }
+    // Anyone can start a sign-in and open this address with an `error`, so nothing here shows that
+    // the provider sent it. What this server learns from the provider itself is `provider_failed`.
+    return failedWith("unverified_provider_failure", answer);
   }
 
   if (!relayState || !flow) {
@@ -217,8 +228,8 @@ async function callback(req: Request, db: NeonClient): Promise<Response> {
   }
 
   const active = await activeServableConnector(db, "OIDC callback");
-  if (!active) {
-    return failSignIn("unavailable", flow);
+  if (typeof active === "string") {
+    return failedWith(active, failSignIn("unavailable", flow));
   }
   const { connector, clientSecret } = active;
 
@@ -245,7 +256,9 @@ async function callback(req: Request, db: NeonClient): Promise<Response> {
         ? "OIDC callback: the upstream provider could not finish the sign-in"
         : "OIDC callback: sign-in rejected",
     );
-    return failSignIn(unavailable ? "unavailable" : "rejected", flow);
+    return unavailable
+      ? failedWith("provider_failed", failSignIn("unavailable", flow))
+      : failSignIn("rejected", flow);
   }
 
   // Who this login is, for the refresh chain the token endpoint is about to mint. Fail-open, as at

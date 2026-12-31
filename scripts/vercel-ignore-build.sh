@@ -123,6 +123,7 @@ PROJECT="${1:-${VERCEL_IGNORE_PROJECT:-}}"
 #
 #   * INERTNESS IS PROVEN, NOT ASSUMED FROM A DIRECTORY NAME. The `file:` dependency
 #     edges below were read out of the package manifests, not remembered:
+#       packages/temper-cloud         -> temper-telemetry-ts
 #       packages/temper-ui            -> temper-telemetry-ts, temper-design
 #       packages/agent-workflows/steward -> temper-telemetry-ts, temper-ts
 #       packages/agent-workflows/mention -> temper-telemetry-ts, temper-ts
@@ -144,8 +145,9 @@ case "${PROJECT}" in
     # workspace they compile from, `.sqlx/` the offline query cache the build reads under
     # SQLX_OFFLINE=true, and `migrations/` the schema this project's build APPLIES. `policy/`
     # holds the erasure-policy manifest the compiled binaries embed via `include_str!`, so a
-    # policy-only commit changes the deployed artifact and must not skip the deploy.
-    TRIGGERS='^crates/|^packages/temper-cloud/|^api/|^migrations/|^policy/|^\.sqlx/|^Cargo\.(toml|lock)$|^rust-toolchain(\.toml)?$|^(bun\.lock|package\.json)$|^vercel\.json$|^scripts/vercel-[a-z0-9-]*\.sh$'
+    # policy-only commit changes the deployed artifact and must not skip the deploy. The sign-in
+    # functions in `api/` bundle `clients/temper-telemetry-ts/`.
+    TRIGGERS='^crates/|^packages/temper-cloud/|^clients/temper-telemetry-ts/|^api/|^migrations/|^policy/|^\.sqlx/|^Cargo\.(toml|lock)$|^rust-toolchain(\.toml)?$|^(bun\.lock|package\.json)$|^vercel\.json$|^scripts/vercel-[a-z0-9-]*\.sh$'
     ;;
   temper-ui)
     TRIGGERS='^packages/temper-ui/|^packages/temper-design/|^clients/temper-telemetry-ts/|^(bun\.lock|package\.json)$|^scripts/vercel-[a-z0-9-]*\.sh$'

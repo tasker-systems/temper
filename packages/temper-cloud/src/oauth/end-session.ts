@@ -26,11 +26,16 @@ import type { NeonClient } from "../db.js";
 import { logger } from "../logger.js";
 import { loadActiveConnector } from "../oidc/connector.js";
 import { discover } from "../oidc/upstream.js";
+import { failedWith, noteClient } from "../tracing.js";
 import { requireEnv } from "./env.js";
 import { endRefreshChainOfToken } from "./flow.js";
 import { isPostLogoutRedirectRegistered, loadPostLogoutRedirects } from "./post-logout.js";
 
 const NO_STORE = { "cache-control": "no-store" };
+
+function refuse(error: "invalid_request" | "temporarily_unavailable", status: number): Response {
+  return failedWith(error, Response.json({ error }, { status, headers: NO_STORE }));
+}
 
 /** Static: nothing from the request is ever written into it. */
 const SIGNED_OUT_PAGE = `<!doctype html>
@@ -293,7 +298,7 @@ export async function handleEndSession(req: Request, db: NeonClient): Promise<Re
   try {
     form = await req.formData();
   } catch {
-    return Response.json({ error: "invalid_request" }, { status: 400, headers: NO_STORE });
+    return refuse("invalid_request", 400);
   }
 
   const token = form.get("refresh_token");
@@ -301,8 +306,9 @@ export async function handleEndSession(req: Request, db: NeonClient): Promise<Re
     return frontChannel(form, db);
   }
   const clientId = form.get("client_id");
+  noteClient(req, typeof clientId === "string" ? clientId : null);
   if (typeof clientId !== "string" || !clientId) {
-    return Response.json({ error: "invalid_request" }, { status: 400, headers: NO_STORE });
+    return refuse("invalid_request", 400);
   }
 
   let ended: number | null;
@@ -313,7 +319,7 @@ export async function handleEndSession(req: Request, db: NeonClient): Promise<Re
       { err: storeErr instanceof Error ? storeErr.message : String(storeErr) },
       "end-session: the token store did not answer a sign-out — answering temporarily_unavailable",
     );
-    return Response.json({ error: "temporarily_unavailable" }, { status: 503, headers: NO_STORE });
+    return refuse("temporarily_unavailable", 503);
   }
 
   logger.info(
