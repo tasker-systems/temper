@@ -1,0 +1,20 @@
+title    = "The agents' eve log records hold ids and codes, not free text"
+pr       = "self"
+classes  = ["additive", "behavioral"]
+surfaces = ["clients", "internal"]
+status   = "signal-only"
+body = '''
+What changed: the log records eve writes in the steward and mention agents now keep only their
+namespace, ids, status codes, error type and name, and a fixed list of known lines. Any other line
+prints as `[line withheld]`, and `withheld` counts the fields left out. This applies whether or not
+trace export is on. `eve dev` prints records as eve writes them.
+
+`@tasker-systems/temper-telemetry-ts` gains `guardEveLogs()`, which does this for any eve agent that
+calls it, and `EVE_SAFE_LINES`. Nothing changes for a consumer that does not call it.
+
+Unchanged: how the agents retry, recover and answer, and every log line not written by eve.
+
+Who observes: operators who read the agents' logs. A search or alert on the text of a provider's
+error message finds nothing; use the status code, `errorId` or `generationId`. Release relevance:
+signal-only.
+'''
