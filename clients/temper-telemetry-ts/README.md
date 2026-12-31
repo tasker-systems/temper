@@ -28,9 +28,10 @@ it as a `file:` dependency (compiled `dist/`), as they do `clients/temper-ts`.
   hand otherwise.
 - `extractContext(headers)`, `activeTraceparent()` — inbound parent extraction and the
   active span's `traceparent` for hand-injection at a known call site.
-- `guardEveLogs()` — for an eve agent: from then on, the log records eve writes to the console keep
-  their ids, codes and error names, and no free text. Everything not listed in `eve-log-guard.ts` is
-  withheld, and `withheld` counts the fields left out. Other console output is untouched. Does
+- `guardEveLogs()` — for an eve agent: from then on, the `[eve:…]` log records eve writes to the
+  console keep their known fixed lines, ids, codes and error names, and no free text. Everything not
+  listed in `eve-log-guard.ts` is withheld, and `withheld` counts the fields left out. Other console
+  output is untouched, including lines eve writes without that prefix. Does
   nothing under `eve dev`. `EVE_SAFE_LINES` is exported so an agent's tests can check it against the
   eve version installed there.
 

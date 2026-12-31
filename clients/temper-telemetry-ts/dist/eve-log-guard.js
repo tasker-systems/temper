@@ -6,7 +6,7 @@
  *
  * **Everything is withheld unless it is listed here.** A record keeps its namespace, its line if that is
  * one of {@link EVE_SAFE_LINES}, and the listed fields whose value is a number, a boolean or a single
- * token. `withheld` counts the fields left out. So a line or field eve adds later is dropped, not printed.
+ * token; an error type must also be a known one. `withheld` counts the fields left out. So a line or field eve adds later is dropped, not printed.
  *
  * It sits on the console because eve offers no hook, and because eve chooses retry and recovery from the
  * provider's error text: changing the error itself would change what the agent does.
@@ -31,6 +31,13 @@ export const EVE_SAFE_LINES = new Set([
     'manual session compaction failed',
     "The model's own compaction failed, so eve summarizes the history as text",
     'AI Gateway model catalog fetch failed; using fallback',
+    // model calls that cannot succeed until someone changes the configuration: eve's `<name>: <message>`
+    'AI Gateway authentication failed: AI Gateway received no credentials.',
+    'AI Gateway authentication failed: AI Gateway rejected the provided API key.',
+    'AI Gateway authentication failed: AI Gateway rejected the OIDC token.',
+    'Model provider API key missing: The model provider could not load an API key.',
+    'Model not found: The requested model is not available.',
+    'Model capability not supported: The selected model does not support a capability this agent uses (a tool type, modality, or feature).',
     // tools and connections
     'tool execution failed',
     'tool call failed',
@@ -62,9 +69,17 @@ const SAFE_FIELDS = new Set([
     'errorId', 'sessionId', 'rootSessionId', 'parentSessionId', 'childSessionId', 'turnId', 'runId',
     'callId', 'toolCallId', 'toolName', 'subagentName', 'requestId', 'interactionId', 'deliveryId',
     'eventId', 'event_id', 'eventType', 'channelId', 'scheduleId', 'generationId',
-    'status', 'statusCode', 'upstreamStatusCode', 'upstreamType', 'gatewayName', 'gatewayType', 'code',
+    'connection', 'status', 'statusCode', 'upstreamStatusCode', 'gatewayName', 'code',
     'errorName', 'kind', 'reason', 'failure', 'finishReason', 'attempt', 'delayMs', 'timeoutMs',
     'maxAllowed', 'withheld'
+]);
+/** Fields a provider's reply can fill, printed only when the value is one of {@link ERROR_TYPES}. */
+const TYPE_FIELDS = new Set(['upstreamType', 'gatewayType']);
+const ERROR_TYPES = new Set([
+    'authentication_error', 'permission_error', 'forbidden', 'access_policy_denied',
+    'rate_limit_error', 'rate_limit_exceeded', 'insufficient_funds', 'quota_for_entity_exceeded',
+    'invalid_request_error', 'model_not_found', 'not_found_error', 'not_found',
+    'internal_server_error', 'api_error', 'overloaded_error', 'timeout_error', 'failed_dependency', 'response_error'
 ]);
 /** Fields holding an object that is filtered the same way. `name` is an error's class only in here. */
 const NESTED_FIELDS = new Set(['error', 'details']);
@@ -82,6 +97,9 @@ function safeFields(fields, namespace, nested = false) {
         if (value === undefined)
             continue;
         if ((SAFE_FIELDS.has(key) || (nested && key === 'name')) && isSafeValue(value)) {
+            kept[key] = value;
+        }
+        else if (TYPE_FIELDS.has(key) && ERROR_TYPES.has(value)) {
             kept[key] = value;
         }
         else if (!nested && NESTED_FIELDS.has(key) && typeof value === 'object' && value !== null) {

@@ -6,7 +6,7 @@
  *
  * **Everything is withheld unless it is listed here.** A record keeps its namespace, its line if that is
  * one of {@link EVE_SAFE_LINES}, and the listed fields whose value is a number, a boolean or a single
- * token. `withheld` counts the fields left out. So a line or field eve adds later is dropped, not printed.
+ * token; an error type must also be a known one. `withheld` counts the fields left out. So a line or field eve adds later is dropped, not printed.
  *
  * It sits on the console because eve offers no hook, and because eve chooses retry and recovery from the
  * provider's error text: changing the error itself would change what the agent does.

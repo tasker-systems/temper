@@ -222,13 +222,19 @@ Every Temper process logs through one of two variants:
 `RUST_LOG` overrides either default. An unparseable `RUST_LOG` falls back to the default rather
 than refusing to start.
 
-**The eve agents** log to the console through eve. Its records (`[eve:<namespace>] …`) keep the
-error, session, turn and generation ids, the status codes, and the error's type and name.
-Provider, tool and request text is withheld: a line that is not a known fixed one prints as
-`[line withheld]`, and `withheld` counts the fields left out. This holds whatever `OTEL_SDK_DISABLED`
-says. To read a provider's own message, look up the generation id with the provider, or reproduce
-under `eve dev`, which prints records as eve writes them. Lines the agents or other libraries write, such as
-`[steward-dispatch] …`, are printed as written.
+**The eve agents** log to the console through eve. Its records (`[eve:<namespace>] …`) keep
+whichever of these eve gave them: the error, session, turn and generation ids, the status codes, the
+error's name, its type if it is a known one, and the connection's name. Provider, tool and request
+text is withheld: a line that is not a known fixed one prints as `[line withheld]`, and `withheld`
+counts the fields left out. This holds whatever `OTEL_SDK_DISABLED` says.
+
+A missing or rejected gateway key and an unknown model carry no status code or error name; their
+fixed line names the cause. A request the gateway's policy refuses can print only `[line withheld]`
+and ids. To read a withheld message, look up the generation id with the provider if there is one, or
+reproduce under `eve dev`, which prints records as eve writes them.
+
+Every other line is printed as written: the agents' own, such as `[steward-dispatch] …`, other
+libraries', and the ones eve writes without the `[eve:` prefix.
 
 **sqlx slow-statement logging comes for free, and is worth keeping.** sqlx logs any statement
 whose execution reaches **1 second** at `WARN` on the target `sqlx::query` — *"slow statement:

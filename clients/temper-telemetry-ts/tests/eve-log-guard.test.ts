@@ -31,6 +31,13 @@ describe('guardEveLogs', () => {
 		});
 	});
 
+	// eve writes its info and debug records with console.log.
+	it.each(METHODS)('filters records written with console.%s', (method) => {
+		guardEveLogs();
+		console[method]('[eve:a] some text', { errorId: 'e1', data: 'some text' });
+		expect(printed).toEqual([['[eve:a] [line withheld]', { errorId: 'e1', withheld: 1 }]]);
+	});
+
 	it('keeps listed fields, and counts the rest without naming them', () => {
 		guardEveLogs();
 		console.error('[eve:harness.tool-loop] tool execution failed', {
@@ -58,6 +65,7 @@ describe('guardEveLogs', () => {
 		['text in a listed field', { code: 'two words', status: ['x'], reason: { a: 1 } }, { withheld: 3 }],
 		['`name` outside an error, where it can be a file name', { name: 'plan.pdf' }, { withheld: 1 }],
 		['an object inside an error', { error: { error: { name: 'E' }, data: 'x' } }, { error: { withheld: 2 } }],
+		['an error type that is not a known one', { details: { upstreamType: 'some-token', gatewayType: 'some-token' } }, { details: { withheld: 2 } }],
 		['an error given as text', { error: 'some text' }, { withheld: 1 }]
 	])('withholds %s', (_what, fields, expected) => {
 		guardEveLogs();
@@ -68,8 +76,9 @@ describe('guardEveLogs', () => {
 	it("keeps Slack's error codes, only in Slack's own records", () => {
 		guardEveLogs();
 		console.warn('[eve:slack.api] assistant.threads.setStatus returned not-ok', { error: 'missing_scope' });
+		console.warn('[eve:slack.api] assistant.threads.setStatus returned not-ok', { error: 'some text' });
 		console.warn('[eve:other] turn failed', { error: 'missing_scope' });
-		expect(printed.map(([, fields]) => fields)).toEqual([{ error: 'missing_scope' }, { withheld: 1 }]);
+		expect(printed.map(([, fields]) => fields)).toEqual([{ error: 'missing_scope' }, { withheld: 1 }, { withheld: 1 }]);
 	});
 
 	it.each([

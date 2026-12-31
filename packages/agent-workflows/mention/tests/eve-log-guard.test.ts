@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { inspect } from "node:util";
 
 import { EVE_SAFE_LINES } from "@tasker-systems/temper-telemetry-ts";
-import { APICallError } from "ai";
+import { APICallError, createGateway } from "ai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
@@ -15,7 +15,7 @@ type Deep = Record<string, (...args: never[]) => unknown>;
 const EVE = "../node_modules/eve/dist/src/";
 const deep = (path: string) => vi.importActual<Deep>(`${EVE}${path}.js`);
 
-const TEXT = "PROMPT TEXT the provider quoted";
+const TEXT = "EXAMPLE TEXT with spaces";
 const real = { error: console.error, warn: console.warn, log: console.log };
 let printed: unknown[][];
 
@@ -49,6 +49,18 @@ const ECHO = refusal(400, { error: { message: TEXT, type: "invalid_request_error
 const UNKNOWN_SHAPE = refusal(400, { unexpected: TEXT });
 const OUTAGE = refusal(503, { error: { message: TEXT } });
 
+/** The error the real gateway client raises for this reply, or without a key when `apiKey` is empty. */
+const gatewayError = async (apiKey: string, statusCode = 0, type = ""): Promise<Error> => {
+  vi.stubEnv("AI_GATEWAY_API_KEY", undefined);
+  vi.stubEnv("VERCEL_OIDC_TOKEN", undefined);
+  const reply = () => new Response(JSON.stringify({ error: { message: TEXT, type } }), { status: statusCode });
+  const model = createGateway({ apiKey, fetch: async () => reply() })("example/model");
+  return Promise.resolve(model.doGenerate({ prompt: [] })).then(
+    () => Promise.reject(new Error("the call succeeded")),
+    (error: Error) => error,
+  );
+};
+
 /** The step eve reports a failure on, in a session where nothing has happened yet. */
 async function step() {
   const { initialSessionProjection } = await deep("protocol/session-projection");
@@ -64,6 +76,7 @@ async function step() {
 
 /** eve's report of one failed model call, returning what eve decided the turn's outcome is. */
 async function reportFailure(error: Error): Promise<unknown> {
+  await deep("runtime/register-eve-host"); // registers the rules that name a known failure
   const { reportModelCallFailure } = await deep("execution/model-port/call/failure");
   const { eveModelErrorsPort } = await deep("execution/model-port/call/gateway-errors");
   const harness = { emit: () => {}, hostPorts: { provider: { modelErrors: eveModelErrorsPort } } };
@@ -75,9 +88,9 @@ async function reportFailure(error: Error): Promise<unknown> {
 }
 
 describe("the log guard on eve's own records", () => {
-  // The control: without it, a pass below could mean eve stopped logging the text, or never ran.
+  // The control: without it, a pass below could mean the record never held the text, or was never written.
   it.each([["a refusal", ECHO], ["an unknown body", UNKNOWN_SHAPE], ["an outage", OUTAGE]])(
-    "eve prints the provider's text for %s without the guard",
+    "control: the record for %s without the guard",
     async (_what, error) => {
       await reportFailure(error);
       expect(printed).toHaveLength(1);
@@ -104,6 +117,27 @@ describe("the log guard on eve's own records", () => {
           },
         },
       ],
+    ]);
+  });
+
+  it.each([
+    ["a missing key", () => gatewayError(""), "AI Gateway authentication failed: AI Gateway received no credentials."],
+    [
+      "a rejected key",
+      () => gatewayError("fake", 401, "authentication_error"),
+      "AI Gateway authentication failed: AI Gateway rejected the provided API key.",
+    ],
+    [
+      "an unknown model",
+      () => gatewayError("fake", 404, "model_not_found"),
+      "Model not found: The requested model is not available.",
+    ],
+  ])("names the cause for %s", async (_what, fail, line) => {
+    const error = await fail();
+    await guard();
+    await reportFailure(error);
+    expect(printed).toEqual([
+      [`[eve:harness.tool-loop] ${line}`, { errorId: expect.any(String), sessionId: "wrun_1", turnId: "turn_0", withheld: 1 }],
     ]);
   });
 
@@ -158,7 +192,9 @@ describe("the log guard on eve's own records", () => {
       .filter((path) => path.endsWith(".js"))
       .map((path) => readFileSync(`${root}${path}`, "utf8"))
       .join("\n");
-    expect([...EVE_SAFE_LINES].filter((line) => !source.includes(line))).toEqual([]);
+    // eve joins a known failure's name and message with ": " as it logs them.
+    const missing = (line: string) => !line.split(": ").every((part) => source.includes(part));
+    expect([...EVE_SAFE_LINES].filter(missing)).toEqual([]);
   });
 
   it("is off under eve dev, by the variable eve itself sets", async () => {

@@ -59,8 +59,8 @@ error. With `mcpEndpoint` set, that one response's span keeps its timing and sta
 exported as an error.
 
 In an [eve](https://eve.dev) agent, call `guardEveLogs()` at the top of
-`agent/instrumentation/otel.ts` to keep free text out of eve's own log records. It patches the
-process's console; see [Logging](../concepts/telemetry.md#logging) for what a record then holds.
+`agent/instrumentation/otel.ts` to keep free text out of eve's `[eve:…]` log records. It
+patches the process's console; see [Logging](../concepts/telemetry.md#logging) for what a record then holds.
 
 ## Versions
 
