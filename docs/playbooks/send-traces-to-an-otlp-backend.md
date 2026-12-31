@@ -187,16 +187,21 @@ through `/api/auth/cli-callback`, which counts it as `refused`. A provider failu
 in an address, on either route or on `/api/auth/mcp-callback`, is `unverified_provider_failure`. One
 this server met in its own call to the provider is `provider_failed`.
 
+**A call that never answers** shows as a failed one, because every call these routes make has a time
+limit. The request then ends as `failed`, except where the call is best effort. A database statement
+has 7 s and the token call to an external provider in front of Temper has 15 s. Discovery, keys and the
+code exchange with an OpenID Connect provider have 4 s each, and a call to temper-api has 5 s. The
+limits are per call, so a request that meets several slow ones takes longer. `latency_ms` close to one
+of these numbers points at the call that ran out of time.
+
 **What these queries cannot see.** Spans are sent when the request ends, so some faults leave the first
 alert silent:
 
-- **A function that never starts, or a call that never answers.** Calls to the database have no time
-  limit of their own, and nor does the token call to an external provider in front of Temper. While
-  one hangs, the request sends no span, not even for the call. Use an outside check that reads the
-  database and has a time limit of its own. `/.well-known/oauth-authorization-server` does not read
-  it. With SAML, check that `/oauth/saml/metadata` answers 200. With an OpenID Connect provider,
-  check that `/oauth/oidc/login?rs=check` answers 400: it looks for a sign-in that does not exist,
-  and calls no provider. It answers 503 when the database fails or no connector is active.
+- **A function that never starts.** It sends no span. Use an outside check that also reads the
+  database. `/.well-known/oauth-authorization-server` does not read it. With SAML, check that
+  `/oauth/saml/metadata` answers 200. With an OpenID Connect provider, check that
+  `/oauth/oidc/login?rs=check` answers 400: it looks for a sign-in that does not exist, and calls no
+  provider. It answers 503 when the database fails or no connector is active.
 - **The provider's own sign-in page being down.** The browser never comes back, so there is no failed
   request. A fall in completed sign-ins, against what is usual for the hour, is the sign of it.
 

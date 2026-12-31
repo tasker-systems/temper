@@ -117,17 +117,25 @@ const MAX_REFRESH_CHAIN_SECONDS = MAX_LIFETIME_SECONDS;
  *
  * Zero is a legal setting and means the BCP's strictest reading: every replay ends the chain.
  */
-const DEFAULT_REFRESH_REPLAY_GRACE_SECONDS = 10;
+export const DEFAULT_REFRESH_REPLAY_GRACE_SECONDS = 10;
 /** Ceiling on a configured replay grace window — one hour. A units check, not a policy. */
 const MAX_REPLAY_GRACE_SECONDS = 3600;
 /**
  * `Retry-After` on a refresh whose rotation the token store did not answer. When the guard
  * committed before its reply was lost, a retry inside the grace window is filed as a client retry
- * and one outside it as a hostile replay. The window is measured from the rotation, not from this
- * response, so a client honouring this lands inside the default window only when the failure
- * surfaced promptly.
+ * and one outside it as a hostile replay. The window is measured from the start of the rotation, not
+ * from this response, so this and the longest a statement may take (`DB_CALL_LIMIT_MS` in `../db.ts`)
+ * together stay under the default window. A client honouring this lands inside it when the rotation
+ * committed before the client came back. It can land outside when:
+ *
+ * - the rotation is still running then. The retry waits for it and is judged once it commits.
+ * - the rotation was answered, and the statements after it (storing the successor, then withdrawing
+ *   the mark) did not. Their limits add up, and that answer carries no `Retry-After`.
+ * - the client comes back later than asked. None of temper's own clients reads this header here.
+ *
+ * In each of these the session is lost inside the window and outside it. Only the record differs.
  */
-const ROTATION_RETRY_AFTER_SECONDS = 2;
+export const ROTATION_RETRY_AFTER_SECONDS = 2;
 
 /** Validated refresh-token TTL, read from AS_REFRESH_TTL_SECONDS (mirrors mint.ts's accessTtlSeconds). */
 function refreshTtlSeconds(): number {
@@ -298,9 +306,26 @@ function serviceUnavailable(reason: string): Response {
   return failedWith("misconfigured", new Response(reason, { status: 503 }));
 }
 
+const messageOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+/** The database did not answer a browser's request. Nothing was decided about the sign-in. */
+function storeUnavailable(where: string, err: unknown): Response {
+  logger.error({ err: messageOf(err) }, `${where}: the database did not answer`);
+  return failedWith("store_error", serviceUnavailable("sign-in is temporarily unavailable"));
+}
+
 /** No SAML connection is active, which is so wherever people sign in another way. */
 function noActiveIdp(): Response {
   return failedWith("no_active_connection", serviceUnavailable("no active IdP configured"));
+}
+
+/** The active SAML connection or, when there is none to use, the answer to the request. */
+async function activeIdp(db: NeonClient, where: string): Promise<SamlIdpRow | Response> {
+  try {
+    return (await loadActiveIdp(db)) ?? noActiveIdp();
+  } catch (storeErr) {
+    return storeUnavailable(where, storeErr);
+  }
 }
 
 function redirect(location: string): Response {
@@ -391,19 +416,25 @@ export async function handleAuthorize(req: Request, db: NeonClient): Promise<Res
     audience = requestedAudience;
   }
 
-  const oidc = (await loadActiveConnector(db)) !== null;
   const relayState = newOpaqueToken();
-  await createPendingFlow(db, {
-    relayState,
-    clientId,
-    redirectUri,
-    codeChallenge,
-    codeChallengeMethod: "S256",
-    oauthState: state,
-    audience,
-    expiresAt: new Date(Date.now() + PENDING_FLOW_TTL_SECONDS * 1000),
-    pendingStatus: oidc ? "pending_oidc" : "pending_saml",
-  });
+  let oidc: boolean;
+  try {
+    oidc = (await loadActiveConnector(db)) !== null;
+    await createPendingFlow(db, {
+      relayState,
+      clientId,
+      redirectUri,
+      codeChallenge,
+      codeChallengeMethod: "S256",
+      oauthState: state,
+      audience,
+      expiresAt: new Date(Date.now() + PENDING_FLOW_TTL_SECONDS * 1000),
+      pendingStatus: oidc ? "pending_oidc" : "pending_saml",
+    });
+  } catch (storeErr) {
+    // A flow stored all the same is one nobody was told of, and expires unused.
+    return storeUnavailable("authorize", storeErr);
+  }
 
   // The OIDC login sets a cookie its callback reads, so it is served on the issuer's origin, where
   // the callback is, whichever of this server's origins the request arrived on.
@@ -418,20 +449,28 @@ export async function handleSamlLogin(req: Request, db: NeonClient): Promise<Res
     return badRequest("rs is required");
   }
 
-  const idp = await loadActiveIdp(db);
-  if (!idp) {
-    return noActiveIdp();
+  const idp = await activeIdp(db, "SAML login");
+  if (idp instanceof Response) {
+    return idp;
   }
 
   const location = await buildLoginRedirect(idp, rs);
   return redirect(location);
 }
 
+/** Waits for an ACS statement, naming a failure of the store apart from what the store answered. */
+async function fromStore<T>(statement: Promise<T>): Promise<T> {
+  try {
+    return await statement;
+  } catch (err) {
+    throw err instanceof ReplayError || err instanceof NoPendingFlow
+      ? err
+      : failingWith("store_error", err);
+  }
+}
+
 /** Why the ACS turned a sign-in down. The browser is told the same thing for all of them. */
 async function acsFailure(err: unknown, idp: SamlIdpRow): Promise<FailureCode> {
-  if (isStoreError(err)) {
-    return "store_error";
-  }
   if (err instanceof ReplayError) {
     return "assertion_replayed";
   }
@@ -456,14 +495,14 @@ export async function handleSamlAcs(req: Request, db: NeonClient): Promise<Respo
     return badRequest("SAMLResponse and RelayState are required");
   }
 
-  const idp = await loadActiveIdp(db);
-  if (!idp) {
-    return noActiveIdp();
+  const idp = await activeIdp(db, "SAML ACS");
+  if (idp instanceof Response) {
+    return idp;
   }
 
   try {
     const { profile, assertionId } = await validateAssertion(idp, String(samlResponse));
-    await guardReplay(db, assertionId, new Date(Date.now() + REPLAY_TTL_SECONDS * 1000));
+    await fromStore(guardReplay(db, assertionId, new Date(Date.now() + REPLAY_TTL_SECONDS * 1000)));
     const claims = mapProfileToClaims(profile, idp);
 
     // Phase 2: reconcile IdP-driven team memberships before minting. Fail-open — a provisioning
@@ -547,18 +586,25 @@ export async function handleSamlAcs(req: Request, db: NeonClient): Promise<Respo
     }
 
     const code = newOpaqueToken();
-    const { redirectUri, oauthState } = await bindCodeToFlow(db, String(relayState), {
-      code,
-      claims,
-      expiresAt: new Date(Date.now() + CODE_TTL_SECONDS * 1000),
-      profileId,
-    });
+    const { redirectUri, oauthState } = await fromStore(
+      bindCodeToFlow(db, String(relayState), {
+        code,
+        claims,
+        expiresAt: new Date(Date.now() + CODE_TTL_SECONDS * 1000),
+        profileId,
+      }),
+    );
 
     const u = new URL(redirectUri);
     u.searchParams.set("code", code);
     u.searchParams.set("state", oauthState);
     return redirect(u.toString());
   } catch (err) {
+    // The sign-in goes no further, so neither the assertion nor the code can be used twice. Either
+    // may already be recorded as used, and then the person has to sign in again from the start.
+    if (isStoreError(err)) {
+      return storeUnavailable("SAML ACS", err);
+    }
     // node-saml errors can embed assertion XML (NameID, email, other PII) in their message/stack --
     // log only the message, never the full error object.
     logger.error(
@@ -694,6 +740,46 @@ function readClientCredentials(
   return clientId && clientSecret ? { clientId, clientSecret } : null;
 }
 
+/** The client_credentials grant. It spends nothing, so a client may send the request again. */
+async function machineToken(req: Request, form: FormData, db: NeonClient): Promise<Response> {
+  const creds = readClientCredentials(req, form);
+  if (!creds) {
+    return oauthError("invalid_request");
+  }
+  if (await verifyMachineSecret(db, creds.clientId, creds.clientSecret)) {
+    noteClient(req, creds.clientId, true);
+    await touchMachineLastSeen(db, creds.clientId);
+    const accessToken = await mintMachineAccessToken(creds.clientId);
+    return oauthJson(
+      { access_token: accessToken, token_type: "Bearer", expires_in: accessTtlSeconds() },
+      200,
+    );
+  }
+  // Not a machine principal. A DCR-registered (Connect) client mints the same claim shape
+  // plus the scope it asked for — the through-path probe's measurement — and only while the
+  // instance has the Connect class open (`connectClassEnabled`); closed, its credentials are
+  // not looked up and the answer is the same `invalid_client` as an unknown client. Its
+  // registered grants gate the mint (the store's own record, not an env allowlist), and the
+  // requested scope rides the token verbatim: enscoping is Phase 1's decision, measured here.
+  if (
+    (await connectClassEnabled()) &&
+    (await verifyDcrClientSecret(db, creds.clientId, creds.clientSecret))
+  ) {
+    noteClient(req, creds.clientId, true);
+    const grants = await dcrClientGrants(db, creds.clientId);
+    if (!grants?.includes("client_credentials")) {
+      return oauthError("unauthorized_client", 401);
+    }
+    const scope = String(form.get("scope") ?? "").trim();
+    const accessToken = await mintMachineAccessToken(creds.clientId, scope || undefined);
+    return oauthJson(
+      { access_token: accessToken, token_type: "Bearer", expires_in: accessTtlSeconds() },
+      200,
+    );
+  }
+  return oauthError("invalid_client", 401);
+}
+
 /**
  * `POST /oauth/token` — exchanges an authorization code (grant_type=authorization_code) or an
  * existing refresh token (grant_type=refresh_token) for a fresh access token + refresh token pair.
@@ -780,8 +866,9 @@ export async function handleToken(req: Request, db: NeonClient): Promise<Respons
     // session: `storeRefreshToken`'s predicate declines to mint the chain, so the response carries
     // an access token and no refresh token, and the revoke that ended their standing is not undone
     // by their next sign-in.
-    return oauthJson(
-      await issueTokenPair(
+    let pair: TokenResponse;
+    try {
+      pair = await issueTokenPair(
         db,
         consumed.claims,
         clientId,
@@ -797,9 +884,17 @@ export async function handleToken(req: Request, db: NeonClient): Promise<Respons
           audience: consumed.audience,
         },
         pairLifetimesFor(lifetimes, clientId),
-      ),
-      200,
-    );
+      );
+    } catch (issueErr) {
+      // The code is spent and stays spent, so a retry is refused and the person signs in again. A
+      // refresh token stored all the same was never sent to anyone.
+      logger.error(
+        { err: messageOf(issueErr) },
+        "token: could not issue the pair for a redeemed code (config or store fault)",
+      );
+      return oauthError("temporarily_unavailable", 503);
+    }
+    return oauthJson(pair, 200);
   }
 
   if (grantType === "refresh_token") {
@@ -824,7 +919,7 @@ export async function handleToken(req: Request, db: NeonClient): Promise<Respons
     // inside the grace window it is filed as a client retry, outside it as a hostile replay that
     // ends a chain holding nothing live (`tokens_revoked = 0`). The session is lost either way, as
     // it is after a lost success response. `Retry-After` asks the client to come back soon, which
-    // lands inside the default window when the failure surfaced promptly.
+    // is usually inside the default window; `ROTATION_RETRY_AFTER_SECONDS` says when it is not.
     let rotated: Awaited<ReturnType<typeof rotateRefreshToken>>;
     try {
       rotated = await rotateRefreshToken(db, String(refreshToken));
@@ -958,42 +1053,15 @@ export async function handleToken(req: Request, db: NeonClient): Promise<Respons
   }
 
   if (grantType === "client_credentials") {
-    const creds = readClientCredentials(req, form);
-    if (!creds) {
-      return oauthError("invalid_request");
-    }
-    if (await verifyMachineSecret(db, creds.clientId, creds.clientSecret)) {
-      noteClient(req, creds.clientId, true);
-      await touchMachineLastSeen(db, creds.clientId);
-      const accessToken = await mintMachineAccessToken(creds.clientId);
-      return oauthJson(
-        { access_token: accessToken, token_type: "Bearer", expires_in: accessTtlSeconds() },
-        200,
+    try {
+      return await machineToken(req, form, db);
+    } catch (machineErr) {
+      logger.error(
+        { err: messageOf(machineErr) },
+        "token: could not serve a client_credentials grant (config or store fault)",
       );
+      return oauthError("temporarily_unavailable", 503);
     }
-    // Not a machine principal. A DCR-registered (Connect) client mints the same claim shape
-    // plus the scope it asked for — the through-path probe's measurement — and only while the
-    // instance has the Connect class open (`connectClassEnabled`); closed, its credentials are
-    // not looked up and the answer is the same `invalid_client` as an unknown client. Its
-    // registered grants gate the mint (the store's own record, not an env allowlist), and the
-    // requested scope rides the token verbatim: enscoping is Phase 1's decision, measured here.
-    if (
-      (await connectClassEnabled()) &&
-      (await verifyDcrClientSecret(db, creds.clientId, creds.clientSecret))
-    ) {
-      noteClient(req, creds.clientId, true);
-      const grants = await dcrClientGrants(db, creds.clientId);
-      if (!grants?.includes("client_credentials")) {
-        return oauthError("unauthorized_client", 401);
-      }
-      const scope = String(form.get("scope") ?? "").trim();
-      const accessToken = await mintMachineAccessToken(creds.clientId, scope || undefined);
-      return oauthJson(
-        { access_token: accessToken, token_type: "Bearer", expires_in: accessTtlSeconds() },
-        200,
-      );
-    }
-    return oauthError("invalid_client", 401);
   }
 
   return oauthError("unsupported_grant_type");
@@ -1001,9 +1069,9 @@ export async function handleToken(req: Request, db: NeonClient): Promise<Respons
 
 /** `GET /oauth/saml/metadata` — serves this instance's SP metadata XML for IdP-side configuration. */
 export async function handleSamlMetadata(_req: Request, db: NeonClient): Promise<Response> {
-  const idp = await loadActiveIdp(db);
-  if (!idp) {
-    return noActiveIdp();
+  const idp = await activeIdp(db, "SAML metadata");
+  if (idp instanceof Response) {
+    return idp;
   }
 
   return new Response(buildSpMetadata(idp), {
