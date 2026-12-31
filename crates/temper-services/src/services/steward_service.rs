@@ -68,7 +68,7 @@ pub async fn ingest_delta(
         threshold,
         // Two arms, OR'd: the counted one, and the boundary one. The boundary arm exists because the
         // counts are taken INSIDE a scope that can itself move silently (a `kb_team_contexts` share
-        // emits no event), so a count-only gate under-triggers precisely when the most material
+        // emits no event these count), so a count-only gate under-triggers precisely when the most material
         // changed.
         exceeds_threshold: row.new_resources >= threshold || row.boundary_moved,
         boundary_fingerprint: row.boundary_fingerprint,

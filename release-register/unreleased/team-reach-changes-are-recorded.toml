@@ -1,0 +1,26 @@
+title    = "Sharing a context and binding a cognitive map are recorded on the admin ledger"
+pr       = "self"
+classes  = ["additive", "behavioral"]
+surfaces = ["schema", "http", "mcp", "clients", "cli-stdout"]
+status   = "signal-only"
+body = '''
+Sharing or unsharing a context with a team appends `context_share_changed`, and binding or unbinding
+a cognitive map appends `cogmap_team_binding_changed`: the object, the team, what was done and who
+did it. An act that changes nothing records nothing. `temper admin ledger --subject` shows the
+records on either side, for `kb_contexts:<uuid>`, `kb_cogmaps:<uuid>` and `kb_teams:<uuid>`.
+
+Who reads them: whoever administers the context or the map, the team's managers, and a system admin,
+whose reach stops at someone else's personal context, map or team, as it does on a context's share
+list. The rule follows who holds the object now, not who held it when the act happened. For example,
+a map bound only to one shared team is its person's own again once it is unbound, and a system admin
+then no longer reads the records of that binding.
+
+Behavioral: a person who administers a context now gets an answer on its ledger where they got a
+`404`, and a team's managers see these records on the team's page.
+
+Unchanged: who may share or bind, and every request and response shape. Shares and bindings made
+before this release are not recorded, and nothing is backfilled.
+
+The migration adds two event types and two functions; nothing existing calls them, so an older
+binary keeps working and goes on sharing unrecorded. Release relevance: signal-only.
+'''

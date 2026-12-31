@@ -187,7 +187,14 @@ async fn share_and_unshare(pool: PgPool) {
         stranger,
         move |pool: PgPool, who| async move {
             let by = test_support::human_principal_for(&pool, who).await;
-            context_service::share(&pool, &by, ctx, &ShareContextRequest { team_id: to }).await
+            context_service::share(
+                &pool,
+                &by,
+                ctx,
+                &ShareContextRequest { team_id: to },
+                Surface::ApiHttp,
+            )
+            .await
         },
     )
     .await;
@@ -198,9 +205,15 @@ async fn share_and_unshare(pool: PgPool) {
     );
 
     let by = test_support::human_principal_for(&pool, admin).await;
-    context_service::share(&pool, &by, ctx, &ShareContextRequest { team_id: to })
-        .await
-        .expect("the admin shares it");
+    context_service::share(
+        &pool,
+        &by,
+        ctx,
+        &ShareContextRequest { team_id: to },
+        Surface::ApiHttp,
+    )
+    .await
+    .expect("the admin shares it");
     let shared = context_row(&pool, ctx).await;
     both_races(
         &pool,
@@ -208,7 +221,7 @@ async fn share_and_unshare(pool: PgPool) {
         stranger,
         move |pool: PgPool, who| async move {
             let by = test_support::human_principal_for(&pool, who).await;
-            context_service::unshare(&pool, &by, ctx, to).await
+            context_service::unshare(&pool, &by, ctx, to, Surface::ApiHttp).await
         },
     )
     .await;
@@ -260,23 +273,36 @@ async fn bind_and_unbind(pool: PgPool) {
         stranger,
         move |pool: PgPool, who| async move {
             let by = test_support::human_principal_for(&pool, who).await;
-            cogmap_service::bind_team(&pool, &by, map, &BindTeamRequest { team_id: to }).await
+            cogmap_service::bind_team(
+                &pool,
+                &by,
+                map,
+                &BindTeamRequest { team_id: to },
+                Surface::ApiHttp,
+            )
+            .await
         },
     )
     .await;
     assert_eq!(bindings(&pool, map).await, 0, "a refused bind wrote");
 
     let by = test_support::human_principal_for(&pool, admin).await;
-    cogmap_service::bind_team(&pool, &by, map, &BindTeamRequest { team_id: to })
-        .await
-        .expect("the admin binds it");
+    cogmap_service::bind_team(
+        &pool,
+        &by,
+        map,
+        &BindTeamRequest { team_id: to },
+        Surface::ApiHttp,
+    )
+    .await
+    .expect("the admin binds it");
     both_races(
         &pool,
         admin,
         stranger,
         move |pool: PgPool, who| async move {
             let by = test_support::human_principal_for(&pool, who).await;
-            cogmap_service::unbind_team(&pool, &by, map, to).await
+            cogmap_service::unbind_team(&pool, &by, map, to, Surface::ApiHttp).await
         },
     )
     .await;
@@ -338,16 +364,22 @@ async fn unbind_from_the_gating_team(pool: PgPool) {
         .unwrap();
     let map = cogmap(&pool).await;
     let by = test_support::human_principal_for(&pool, admin).await;
-    cogmap_service::bind_team(&pool, &by, map, &BindTeamRequest { team_id: gating })
-        .await
-        .expect("the admin binds it to the gating team");
+    cogmap_service::bind_team(
+        &pool,
+        &by,
+        map,
+        &BindTeamRequest { team_id: gating },
+        Surface::ApiHttp,
+    )
+    .await
+    .expect("the admin binds it to the gating team");
     both_races(
         &pool,
         admin,
         stranger,
         move |pool: PgPool, who| async move {
             let by = test_support::human_principal_for(&pool, who).await;
-            cogmap_service::unbind_team(&pool, &by, map, gating).await
+            cogmap_service::unbind_team(&pool, &by, map, gating, Surface::ApiHttp).await
         },
     )
     .await;

@@ -249,10 +249,11 @@ pub async fn list_shares(
 pub async fn share_team(
     State(state): State<AppState>,
     auth: AuthUser,
+    RequestSurface(surface): RequestSurface,
     Path(context_id): Path<Uuid>,
     Json(body): Json<ShareContextRequest>,
 ) -> ApiResult<Json<ShareContextOutcome>> {
-    let outcome = context_service::share(&state.pool, &auth.0, context_id, &body).await?;
+    let outcome = context_service::share(&state.pool, &auth.0, context_id, &body, surface).await?;
     Ok(Json(outcome))
 }
 
@@ -274,9 +275,11 @@ pub async fn share_team(
 pub async fn unshare_team(
     State(state): State<AppState>,
     auth: AuthUser,
+    RequestSurface(surface): RequestSurface,
     Path((context_id, team_id)): Path<(Uuid, Uuid)>,
 ) -> ApiResult<Json<UnshareContextOutcome>> {
-    let outcome = context_service::unshare(&state.pool, &auth.0, context_id, team_id).await?;
+    let outcome =
+        context_service::unshare(&state.pool, &auth.0, context_id, team_id, surface).await?;
     Ok(Json(outcome))
 }
 

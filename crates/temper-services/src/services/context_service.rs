@@ -17,7 +17,8 @@
 //! `kb_resource_homes`, intersected with the caller's own `resources_visible_to` and the
 //! soft-delete floor — the anchor gate says who gets an answer, not what is in it.
 //! Context creation is a plain INSERT (no event emission —
-//! product decision 5: contexts are infrastructure).
+//! product decision 5: contexts are infrastructure). That decision does not cover sharing: a share
+//! changes who can read, so [`share`] and [`unshare`] are recorded on the admin ledger (#1522).
 
 use sqlx::PgPool;
 
@@ -29,7 +30,8 @@ use temper_core::context_ref::{ContextOwnerRef, ContextRef};
 use temper_core::types::ids::{ContextId, ProfileId};
 use temper_core::types::reach::Reach;
 use temper_core::types::team::TeamRole;
-use temper_workflow::operations::sluggify;
+use temper_substrate::payloads::ContextShareAct;
+use temper_workflow::operations::{sluggify, Surface};
 
 pub use temper_core::types::context::{
     ContextActivity, ContextCreateRequest, ContextRow, ContextRowWithCounts, ContextTeamShare,
@@ -1013,39 +1015,38 @@ pub async fn get_retired_administered(
 /// Auth before writes: the two-sided `crate::authz::TwoSidedAuthority` gate — system-admin, OR
 /// the caller administers the context AND manages the target team (owner/maintainer), the same
 /// gate `cogmap_service` binds through (its structural sibling; issue #367 landed the relaxation
-/// the interim admin-only gate had deferred). Idempotent — `INSERT … ON CONFLICT DO NOTHING`;
-/// `shared: false` when it already existed.
+/// the interim admin-only gate had deferred). Idempotent: `shared: false` when it already existed,
+/// and then nothing is recorded. The row and its `context_share_changed` record are one write.
 pub async fn share(
     pool: &PgPool,
     authed: &HumanPrincipal,
     context_id: uuid::Uuid,
     req: &ShareContextRequest,
+    surface: Surface,
 ) -> ApiResult<ShareContextOutcome> {
     let scope = TwoSidedScope::context(context_id, req.team_id);
     let on_admin_arm = two_sided_admin_arm(pool, authed, scope).await?;
     ensure_context_and_team_exist(pool, context_id, req.team_id).await?;
     let mut tx = two_sided_write_tx(pool, authed, scope, on_admin_arm).await?;
-    let inserted = sqlx::query_scalar!(
-        r#"
-        INSERT INTO kb_team_contexts (context_id, team_id)
-        VALUES ($1, $2)
-        ON CONFLICT DO NOTHING
-        RETURNING context_id
-        "#,
+    let shared = share_write(
+        &mut tx,
+        authed,
+        surface,
+        ContextShareAct::Shared,
         context_id,
         req.team_id,
     )
-    .fetch_optional(&mut *tx)
     .await?;
     tx.commit().await?;
     Ok(ShareContextOutcome {
         context_id,
         team_id: req.team_id,
-        shared: inserted.is_some(),
+        shared,
     })
 }
 
-/// Unshare a context from a team (delete the `kb_team_contexts` row). No-op safe.
+/// Unshare a context from a team (delete the `kb_team_contexts` row). No-op safe: `unshared: false`
+/// when there was no share, and then nothing is recorded.
 ///
 /// Auth before writes: symmetric with [`share`] — a principal who could share may unshare
 /// (the same `crate::authz::TwoSidedAuthority` gate).
@@ -1054,24 +1055,53 @@ pub async fn unshare(
     authed: &HumanPrincipal,
     context_id: uuid::Uuid,
     team_id: uuid::Uuid,
+    surface: Surface,
 ) -> ApiResult<UnshareContextOutcome> {
     let scope = TwoSidedScope::context(context_id, team_id);
     let on_admin_arm = two_sided_admin_arm(pool, authed, scope).await?;
     ensure_context_and_team_exist(pool, context_id, team_id).await?;
     let mut tx = two_sided_write_tx(pool, authed, scope, on_admin_arm).await?;
-    let result = sqlx::query!(
-        "DELETE FROM kb_team_contexts WHERE context_id = $1 AND team_id = $2",
+    let unshared = share_write(
+        &mut tx,
+        authed,
+        surface,
+        ContextShareAct::Unshared,
         context_id,
         team_id,
     )
-    .execute(&mut *tx)
     .await?;
     tx.commit().await?;
     Ok(UnshareContextOutcome {
         context_id,
         team_id,
-        unshared: result.rows_affected() > 0,
+        unshared,
     })
+}
+
+/// Write or delete one `kb_team_contexts` row together with its `context_share_changed` record
+/// (`_admin_context_share_write`). Answers whether a row changed. Ungated; both callers gate first.
+async fn share_write(
+    conn: &mut sqlx::PgConnection,
+    authed: &HumanPrincipal,
+    surface: Surface,
+    act: ContextShareAct,
+    context_id: uuid::Uuid,
+    team_id: uuid::Uuid,
+) -> ApiResult<bool> {
+    let actor = authed.profile_id();
+    let emitter = temper_substrate::writes::resolve_emitter(&mut *conn, actor, surface.marker())
+        .await
+        .map_err(|e| ApiError::Internal(e.to_string()))?;
+    Ok(sqlx::query_scalar!(
+        r#"SELECT _admin_context_share_write($1, $2, $3, $4, $5) AS "changed!""#,
+        emitter.uuid(),
+        *actor,
+        act.as_str(),
+        context_id,
+        team_id,
+    )
+    .fetch_one(&mut *conn)
+    .await?)
 }
 
 /// Transfer a context's ownership to a team — the single path to shared *authorship*.

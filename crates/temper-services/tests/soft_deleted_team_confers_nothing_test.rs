@@ -205,10 +205,11 @@ async fn a_former_manager_administers_none_of_a_dead_teams_contexts(pool: PgPool
         &mallory,
         f.plans,
         &ShareContextRequest { team_id: loot },
+        Surface::ApiHttp,
     )
     .await
     .expect("a live manager may share");
-    context_service::unshare(&pool, &mallory, f.plans, loot)
+    context_service::unshare(&pool, &mallory, f.plans, loot, Surface::ApiHttp)
         .await
         .expect("and unshare");
 
@@ -219,6 +220,7 @@ async fn a_former_manager_administers_none_of_a_dead_teams_contexts(pool: PgPool
         &mallory,
         f.plans,
         &ShareContextRequest { team_id: loot },
+        Surface::ApiHttp,
     )
     .await;
     assert!(
@@ -474,6 +476,7 @@ async fn nothing_is_written_onto_a_dead_team(pool: PgPool) {
         &admin,
         bobs,
         &ShareContextRequest { team_id: f.acme },
+        Surface::ApiHttp,
     )
     .await;
     assert!(

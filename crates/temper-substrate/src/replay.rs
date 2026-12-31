@@ -361,6 +361,9 @@ pub async fn snapshot(pool: &PgPool) -> Result<LedgerSnapshot> {
             | EventKind::TeamMembershipChanged
             // A team parent link or unlink (team-authority fixes D3): the same posture.
             | EventKind::TeamParentLinkChanged
+            // A context share or a cognitive-map binding (#1522): the same posture.
+            | EventKind::ContextShareChanged
+            | EventKind::CogmapTeamBindingChanged
             // A team lifecycle act (team DAG and lifecycle doors D8): the same posture.
             | EventKind::TeamLifecycleChanged
             // A SAML group mapping act: the same posture.
@@ -1205,6 +1208,10 @@ pub async fn replay(pool: &PgPool, snap: &LedgerSnapshot) -> Result<()> {
             // A team parent link or unlink: the same posture. Link STATE is replayed from the
             // kb_teams_parents input table, not rebuilt from these events.
             | EventKind::TeamParentLinkChanged
+            // A context share or a cognitive-map binding: the same posture. Reach STATE is replayed
+            // from the kb_team_contexts and kb_team_cogmaps input tables.
+            | EventKind::ContextShareChanged
+            | EventKind::CogmapTeamBindingChanged
             // A team lifecycle act: the same posture. Team STATE (is_active, slug,
             // auto_join_role) is replayed from the kb_teams input table.
             | EventKind::TeamLifecycleChanged
