@@ -21,9 +21,9 @@ pub const KEY_REUSED: &str =
     "idempotency_key was already used on this resource for a different update; nothing was \
      written. Mint a new key for a new append";
 
-/// A key that landed on a resource whose block history, or a field of it, was scrubbed since. What it was sent with is
-/// no longer known, so a repeat cannot be told from a different request: it is refused, never sent on
-/// to append again.
+/// A key that landed on a resource whose block history, or a field of it, was scrubbed since, or whose
+/// text a person erasure emptied. What it was sent with is no longer known, so a repeat cannot be told
+/// from a different request: it is refused, never sent on to append again.
 pub const KEY_CLEARED: &str =
     "idempotency_key was already used on this resource, and the record of what it added has since \
      been scrubbed; nothing was written now. Read the body to see what is there, and mint a new key \
@@ -98,6 +98,25 @@ impl AppendKey {
             // Canonical, so that the same metadata in another key order is the same request.
             request_hash: temper_core::hash::hash_canonical_json(&request),
         }))
+    }
+
+    /// Hold the caller's profile row to the end of the transaction, so that erasing the caller waits
+    /// for the append or the append for it. [`Self::record`]'s foreign key takes the same lock, but
+    /// after the append's events have locked the caller's entity, which an erasure locks after the
+    /// profile: the two would deadlock.
+    pub(crate) async fn hold_caller(
+        &self,
+        conn: &mut PgConnection,
+        caller: ProfileId,
+    ) -> Result<(), TemperError> {
+        sqlx::query_scalar!(
+            "SELECT id FROM kb_profiles WHERE id = $1 FOR KEY SHARE",
+            caller.uuid(),
+        )
+        .fetch_optional(conn)
+        .await
+        .map_err(api_err)?;
+        Ok(())
     }
 
     /// The token this key's append answered, if it already landed; [`KEY_REUSED`] if the key landed

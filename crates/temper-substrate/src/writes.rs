@@ -1833,6 +1833,7 @@ fn incumbent_ranges(
 /// - KEPT: unchanged contract — derived-merkle equality AND byte equality against an unclaimed
 ///   incumbent. Byteless incumbents cannot kept-match and fold (the same fold extent
 ///   `replaces_body` dealt them under the shipped arm).
+///   On an append the incumbent must also start where the section does.
 /// - ABSORBED/CARRIED, content-grounded: an incumbent whose chunk-hash multiset is fully
 ///   contained in one section's is ABSORBED there (`carried = false` — the content IS in the
 ///   block); a section containing part of it receives a `carried = true` copy; the absorbing
@@ -1921,11 +1922,23 @@ fn compute_replace_partition(
         }
     }
 
+    // Where each section sits in the body, and, for an append, where each incumbent does.
+    let ranges = incumbent_ranges(live_blocks, body, caller.from);
+    let mut spans: Vec<std::ops::Range<usize>> = Vec::with_capacity(sections.len());
+    for (text, _) in &sections {
+        let start = spans.last().map_or(0, |s| s.end);
+        spans.push(start..start + text.len());
+    }
+
     // Kept detection: derived-merkle equality against an unclaimed incumbent, AND byte equality
     // with the section text (chunk content_hash is over TRIMMED text — a boundary-straddling
     // whitespace edge can hold equal hashes over different bytes; keeping such a row would
     // re-compose the body from the incumbent's old bytes). Slots stay in SECTION order so every
     // later stage (delta fold, sidecar assembly) indexes sections directly.
+    //
+    // An append moves nothing, so there a section keeps only the block that starts where it does:
+    // the added text may repeat an earlier section byte for byte, and must not take its block, nor
+    // what that block cites.
     enum Slot {
         Kept {
             block_id: BlockId,
@@ -1941,7 +1954,7 @@ fn compute_replace_partition(
     let mut slots: Vec<Slot> = Vec::with_capacity(sections.len());
     let mut claimed: std::collections::HashSet<Uuid> = std::collections::HashSet::new();
     let mut offset = 0usize;
-    for (text, chunks) in &sections {
+    for ((text, chunks), span) in sections.iter().zip(&spans) {
         let run = &aligned[offset..offset + chunks.len()];
         offset += chunks.len();
         let merkle = temper_ingest::merkle::block_merkle(
@@ -1953,6 +1966,9 @@ fn compute_replace_partition(
             b.body_hash.as_deref() == Some(merkle.as_str())
                 && !claimed.contains(&b.id)
                 && b.bytes.as_deref() == Some(text.as_str())
+                && ranges
+                    .as_ref()
+                    .is_none_or(|r| r.get(&b.id).is_some_and(|at| at.start == span.start))
         });
         match incumbent {
             Some(b) => {
@@ -1993,12 +2009,6 @@ fn compute_replace_partition(
     // Where each section holds a folded incumbent's content, worked out once per incumbent. An
     // append deletes nothing, so there its place in the bytes says so: a section that grew has new
     // chunk hashes, and by hash its old text would look deleted. A rewrite has only the hashes.
-    let ranges = incumbent_ranges(live_blocks, body, caller.from);
-    let mut spans: Vec<std::ops::Range<usize>> = Vec::with_capacity(sections.len());
-    for (text, _) in &sections {
-        let start = spans.last().map_or(0, |s| s.end);
-        spans.push(start..start + text.len());
-    }
     let chunkless = HashCounts::new();
     let homes: std::collections::HashMap<Uuid, Vec<Home>> = live_blocks
         .iter()

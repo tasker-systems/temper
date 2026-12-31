@@ -53,6 +53,15 @@ serializes  = "a confirmed Slack link against a person erasure of the same profi
 rank        = 100
 alternative = "reading tombstoned_at without a lock, or leaving it to the link's foreign key: a plain read misses an erasure that has not committed, and the foreign key checks only that the row exists, so the link and its grant would land behind the act. Taken before the attempt's row, the order an erasure takes them in; taken after it, the two can deadlock"
 
+[[site]]
+site        = "crates/temper-services/src/backend/body_append.rs :: AppendKey::hold_caller :: FOR KEY SHARE on kb_profiles"
+count       = 1
+key         = "the kb_profiles row of the caller of a keyed body append"
+mode        = "FOR KEY SHARE, no NOWAIT, under the write floor's lock_timeout; held to the end of the append's transaction"
+serializes  = "a keyed append against a person erasure of its caller, whose tombstone update of the row waits for this lock or makes it wait; appends share it"
+rank        = 100
+alternative = "leaving it to the key row's foreign key, which takes the same lock at the end of the append: by then the append's events hold the caller's kb_entities row, which the erasure renames after it has the profile, so the two deadlock. Taken after the resource's row and before any event, the order an erasure takes them in"
+
 [baseline]
 "crates/temper-services/src/auth/mod.rs :: is_system_admin_locked_raw :: FOR KEY SHARE on kb_principal_governance" = 1
 "crates/temper-services/src/authz/team_membership.rs :: lock_team :: FOR NO KEY UPDATE on kb_teams" = 1

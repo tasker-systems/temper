@@ -1089,6 +1089,11 @@ pub async fn update_resource(
         }),
     };
     let appends = input.body_append.is_some();
+    // The relay retries a failed write itself, so an append always goes out with a key. One minted
+    // here covers that retry; a caller learns it only from an answer that could not confirm the
+    // append, and otherwise needs its own.
+    let idempotency_key = input.idempotency_key.or_else(|| appends.then(Uuid::now_v7));
+    let unconfirmed = idempotency_key.filter(|_| appends);
     let request = shape_update(UpdateInput {
         title: input.title.clone(),
         managed_meta: input.managed_meta,
@@ -1096,9 +1101,7 @@ pub async fn update_resource(
         open_meta_add: input.open_meta_add,
         content: input.content,
         body_append: input.body_append,
-        // The relay retries a failed write itself, so an append always goes out with a key. One minted
-        // here covers that retry alone: a caller that calls again needs its own.
-        idempotency_key: input.idempotency_key.or_else(|| appends.then(Uuid::now_v7)),
+        idempotency_key,
         sources: resolve_sources(input.sources)?,
         content_block: input.content_block,
         // Sent as written: the server parses and resolves the ref (a bare name is a 400 naming
@@ -1147,7 +1150,14 @@ pub async fn update_resource(
             rmcp::ErrorData::invalid_params(api_error_cause(&message).to_string(), None)
         }
         other => {
-            rmcp::ErrorData::internal_error(format!("Failed to update resource: {other}"), None)
+            let hint = unconfirmed
+                .filter(|_| outcome_unknown(&other))
+                .map(|key| format!("\n{}", unconfirmed_append_hint(key)))
+                .unwrap_or_default();
+            rmcp::ErrorData::internal_error(
+                format!("Failed to update resource: {other}{hint}"),
+                None,
+            )
         }
     })?;
 
@@ -1164,11 +1174,37 @@ pub async fn update_resource(
     // The body token is the write's own, from the PATCH answer, never this re-read's: it was
     // computed inside the write's transaction and describes exactly the body the write left. A
     // write that sent no `content` and no `body_append` answers none.
-    let (mut enriched, _) = enriched_view(&client, input.id, false).await?;
+    let (mut enriched, _) = match enriched_view(&client, input.id, false).await {
+        // The append is in the body by now: a bare read error would have the caller send it again.
+        Err(mut e) if appends => {
+            e.message = format!(
+                "The append landed, but the resource could not be read back: {}. Do not send it again.",
+                e.message
+            )
+            .into();
+            return Err(e);
+        }
+        read => read?,
+    };
     enriched.body_token = written.body_token;
     Ok(CallToolResult::success(vec![
         rmcp::model::ContentBlock::text(to_text(&enriched)),
     ]))
+}
+
+/// Whether a failed write may have committed: the answer was lost, or something in front of the server
+/// gave up on it. The rule the CLI's hint for an append follows.
+fn outcome_unknown(e: &ClientError) -> bool {
+    e.is_network() || matches!(e, ClientError::Server { status, .. } if *status >= 500)
+}
+
+/// What to do about an append nobody confirmed. The key is named because the relay may have minted it.
+fn unconfirmed_append_hint(key: Uuid) -> String {
+    format!(
+        "The append may have landed all the same: this error cannot say. Read the end of the body \
+         first. If the text is not there, send the same call again with idempotency_key {key}, \
+         which adds it only if it has not landed. Sent without that key, it could be added twice."
+    )
 }
 
 pub async fn annotate_resource(

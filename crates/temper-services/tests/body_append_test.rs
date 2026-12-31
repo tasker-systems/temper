@@ -19,8 +19,11 @@ use temper_core::types::ids::{ContextId, ProfileId, ResourceId};
 use temper_core::types::precondition::{PreconditionFailure, ResourceExpect};
 use temper_core::types::provenance::ProvenanceSource;
 use temper_services::backend::{substrate_read, DbBackend};
-use temper_services::commands::{BodyUpdate, CreateResource, UpdateResource};
+use temper_services::commands::{BodyUpdate, CreateResource, MoveSpec, UpdateResource};
 use temper_services::test_support;
+use temper_substrate::ids::EntityId;
+use temper_substrate::payloads::Incorporation;
+use temper_substrate::writes;
 use temper_workflow::operations::Surface;
 use temper_workflow::types::managed_meta::ManagedMeta;
 use uuid::Uuid;
@@ -439,6 +442,29 @@ async fn a_repeated_section_keeps_its_own_citation(pool: PgPool) {
     );
 }
 
+/// **An entry that repeats an earlier one takes neither its block nor its citation.** The blank line
+/// that opens the second is stored on the end of the first, so the first's bytes change and the second
+/// is now the one that matches what the first's block held.
+///
+/// FAILS IF an append keeps a block by its text alone: the second entry then cites both sources and
+/// the first none.
+#[sqlx::test(migrator = "temper_services::MIGRATOR")]
+async fn a_repeated_entry_takes_no_citation_from_the_first(pool: PgPool) {
+    let (owner, context) = seed_profile(&pool, "status@example.com").await;
+    let a = create(&pool, owner, context, "# A\n\na\n").await;
+    let b = create(&pool, owner, context, "# B\n\nb\n").await;
+    let resource = create(&pool, owner, context, "").await;
+    sent(&pool, owner, citing(resource, "# Status\n\nok\n", a)).await;
+    sent(&pool, owner, citing(resource, "\n# Status\n\nok\n", b)).await;
+    assert_eq!(
+        citations(&pool, resource).await,
+        [
+            ("# Status\n\nok\n\n".to_string(), Uuid::from(a), false),
+            ("# Status\n\nok\n".to_string(), Uuid::from(b), false),
+        ]
+    );
+}
+
 /// A heading opened by one append and filled by later ones is a section of its own, which cites
 /// nothing it was not given; the section before it keeps its citation as it was.
 ///
@@ -512,6 +538,53 @@ async fn a_carried_citation_stays_carried(pool: PgPool) {
     );
 }
 
+/// An entity `profile` writes as.
+async fn emitter_of(pool: &PgPool, profile: Uuid) -> EntityId {
+    let id: Uuid = sqlx::query_scalar("SELECT id FROM kb_entities WHERE profile_id = $1 LIMIT 1")
+        .bind(profile)
+        .fetch_one(pool)
+        .await
+        .expect("an emitter");
+    EntityId::from(id)
+}
+
+/// A block that holds one source both carried and direct leaves the direct one when it grows, though
+/// the carried one came first.
+#[sqlx::test(migrator = "temper_services::MIGRATOR")]
+async fn a_direct_citation_outranks_a_carried_one(pool: PgPool) {
+    let (owner, context) = seed_profile(&pool, "both@example.com").await;
+    let s = create(&pool, owner, context, "# S\n\ns\n").await;
+    let resource = create(&pool, owner, context, "").await;
+    sent(&pool, owner, citing(resource, "# A\n\na\n\n# B\n\nb\n", s)).await;
+    let last = blocks(&pool, resource).await[1].0;
+    writes::annotate_block_sources(
+        &pool,
+        writes::AnnotateParams {
+            resource,
+            sources: vec![Incorporation {
+                source: ProvenanceSource::Resource(Uuid::from(s)),
+                seq: 9,
+            }],
+            content_block: Some(last),
+            emitter: emitter_of(&pool, owner).await,
+        },
+    )
+    .await
+    .expect("cite S on the last section directly");
+    let on_last = |found: Vec<(String, Uuid, bool)>| -> Vec<bool> {
+        found
+            .into_iter()
+            .filter(|(text, ..)| text.starts_with("# B"))
+            .map(|(.., carried)| carried)
+            .collect()
+    };
+    let mut both = on_last(citations(&pool, resource).await);
+    both.sort();
+    assert_eq!(both, [false, true], "the setup: one source, held both ways");
+    sent(&pool, owner, append(resource, "unrelated\n", None)).await;
+    assert_eq!(on_last(citations(&pool, resource).await), [false]);
+}
+
 // ── concurrency ──────────────────────────────────────────────────────────────────────────────────
 
 /// **Two appends at once both land.** Both writers are seen waiting on the resource's row lock, so
@@ -549,6 +622,44 @@ async fn two_concurrent_appends_both_land(pool: PgPool) {
     for (_, text, bare) in blocks(&pool, resource).await {
         assert_eq!(bare, 0, "every chunk of {text:?} has a vector");
     }
+}
+
+/// An append prepared when the body had no prose is judged on the body it lands on. The heading alone
+/// could not have started one; behind the text that got there first, it lands.
+#[sqlx::test(migrator = "temper_services::MIGRATOR")]
+async fn an_append_prepared_from_a_body_without_prose_lands_on_one_with_it(pool: PgPool) {
+    let (owner, context) = seed_profile(&pool, "bare@example.com").await;
+    let resource = create(&pool, owner, context, "").await;
+    let mut held = hold_writer_lock(&pool, resource).await;
+    let heading = tokio::spawn({
+        let pool = pool.clone();
+        async move { sent(&pool, owner, append(resource, "# Next\n", None)).await }
+    });
+    writers_wait_on_the_row_lock(&pool, 1).await;
+    // The text lands in the transaction the heading waits on, so it is there first.
+    writes::update_resource_in_tx(
+        &mut held,
+        writes::UpdateParams {
+            resource,
+            body: Some("one\n"),
+            title: None,
+            origin_uri: None,
+            properties: &[],
+            unset_keys: &[],
+            chunks: None,
+            sources: vec![],
+            content_block: None,
+            rehome_to: None,
+            emitter: emitter_of(&pool, owner).await,
+        },
+        Default::default(),
+        true,
+    )
+    .await
+    .expect("write the text");
+    held.commit().await.expect("release");
+    heading.await.unwrap();
+    assert_eq!(content(&pool, owner, resource).await.0, "one\n# Next\n");
 }
 
 // ── the key ──────────────────────────────────────────────────────────────────────────────────────
@@ -825,6 +936,228 @@ async fn a_key_from_before_a_field_scrub_is_refused(pool: PgPool) {
         assert_eq!(content(&pool, owner, resource).await.0, "one\ntwo\n");
     }
     assert_eq!(digests_kept(&pool, other).await, [(true, true)]);
+}
+
+/// Poll until `n` backends wait on a lock of any kind.
+async fn backends_wait(pool: &PgPool, n: i64) {
+    let deadline = Instant::now() + Duration::from_secs(4);
+    loop {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity \
+              WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .fetch_one(pool)
+        .await
+        .expect("poll lock waits");
+        if waiting >= n {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{waiting} of {n} backends waited on a lock within 4 seconds"
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+}
+
+/// **An append racing an act that clears digests leaves none the act should have reached**, whichever
+/// is first. The first of the two holds its place in line when the second starts, so each order is
+/// the one named. A key from before the act is cleared in both. The racing append's digests are
+/// cleared when it landed first; when it landed after a scrub they are of text the act never held, and
+/// stay. After an erasure nothing lands.
+///
+/// FAILS IF an act or an append leaves the resource's row lock out: the append's row then commits
+/// behind the act's sweep.
+#[sqlx::test(migrator = "temper_services::MIGRATOR")]
+async fn an_append_racing_an_erasure_act_keeps_no_digest_it_should_lose(pool: PgPool) {
+    const HISTORY: &str = "SELECT block_history_scrub_execute($1, \
+        (SELECT array_agg(id) FROM kb_content_blocks WHERE resource_id = $1 AND NOT is_folded), \
+        $2, $3, $4)";
+    const FIELD: &str = "SELECT resource_field_scrub_execute($1, 'title', NULL, false, $2, $3, $4)";
+    const ERASURE: &str = "SELECT resource_erasure_execute($1, $2, $3, $4)";
+    let (owner, context) = seed_profile(&pool, "act-race@example.com").await;
+    let (profile, emitter) = operator(&pool).await;
+    for act in [HISTORY, FIELD, ERASURE] {
+        for append_first in [true, false] {
+            let resource = create(&pool, owner, context, "# One\n\none\n").await;
+            let earlier = UpdateResource {
+                title: Some("a title to scrub".to_string()),
+                ..append(resource, "two\n", Some(Uuid::now_v7()))
+            };
+            sent(&pool, owner, earlier).await;
+
+            let held = hold_writer_lock(&pool, resource).await;
+            let start_append = || {
+                let pool = pool.clone();
+                let cmd = append(resource, "# Three\n\nthree\n", Some(Uuid::now_v7()));
+                tokio::spawn(async move { backend(&pool, owner).update_resource(cmd).await })
+            };
+            let start_act = || {
+                let pool = pool.clone();
+                tokio::spawn(async move {
+                    sqlx::query(act)
+                        .bind(Uuid::from(resource))
+                        .bind(profile)
+                        .bind(emitter)
+                        .bind(Uuid::now_v7())
+                        .execute(&pool)
+                        .await
+                })
+            };
+            let (appended, acted) = if append_first {
+                let a = start_append();
+                backends_wait(&pool, 1).await;
+                let b = start_act();
+                backends_wait(&pool, 2).await;
+                (a, b)
+            } else {
+                let b = start_act();
+                backends_wait(&pool, 1).await;
+                let a = start_append();
+                backends_wait(&pool, 2).await;
+                (a, b)
+            };
+            held.commit().await.expect("release");
+            let case = format!("append first: {append_first}, act: {act}");
+            acted
+                .await
+                .unwrap()
+                .unwrap_or_else(|e| panic!("{case}: {e}"));
+            let answer = appended.await.unwrap();
+
+            let erased = act == ERASURE;
+            assert_eq!(
+                answer.is_ok(),
+                append_first || !erased,
+                "{case}: {answer:?}"
+            );
+            let mut kept = digests_kept(&pool, resource).await;
+            kept.sort();
+            let expected: &[(bool, bool)] = match (erased, append_first) {
+                (true, _) => &[],
+                (false, true) => &[(false, false), (false, false)],
+                (false, false) => &[(false, false), (true, true)],
+            };
+            assert_eq!(kept, expected, "{case}");
+        }
+    }
+}
+
+/// **A charter that a person erasure empties keeps no digest of its text.** The act erases every
+/// resource homed in the person's contexts but a map's charter, which it empties and holds; an update
+/// that moves the charter to one of them puts it there. The key stays used. A charter's keys in
+/// another person's context keep their digests.
+#[sqlx::test(migrator = "temper_services::MIGRATOR")]
+async fn a_charter_emptied_by_a_person_erasure_keeps_no_digest(pool: PgPool) {
+    let (owner, context) = seed_profile(&pool, "charter@example.com").await;
+    let (other, elsewhere) = seed_profile(&pool, "bystander@example.com").await;
+    let (profile, emitter) = operator(&pool).await;
+    let mut charters = Vec::new();
+    for (who, home) in [(owner, context), (other, elsewhere)] {
+        let (cogmap, telos) = birth_map(&pool, who).await;
+        let charter = [temper_substrate::content::prepare_block_deferred(
+            0,
+            Some("purpose"),
+            "# Purpose\n\nwhat this map is for\n",
+        )];
+        let mut tx = pool.begin().await.expect("begin");
+        writes::set_charter_in_tx(
+            &mut tx,
+            temper_core::types::ids::CogmapId::from(cogmap),
+            &charter,
+            EntityId::from(emitter),
+            Default::default(),
+        )
+        .await
+        .expect("set the charter");
+        tx.commit().await.expect("commit");
+        let moved = UpdateResource {
+            body: None,
+            move_to: Some(MoveSpec {
+                context_to: Some(ContextId::from(home)),
+                type_to: None,
+            }),
+            ..append(telos, "", None)
+        };
+        backend(&pool, who)
+            .update_resource(moved)
+            .await
+            .expect("move the charter");
+        // A charter is stored without its exact text, so it is saved whole before it can be added to.
+        let saved = UpdateResource {
+            body: Some(BodyUpdate::new("# Purpose\n\nwhat this map is for\n")),
+            ..append(telos, "", None)
+        };
+        sent(&pool, who, saved).await;
+        sent(&pool, who, append(telos, "more\n", Some(Uuid::now_v7()))).await;
+        assert_eq!(digests_kept(&pool, telos).await, [(true, true)]);
+        charters.push(telos);
+    }
+    sqlx::query("SELECT principal_erasure_execute($1, $2, $3, $4)")
+        .bind(owner)
+        .bind(profile)
+        .bind(emitter)
+        .bind(Uuid::now_v7())
+        .execute(&pool)
+        .await
+        .expect("the person erasure completes");
+    let left: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM kb_chunks c JOIN kb_chunk_content cc ON cc.chunk_id = c.id \
+          WHERE c.resource_id = $1 AND cc.content <> ''",
+    )
+    .bind(Uuid::from(charters[0]))
+    .fetch_one(&pool)
+    .await
+    .expect("read the charter's text");
+    assert_eq!(left, 0, "the charter's text is emptied");
+    assert_eq!(digests_kept(&pool, charters[0]).await, [(false, false)]);
+    assert_eq!(digests_kept(&pool, charters[1]).await, [(true, true)]);
+}
+
+/// **A keyed append to someone else's resource and the erasure of its caller both finish.** The append
+/// is stopped after its events, by a remote source another transaction holds, while the erasure runs.
+///
+/// FAILS IF the append first locks its caller's profile when it records its key: the erasure then holds
+/// the profile and waits for the entity the append's events reference, and the two deadlock.
+#[sqlx::test(migrator = "temper_services::MIGRATOR")]
+async fn a_keyed_append_does_not_deadlock_with_its_callers_erasure(pool: PgPool) {
+    const URL: &str = "https://example.test/source";
+    let (owner, context) = seed_profile(&pool, "host@example.com").await;
+    let (caller, _) = seed_profile(&pool, "leaving@example.com").await;
+    grant_context_write(&pool, context, caller, owner).await;
+    let (profile, emitter) = operator(&pool).await;
+    let resource = create(&pool, owner, context, "one\n").await;
+
+    let mut held = pool.begin().await.expect("begin");
+    sqlx::query("SELECT _upsert_remote_source($1)")
+        .bind(URL)
+        .execute(&mut *held)
+        .await
+        .expect("hold the source");
+    let mut cmd = append(resource, "two\n", Some(Uuid::now_v7()));
+    cmd.body.as_mut().unwrap().sources = vec![ProvenanceSource::Remote(URL.to_string())];
+    let appending = tokio::spawn({
+        let pool = pool.clone();
+        async move { backend(&pool, caller).update_resource(cmd).await }
+    });
+    backends_wait(&pool, 1).await;
+    let erasing = tokio::spawn({
+        let pool = pool.clone();
+        async move {
+            sqlx::query("SELECT principal_erasure_execute($1, $2, $3, $4)")
+                .bind(caller)
+                .bind(profile)
+                .bind(emitter)
+                .bind(Uuid::now_v7())
+                .execute(&pool)
+                .await
+        }
+    });
+    backends_wait(&pool, 2).await;
+    held.commit().await.expect("release");
+    appending.await.unwrap().expect("the append lands");
+    erasing.await.unwrap().expect("the erasure completes");
+    assert_eq!(content(&pool, owner, resource).await.0, "one\ntwo\n");
 }
 
 // ── refusals ─────────────────────────────────────────────────────────────────────────────────────

@@ -3467,7 +3467,10 @@ impl DbBackend {
         if let Some(key) = &append_key {
             let resource = ResourceId::from(new_id);
             let landed = match self.lock_and_ensure_visible(&mut tx, resource).await {
-                Ok(()) => key.landed(&mut tx, resource, self.profile_id).await,
+                Ok(()) => match key.hold_caller(&mut tx, self.profile_id).await {
+                    Ok(()) => key.landed(&mut tx, resource, self.profile_id).await,
+                    Err(refusal) => Err(refusal),
+                },
                 Err(refusal) => Err(refusal),
             };
             match landed {

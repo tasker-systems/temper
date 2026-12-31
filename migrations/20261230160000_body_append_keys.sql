@@ -13,12 +13,14 @@
 --   * no text is stored, and neither digest outlives the text it was made from. They are digests of
 --     bytes, as kb_block_content.content_hash is (20261127000010), not chunk hashes, which are kept.
 --     _resource_erasure_apply_redaction deletes an erased resource's rows, and clears both digests on
---     a block-history scrub. _resource_field_scrub_rewrite_projection clears both on a field scrub;
+--     a block-history scrub. _resource_field_scrub_rewrite_projection clears both on a field scrub.
+--     _erasure_apply_redaction clears both on a charter a person erasure empties and holds;
 --   * a row is otherwise never removed. One without its digests still marks its key as used.
 --
--- Two functions are replaced, each its live definition with one step added:
--- _resource_erasure_apply_redaction (20261127000010) at step (3a), and
--- _resource_field_scrub_rewrite_projection (20261018100020) at its end.
+-- Three functions are replaced, each its live definition with one step added:
+-- _resource_erasure_apply_redaction (20261127000010) at step (3a),
+-- _resource_field_scrub_rewrite_projection (20261018100020) at its end, and
+-- _erasure_apply_redaction (20261127000010) at step (5a).
 --
 -- lock_timeout: the foreign keys take SHARE ROW EXCLUSIVE on kb_resources and kb_profiles, which
 -- every write reads or locks; a bounded wait fails the deploy instead of queueing it.
@@ -40,7 +42,7 @@ CREATE TABLE kb_body_append_keys (
 COMMENT ON TABLE kb_body_append_keys IS
     'The keys of body appends that landed, per resource and caller. A repeat of one writes nothing.';
 COMMENT ON COLUMN kb_body_append_keys.request_hash IS
-    'SHA-256 of the key and the update it came with, expectations left out. A different update under the same key is refused. NULL once the resource''s block history or a field of it was scrubbed: any repeat is then refused.';
+    'SHA-256 of the key and the update it came with, expectations left out. A different update under the same key is refused. NULL once the resource''s block history or a field of it was scrubbed, or a person erasure emptied it: any repeat is then refused.';
 COMMENT ON COLUMN kb_body_append_keys.body_token IS
     'Token of the body the append left, answered again on a repeat. NULL with request_hash.';
 
@@ -561,8 +563,391 @@ BEGIN
 END;
 $$;
 
+-- The person act's redaction. The act erases every estate resource through resource erasure, which
+-- deletes its keys, except a cognitive map's charter: that is emptied here and held.
+CREATE OR REPLACE FUNCTION _erasure_apply_redaction(p_subject uuid, p_hashes text[], p_event uuid)
+ RETURNS void
+ LANGUAGE plpgsql
+AS $function$
+DECLARE
+    v_occurred timestamptz := (SELECT occurred_at FROM kb_events WHERE id = p_event);
+    v_sentinel text := 'erased-' || p_subject::text;
+    v_team     uuid;
+    -- The estate the act recorded (D1 of the 2026-10-10 person-erasure design): the subject's
+    -- @me contexts and their personal team's contexts, read from THIS event's payload, never
+    -- re-derived. Live and replay therefore reach the same set whatever has happened to
+    -- personal_of since. Required: no principal was erased before the key existed (Q5, ruled
+    -- 2026-10-10, guarded by 20261021100000), so an event without it is a defect, not history.
+    v_estate   uuid[] := (SELECT ARRAY(SELECT jsonb_array_elements_text(e.payload->'estate_contexts')::uuid)
+                            FROM kb_events e
+                           WHERE e.id = p_event AND e.payload ? 'estate_contexts');
+    -- The categories the deployment's retention policy kept, read from THIS event's payload like
+    -- the estate (20261023100000, R4): live and replay keep the same set whatever the policy says
+    -- since. Required for the same reason the estate is: no principal_erased predates the key.
+    v_chains   uuid[];
+    v_pass     integer;
+    v_retained jsonb := (SELECT e.payload -> 'retained' FROM kb_events e
+                          WHERE e.id = p_event AND e.payload ? 'retained');
+BEGIN
+    IF v_estate IS NULL THEN
+        RAISE EXCEPTION '_erasure_apply_redaction: event % records no estate_contexts', p_event;
+    END IF;
+    IF v_retained IS NULL THEN
+        RAISE EXCEPTION '_erasure_apply_redaction: event % records no retained categories', p_event;
+    END IF;
+
+    -- (1) The personal-team denormalization (D5 blind-spot row 1 — the only denormalization
+    --     carrier Derivation C found). Found by kb_teams.personal_of, never by recomputing the
+    --     slug: a personal team whose slug was held at genesis carries a `-N` suffix, and the
+    --     team at the bare slug is someone else's (20261013100000). Scrubbed to the same
+    --     derivation applied to the sentinel identity. The trigger is AFTER INSERT only, so
+    --     this never re-fires.
+    SELECT t.id INTO v_team FROM kb_teams t WHERE t.personal_of = p_subject;
+
+    UPDATE kb_teams
+       SET slug = 'personal-' || v_sentinel,
+           name = v_sentinel || ' (personal)'
+      WHERE id = v_team;
+
+    -- Arms (2)-(5), (11) and (12)'s member arm reach by hash. Since 20261021100000 every estate
+    -- resource but a charter has already been erased by resource erasure in this transaction,
+    -- row by row, before this body runs, and the act's hashes are the charters' and the struck
+    -- blobs' alone (D5). So for a husk these arms find nothing left to empty, and what they still
+    -- do is empty the charters the act holds (D3).
+    --
+    -- (2) Chunk prose emptied BY HASH, hash kept (D3: emptied, not deleted — the CAS
+    --     retention rule never fires) — GOVERNED HOMES ONLY (ruled 2026-09-10, decision
+    --     01a08dc2): the hash is the record key, never the reach. A same-hash chunk in a
+    --     home the subject does not govern keeps its prose; erasure never reaches beyond
+    --     the estate its subject governs. The predicate is HOME-CUSTODY shaped, not
+    --     authorship shaped: a resource homed in the subject's governed context but owned
+    --     by a grantee is IN the estate (the ruling — the context wipes with the estate)
+    --     and its content redacts; a same-hash row in a home the subject does not govern
+    --     is never the subject's to erase.
+    UPDATE kb_chunk_content cc
+       SET content = ''
+      FROM kb_chunks c
+     WHERE cc.chunk_id = c.id
+       AND c.content_hash = ANY(p_hashes)
+       AND cc.content <> ''
+       AND c.resource_id IN (
+           SELECT h.resource_id
+             FROM kb_resource_homes h
+            WHERE h.anchor_table = 'kb_contexts'
+              AND h.anchor_id = ANY(v_estate));
+
+    -- (3) Verbatim block bytes, same shape, same governed reach (the content row resolves
+    --     to its resource through the revision chain). The stored hash follows the bytes in the
+    --     same statement (20261127000010): the act's record of the hash is the event's
+    --     `redacted_hashes` and kb_erased_content, never the emptied row.
+    UPDATE kb_block_content
+       SET content = '',
+           content_hash = encode(sha256(''::bytea), 'hex')
+      WHERE content_hash = ANY(p_hashes)
+        AND content <> ''
+        AND block_revision_id IN (
+            SELECT br.id
+              FROM kb_block_revisions br
+              JOIN kb_content_blocks b ON b.id = br.block_id
+             WHERE b.resource_id IN (
+                   SELECT h.resource_id
+                     FROM kb_resource_homes h
+                    WHERE h.anchor_table = 'kb_contexts'
+                      AND h.anchor_id = ANY(v_estate)));
+
+    -- (4) Embeddings + provenance nulled TOGETHER — `embedding IS NULL` and
+    --     `embedded_with IS NULL` can never disagree (20260713000040:84-87). Governed
+    --     homes only: a same-hash chunk elsewhere keeps its vector and stays searchable.
+    UPDATE kb_chunks
+       SET embedding = NULL,
+           embedded_with = NULL
+      WHERE content_hash = ANY(p_hashes)
+        AND embedding IS NOT NULL
+        AND resource_id IN (
+            SELECT h.resource_id
+              FROM kb_resource_homes h
+             WHERE h.anchor_table = 'kb_contexts'
+               AND h.anchor_id = ANY(v_estate));
+
+    -- (4a) The heading trail nulled (20261020100000): header_path is authored heading prose,
+    --      so a heading naming the subject is the subject's text like the chunk body (2). The
+    --      resource act's D2.1 spelling (NULL, not ''). Same hash, same governed reach: a
+    --      same-hash chunk elsewhere keeps its own trail.
+    UPDATE kb_chunks
+       SET header_path = NULL
+      WHERE content_hash = ANY(p_hashes)
+        AND header_path IS NOT NULL
+        AND resource_id IN (
+            SELECT h.resource_id
+              FROM kb_resource_homes h
+             WHERE h.anchor_table = 'kb_contexts'
+               AND h.anchor_id = ANY(v_estate));
+
+    -- (5) Search vectors emptied wholesale for every hash-affected GOVERNED resource (the
+    --     _rebuild_resource_search_vector site, 20260711000060:74-83): the vector folds
+    --     title+body+meta, so a partial redaction would leave redacted terms searchable.
+    --     Resources outside the governed homes keep their vectors — their content was
+    --     never touched.
+    UPDATE kb_resource_search_index si
+       SET search_vector = ''
+      WHERE si.resource_id IN (
+            SELECT DISTINCT c.resource_id FROM kb_chunks c
+             WHERE c.content_hash = ANY(p_hashes)
+               AND c.resource_id IN (
+                   SELECT h.resource_id
+                     FROM kb_resource_homes h
+                    WHERE h.anchor_table = 'kb_contexts'
+                      AND h.anchor_id = ANY(v_estate)))
+        AND si.search_vector <> '';
+
+    -- (5a) The body-append keys of the governed resources: a charter keeps its rows, so its digests
+    --      would outlive the text emptied above. The rows stay, as after a scrub.
+    UPDATE kb_body_append_keys k
+       SET request_hash = NULL,
+           body_token   = NULL
+     WHERE k.request_hash IS NOT NULL
+       AND k.resource_id IN (
+           SELECT h.resource_id
+             FROM kb_resource_homes h
+            WHERE h.anchor_table = 'kb_contexts'
+              AND h.anchor_id = ANY(v_estate));
+
+    -- (6) The erased-content set (D4): first admit keeps attribution — ON CONFLICT DO
+    --     NOTHING is what makes a ledger-order rebuild byte-identical. The set remains the
+    --     RECORD of what the act redacted (hash + admitting event); its former role as an
+    --     instance-wide write-path oracle is retired (see block_mutate below).
+    INSERT INTO kb_erased_content (content_hash, erased_by_event_id)
+    SELECT h, p_event FROM unnest(p_hashes) AS h
+    ON CONFLICT (content_hash) DO NOTHING;
+
+    -- (6a) The operational identity arms (R3, 20261023100000). Each reaches its rows through the
+    --      _erasure_subject_* selectors the plan reads. The invitation selector matches through the
+    --      auth links' verified emails, which (9) destroys, so they run here, first. In a replay
+    --      namespace these tables are empty, so the arms are no-ops there.
+    --
+    --      Invitations sent by the subject or addressed to them: the email and the token become
+    --      the row's own sentinel (both are UNIQUE-scoped, so the sentinel is per row), and a
+    --      pending one is revoked at the act's moment. The row stays: the team keeps its history.
+    UPDATE kb_team_invitations i
+       SET invited_email = 'erased-' || i.id::text,
+           -- Random, not derived from the id: a token is the invitation's bearer secret, and one
+           -- anyone could compute from the id would answer the preview door. Nothing replays it.
+           token         = 'erased-' || gen_random_uuid()::text,
+           revoked_at    = CASE WHEN i.status = 'pending' AND i.revoked_at IS NULL
+                                THEN v_occurred ELSE i.revoked_at END
+     WHERE i.id IN (SELECT _erasure_subject_invitations(p_subject))
+       AND i.invited_email IS DISTINCT FROM 'erased-' || i.id::text;
+
+    --      Login flows: transient, deleted. The refresh tokens are swept after the tombstone (7a).
+    DELETE FROM kb_oauth_flow f
+     WHERE f.id IN (SELECT _erasure_subject_oauth_flows(p_subject));
+
+    --      The subject's connections (ruled 2026-10-10: homed in the estate, or the subject's own
+    --      machine principal). Revoked in temper and the external binding emptied. The broker is not
+    --      reached: tokens it already minted are not revoked at the provider (task
+    --      01a128a4-5a16-7724-8e57-3dc2f2327f0f), and the record says so.
+    UPDATE kb_connections c
+       SET revoked_at     = COALESCE(c.revoked_at, v_occurred),
+           credential     = NULL,
+           observed_reach = NULL
+     WHERE c.id IN (SELECT _erasure_subject_connections(p_subject, v_estate))
+       AND (c.revoked_at IS NULL OR c.credential IS NOT NULL OR c.observed_reach IS NOT NULL);
+
+    --      The subject's entities' launch metadata (model, platform, persona). The names are (10).
+    UPDATE kb_entities en
+       SET metadata = '{}'::jsonb
+     WHERE en.profile_id = p_subject
+       AND en.metadata <> '{}'::jsonb;
+
+    --      Staged upload sessions (R2: staged bytes are content). Segments cascade.
+    DELETE FROM kb_blob_uploads u
+     WHERE u.id IN (SELECT _erasure_subject_uploads(p_subject, v_estate));
+
+    -- (7) The tombstone (D5): identifiers nulled/sentinel'd, the UUID KEPT — it is the
+    --     pseudonym. tombstoned_at is the admitting event's occurred_at, never now().
+    UPDATE kb_profiles pr
+       SET handle        = v_sentinel,
+           display_name  = v_sentinel,
+           email         = NULL,
+           preferences   = '{}'::jsonb,
+           tombstoned_at = COALESCE(pr.tombstoned_at, v_occurred)
+      WHERE pr.id = p_subject;
+
+    -- (7a) The subject's refresh tokens: live credentials, revoked and deleted with their replay
+    --      evidence, which RESTRICTs a token's delete. When a policy keeps that evidence, the tokens
+    --      stay as its referents: revoked, claims emptied, the hash replaced so no presented token
+    --      can match one. Before (9), which unclaims the provider ids unbound tokens are matched by.
+    --
+    --      A rotation racing the act must not leave a successor (2026-10-11). The AS rotates in two
+    --      statements with no transaction across them: it retires the presented token, then inserts
+    --      the successor. So, in this order:
+    --        * After the tombstone (7), whose row lock the successor's insert meets: an insert that
+    --          locked the profile first commits before (7) proceeds and is swept below; one that
+    --          comes after waits for this act and is refused by kb_oauth_refresh_tokens_refuse_erased
+    --          once it sees the tombstone.
+    --        * Every chain of the subject is ENDED (kb_oauth_refresh_chain_ends, the replay
+    --          responder's marker), so storeRefreshToken and that trigger refuse any successor.
+    --        * The sweep runs twice. The trigger locks a successor's predecessor for share, so the
+    --          first sweep can wait on an insert in flight; the second statement takes a fresh
+    --          snapshot and reaches the successor that committed meanwhile.
+    v_chains := ARRAY(SELECT DISTINCT t.chain_id FROM kb_oauth_refresh_tokens t
+                       WHERE t.id IN (SELECT _erasure_subject_refresh_tokens(p_subject)));
+    INSERT INTO kb_oauth_refresh_chain_ends (chain_id, ended_at)
+    SELECT c, v_occurred FROM unnest(v_chains) AS c
+    ON CONFLICT (chain_id) DO NOTHING;
+    FOR v_pass IN 1 .. 2 LOOP
+        IF _erasure_retained_by(v_retained, 'credential-replay-evidence') IS NULL THEN
+            DELETE FROM kb_oauth_refresh_replays r
+             WHERE r.profile_id = p_subject
+                OR r.chain_id = ANY(v_chains)
+                OR r.token_id IN (SELECT _erasure_subject_refresh_tokens(p_subject));
+            DELETE FROM kb_oauth_refresh_tokens t
+             WHERE t.chain_id = ANY(v_chains)
+                OR t.id IN (SELECT _erasure_subject_refresh_tokens(p_subject));
+        ELSE
+            UPDATE kb_oauth_refresh_tokens t
+               SET revoked_at = COALESCE(t.revoked_at, v_occurred),
+                   claims     = '{}'::jsonb,
+                   token_hash = 'erased-' || t.id::text
+             WHERE (t.chain_id = ANY(v_chains)
+                    OR t.id IN (SELECT _erasure_subject_refresh_tokens(p_subject)))
+               AND (t.claims <> '{}'::jsonb OR t.token_hash <> 'erased-' || t.id::text
+                    OR t.revoked_at IS NULL);
+        END IF;
+    END LOOP;
+
+    -- (8) The no-FK external identifiers (D5 blind-spot row 3): they identify the person
+    --     through an EXTERNAL system, so the pseudonym break does not cover them — deleted,
+    --     the slack_disconnect_service.rs:168,224 precedent. The principals resolve through
+    --     the auth-link rows (auth_provider 'slack' — slack_link_service::SLACK_AUTH_PROVIDER).
+    --     Since 20261023100000 also through the vault row's own profile_id (R3): a grant can
+    --     outlive its link. Intents first, because the principals resolve through the vault.
+    DELETE FROM kb_slack_link_intents i
+      WHERE i.slack_principal_id IN (SELECT _erasure_subject_slack_principals(p_subject));
+
+    DELETE FROM kb_slack_grant_vault v
+      WHERE v.slack_principal_id IN (SELECT _erasure_subject_slack_principals(p_subject));
+
+    -- (9) The auth-link identifiers (the manifest's identifier | full columns on
+    --     kb_profile_auth_links): the email and the IdP's subject id identify the person
+    --     DIRECTLY — the pseudonym break does not cover them, the same reasoning as the
+    --     Slack stores above. They are unclaimed only HERE, after (8): the Slack-store
+    --     deletes resolve their principals THROUGH auth_provider_user_id, so nulling first
+    --     would leave the external stores standing over a destroyed lookup. email is
+    --     nullable and NULLed; auth_provider_user_id is NOT NULL and sentineled — the D5
+    --     nulled/sentinel'd split. THE SENTINEL IS THE ROW'S OWN ID ('erased-' || id): the
+    --     kb_profiles derivation generalized, and unique by construction under
+    --     kb_profile_auth_links_auth_provider_auth_provider_user_id_key, which two rows of
+    --     one provider sharing a subject-keyed sentinel would violate. Every provider's
+    --     rows, not just Slack's: the manifest declares the columns, not a provider.
+    UPDATE kb_profile_auth_links l
+       SET email                 = NULL,
+           auth_provider_user_id = 'erased-' || l.id::text
+      WHERE l.profile_id = p_subject
+        AND (l.email IS NOT NULL OR l.auth_provider_user_id IS DISTINCT FROM 'erased-' || l.id::text);
+
+    -- (9a) Free text about the subject (R3), unless a policy keeps the category (R4). After (7):
+    --      the standing log admits this update only for a tombstoned subject.
+    IF _erasure_retained_by(v_retained, 'standing-reasons') IS NULL THEN
+        UPDATE kb_principal_standing_events s
+           SET reason = NULL
+         WHERE s.profile_id = p_subject AND s.reason IS NOT NULL;
+    END IF;
+    IF _erasure_retained_by(v_retained, 'join-request-notes') IS NULL THEN
+        UPDATE kb_join_requests j
+           SET message = NULL, decision_note = NULL
+         WHERE j.requesting_profile_id = p_subject
+           AND (j.message IS NOT NULL OR j.decision_note IS NOT NULL);
+    END IF;
+    IF _erasure_retained_by(v_retained, 'review-request-notes') IS NULL THEN
+        UPDATE kb_principal_review_requests r
+           SET message = NULL, decision_note = NULL
+         WHERE r.profile_id = p_subject
+           AND (r.message IS NOT NULL OR r.decision_note IS NOT NULL);
+    END IF;
+
+    -- (10) The subject's entities' names (manifest identifier | full: an agent-instance
+    --      name may embed the person's name). Sentineled to 'erased-' || the entity's own
+    --      id — the display_name sentinel derivation (the row's kept UUID is the
+    --      pseudonym), and the ONLY per-row spelling that satisfies the
+    --      (profile_id, name) UNIQUE grain: two of the subject's entities cannot share
+    --      one subject-keyed sentinel. The entity UUIDs stay.
+    UPDATE kb_entities en
+       SET name = 'erased-' || en.id::text
+      WHERE en.profile_id = p_subject
+        AND en.name IS DISTINCT FROM 'erased-' || en.id::text;
+
+    -- (11) The subject's own data-artifact content (manifest content | full). Artifacts are
+    --      reached only through what points at them, so the reach is the governed-home join:
+    --      the resource is homed in one of the subject's OWN personal contexts (the same
+    --      owner arm (12) spells) AND the kind is owned by the subject's profile. Emptied,
+    --      never deleted — the artifact id, kb_data_artifacts.content_hash and
+    --      kb_data_artifact_content.content_hash all stay, keeping the metadata/bytes split's
+    --      hash-retention shape (D3). A team-kind or other-profile-kind artifact on the
+    --      subject's governed resource is NOT the subject's data — the disposition-iii
+    --      remainder the act's targets name, never struck here. NOT admitted to
+    --      kb_erased_content: the set is the record of the act's redacted hashes, and no
+    --      artifact consult site exists — the tombstone is what keeps the subject from
+    --      re-committing.
+    UPDATE kb_data_artifact_content dac
+       SET content = '{}'::jsonb
+      FROM kb_data_artifacts da
+      WHERE dac.artifact_id = da.id
+        AND da.kind_owner_table = 'kb_profiles'
+        AND da.kind_owner_id = p_subject
+        AND da.resource_id IN (
+            SELECT h.resource_id
+              FROM kb_resource_homes h
+             WHERE h.anchor_table = 'kb_contexts'
+               AND h.anchor_id = ANY(v_estate))
+        AND dac.content <> '{}'::jsonb;
+
+    -- (12) The centroid sites MARKED for recompute (D5): the formation watermark nulled on
+    --     every anchor whose live regions hold an ESTATE member, plus every estate context
+    --     (their telos aggregates their goals). Keyed by home since 20261021100000, not by the
+    --     act's hashes, which are now the charters' alone: every estate resource is erased,
+    --     and resource erasure's own step (7) marks only a resource's home context and the maps
+    --     holding it, never another principal's context whose region holds it.
+    UPDATE kb_cogmaps m
+       SET shape_materialized_event_id = NULL
+      WHERE m.shape_materialized_event_id IS NOT NULL
+        AND m.id IN (
+            SELECT r.home_anchor_id
+              FROM kb_cogmap_regions r
+              JOIN kb_cogmap_region_members mem ON mem.region_id = r.id
+             WHERE r.home_anchor_table = 'kb_cogmaps'
+               AND NOT r.is_folded
+               AND mem.member_table = 'kb_resources'
+               AND mem.member_id IN (SELECT h.resource_id
+                                      FROM kb_resource_homes h
+                                     WHERE h.anchor_table = 'kb_contexts'
+                                       AND h.anchor_id = ANY(v_estate)));
+
+    UPDATE kb_contexts c
+       SET shape_materialized_event_id = NULL
+      WHERE c.shape_materialized_event_id IS NOT NULL
+        AND ( c.id IN (
+                SELECT r.home_anchor_id
+                  FROM kb_cogmap_regions r
+                  JOIN kb_cogmap_region_members mem ON mem.region_id = r.id
+                 WHERE r.home_anchor_table = 'kb_contexts'
+                   AND NOT r.is_folded
+                   AND mem.member_table = 'kb_resources'
+                   AND mem.member_id IN (SELECT h.resource_id
+                                      FROM kb_resource_homes h
+                                     WHERE h.anchor_table = 'kb_contexts'
+                                       AND h.anchor_id = ANY(v_estate)))
+            -- Every estate context, the personal team's included (R1).
+            OR c.id = ANY(v_estate) );
+
+    -- (13) The custody closure is no longer here. Since 20261022100000 the act appends one
+    --      context_erased per estate context after this body, which retires the context and
+    --      replaces its name and slug with sentinels, and replay re-applies it at its position.
+END;
+$function$;
+
 SELECT declare_migration(
     20261230160000,
     'additive',
-    'New table kb_body_append_keys, and _resource_erasure_apply_redaction and _resource_field_scrub_rewrite_projection (signatures unchanged) also clear it. Only an update that carries an idempotency_key writes the table, so an older binary runs unchanged.'
+    'New table kb_body_append_keys, and _resource_erasure_apply_redaction, _resource_field_scrub_rewrite_projection and _erasure_apply_redaction (signatures unchanged) also clear it. Only an update that carries an idempotency_key writes the table, so an older binary runs unchanged.'
 );

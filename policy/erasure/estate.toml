@@ -514,7 +514,7 @@ kind = "declared-out"
 reason = "apparatus: a row holds the owning profile's id, a client-minted opaque key and the id of the resource the key made, never the request's content. The ids are pseudonymous references, and an erasure keeps the row"
 
 [tables.kb_body_append_keys]
-note = "the keys of a resource's body appends, with digests of the request and of the body it left; deleted with the resource's text (20261230160000)"
+note = "the keys of a resource's body appends, with digests of the request and of the body it left; deleted with the resource's text, and both digests cleared by a scrub or on a charter a person erasure empties (20261230160000)"
 
 [tables.kb_body_append_keys.grain]
 kind = "covered"
