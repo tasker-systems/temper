@@ -6,7 +6,6 @@ import { exportPKCS8, generateKeyPair } from "jose";
 import type postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { DB_CALL_LIMIT_MS, getDb } from "../../../src/db.js";
-import { logger } from "../../../src/logger.js";
 import { bindCodeToFlow, createPendingFlow } from "../../../src/oauth/flow.js";
 import { hashToken } from "../../../src/oauth/mint.js";
 import type { Route } from "../../../src/tracing.js";
@@ -20,6 +19,9 @@ import { makeTestDb, truncateOauthTables } from "../helpers/oauth-db.js";
  * hangs, or that makes a change and loses its answer. The driver's HTTP calls reach a local server
  * that runs each statement on the test database, so what a statement left behind can be read. The
  * limits run at a tenth of their length.
+ *
+ * Everything runs with tracing on and with it off, which is the default. A traced statement names its
+ * own failure, so with tracing on a route can answer rightly without having caught anything itself.
  */
 const FACTOR = 10;
 const LIMIT = DB_CALL_LIMIT_MS / FACTOR;
@@ -49,7 +51,10 @@ const CERTS_DIR = fileURLToPath(new URL("../../../test-fixtures/certs/", import.
 /** What happens to a statement: nothing more, or it is made and its answer is lost, or made late. */
 type Fate = "never made" | "answer lost" | "made late";
 
-describe("sign-in when the database does not answer", () => {
+describe.each([
+  ["on", true],
+  ["off", false],
+])("sign-in when the database does not answer, tracing %s", (_tracing, traced) => {
   let sql: postgres.Sql;
   let database: LocalServer;
   let collector: Collector;
@@ -185,6 +190,8 @@ describe("sign-in when the database does not answer", () => {
     ).map((row) => ({ ...row }));
 
   beforeAll(async () => {
+    // Whether to trace is decided once, at the first request a copy of the modules serves.
+    vi.resetModules();
     const { privateKey } = await generateKeyPair("Ed25519", { extractable: true });
     idpCertPem = loadIdpFixtureCert(`${CERTS_DIR}idp-cert.pem`);
     idpKeyPem = loadIdpFixtureCert(`${CERTS_DIR}idp-key.pem`);
@@ -192,7 +199,7 @@ describe("sign-in when the database does not answer", () => {
     collector = await startCollector();
     platform = installRequestContext();
     for (const [name, value] of Object.entries({
-      OTEL_EXPORTER_OTLP_ENDPOINT: collector.endpoint,
+      OTEL_EXPORTER_OTLP_ENDPOINT: traced ? collector.endpoint : undefined,
       OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: undefined,
       OTEL_SDK_DISABLED: undefined,
       DATABASE_URL: "postgresql://user:pw@db.test/db",
@@ -230,6 +237,7 @@ describe("sign-in when the database does not answer", () => {
     late = [];
     database = await startServer(answering);
     neonConfig.fetchEndpoint = () => database.origin;
+    const { logger } = await import("../../../src/logger.js");
     vi.spyOn(logger, "error").mockImplementation(() => undefined);
     vi.spyOn(logger, "warn").mockImplementation(() => undefined);
     shortenLimits(FACTOR);
@@ -347,7 +355,7 @@ describe("sign-in when the database does not answer", () => {
       '{"error":"temporarily_unavailable"}',
     ],
   ])(
-    "%s: a hanging database is answered as unavailable, and the failure is exported",
+    "%s: a hanging database is answered as unavailable, and a traced failure is exported",
     async (_name, route, request, error_code, says) => {
       database.answer = hang;
       collector.clear();
@@ -366,6 +374,10 @@ describe("sign-in when the database does not answer", () => {
 
       await Promise.all(platform.held.splice(0));
       const spans = collector.spans();
+      if (!traced) {
+        expect(spans).toEqual([]);
+        return;
+      }
       expect(spans.find((span) => span.kind === 2)).toMatchObject({
         status: 2,
         attributes: { "http.route": route, status: 503, outcome: "failed", error_code },

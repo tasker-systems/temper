@@ -13,16 +13,22 @@ What changed, in the Node functions behind `/oauth/*`:
   `sign-in is temporarily unavailable` as text at `/oauth/authorize`, `/oauth/saml/login`,
   `/oauth/saml/metadata` and `/oauth/saml/acs`. These were the platform's own `500`, except that a
   database failure after a SAML assertion was read said `400 SAML assertion rejected`. A fault in the
-  signing configuration at `/oauth/token` is the same `503`. The OpenID Connect routes and
+  signing configuration at `/oauth/token` is the same `503`, and so is text the database cannot store
+  (a null byte) at `/oauth/authorize`, `/oauth/clients` and `/oauth/saml/acs`. The OpenID Connect routes and
   `/oauth/logout` already answered this way and are unchanged.
 - The calls to temper-api at `INTERNAL_RECONCILE_URL` and `INTERNAL_RESOLVE_URL`, the token call to an
   external provider, and database statements no longer follow a redirect.
 
 A statement that ran out of time may still have been made. Nothing is sent again by the server, and a
 code, assertion or refresh token that may have been used is treated as used: the person signs in again.
-A client that follows `Retry-After` after a lost refresh returns inside the default replay grace window,
-so it is recorded as a retry. A deployment that sets `AS_REFRESH_REPLAY_GRACE_SECONDS` below 10 can still
-see such a retry recorded as a replay.
+
+A client that follows `Retry-After` after a lost refresh usually returns inside the default replay grace
+window, and is recorded as a retry. It can be recorded as a hostile replay instead when the rotation is
+still running as the client returns and commits after the window, when the statements after the rotation
+get no answer (that `503` comes later and has no `Retry-After`), when the client returns later than
+asked, or when `AS_REFRESH_REPLAY_GRACE_SECONDS` is below 10. The session is lost whichever way it is
+recorded; only the record differs. The self-hosting playbook, under "Watch for replayed refresh tokens",
+says how to read such a row.
 
 Who observes: operators. If `INTERNAL_RECONCILE_URL` or `INTERNAL_RESOLVE_URL` names an address that
 redirects, sign-ins keep working but group updates or refresh-chain owners stop, and the internal-call

@@ -98,7 +98,7 @@ describe("a database statement", () => {
     expect(elsewhere.requests).toEqual([]);
   });
 
-  it("gives up early enough that a client's retry falls inside the replay grace window", () => {
+  it("and the wait a client is asked for fit together inside the replay grace window", () => {
     // A second is left for the two trips between the client and this server.
     expect(DB_CALL_LIMIT_MS / 1000 + ROTATION_RETRY_AFTER_SECONDS + 1).toBeLessThanOrEqual(
       DEFAULT_REFRESH_REPLAY_GRACE_SECONDS,

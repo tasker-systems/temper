@@ -6,9 +6,9 @@ import { traceDb } from "./tracing.js";
  * that passes it fails as a lost connection does.
  *
  * Seven seconds is as long as the refresh grant allows. A rotation whose answer is lost may still have
- * been made. The client is told to come back after `ROTATION_RETRY_AFTER_SECONDS`
- * (`./oauth/endpoints.ts`), and has to be back inside the replay grace window, or its retry is taken
- * for a copied token. It is also well above what Neon needs to wake an idle database, which is
+ * been made, and a client that waits `ROTATION_RETRY_AFTER_SECONDS` (`./oauth/endpoints.ts`, which also
+ * says when this does not hold) then usually returns inside the replay grace window, so that its retry
+ * is not recorded as a replay. The limit is also well above what Neon needs to wake an idle database,
  * usually a few hundred milliseconds, and below the 10 s for which the website waits for a token.
  *
  * Giving up does not undo a statement. It may have been made, or be made later, so a caller treats a

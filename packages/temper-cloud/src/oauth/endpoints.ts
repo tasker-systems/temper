@@ -123,9 +123,17 @@ const MAX_REPLAY_GRACE_SECONDS = 3600;
 /**
  * `Retry-After` on a refresh whose rotation the token store did not answer. When the guard
  * committed before its reply was lost, a retry inside the grace window is filed as a client retry
- * and one outside it as a hostile replay. The window is measured from the rotation, not from this
- * response, so this and the longest a statement may take (`DB_CALL_LIMIT_MS` in `../db.ts`) together
- * stay under the default window: a client honouring this lands inside it.
+ * and one outside it as a hostile replay. The window is measured from the start of the rotation, not
+ * from this response, so this and the longest a statement may take (`DB_CALL_LIMIT_MS` in `../db.ts`)
+ * together stay under the default window. A client honouring this lands inside it when the rotation
+ * committed before the client came back. It can land outside when:
+ *
+ * - the rotation is still running then. The retry waits for it and is judged once it commits.
+ * - the rotation was answered, and the statements after it (storing the successor, then withdrawing
+ *   the mark) did not. Their limits add up, and that answer carries no `Retry-After`.
+ * - the client comes back later than asked. None of temper's own clients reads this header here.
+ *
+ * In each of these the session is lost inside the window and outside it. Only the record differs.
  */
 export const ROTATION_RETRY_AFTER_SECONDS = 2;
 
@@ -910,8 +918,8 @@ export async function handleToken(req: Request, db: NeonClient): Promise<Respons
     // this instance rotated, with no successor, and the replay judge decides it on its real age —
     // inside the grace window it is filed as a client retry, outside it as a hostile replay that
     // ends a chain holding nothing live (`tokens_revoked = 0`). The session is lost either way, as
-    // it is after a lost success response. `Retry-After` asks the client to come back soon, and
-    // the limit on the statement keeps that inside the default window.
+    // it is after a lost success response. `Retry-After` asks the client to come back soon, which
+    // is usually inside the default window; `ROTATION_RETRY_AFTER_SECONDS` says when it is not.
     let rotated: Awaited<ReturnType<typeof rotateRefreshToken>>;
     try {
       rotated = await rotateRefreshToken(db, String(refreshToken));
