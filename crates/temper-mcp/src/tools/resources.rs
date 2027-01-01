@@ -1093,7 +1093,6 @@ pub async fn update_resource(
     // here covers that retry; a caller learns it only from an answer that could not confirm the
     // append, and otherwise needs its own.
     let idempotency_key = input.idempotency_key.or_else(|| appends.then(Uuid::now_v7));
-    let unconfirmed = idempotency_key.filter(|_| appends);
     let request = shape_update(UpdateInput {
         title: input.title.clone(),
         managed_meta: input.managed_meta,
@@ -1113,16 +1112,34 @@ pub async fn update_resource(
         act: input.act,
     });
 
-    // A failed guard is answered as a tool result, never through `across_auth`'s JSON-RPC
-    // errors (see `refusals::precondition_failed`).
-    let answer = match client.resources().update(input.id, &request).await {
-        Err(ClientError::PreconditionFailed { failure }) => {
-            return Ok(super::refusals::precondition_failed(
-                "update_resource",
-                failure,
-            ))
+    // The relay re-sends a keyed append itself, and the error it ends on describes only the last
+    // send. Once any send got no clear answer the append may be in the body, so every failure below
+    // carries this.
+    let mut unconfirmed = None;
+    let answer = match client
+        .resources()
+        .update_reporting(input.id, &request)
+        .await
+    {
+        Ok(view) => Ok(view),
+        Err(failure) => {
+            if appends && failure.may_have_applied {
+                unconfirmed = idempotency_key.map(unconfirmed_append_hint);
+            }
+            match failure.error {
+                // A failed guard is answered as a tool result, never through `across_auth`'s
+                // JSON-RPC errors (see `refusals::precondition_failed`).
+                ClientError::PreconditionFailed { failure } => {
+                    let mut refused =
+                        super::refusals::precondition_failed("update_resource", failure);
+                    refused
+                        .content
+                        .extend(unconfirmed.map(rmcp::model::ContentBlock::text));
+                    return Ok(refused);
+                }
+                error => Err(error),
+            }
         }
-        other => other,
     };
     let written = answer.across_auth(|e| match e {
         // Arm-for-arm from the direct binding: the gate's sentence names the withheld
@@ -1149,16 +1166,19 @@ pub async fn update_resource(
         ClientError::Conflict { message } => {
             rmcp::ErrorData::invalid_params(api_error_cause(&message).to_string(), None)
         }
-        other => {
-            let hint = unconfirmed
-                .filter(|_| outcome_unknown(&other))
-                .map(|key| format!("\n{}", unconfirmed_append_hint(key)))
-                .unwrap_or_default();
-            rmcp::ErrorData::internal_error(
-                format!("Failed to update resource: {other}{hint}"),
-                None,
-            )
+        // Its sentence says that nothing was applied, which holds for the last send only.
+        ClientError::ResourceBusy { .. } if unconfirmed.is_some() => {
+            rmcp::ErrorData::internal_error("Failed to update resource: the resource is busy", None)
         }
+        other => {
+            rmcp::ErrorData::internal_error(format!("Failed to update resource: {other}"), None)
+        }
+    });
+    let written = written.map_err(|mut e| {
+        if let Some(hint) = &unconfirmed {
+            e.message = format!("{}\n{hint}", e.message).into();
+        }
+        e
     })?;
 
     // A server that predates `body_append` ignores it and answers 200 with no body token.
@@ -1192,18 +1212,13 @@ pub async fn update_resource(
     ]))
 }
 
-/// Whether a failed write may have committed: the answer was lost, or something in front of the server
-/// gave up on it. The rule the CLI's hint for an append follows.
-fn outcome_unknown(e: &ClientError) -> bool {
-    e.is_network() || matches!(e, ClientError::Server { status, .. } if *status >= 500)
-}
-
 /// What to do about an append nobody confirmed. The key is named because the relay may have minted it.
 fn unconfirmed_append_hint(key: Uuid) -> String {
     format!(
-        "The append may have landed all the same: this error cannot say. Read the end of the body \
-         first. If the text is not there, send the same call again with idempotency_key {key}, \
-         which adds it only if it has not landed. Sent without that key, it could be added twice."
+        "The append may have landed all the same: a send of it got no clear answer, and this error \
+         speaks only for the last one. Read the end of the body first. If the text is not there, \
+         send the same call again with idempotency_key {key}, which adds it only if it has not \
+         landed. Sent without that key, it could be added twice."
     )
 }
 

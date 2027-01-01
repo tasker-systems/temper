@@ -854,3 +854,90 @@ fn a_retired_machine_credential_is_told_to_be_replaced() {
         assert!(!text.contains("temper auth login"), "{text}");
     }
 }
+
+/// A token endpoint that mints one token and then drops every connection without an answer.
+fn token_endpoint_that_mints_once() -> String {
+    use std::io::{Read, Write};
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("loopback binds");
+    let url = format!(
+        "http://{}/oauth/token",
+        listener.local_addr().expect("bound address")
+    );
+    std::thread::spawn(move || {
+        for (i, socket) in listener.incoming().enumerate() {
+            let mut socket = socket.expect("accepts");
+            // The secret ends the form, and so the request.
+            let (mut request, mut chunk) = (Vec::new(), [0u8; 1024]);
+            while !request.ends_with(SECRET.as_bytes()) {
+                match socket.read(&mut chunk).expect("reads") {
+                    0 => break,
+                    n => request.extend_from_slice(&chunk[..n]),
+                }
+            }
+            if i == 0 {
+                let body = token_body("tok-1", 3600).to_string();
+                write!(
+                    socket,
+                    "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                )
+                .expect("writes");
+            }
+        }
+    });
+    url
+}
+
+/// A refused token is replaced before the update is sent again. When that token request fails, its
+/// error is the one returned, and it says nothing about the update.
+///
+/// FAILS IF a lost token request is taken for a lost update, or an update lost before the refusal is
+/// forgotten.
+#[test]
+fn a_lost_token_request_is_not_a_lost_update() {
+    let rt = tokio::runtime::Runtime::new().expect("test runtime");
+    for (answers, may_have_applied) in [(&[401][..], false), (&[502, 401][..], true)] {
+        let server = rt.block_on(async {
+            let server = MockServer::start().await;
+            for &status in answers {
+                Mock::given(method("PATCH"))
+                    .respond_with(ResponseTemplate::new(status))
+                    .up_to_n_times(1)
+                    .expect(1)
+                    .mount(&server)
+                    .await;
+            }
+            server
+        });
+        let credentials = MachineCredentials::new(
+            token_endpoint_that_mints_once(),
+            "tmpr_client",
+            SECRET,
+            None,
+        )
+        .expect("loopback token URL validates");
+        let client = TemperClient::new(
+            &server.uri(),
+            None,
+            temper_workflow::operations::Surface::CliCloud,
+            Arc::new(MachineTokenStore::new(credentials, None)),
+        )
+        .expect("loopback");
+        let request = temper_core::types::resource::ResourceUpdateRequest {
+            body_append: Some("more\n".to_string()),
+            idempotency_key: Some(uuid::Uuid::now_v7()),
+            ..Default::default()
+        };
+        let failure = rt
+            .block_on(
+                client
+                    .resources()
+                    .update_reporting(uuid::Uuid::now_v7(), &request),
+            )
+            .expect_err("no token to send it again with");
+        assert!(failure.error.is_network(), "{answers:?}: {failure:?}");
+        assert_eq!(failure.may_have_applied, may_have_applied, "{answers:?}");
+        rt.block_on(server.verify());
+    }
+}

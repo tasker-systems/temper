@@ -1,0 +1,26 @@
+title    = "A failed body append says it may have landed whenever any send of it lost its answer"
+pr       = "self"
+classes  = ["additive", "behavioral"]
+surfaces = ["mcp", "cli-stdout", "clients"]
+status   = "signal-only"
+body = '''
+The MCP tool `update_resource` and the CLI send a keyed `body_append` up to three times themselves, and
+report only the last answer. When an earlier send lost its answer and a later one is refused (busy,
+`429`, or any other refusal), the answer now says that the append may have landed, to read the end of
+the body first, and which `idempotency_key` to send again with. On MCP this follows the error's message;
+on a failed guard it is a second text part of the tool result. In the CLI it is the payload's `hint`.
+In that case neither says "nothing was applied" for a busy answer any more, and the CLI's `code` for it
+is `api` (outcome unknown), not `RESOURCE_BUSY`. A `200` whose body cannot be read is treated as a lost
+answer too.
+
+The CLI no longer gives the hint when the append was never sent, such as when the read before it
+failed, or when the append landed and a later reference edge failed.
+
+Unchanged: an append every send of which was refused is answered as before. On MCP so are error kinds,
+codes and structured data. The CLI's hint for a keyed append is reworded, and tells the caller to read
+the end of the body first.
+
+`temperkb-client` gains `ResourceClient::update_reporting` and `error::SendFailure`, whose
+`may_have_applied` says whether any send ended without a clear answer. `update` answers as it did.
+Release relevance: signal-only.
+'''

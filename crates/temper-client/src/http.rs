@@ -1,4 +1,5 @@
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -18,7 +19,7 @@ use temper_workflow::operations::{InProcessSurface, Surface, SURFACE_HEADER};
 
 use crate::auth::TokenStore;
 use crate::endpoint;
-use crate::error::{ClientError, Result};
+use crate::error::{outcome_unclear, ClientError, Result, SendFailure};
 
 /// Total attempts (initial request + retries) for safe, idempotent requests
 /// that fail transiently. Absorbs a Vercel cold-start / Neon compute-resume blip — the
@@ -704,7 +705,9 @@ impl HttpClient {
         req: RequestBuilder,
         token: Option<&str>,
     ) -> Result<Response> {
-        self.send_inner(method, path, req, token, false, None).await
+        Ok(self
+            .send_inner(method, path, req, token, false, None)
+            .await?)
     }
 
     /// Send a request like [`Self::send`], but return the raw [`Response`] when the
@@ -724,8 +727,9 @@ impl HttpClient {
         token: Option<&str>,
         admitted: StatusCode,
     ) -> Result<Response> {
-        self.send_inner(method, path, req, token, false, Some(admitted))
-            .await
+        Ok(self
+            .send_inner(method, path, req, token, false, Some(admitted))
+            .await?)
     }
 
     /// Send a keyed, idempotent write, retrying transient failures as if it were
@@ -743,7 +747,9 @@ impl HttpClient {
         req: RequestBuilder,
         token: Option<&str>,
     ) -> Result<Response> {
-        self.send_inner(method, path, req, token, true, None).await
+        Ok(self
+            .send_inner(method, path, req, token, true, None)
+            .await?)
     }
 
     /// Core send + retry loop shared by [`HttpClient::send`] (safe-method retry
@@ -759,7 +765,7 @@ impl HttpClient {
         token: Option<&str>,
         idempotent: bool,
         admitted: Option<StatusCode>,
-    ) -> Result<Response> {
+    ) -> std::result::Result<Response, SendFailure> {
         // `base_url` emptiness and scheme are refused at construction — see
         // `HttpClient::new`. Nothing about the URL is re-checked per request.
         let api_req = ApiRequest {
@@ -789,6 +795,12 @@ impl HttpClient {
             status = tracing::field::Empty,
             latency_ms = tracing::field::Empty,
         );
+
+        // Whether any send ended without a clear answer. Only a send sets it, so a token request that
+        // fails between sends is never taken for one. It outlives the loop, so every way out of the
+        // loop reports it.
+        let any_unclear = AtomicBool::new(false);
+        let unclear = &any_unclear;
 
         async move {
             // The bearer is attached per attempt. Over a store that mints, each retry reads the
@@ -853,7 +865,10 @@ impl HttpClient {
                     return match send_attempt(self, with_bearer(req, token.as_deref())?, admitted)
                         .await
                     {
-                        Err(err) => Err(refused(err)?),
+                        Err(err) => {
+                            unclear.store(outcome_unclear(&err), Ordering::Relaxed);
+                            Err(refused(err)?)
+                        }
                         ok => ok,
                     };
                 };
@@ -876,6 +891,9 @@ impl HttpClient {
                         continue;
                     }
                     Err(Ok(err)) => {
+                        if outcome_unclear(&err) {
+                            unclear.store(true, Ordering::Relaxed);
+                        }
                         // A refused token is renewed once and the request sent again, write or
                         // read: the refusal applied nothing.
                         if let (Some(renewal), Some(refused), false, true) =
@@ -907,6 +925,10 @@ impl HttpClient {
         }
         .instrument(span)
         .await
+        .map_err(|error| SendFailure {
+            error,
+            may_have_applied: any_unclear.load(Ordering::Relaxed),
+        })
     }
 
     /// Send a request and deserialize the JSON body on success.
@@ -917,10 +939,9 @@ impl HttpClient {
         req: RequestBuilder,
         token: Option<&str>,
     ) -> Result<T> {
-        let resp = self.send(method, path, req, token).await?;
-        let bytes = resp.bytes().await?;
-        let value: T = serde_json::from_slice(&bytes)?;
-        Ok(value)
+        Ok(self
+            .send_json_reporting(method, path, req, token, false)
+            .await?)
     }
 
     /// Send a keyed, idempotent write and deserialize the JSON body on success.
@@ -932,10 +953,30 @@ impl HttpClient {
         req: RequestBuilder,
         token: Option<&str>,
     ) -> Result<T> {
-        let resp = self.send_idempotent(method, path, req, token).await?;
-        let bytes = resp.bytes().await?;
-        let value: T = serde_json::from_slice(&bytes)?;
-        Ok(value)
+        Ok(self
+            .send_json_reporting(method, path, req, token, true)
+            .await?)
+    }
+
+    /// [`HttpClient::send_json`], or its `idempotent` counterpart, whose failure also says whether
+    /// the request may have been applied.
+    pub(crate) async fn send_json_reporting<T: DeserializeOwned>(
+        &self,
+        method: &reqwest::Method,
+        path: &str,
+        req: RequestBuilder,
+        token: Option<&str>,
+        idempotent: bool,
+    ) -> std::result::Result<T, SendFailure> {
+        let resp = self
+            .send_inner(method, path, req, token, idempotent, None)
+            .await?;
+        // The server answered a success: whatever stops its body being read, the write may have landed.
+        let bytes = resp
+            .bytes()
+            .await
+            .map_err(|e| SendFailure::unread(e.into()))?;
+        serde_json::from_slice(&bytes).map_err(|e| SendFailure::unread(e.into()))
     }
 }
 

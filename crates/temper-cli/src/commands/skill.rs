@@ -209,7 +209,9 @@ file (`2>err.log`) and read it separately.
 A write can land while its answer is lost. Read `temper`'s own answer, not the pipe's: write
 stdout to a file (`TEMPER_FORMAT=json temper … >out.json 2>err.log; echo $?`) and parse the
 file. The variable pins JSON over any config default. Exit 0, or a refusal such as
-`PRECONDITION_FAILED` or `bad-request`, is a known outcome. A `network` code, an `api` code (a
+`PRECONDITION_FAILED` or `bad-request`, is a known outcome, unless its `hint` says that the write may
+have landed: the CLI re-sends a keyed append itself, and the last answer does not speak for a send
+before it that got none. A `network` code, an `api` code (a
 server or unclassified error), a timeout or no readable stdout means the outcome is unknown: the
 write may have landed, since a gateway can time out after the server commits. Before retrying a
 create or a commit whose outcome is unknown, check whether it landed, and retry only when it did
@@ -243,7 +245,8 @@ flag still carries a key the CLI minted: on a `network` error or a server 5xx (`
 names it, and re-issuing with `--idempotency-key <that key>` is the safe retry. Without the key,
 check that the create landed before retrying it (*A Failed Pipe Is Not a Failed Write*, above). A
 large body resumes an interrupted attempt saved in the vault under that attempt's key; given a
-different key, the create is refused and names the saved one to re-run with. `resource update` and `data-artifact commit` take no key.
+different key, the create is refused and names the saved one to re-run with. `resource update` takes one only
+with `--body-append`, and `data-artifact commit` takes none.
 
 ## Skill-Only Commands
 

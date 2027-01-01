@@ -315,6 +315,57 @@ impl ClientError {
 
 pub type Result<T> = std::result::Result<T, ClientError>;
 
+/// A failed request, and whether it may have been applied all the same.
+///
+/// The client re-sends some failed requests itself and reports only the last answer. When an earlier
+/// send got no clear answer, that last answer does not speak for it: a refusal such as
+/// [`ClientError::ResourceBusy`] says that *its* send applied nothing, and the earlier one may have
+/// landed.
+#[derive(Debug, thiserror::Error)]
+#[error("{error}")]
+#[non_exhaustive]
+pub struct SendFailure {
+    /// The error the request ended on: the last send's, or that of a token request between sends.
+    pub error: ClientError,
+    /// Whether any send of the request ended without a clear answer: a transport error, a 5xx other
+    /// than `RESOURCE_BUSY` (a gateway can send one after the server committed), or a success whose
+    /// body could not be read.
+    pub may_have_applied: bool,
+}
+
+impl SendFailure {
+    /// A failure before anything was sent.
+    pub(crate) fn unsent(error: ClientError) -> Self {
+        Self {
+            error,
+            may_have_applied: false,
+        }
+    }
+
+    /// A success whose body could not be read.
+    pub(crate) fn unread(error: ClientError) -> Self {
+        Self {
+            error,
+            may_have_applied: true,
+        }
+    }
+}
+
+impl From<SendFailure> for ClientError {
+    fn from(failure: SendFailure) -> Self {
+        failure.error
+    }
+}
+
+/// Whether the send that was answered `error` may have been applied: see
+/// [`SendFailure::may_have_applied`]. Ask it only of a send's own error, never of a token request's.
+pub(crate) fn outcome_unclear(error: &ClientError) -> bool {
+    matches!(
+        error,
+        ClientError::Network(_) | ClientError::Server { status: 500.., .. }
+    )
+}
+
 /// Whether the API's `401` says the credential came from an issuer the instance has retired. The
 /// envelope carries it as `ApiError::Unauthorized` displays it, after `Unauthorized: `.
 pub(crate) fn names_retired_issuer(message: &str) -> bool {

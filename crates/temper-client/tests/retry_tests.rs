@@ -356,3 +356,117 @@ async fn an_update_is_retried_only_under_its_key() {
             .expect_err("the 502 surfaces");
     }
 }
+
+/// `update_reporting` says whether any send of a keyed update ended without a clear answer, whatever
+/// the error it returns says about the last one.
+///
+/// FAILS IF an earlier lost send is forgotten, a definite refusal is taken for one, or the error is no
+/// longer the last send's.
+#[tokio::test]
+async fn a_failed_update_says_whether_an_earlier_send_may_have_applied() {
+    let gateway = || ResponseTemplate::new(502);
+    let limited = || ResponseTemplate::new(429);
+    let busy = || resource_busy_after(0);
+    let page = || ResponseTemplate::new(200).set_body_string("<html></html>");
+    for (case, answers, last, may_have_applied) in [
+        ("502, busy", vec![gateway(), busy()], "busy", true),
+        ("502, 429", vec![gateway(), limited()], "rate limited", true),
+        (
+            "busy, 502, 429",
+            vec![busy(), gateway(), limited()],
+            "rate limited",
+            true,
+        ),
+        ("502", vec![gateway()], "502", true),
+        ("unreadable 200", vec![page()], "JSON", true),
+        ("busy", vec![busy()], "busy", false),
+        ("busy, 429", vec![busy(), limited()], "rate limited", false),
+        ("429", vec![limited()], "rate limited", false),
+        ("413", vec![ResponseTemplate::new(413)], "413", false),
+    ] {
+        let server = MockServer::start().await;
+        let final_answer = answers.len() - 1;
+        for (i, answer) in answers.into_iter().enumerate() {
+            let mock = Mock::given(method("PATCH")).respond_with(answer);
+            if i == final_answer {
+                mock.mount(&server).await;
+            } else {
+                mock.up_to_n_times(1).mount(&server).await;
+            }
+        }
+        let client = temper_client::TemperClient::with_token(
+            &server.uri(),
+            None,
+            Surface::CliCloud,
+            "token".to_string(),
+            std::sync::Arc::new(temper_client::auth::MemoryTokenStore::empty()),
+        )
+        .expect("a client");
+        let request = temper_core::types::resource::ResourceUpdateRequest {
+            body_append: Some("more\n".to_string()),
+            idempotency_key: Some(uuid::Uuid::now_v7()),
+            ..Default::default()
+        };
+        let failure = client
+            .resources()
+            .update_reporting(uuid::Uuid::now_v7(), &request)
+            .await
+            .expect_err("no send succeeded");
+        assert_eq!(failure.may_have_applied, may_have_applied, "{case}");
+        assert!(failure.to_string().contains(last), "{case}: {failure}");
+    }
+}
+
+/// A `200` cut off inside its body: the server had already answered, so the update may have landed.
+///
+/// FAILS IF a body that stops short is taken for an update that was never applied, or is sent again.
+#[tokio::test]
+async fn a_truncated_success_may_have_applied() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("loopback binds");
+    let base = format!("http://{}", listener.local_addr().expect("bound address"));
+    let sends = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = sends.clone();
+    tokio::spawn(async move {
+        loop {
+            let (mut socket, _) = listener.accept().await.expect("accepts");
+            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            // Read the whole request first: closing on unread bytes would reset the connection.
+            let mut request = Vec::new();
+            while !request.ends_with(b"}") {
+                if socket.read_buf(&mut request).await.expect("reads") == 0 {
+                    break;
+                }
+            }
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{\"id\":")
+                .await
+                .expect("writes");
+            socket.shutdown().await.expect("closes");
+        }
+    });
+    let client = temper_client::TemperClient::with_token(
+        &base,
+        None,
+        Surface::CliCloud,
+        "token".to_string(),
+        std::sync::Arc::new(temper_client::auth::MemoryTokenStore::empty()),
+    )
+    .expect("a client");
+    let request = temper_core::types::resource::ResourceUpdateRequest {
+        body_append: Some("more\n".to_string()),
+        idempotency_key: Some(uuid::Uuid::now_v7()),
+        ..Default::default()
+    };
+    let failure = client
+        .resources()
+        .update_reporting(uuid::Uuid::now_v7(), &request)
+        .await
+        .expect_err("the body stops short");
+    assert!(failure.may_have_applied, "{failure:?}");
+    assert!(failure.error.is_network(), "{failure:?}");
+    assert_eq!(sends.load(std::sync::atomic::Ordering::SeqCst), 1);
+}

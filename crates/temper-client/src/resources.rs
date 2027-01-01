@@ -3,7 +3,7 @@
 use reqwest::StatusCode;
 use uuid::Uuid;
 
-use crate::error::{ClientError, Result};
+use crate::error::{ClientError, Result, SendFailure};
 use crate::http::HttpClient;
 use crate::ops;
 use temper_core::types::citation_audit::{
@@ -114,19 +114,25 @@ impl<'a> ResourceClient<'a> {
     /// transient failure as a keyed create is. Without one it gets the unkeyed budget, and a client
     /// given more than one attempt can add a `body_append` twice.
     pub async fn update(&self, id: Uuid, request: &ResourceUpdateRequest) -> Result<ResourceView> {
-        let token = self.http.resolve_token()?;
+        Ok(self.update_reporting(id, request).await?)
+    }
+
+    /// [`Self::update`], whose failure also says whether the update may have been applied. A caller
+    /// that advises on sending a `body_append` again needs that: the error alone describes only the
+    /// last send.
+    pub async fn update_reporting(
+        &self,
+        id: Uuid,
+        request: &ResourceUpdateRequest,
+    ) -> std::result::Result<ResourceView, SendFailure> {
+        let token = self.http.resolve_token().map_err(SendFailure::unsent)?;
         let op = &ops::UPDATE_RESOURCE;
-        let path = op.path(&[&id])?;
+        let path = op.path(&[&id]).map_err(SendFailure::unsent)?;
         let req = self.http.request(op, &path).json(request);
-        if request.idempotency_key.is_some() {
-            self.http
-                .send_json_idempotent(&op.method(), &path, req, token.as_deref())
-                .await
-        } else {
-            self.http
-                .send_json(&op.method(), &path, req, token.as_deref())
-                .await
-        }
+        let idempotent = request.idempotency_key.is_some();
+        self.http
+            .send_json_reporting(&op.method(), &path, req, token.as_deref(), idempotent)
+            .await
     }
 
     /// Annotate a resource's block with provenance sources — no body revise (issue #355).
