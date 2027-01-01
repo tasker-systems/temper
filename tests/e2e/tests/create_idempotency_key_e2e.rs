@@ -395,11 +395,13 @@ async fn a_minted_key_gives_way_to_the_saved_key_and_the_hint_names_it(pool: sql
 
     assert_eq!(
         LostAckProne::ResourceCreate {
-            idempotency_key: Some(minted)
+            idempotency_key: Some(minted),
+            may_have_landed: false,
         }
         .as_dispatched(),
         LostAckProne::ResourceCreate {
-            idempotency_key: Some(saved)
+            idempotency_key: Some(saved),
+            may_have_landed: false,
         },
         "the hint names the key the resume sent"
     );
