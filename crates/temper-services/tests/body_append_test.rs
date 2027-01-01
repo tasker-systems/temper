@@ -1026,11 +1026,14 @@ async fn an_append_racing_an_erasure_act_keeps_no_digest_it_should_lose(pool: Pg
             let answer = appended.await.unwrap();
 
             let erased = act == ERASURE;
-            assert_eq!(
-                answer.is_ok(),
-                append_first || !erased,
-                "{case}: {answer:?}"
-            );
+            // An append reads its answer after it commits. One that landed first is told the
+            // resource is erased when the erasure finishes before that read.
+            let expected = match &answer {
+                Ok(_) => append_first || !erased,
+                Err(TemperError::ResourceErased(_)) => erased,
+                Err(_) => false,
+            };
+            assert!(expected, "{case}: {answer:?}");
             let mut kept = digests_kept(&pool, resource).await;
             kept.sort();
             let expected: &[(bool, bool)] = match (erased, append_first) {
