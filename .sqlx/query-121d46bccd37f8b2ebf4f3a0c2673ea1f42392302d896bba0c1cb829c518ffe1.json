@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT can_modify_resource($1, $2) AND NOT EXISTS (SELECT 1 FROM kb_profiles WHERE id = $1 AND tombstoned_at IS NOT NULL)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "?column?",
+        "type_info": "Bool"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "121d46bccd37f8b2ebf4f3a0c2673ea1f42392302d896bba0c1cb829c518ffe1"
+}

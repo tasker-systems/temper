@@ -10,7 +10,8 @@
 //!    It does not conflict with the `FOR NO KEY UPDATE` a write's own projector takes on the same
 //!    row, which `FOR SHARE` would (two writers each holding SHARE would deadlock on the upgrade);
 //! 2. evaluates its admission — [`modify_floor_in_tx`]: `can_modify_resource` (migration
-//!    `20260804000020`), called, never restated; [`liveness_floor_in_tx`]: `kb_resources.is_active`
+//!    `20260804000020`), called, never restated, and the caller's own profile not erased;
+//!    [`liveness_floor_in_tx`]: `kb_resources.is_active`
 //!    alone, for reassign, whose authority (owner or admin reach) stays its own;
 //! 3. on deny only, classifies through `resource_husk_held_by` (migration `20260930000060`) — the
 //!    probe the read side's `substrate_read::erased_or` asks: [`TemperError::ResourceErased`]
@@ -32,6 +33,13 @@
 //! **A soft delete is never an erasure.** A soft-deleted resource (`is_active = false`, `erased_at`
 //! NULL) is denied by both floors and classified `Forbidden`: `resource_husk_held_by` reads
 //! `erased_at`, never `is_active`.
+//!
+//! **An erased caller modifies nothing.** A person erasure leaves the person owning what it emptied
+//! but did not erase (a map's charter), so `can_modify_resource` still admits them there. A write let
+//! in before the act would then land after it. The admission asks the tombstone in the same statement:
+//! the act holds the charter's locks until it commits, so the admission under the lock sees it. The
+//! answer is the one any caller without authority gets. Another person who may write there is not
+//! refused.
 //!
 //! **A check that is not a write floor takes the same lock.** A write that names a resource it does
 //! not modify (an edge's target, a blob relation's peer, a grant's subject) still must not land on
@@ -126,15 +134,17 @@ pub async fn modify_admission_unlocked(
 }
 
 /// The modify admission: `can_modify_resource` (migration `20260804000020`), called, never
-/// restated; on deny, the classification. Locks nothing — the caller decides whether a lock
-/// precedes it.
+/// restated, and `profile` not erased; on deny, the classification. Locks nothing — the caller
+/// decides whether a lock precedes it.
 async fn modify_admission(
     conn: &mut PgConnection,
     profile: ProfileId,
     resource: ResourceId,
 ) -> Result<(), TemperError> {
     let can: Option<bool> = sqlx::query_scalar!(
-        "SELECT can_modify_resource($1, $2)",
+        "SELECT can_modify_resource($1, $2) \
+            AND NOT EXISTS (SELECT 1 FROM kb_profiles \
+                             WHERE id = $1 AND tombstoned_at IS NOT NULL)",
         *profile,
         resource.uuid(),
     )
@@ -146,6 +156,90 @@ async fn modify_admission(
     } else {
         Err(erased_or_forbidden(conn, profile, resource).await)
     }
+}
+
+/// Refuse a caller whose profile is erased, for a door that writes a resource's text under an
+/// authority of its own and not the modify floor's (a map's reconcile).
+pub(crate) async fn refuse_erased_caller(
+    conn: &mut PgConnection,
+    profile: ProfileId,
+) -> Result<(), TemperError> {
+    let erased = sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM kb_profiles
+                           WHERE id = $1 AND tombstoned_at IS NOT NULL) AS "erased!""#,
+        *profile,
+    )
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(floor_err)?;
+    if erased {
+        Err(TemperError::Forbidden)
+    } else {
+        Ok(())
+    }
+}
+
+/// Hold `profile`'s row to the end of a SERIALIZABLE run, so that no erasure of it falls between the
+/// run's snapshot and its commit: one that committed since the snapshot fails this statement with
+/// `40001`, and one that has not waits. It rests on the erasure writing `handle`, which is unique: an
+/// update of an unindexed column alone would not conflict with `FOR KEY SHARE`.
+///
+/// Call it after the run's resource locks, since a person erasure takes its charters before the
+/// profile.
+pub(crate) async fn hold_caller_to_commit(
+    conn: &mut PgConnection,
+    profile: ProfileId,
+) -> Result<(), sqlx::Error> {
+    sqlx::query_scalar!(
+        "SELECT id FROM kb_profiles WHERE id = $1 FOR KEY SHARE",
+        *profile,
+    )
+    .fetch_optional(conn)
+    .await
+    .map(|_| ())
+}
+
+/// Whether this transaction already holds the lock [`lock_resource_key_share`] takes on a target.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TargetLock {
+    /// Not taken: the target's check takes it.
+    Take,
+    /// Held until the transaction ends. The target's check still reads under it.
+    Held,
+}
+
+/// An edge write locks two resources, its source under the floor and then its target. Lock the
+/// target here, ahead of the source, when a person erasure would reach it first: that act holds every
+/// lock it takes to its end, and takes a map's charters first, then the rest, each in id order. An
+/// edge write that holds the source and waits for a target the act has would otherwise be waited for
+/// in turn.
+///
+/// Call it before the source's floor. It refuses nothing: for a caller who may not modify the source
+/// or read the target it locks nothing, and the checks that follow give the answer. Pass what it
+/// returns to the target's check, which need not take the lock again.
+pub(crate) async fn lock_target_if_an_act_takes_it_first(
+    conn: &mut PgConnection,
+    profile: ProfileId,
+    source: ResourceId,
+    target: ResourceId,
+) -> Result<TargetLock, TemperError> {
+    let target_first = sqlx::query_scalar!(
+        r#"SELECT ((NOT EXISTS (SELECT 1 FROM kb_cogmaps WHERE telos_resource_id = $3), $3::uuid)
+                 < (NOT EXISTS (SELECT 1 FROM kb_cogmaps WHERE telos_resource_id = $2), $2::uuid))
+                  AND can_modify_resource($1, $2)
+                  AND endpoint_readable_by_profile($1, 'kb_resources', $3) AS "first!""#,
+        *profile,
+        source.uuid(),
+        target.uuid(),
+    )
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(floor_err)?;
+    if !target_first {
+        return Ok(TargetLock::Take);
+    }
+    lock_resource_key_share(conn, target).await?;
+    Ok(TargetLock::Held)
 }
 
 /// The liveness floor, for reassign: `resource` is live (`kb_resources.is_active`), checked under

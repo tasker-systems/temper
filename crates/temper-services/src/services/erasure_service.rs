@@ -334,12 +334,14 @@ pub async fn execute_erasure(
     })
 }
 
-/// Live resources and live blobs still homed in the estate contexts the act recorded, charters
-/// aside: one created there after the act's plan read the estate and committed before the act
-/// retired the context (D9). Plus every context of the subject's estate, as it stands now, with
-/// no `context_erased`: one created in their `@me` or personal team while the act ran (R7).
-/// Ruled Q3 (2026-10-10): reported, not locked against. Re-running the act erases them. A failed read is logged and answered `None`, never zero: the act has
-/// committed, so it must not fail, and an unknown count must not read as a clean estate.
+/// Live resources and live blobs still homed in the estate contexts the act recorded, a charter only
+/// while it holds text, since the act empties a charter and keeps it: one created or moved there
+/// after the act's plan read the estate and committed before the act retired the context (D9). Plus
+/// every context of the subject's estate, as it stands now, with no `context_erased`: one created in
+/// their `@me` or personal team while the act ran (R7).
+/// Ruled Q3 (2026-10-10): reported, not locked against. Re-running the act erases them. A failed read
+/// is logged and answered `None`, never zero: the act has committed, so it must not fail, and an
+/// unknown count must not read as a clean estate.
 async fn estate_stragglers(pool: &PgPool, subject: Uuid, estate: &[Uuid]) -> Option<u32> {
     let count = sqlx::query_scalar!(
         r#"SELECT (SELECT count(*)
@@ -355,7 +357,10 @@ async fn estate_stragglers(pool: &PgPool, subject: Uuid, estate: &[Uuid]) -> Opt
                     WHERE h.anchor_table = 'kb_contexts'
                       AND h.anchor_id = ANY($1)
                       AND r.erased_at IS NULL
-                      AND NOT EXISTS (SELECT 1 FROM kb_cogmaps m WHERE m.telos_resource_id = r.id))
+                      AND (NOT EXISTS (SELECT 1 FROM kb_cogmaps m WHERE m.telos_resource_id = r.id)
+                           OR EXISTS (SELECT 1 FROM kb_chunks c
+                                        JOIN kb_chunk_content cc ON cc.chunk_id = c.id
+                                       WHERE c.resource_id = r.id AND cc.content <> '')))
                 + (SELECT count(*)
                      FROM kb_blobs b
                     WHERE b.home_table = 'kb_contexts'

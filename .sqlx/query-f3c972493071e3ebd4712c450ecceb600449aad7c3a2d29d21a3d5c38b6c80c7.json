@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT ((NOT EXISTS (SELECT 1 FROM kb_cogmaps WHERE telos_resource_id = $3), $3::uuid)\n                 < (NOT EXISTS (SELECT 1 FROM kb_cogmaps WHERE telos_resource_id = $2), $2::uuid))\n                  AND can_modify_resource($1, $2)\n                  AND endpoint_readable_by_profile($1, 'kb_resources', $3) AS \"first!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "first!",
+        "type_info": "Bool"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "f3c972493071e3ebd4712c450ecceb600449aad7c3a2d29d21a3d5c38b6c80c7"
+}

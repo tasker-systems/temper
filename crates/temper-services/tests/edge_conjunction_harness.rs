@@ -1571,9 +1571,9 @@ const RUST_CLASSIFIED: &[(&str, &str, usize, RustClass)] = &[
     ),
     (
         "crates/temper-services/src/backend/db_backend.rs",
-        "lock_goal_rows",
+        "current_goal_rows",
         1,
-        RustClass::NotCallerFacing("write path: locks the goal-patch act's rows"),
+        RustClass::NotCallerFacing("write path: names the rows a goal patch locks"),
     ),
     (
         "crates/temper-services/src/backend/db_backend.rs",

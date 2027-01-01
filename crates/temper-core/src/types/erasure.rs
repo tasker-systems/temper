@@ -641,9 +641,10 @@ pub enum ErasureExecuteResponse {
         #[serde(default)]
         resource_erasures: Vec<EstateResourceErasure>,
         /// Live resources and blobs still homed in the estate after the act committed, and
-        /// contexts of the estate not yet erased: created there while the act ran (ruled Q3,
-        /// 2026-10-10). Non-zero means run the act again, which erases them. Absent when the count
-        /// could not be read: unknown, never zero.
+        /// contexts of the estate not yet erased: created or moved there while the act ran
+        /// (ruled Q3, 2026-10-10), or a map's charter that still holds text. Non-zero means run
+        /// the act again, which erases them. Absent when the count could not be read: unknown,
+        /// never zero.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         estate_stragglers: Option<u32>,
         /// What happened to the subject's Slack grants at Slack before the act destroyed them:
