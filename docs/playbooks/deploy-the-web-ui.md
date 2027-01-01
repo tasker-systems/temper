@@ -45,6 +45,12 @@ source edits, no fork.
   (`/.well-known/openid-configuration`), so any OIDC provider works. Logout
   uses the standard RP-initiated `end_session_endpoint`.
 
+## Function time limit
+
+The UI's server waits up to 65 s for the API to begin its answer, so its function must be allowed to run for longer
+than that. Vercel's default is 300 s with Fluid compute. Check **Settings → Functions** if the project has Fluid
+compute off, or if you set a lower limit.
+
 ## Content-Security-Policy — nothing to configure, one thing to know
 
 The UI ships a restrictive content-security policy (set in `svelte.config.js`,
