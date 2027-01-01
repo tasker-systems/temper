@@ -57,7 +57,10 @@
 //!     the re-point; a block citing its own sentinel literal still erases; a citer holding its
 //!     transaction keeps its remote source, and the record says the source was kept as shared;
 //!     a citer arriving while the act holds the source waits and cites a fresh row; a shared
-//!     source is named in the remainder by id, never by URL.
+//!     source is named in the remainder by id, never by URL. The act waits only for writes citing
+//!     a source nothing else cites, and only until the first of them commits; a citation made
+//!     between its read and its lock keeps the source; a write that stays open makes it give up, retryably; two acts crossing on shared sources both
+//!     end, and nothing uncited is left.
 //!   * **23** — edge-owned content is gone (goal §8): another principal's edges into R, live and
 //!     already folded, end folded with their structure intact, label NULL, and every edge-owned
 //!     key and value sentineled, numbered per edge; the other principal's resource is untouched.
@@ -7644,4 +7647,417 @@ async fn a_citer_of_one_url_does_not_wait_while_the_act_waits_on_another(pool: s
         waited < std::time::Duration::from_secs(1),
         "the citer of the earlier URL did not wait on the act: waited {waited:?}"
     );
+}
+
+/// A resource in a home of its own, citing `uris`.
+async fn resource_citing(
+    pool: &PgPool,
+    owner: ProfileId,
+    emitter: EntityId,
+    slug: &str,
+    uris: &[&str],
+) -> ResourceId {
+    let resource = other_resource(pool, owner, emitter, slug).await;
+    if !uris.is_empty() {
+        writes::annotate_block_sources(pool, citing(resource, emitter, uris))
+            .await
+            .expect("cite the addresses");
+    }
+    resource
+}
+
+fn citing(resource: ResourceId, emitter: EntityId, uris: &[&str]) -> writes::AnnotateParams {
+    writes::AnnotateParams {
+        resource,
+        sources: uris
+            .iter()
+            .zip(0..)
+            .map(|(uri, seq)| Incorporation {
+                source: ProvenanceSource::Remote((*uri).to_owned()),
+                seq,
+            })
+            .collect(),
+        content_block: None,
+        emitter,
+    }
+}
+
+/// A write citing `uris` from `resource`, left open: it holds the addresses until it is ended.
+async fn open_citation(
+    pool: &PgPool,
+    emitter: EntityId,
+    resource: ResourceId,
+    uris: &[&str],
+) -> sqlx::Transaction<'static, sqlx::Postgres> {
+    let mut tx = pool.begin().await.unwrap();
+    writes::annotate_block_sources_in_tx(
+        &mut tx,
+        citing(resource, emitter, uris),
+        EventContext::default(),
+    )
+    .await
+    .expect("cite inside the open transaction");
+    tx
+}
+
+/// Run the act on `resource` over `conn`, answering the raise's text when it fails.
+async fn act_on(
+    conn: &mut sqlx::PgConnection,
+    emitter: EntityId,
+    resource: ResourceId,
+) -> Result<(), String> {
+    sqlx::query("SELECT resource_erasure_execute($1, $2, $2, $3)")
+        .bind(resource.uuid())
+        .bind(emitter)
+        .bind(Uuid::now_v7())
+        .execute(conn)
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+/// Every remote citation whose address is gone.
+async fn dangling_citations(pool: &PgPool) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM kb_block_provenance p \
+          WHERE p.source_kind = 'remote' \
+            AND NOT EXISTS (SELECT 1 FROM kb_remote_sources r WHERE r.id = p.source_id)",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+async fn address_exists(pool: &PgPool, uri: &str) -> bool {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM kb_remote_sources WHERE uri = $1)")
+        .bind(uri)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// How long an act that should not be waiting is given.
+const ACT_FINISHES: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// (22, kept address) R and another resource cite URL, so the act keeps it. A write citing URL is
+/// open, and stays open. The act does not wait for it.
+///
+/// FAILS IF step (9e) asks for `FOR UPDATE` on an address another resource cites: writes that
+/// overlap without a break then hold the act off for as long as they go on.
+#[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
+async fn the_act_does_not_wait_for_a_citer_of_an_address_it_keeps(pool: sqlx::PgPool) {
+    let (owner, emitter) = system_actor(&pool).await;
+    const ALONE: &str = "https://leak.example/alone";
+    let r = resource_citing(&pool, owner, emitter, "kept-r", &[URL, ALONE]).await;
+    resource_citing(&pool, owner, emitter, "kept-s", &[URL]).await;
+    let writer = resource_citing(&pool, owner, emitter, "kept-writer", &[]).await;
+
+    let open = open_citation(&pool, emitter, writer, &[URL]).await;
+    let mut conn = pool.acquire().await.unwrap();
+    tokio::time::timeout(ACT_FINISHES, act_on(&mut conn, emitter, r))
+        .await
+        .expect("the act does not wait for the open write")
+        .expect("the act completes");
+    open.commit().await.unwrap();
+
+    assert!(address_exists(&pool, URL).await, "others cite URL");
+    assert!(!address_exists(&pool, ALONE).await, "only R cited it");
+    assert_eq!(dangling_citations(&pool).await, 0);
+}
+
+/// (22, first citer ends the wait) Only R cites URL, and two writes citing it are open. When the
+/// first commits, URL is no longer the act's to delete, and the act stops waiting although the
+/// second is still open. Its record called URL deleted, so it raises the retryable race.
+///
+/// FAILS IF step (9e) works out which addresses nobody else cites once, before it starts waiting:
+/// each later citer then extends the wait.
+#[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
+async fn the_first_citer_to_commit_ends_the_acts_wait(pool: sqlx::PgPool) {
+    let (owner, emitter) = system_actor(&pool).await;
+    let r = resource_citing(&pool, owner, emitter, "wait-r", &[URL]).await;
+    let one = resource_citing(&pool, owner, emitter, "wait-one", &[]).await;
+    let two = resource_citing(&pool, owner, emitter, "wait-two", &[]).await;
+    let first = open_citation(&pool, emitter, one, &[URL]).await;
+    let second = open_citation(&pool, emitter, two, &[URL]).await;
+
+    let act = act_until_it_waits(&pool, emitter, r).await;
+    first.commit().await.unwrap();
+    let raced = tokio::time::timeout(ACT_FINISHES, act)
+        .await
+        .expect("the act does not wait for the second citer")
+        .unwrap()
+        .expect_err("the plan read URL as R's alone");
+    assert!(raced.contains("gained a citer during the act"), "{raced}");
+
+    let mut conn = pool.acquire().await.unwrap();
+    tokio::time::timeout(ACT_FINISHES, act_on(&mut conn, emitter, r))
+        .await
+        .expect("nor does the retry")
+        .expect("the retry completes");
+    second.commit().await.unwrap();
+    assert!(address_exists(&pool, URL).await);
+    assert_eq!(dangling_citations(&pool).await, 0);
+}
+
+/// (22, crossing acts) Two transactions each erase two resources, as a person erasure erases an
+/// estate, and meet on two shared addresses in opposite orders. Postgres ends one, which the
+/// service retries, and the other finishes. Run again, the ended one removes both addresses.
+///
+/// FAILS IF an act waits for another act's address by trying again in a loop: Postgres cannot see
+/// that deadlock, and neither ends.
+#[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
+async fn two_estates_crossing_on_shared_addresses_both_get_erased(pool: sqlx::PgPool) {
+    let (owner, emitter) = system_actor(&pool).await;
+    const X: &str = "https://leak.example/x";
+    const Y: &str = "https://leak.example/y";
+    let one = [
+        resource_citing(&pool, owner, emitter, "cross-one-x", &[X]).await,
+        resource_citing(&pool, owner, emitter, "cross-one-y", &[Y]).await,
+    ];
+    let other = [
+        resource_citing(&pool, owner, emitter, "cross-other-y", &[Y]).await,
+        resource_citing(&pool, owner, emitter, "cross-other-x", &[X]).await,
+    ];
+
+    let mut a = pool.begin().await.unwrap();
+    let mut b = pool.begin().await.unwrap();
+    act_on(&mut a, emitter, one[0]).await.expect("one: X");
+    act_on(&mut b, emitter, other[0]).await.expect("other: Y");
+    let finish = |mut tx: sqlx::Transaction<'static, sqlx::Postgres>, last: ResourceId| async move {
+        let done = act_on(&mut tx, emitter, last).await;
+        match &done {
+            Ok(()) => tx.commit().await.unwrap(),
+            Err(_) => tx.rollback().await.unwrap(),
+        }
+        done
+    };
+    let (a_done, b_done) = tokio::time::timeout(ACT_FINISHES, async {
+        tokio::join!(finish(a, one[1]), finish(b, other[1]))
+    })
+    .await
+    .expect("both transactions end");
+
+    // The one that was not ended can itself find that the other's citation went: both retry.
+    for (done, estate) in [(a_done, one), (b_done, other)] {
+        let Err(raced) = done else { continue };
+        assert!(
+            raced.contains("deadlock detected") || raced.contains("lost its citers"),
+            "a retryable race: {raced}"
+        );
+        let mut again = pool.begin().await.unwrap();
+        for resource in estate {
+            act_on(&mut again, emitter, resource).await.expect("retry");
+        }
+        again.commit().await.unwrap();
+    }
+    assert!(!address_exists(&pool, X).await, "nothing cites X any more");
+    assert!(!address_exists(&pool, Y).await, "nothing cites Y any more");
+    assert_eq!(dangling_citations(&pool).await, 0);
+}
+
+/// (22, a citer between the read and the lock) Only R cites URL. The act has read that nothing else
+/// does, and has not yet locked URL, when another write cites it and commits. URL stays.
+///
+/// The gap is too short to hit by timing, so the test puts a stop in it: the body it runs is the
+/// live definition with one line added, which waits for a lock this test holds.
+///
+/// FAILS IF step (9e) deletes what it read before the lock without asking again under it: the other
+/// citation is then left pointing at nothing.
+#[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
+async fn a_citation_made_between_the_read_and_the_lock_keeps_its_address(pool: sqlx::PgPool) {
+    const STOP: i64 = 22_09_05;
+    const BEFORE_THE_LOCK: &str =
+        "        BEGIN\n            PERFORM 1 FROM kb_remote_sources r\n             \
+                                   WHERE r.id = ANY(v_uncited)";
+    let (owner, emitter) = system_actor(&pool).await;
+    let r = resource_citing(&pool, owner, emitter, "gap-r", &[URL]).await;
+    let other = resource_citing(&pool, owner, emitter, "gap-other", &[]).await;
+
+    let live: String = sqlx::query_scalar(
+        "SELECT pg_get_functiondef('_resource_erasure_apply_redaction(uuid,uuid,uuid[])'::regprocedure)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        live.matches(BEFORE_THE_LOCK).count(),
+        1,
+        "one place to stop"
+    );
+    let stopped = live.replace(
+        BEFORE_THE_LOCK,
+        &format!("        PERFORM pg_advisory_xact_lock({STOP});\n{BEFORE_THE_LOCK}"),
+    );
+    sqlx::raw_sql(&stopped).execute(&pool).await.unwrap();
+
+    let mut stop = pool.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(STOP)
+        .execute(&mut *stop)
+        .await
+        .unwrap();
+    let act_pool = pool.clone();
+    let act = tokio::spawn(async move {
+        let mut conn = act_pool.acquire().await.unwrap();
+        act_on(&mut conn, emitter, r).await
+    });
+    tokio::time::timeout(ACT_FINISHES, async {
+        loop {
+            let waiting: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_locks l JOIN pg_database d ON d.oid = l.database \
+                                 WHERE d.datname = current_database() \
+                                   AND l.locktype = 'advisory' AND l.objid = $1::bigint::oid \
+                                   AND NOT l.granted)",
+            )
+            .bind(STOP)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            if waiting {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the act reaches the stop");
+    open_citation(&pool, emitter, other, &[URL])
+        .await
+        .commit()
+        .await
+        .unwrap();
+    stop.commit().await.unwrap();
+
+    let raced = tokio::time::timeout(ACT_FINISHES, act)
+        .await
+        .expect("the act ends")
+        .unwrap()
+        .expect_err("the plan read URL as R's alone");
+    assert!(raced.contains("gained a citer during the act"), "{raced}");
+    assert!(address_exists(&pool, URL).await);
+    assert_eq!(dangling_citations(&pool).await, 0);
+}
+
+/// (22, a limit on the wait) Only R cites URL, and a write citing it stays open. The act gives up
+/// with `lock_not_available`, which the service retries, and leaves nothing changed. Once the write
+/// ends, the act completes.
+///
+/// FAILS IF step (9e) tries for its lock without a limit: the session then stays for as long as the
+/// write does, holding what the act has locked.
+#[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
+async fn the_act_gives_up_on_a_write_that_stays_open(pool: sqlx::PgPool) {
+    let (owner, emitter) = system_actor(&pool).await;
+    let r = resource_citing(&pool, owner, emitter, "limit-r", &[URL]).await;
+    let writer = resource_citing(&pool, owner, emitter, "limit-writer", &[]).await;
+    let open = open_citation(&pool, emitter, writer, &[URL]).await;
+
+    let refused = tokio::time::timeout(
+        ACT_FINISHES,
+        sqlx::query("SELECT resource_erasure_execute($1, $2, $2, $3)")
+            .bind(r.uuid())
+            .bind(emitter)
+            .bind(Uuid::now_v7())
+            .execute(&pool),
+    )
+    .await
+    .expect("the act ends while the write is still open")
+    .expect_err("and does not complete");
+    let code = refused.as_database_error().and_then(|e| e.code());
+    assert_eq!(code.as_deref(), Some("55P03"), "{refused}");
+    let erased: bool =
+        sqlx::query_scalar("SELECT erased_at IS NOT NULL FROM kb_resources WHERE id = $1")
+            .bind(r.uuid())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(!erased, "nothing was applied");
+
+    open.rollback().await.unwrap();
+    let mut conn = pool.acquire().await.unwrap();
+    act_on(&mut conn, emitter, r).await.expect("the retry");
+    assert!(!address_exists(&pool, URL).await, "only R cited it");
+}
+
+/// (22, one order of locks) Two acts share an address. The second to ask for it waits before it has
+/// locked anything the first one needs, so the first completes, and the second raises only the
+/// retryable race its plan lost.
+///
+/// An open write holds the first act between its two replacement addresses, so the two acts always
+/// meet in the same way.
+///
+/// FAILS IF step (9e) writes its replacement addresses before it locks the originals.
+#[sqlx::test(migrator = "temper_substrate::MIGRATOR")]
+async fn an_act_locks_its_originals_before_it_writes_replacements(pool: sqlx::PgPool) {
+    let (owner, emitter) = system_actor(&pool).await;
+    const OTHER: &str = "https://leak.example/other";
+    let first = resource_citing(&pool, owner, emitter, "order-first", &[URL, OTHER]).await;
+    let block: Uuid = sqlx::query_scalar(
+        "SELECT p.block_id FROM kb_block_provenance p \
+           JOIN kb_content_blocks b ON b.id = p.block_id \
+          WHERE b.resource_id = $1 AND p.source_kind = 'remote' LIMIT 1",
+    )
+    .bind(first.uuid())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let replacement = format!("erased:{block}:1");
+    let second = resource_citing(&pool, owner, emitter, "order-second", &[&replacement, URL]).await;
+
+    let mut hold = pool.begin().await.unwrap();
+    sqlx::query("SELECT _upsert_remote_source($1)")
+        .bind(format!("erased:{block}:2"))
+        .execute(&mut *hold)
+        .await
+        .unwrap();
+    let first_act = act_until_it_waits(&pool, emitter, first).await;
+    let second_act = act_until_it_waits(&pool, emitter, second).await;
+    hold.rollback().await.unwrap();
+
+    let (first_done, second_done) =
+        tokio::time::timeout(ACT_FINISHES, async { tokio::join!(first_act, second_act) })
+            .await
+            .expect("both acts end");
+    first_done.unwrap().expect("the first act completes");
+    let raced = second_done.unwrap().expect_err("its plan is out of date");
+    assert!(raced.contains("citer"), "the race, not the limit: {raced}");
+
+    let mut conn = pool.acquire().await.unwrap();
+    act_on(&mut conn, emitter, second).await.expect("the retry");
+    assert!(!address_exists(&pool, URL).await);
+    assert!(!address_exists(&pool, OTHER).await);
+    assert_eq!(dangling_citations(&pool).await, 0);
+}
+
+/// Start the act on `resource` and return once its session is waiting, for a lock or in the act's
+/// own retry sleep.
+async fn act_until_it_waits(
+    pool: &PgPool,
+    emitter: EntityId,
+    resource: ResourceId,
+) -> tokio::task::JoinHandle<Result<(), String>> {
+    let mut conn = pool.acquire().await.unwrap();
+    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *conn)
+        .await
+        .unwrap();
+    let act = tokio::spawn(async move { act_on(&mut conn, emitter, resource).await });
+    tokio::time::timeout(ACT_FINISHES, async {
+        loop {
+            let waiting: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pid = $1 \
+                                   AND wait_event_type IN ('Lock', 'Timeout'))",
+            )
+            .bind(pid)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+            if waiting {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the act reaches its wait");
+    act
 }

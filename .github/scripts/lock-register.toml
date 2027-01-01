@@ -71,6 +71,15 @@ serializes  = "a citation against a resource erasure, which locks an address FOR
 rank        = 200
 alternative = "a lookup with no lock: it can return a row an erasure is about to delete, and the citation would point at nothing. The update it replaces kept the erasure out but made every citer of an address wait for the one before it. Taken after the resource's row; a block's addresses are taken in one order, because a missing one is inserted, and inserts of one address do wait for each other"
 
+[[site]]
+site        = "sql function _resource_erasure_apply_redaction/3 :: FOR NO KEY UPDATE on kb_remote_sources"
+count       = 1
+key         = "the kb_remote_sources row of every web address the erased resource cited, in id order"
+mode        = "FOR NO KEY UPDATE, waits; the act pins lock_timeout = 0; held to the end of the act's transaction"
+serializes  = "two erasures that share an address, so the second sees that the first's citation is gone and deletes the address; citers hold FOR KEY SHARE and are not blocked"
+rank        = 200
+alternative = "one advisory lock for every erasure: it would make erasures that share nothing wait for each other, a person erasure's for its whole length. No lock: each act still sees the other's citation and both leave the address, which then nothing cites. Taken before the act writes its replacement addresses, and before the same function's FOR UPDATE on the addresses nothing else cites, which it tries for at most 4 s. A person erasure takes it once per resource, so two that cross on shared addresses can deadlock; the service retries"
+
 [baseline]
 "crates/temper-services/src/auth/mod.rs :: is_system_admin_locked_raw :: FOR KEY SHARE on kb_principal_governance" = 1
 "crates/temper-services/src/authz/team_membership.rs :: lock_team :: FOR NO KEY UPDATE on kb_teams" = 1
