@@ -58,6 +58,10 @@ of a server that offers no SSE stream there; the undici instrumentation would ma
 error. With `mcpEndpoint` set, that one response's span keeps its timing and status code but is not
 exported as an error.
 
+In an [eve](https://eve.dev) agent, call `guardEveLogs()` at the top of
+`agent/instrumentation/otel.ts` to keep free text out of eve's `[eve:…]` log records. It
+patches the process's console; see [Logging](../concepts/telemetry.md#logging) for what a record then holds.
+
 ## Versions
 
 The package version is the npm version, released with every Temper release. It has no generated
