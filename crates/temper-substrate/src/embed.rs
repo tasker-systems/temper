@@ -161,6 +161,10 @@ pub const STALE_CHUNK_PREDICATE: &str = "ch.is_current \
 /// - **Erasure** (spec 2026-09-28 D13). The `EXISTS … FOR KEY SHARE` re-reads the resource row
 ///   under a lock that conflicts only with the resource-erasure act's `FOR UPDATE`: a write-back
 ///   that races the act waits for it, then writes nothing.
+/// - **Text** (migration `20261231000200`). The chunk must still hold text. A person erasure empties
+///   a charter's chunks and keeps them current and its row live, so neither clause above refuses
+///   them. This one is read from the statement's snapshot, so it is settled only when the statement
+///   starts with the resource row already locked: [`write_back_vector`].
 ///
 /// A const so the erasure and block history scrub witnesses run this exact statement.
 pub const CHUNK_EMBEDDING_WRITE_BACK: &str =
@@ -171,7 +175,40 @@ pub const CHUNK_EMBEDDING_WRITE_BACK: &str =
                   FOR KEY SHARE) \
      AND EXISTS (SELECT 1 FROM kb_resources r \
                   WHERE r.id = kb_chunks.resource_id AND r.erased_at IS NULL \
-                  FOR KEY SHARE)";
+                  FOR KEY SHARE) \
+     AND EXISTS (SELECT 1 FROM kb_chunk_content cc \
+                  WHERE cc.chunk_id = kb_chunks.id AND cc.content <> '')";
+
+/// Run [`CHUNK_EMBEDDING_WRITE_BACK`] for one chunk of `resource_id`, behind that resource's row lock.
+/// Returns whether the vector landed.
+///
+/// The lock is a statement of its own, so the write-back's snapshot is taken after any act it waited
+/// for and sees the text that act emptied. One transaction per chunk: several chunk rows held at once
+/// could deadlock with an update of the same body.
+pub async fn write_back_vector(
+    pool: &PgPool,
+    resource_id: Uuid,
+    chunk_id: Uuid,
+    vector: &str,
+    model: &str,
+) -> Result<bool> {
+    let mut tx = pool.begin().await?;
+    sqlx::query_scalar!(
+        "SELECT id FROM kb_resources WHERE id = $1 FOR KEY SHARE",
+        resource_id
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    let written = sqlx::query(CHUNK_EMBEDDING_WRITE_BACK)
+        .bind(vector)
+        .bind(model)
+        .bind(chunk_id)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+    tx.commit().await?;
+    Ok(written > 0)
+}
 
 /// The drain's stamp for blank chunks: provenance with no vector, for chunks whose content has
 /// nothing to embed (see [`embed_resource_chunks`]). It carries the same write-time guards as
@@ -342,14 +379,8 @@ pub async fn embed_resource_chunks(
             // would leave the chunk permanently stale and re-embedded on every tick forever.
             // Counted only when the row was written: a write-back its guards refused embedded
             // nothing.
-            let written = sqlx::query(CHUNK_EMBEDDING_WRITE_BACK)
-                .bind(vec_lit)
-                .bind(model)
-                .bind(chunk_id)
-                .execute(pool)
-                .await?
-                .rows_affected();
-            embedded += written;
+            let written = write_back_vector(pool, resource_id, *chunk_id, &vec_lit, model).await?;
+            embedded += u64::from(written);
         }
     }
 

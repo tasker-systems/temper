@@ -62,6 +62,42 @@ serializes  = "a keyed append against a person erasure of its caller, whose tomb
 rank        = 100
 alternative = "leaving it to the key row's foreign key, which takes the same lock at the end of the append: by then the append's events hold the caller's kb_entities row, which the erasure renames after it has the profile, so the two deadlock. Taken after the resource's row and before any event, the order an erasure takes them in"
 
+[[site]]
+site        = "sql function principal_erasure_execute/4 :: pg_advisory_xact_lock on _resource_act_queue_key"
+count       = 2
+key         = "the act queue of each charter homed in the person's estate, then of each resource the act erases"
+mode        = "exclusive, lock_timeout pinned to 0; held to the end of the act's transaction"
+serializes  = "the act against floored writers of the resource, which share the key: one that arrives after the act waits for it. The charters' are taken first in the act, in id order, each followed by its row; the other resources' follow in the same way"
+rank        = 50
+alternative = "the row lock alone: writers that share the row's KEY SHARE can overlap and keep the act waiting (20261015100010)"
+
+[[site]]
+site        = "sql function principal_erasure_execute/4 :: FOR UPDATE on kb_resources"
+count       = 2
+key         = "the kb_resources row of each charter homed in the person's estate, then of each resource the act erases"
+mode        = "FOR UPDATE, lock_timeout pinned to 0; held to the end of the act's transaction"
+serializes  = "the act's reading and emptying of a charter, or its decision on another resource, against every writer of it, a move included"
+rank        = 60
+alternative = "emptying a charter without its row: a write past its events holds the person's profile and entity, which the act updates, while it waits for a row the act has, so the two deadlock; and the act's hashes can be of text another write has since replaced"
+
+[[site]]
+site        = "crates/temper-substrate/src/embed.rs :: write_back_vector :: FOR KEY SHARE on kb_resources"
+count       = 1
+key         = "the kb_resources row of the chunk a computed vector is stored on"
+mode        = "FOR KEY SHARE, no NOWAIT or lock_timeout; held for the one chunk's transaction"
+serializes  = "storing a vector against an erasure of the resource, or of the person whose context holds the charter it belongs to: the store that waited then reads whether the chunk still holds text"
+rank        = 60
+alternative = "the lock inside CHUNK_EMBEDDING_WRITE_BACK alone: that statement's snapshot is older than the act it waited for, so it reads the text as it was"
+
+[[site]]
+site        = "crates/temper-services/src/backend/write_floor.rs :: hold_caller_to_commit :: FOR KEY SHARE on kb_profiles"
+count       = 1
+key         = "the kb_profiles row of the caller of a map's reconcile"
+mode        = "FOR KEY SHARE, no NOWAIT or lock_timeout; taken last in the run's SERIALIZABLE transaction and held to its end"
+serializes  = "a reconcile against a person erasure of its caller: an erasure that committed since the run's snapshot fails the run with 40001, and one still running makes the run wait, or waits for it"
+rank        = 100
+alternative = "the erased-caller read at the head of the run alone: it reads the run's snapshot, which an erasure can follow, and the two need not write one row in common when the charter held no text. Taken after the charter's row, the order an erasure takes them in; taken at the head, the two can deadlock"
+
 [baseline]
 "crates/temper-services/src/auth/mod.rs :: is_system_admin_locked_raw :: FOR KEY SHARE on kb_principal_governance" = 1
 "crates/temper-services/src/authz/team_membership.rs :: lock_team :: FOR NO KEY UPDATE on kb_teams" = 1
@@ -144,8 +180,6 @@ alternative = "leaving it to the key row's foreign key, which takes the same loc
 "sql function kb_team_cogmaps_one_person/0 :: FOR NO KEY UPDATE on kb_cogmaps" = 1
 "sql function principal_erasure_execute/4 :: FOR NO KEY UPDATE on kb_contexts" = 1
 "sql function principal_erasure_execute/4 :: FOR UPDATE on kb_edges" = 1
-"sql function principal_erasure_execute/4 :: FOR UPDATE on kb_resources" = 1
-"sql function principal_erasure_execute/4 :: pg_advisory_xact_lock on _resource_act_queue_key" = 1
 "sql function relationship_assert/5 :: FOR UPDATE on kb_edges" = 1
 "sql function relationship_assert/5 :: pg_advisory_xact_lock on hashtextextended concat_ws '\\x1f' 'kb_edges_assertion'" = 1
 "sql function resource_delete/5 :: FOR NO KEY UPDATE on kb_resources" = 1

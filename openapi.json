@@ -22399,7 +22399,7 @@
                   "null"
                 ],
                 "format": "int32",
-                "description": "Live resources and blobs still homed in the estate after the act committed, and\ncontexts of the estate not yet erased: created there while the act ran (ruled Q3,\n2026-10-10). Non-zero means run the act again, which erases them. Absent when the count\ncould not be read: unknown, never zero.",
+                "description": "Live resources and blobs still homed in the estate after the act committed, and\ncontexts of the estate not yet erased: created or moved there while the act ran\n(ruled Q3, 2026-10-10), or a map's charter that still holds text. Non-zero means run\nthe act again, which erases them. Absent when the count could not be read: unknown,\nnever zero.",
                 "minimum": 0
               },
               "event_id": {

@@ -15,7 +15,7 @@ use crate::authz::{
 use crate::backend::body_append::AppendKey;
 use crate::backend::precondition;
 use crate::backend::region_clocks;
-use crate::backend::write_floor;
+use crate::backend::write_floor::{self, TargetLock};
 use chrono::Utc;
 use sqlx::PgPool;
 use temper_macros::act_span;
@@ -216,6 +216,7 @@ struct SourceHomedEdge<'a> {
     tgt: uuid::Uuid,
     /// Which table `tgt` addresses — resource (incumbent) or blob (01a06ee1).
     tgt_table: RelationshipTarget,
+    tgt_lock: TargetLock,
     edge_kind: graph::EdgeKind,
     polarity: graph::Polarity,
     label: &'a str,
@@ -1656,6 +1657,7 @@ impl DbBackend {
         // could never retract their own creation; the `_ => Forbidden` catch-all made every
         // cogmap-sourced edge creatable but unmutable forever (the "no surface asserts one"
         // comment had gone false the day relate shipped the cogmap-peer arm).
+        let mut target_lock = TargetLock::Take;
         match home.source_table.as_str() {
             "kb_resources" if home.target_table == "kb_blobs" => {
                 let live_and_readable: Option<bool> = sqlx::query_scalar!(
@@ -1681,6 +1683,15 @@ impl DbBackend {
             // the floor's 410 is reachable here only by a write that raced the erasure act past
             // clause 0 and waited on its lock.
             "kb_resources" => {
+                if home.target_table == "kb_resources" {
+                    target_lock = write_floor::lock_target_if_an_act_takes_it_first(
+                        &mut *conn,
+                        self.profile_id,
+                        ResourceId::from(home.source_id),
+                        ResourceId::from(home.target_id),
+                    )
+                    .await?;
+                }
                 write_floor::modify_floor_in_tx(
                     &mut *conn,
                     self.profile_id,
@@ -1738,14 +1749,17 @@ impl DbBackend {
         // Clause 3, under the target's lock. Its refusal names the target, so it is rendered as
         // the edge's own `NotFound` — reachable only when the target left the caller's view
         // between clause 0 and this check.
-        self.check_endpoint_readable_in_tx(&mut *conn, &home.target_table, home.target_id)
-            .await
-            .map_err(|refusal| match refusal {
-                TemperError::NotFound(_) => {
-                    TemperError::NotFound(format!("edge {edge_id} not found"))
-                }
-                other => other,
-            })
+        self.check_endpoint_readable_in_tx(
+            &mut *conn,
+            &home.target_table,
+            home.target_id,
+            target_lock,
+        )
+        .await
+        .map_err(|refusal| match refusal {
+            TemperError::NotFound(_) => TemperError::NotFound(format!("edge {edge_id} not found")),
+            other => other,
+        })
     }
 
     /// Container-write gate for an **anchor of either kind** — the arm-dispatching wrapper over
@@ -1816,8 +1830,9 @@ impl DbBackend {
     /// write's commit), so the erasure act cannot commit between this check and the edge. An edge
     /// assert that races the act either lands before it (and the act folds the edge) or waits on
     /// the act's lock and then reads the husk as unreadable here. A caller who cannot read the
-    /// target is refused by an unlocked check first and never takes the lock. Other endpoint kinds
-    /// are read unlocked.
+    /// target is refused by an unlocked check first and never takes the lock. Under
+    /// [`TargetLock::Held`] the transaction already has the lock, and only the deciding check is left.
+    /// Other endpoint kinds are read unlocked.
     ///
     /// On a caller-supplied connection only: every caller is an edge write gating inside its own
     /// transaction (see [`Self::check_cogmap_authorable_in_tx`] for why), so no pool form exists.
@@ -1826,8 +1841,9 @@ impl DbBackend {
         conn: &mut sqlx::PgConnection,
         endpoint_table: &str,
         endpoint_id: uuid::Uuid,
+        lock: TargetLock,
     ) -> Result<(), TemperError> {
-        if endpoint_table == "kb_resources" {
+        if endpoint_table == "kb_resources" && lock == TargetLock::Take {
             // Read check unlocked first: a caller who cannot read the target never takes its
             // row lock (`write_floor`'s "a refused caller takes no lock"). The check under the
             // lock decides.
@@ -1980,7 +1996,7 @@ impl DbBackend {
                 "kb_blobs"
             }
         };
-        self.check_endpoint_readable_in_tx(&mut *conn, tgt_table, edge.tgt)
+        self.check_endpoint_readable_in_tx(&mut *conn, tgt_table, edge.tgt, edge.tgt_lock)
             .await?;
 
         let label = (!edge.label.is_empty()).then_some(edge.label);
@@ -2069,12 +2085,16 @@ impl DbBackend {
     /// and these are rows `src` already links to, whose edges this update folds. Read standing on a
     /// goal can lapse after its edge was set, so this is the one lock in the update a caller may
     /// take on a row it cannot read — bounded to rows its own resource links to.
+    ///
+    /// `held` names goal rows this transaction already locked, which are not locked again. Returns
+    /// every goal row it now holds.
     async fn lock_goal_rows(
         &self,
         conn: &mut sqlx::PgConnection,
         src: uuid::Uuid,
         patch: &GoalPatch,
-    ) -> Result<(), TemperError> {
+        mut held: Vec<ResourceId>,
+    ) -> Result<Vec<ResourceId>, TemperError> {
         sqlx::query!(
             "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
             format!("goal_patch:{src}"),
@@ -2082,7 +2102,37 @@ impl DbBackend {
         .fetch_one(&mut *conn)
         .await
         .map_err(api_err)?;
-        let mut rows: Vec<uuid::Uuid> = sqlx::query_scalar!(
+        let mut rows = Self::current_goal_rows(&mut *conn, src).await?;
+        rows.retain(|row| !held.contains(row));
+        if let GoalPatch::Set(goal) = patch {
+            // Readable → lock it now; unreadable (`NotFound`) → leave it to the edge's clauses;
+            // anything else is a fault, never an answer.
+            if !held.contains(goal) {
+                match self
+                    .endpoint_readable_on(&mut *conn, "kb_resources", goal.uuid())
+                    .await
+                {
+                    Ok(()) => rows.push(*goal),
+                    Err(TemperError::NotFound(_)) => {}
+                    Err(fault) => return Err(fault),
+                }
+            }
+        }
+        rows.sort_unstable();
+        rows.dedup();
+        for row in rows {
+            write_floor::lock_resource_key_share(&mut *conn, row).await?;
+            held.push(row);
+        }
+        Ok(held)
+    }
+
+    /// The targets of `src`'s current goal edges.
+    async fn current_goal_rows(
+        conn: &mut sqlx::PgConnection,
+        src: uuid::Uuid,
+    ) -> Result<Vec<ResourceId>, TemperError> {
+        let rows: Vec<uuid::Uuid> = sqlx::query_scalar!(
             "SELECT e.target_id FROM kb_edges e \
              JOIN kb_properties p \
                ON p.owner_table = 'kb_resources' AND p.owner_id = e.target_id \
@@ -2098,24 +2148,50 @@ impl DbBackend {
         .fetch_all(&mut *conn)
         .await
         .map_err(api_err)?;
-        if let GoalPatch::Set(goal) = patch {
-            // Readable → lock it now; unreadable (`NotFound`) → leave it to the edge's clauses;
-            // anything else is a fault, never an answer.
-            match self
-                .endpoint_readable_on(&mut *conn, "kb_resources", goal.uuid())
-                .await
-            {
-                Ok(()) => rows.push(goal.uuid()),
-                Err(TemperError::NotFound(_)) => {}
-                Err(fault) => return Err(fault),
+        Ok(rows.into_iter().map(ResourceId::from).collect())
+    }
+
+    /// [`Self::begin_floored`] for an update that may carry a goal patch: the patch's goal rows that a
+    /// person erasure takes before `src` are locked ahead of the floor
+    /// ([`write_floor::lock_target_if_an_act_takes_it_first`]), and returned. [`Self::lock_goal_rows`]
+    /// still reads them all after it, and that read decides. A current goal the caller cannot read, or
+    /// one set between the two reads, is locked only there, after `src`.
+    async fn begin_floored_update(
+        &self,
+        src: ResourceId,
+        patch: Option<&GoalPatch>,
+    ) -> Result<(sqlx::Transaction<'_, sqlx::Postgres>, Vec<ResourceId>), TemperError> {
+        let mut tx = self.pool.begin().await.map_err(tx_err)?;
+        let floored = async {
+            let mut held = Vec::new();
+            if let Some(patch) = patch {
+                let mut goals = Self::current_goal_rows(&mut tx, src.uuid()).await?;
+                if let GoalPatch::Set(goal) = patch {
+                    goals.push(*goal);
+                }
+                goals.sort_unstable();
+                goals.dedup();
+                for goal in goals {
+                    let lock = write_floor::lock_target_if_an_act_takes_it_first(
+                        &mut tx,
+                        self.profile_id,
+                        src,
+                        goal,
+                    )
+                    .await?;
+                    if lock == TargetLock::Held {
+                        held.push(goal);
+                    }
+                }
             }
+            write_floor::modify_floor_in_tx(&mut tx, self.profile_id, src).await?;
+            Ok(held)
         }
-        rows.sort_unstable();
-        rows.dedup();
-        for row in rows {
-            write_floor::lock_resource_key_share(&mut *conn, ResourceId::from(row)).await?;
+        .await;
+        match floored {
+            Ok(held) => Ok((tx, held)),
+            Err(refusal) => Err(write_floor::rollback_with(tx, refusal).await),
         }
-        Ok(())
     }
 
     /// Fold the source resource's outgoing `advances`→goal edges (at most one under the
@@ -3037,7 +3113,12 @@ impl DbBackend {
         let mut tx = self.pool.begin().await.map_err(tx_err)?;
         if let Some(goal) = cmd.goal {
             if let Err(refusal) = self
-                .check_endpoint_readable_in_tx(&mut tx, "kb_resources", goal.into())
+                .check_endpoint_readable_in_tx(
+                    &mut tx,
+                    "kb_resources",
+                    goal.into(),
+                    TargetLock::Take,
+                )
                 .await
             {
                 return Err(write_floor::rollback_with(tx, refusal).await);
@@ -3083,6 +3164,7 @@ impl DbBackend {
                             src: new_id.uuid(),
                             tgt: goal.into(),
                             tgt_table: RelationshipTarget::Resource,
+                            tgt_lock: TargetLock::Take,
                             edge_kind: graph::EdgeKind::LeadsTo,
                             polarity: graph::Polarity::Forward,
                             label: GOAL_EDGE_LABEL,
@@ -3481,7 +3563,9 @@ impl DbBackend {
         // lock and R's row would make other writers and an erasure act wait that long (found by
         // both second-round reviews).
         let prepared = writes::prepare_update_body(&mut params, defer).map_err(api_err)?;
-        let mut tx = self.begin_floored(ResourceId::from(new_id)).await?;
+        let (mut tx, mut goals_held) = self
+            .begin_floored_update(ResourceId::from(new_id), cmd.goal.as_ref())
+            .await?;
         // GOAL ROWS FIRST: a goal patch locks the goal rows it touches before the update and the
         // goal-edge folds lock edge, block and remote-source rows — the NEW goal's (a set), whose
         // `FOR KEY SHARE` the edge's target clause (`check_endpoint_readable_in_tx`) takes, and
@@ -3496,9 +3580,13 @@ impl DbBackend {
         // own row comes next: `update_resource_in_tx` takes it `FOR NO KEY UPDATE` at its head,
         // before any child row, so two updates of this resource serialize there.
         if let Some(patch) = &cmd.goal {
-            if let Err(refusal) = self.lock_goal_rows(&mut tx, new_id, patch).await {
-                return Err(write_floor::rollback_with(tx, refusal).await);
-            }
+            goals_held = match self
+                .lock_goal_rows(&mut tx, new_id, patch, goals_held)
+                .await
+            {
+                Ok(held) => held,
+                Err(refusal) => return Err(write_floor::rollback_with(tx, refusal).await),
+            };
         }
         // A keyed append that already landed is answered before anything is judged: its own write
         // moved the body, so a guard it was first sent with no longer holds.
@@ -3614,6 +3702,11 @@ impl DbBackend {
                                 src: new_id,
                                 tgt: goal.into(),
                                 tgt_table: RelationshipTarget::Resource,
+                                tgt_lock: if goals_held.contains(&goal) {
+                                    TargetLock::Held
+                                } else {
+                                    TargetLock::Take
+                                },
                                 edge_kind: graph::EdgeKind::LeadsTo,
                                 polarity: graph::Polarity::Forward,
                                 label: GOAL_EDGE_LABEL,
@@ -3986,7 +4079,32 @@ impl DbBackend {
         // the edge carries the caller's emitter, and the emitter is resolved only after the floor
         // admits: a principal the floor refuses (a read-only machine client has no emitter to
         // resolve) must get the floor's 403/410, not a 500.
-        let mut tx = self.begin_floored(ResourceId::from(src_next)).await?;
+        //
+        // Ahead of it, the target's lock when a person erasure takes that one first.
+        let mut tx = self.pool.begin().await.map_err(tx_err)?;
+        let source = ResourceId::from(src_next);
+        let ordered = match cmd.target_table {
+            RelationshipTarget::Resource => {
+                write_floor::lock_target_if_an_act_takes_it_first(
+                    &mut tx,
+                    self.profile_id,
+                    source,
+                    ResourceId::from(tgt_next),
+                )
+                .await
+            }
+            RelationshipTarget::Blob => Ok(TargetLock::Take),
+        };
+        let floored = match ordered {
+            Ok(lock) => write_floor::modify_floor_in_tx(&mut tx, self.profile_id, source)
+                .await
+                .map(|()| lock),
+            Err(refusal) => Err(refusal),
+        };
+        let tgt_lock = match floored {
+            Ok(lock) => lock,
+            Err(refusal) => return Err(write_floor::rollback_with(tx, refusal).await),
+        };
         let emitter = self.resolve_actor_in_tx(&mut tx, cmd.origin).await?;
         // Home-detect + kernel-vs-context branch is shared with the create/update goal-edge
         // projection via `assert_edge_from_source_home_in_tx`, which owns clauses 2 and 3 (F-1):
@@ -3999,6 +4117,7 @@ impl DbBackend {
                     src: src_next,
                     tgt: tgt_next,
                     tgt_table: cmd.target_table,
+                    tgt_lock,
                     edge_kind: cmd.edge_kind,
                     polarity: cmd.polarity,
                     label: &cmd.label,
@@ -4441,6 +4560,13 @@ impl DbBackend {
             .await
             .map_err(api_err)?;
 
+        // The run fires under the system actor and takes no modify floor, so an erased caller is
+        // refused here. This reads the run's own snapshot: an act that commits after it is met by
+        // `hold_caller_to_commit`, below.
+        if let Err(refusal) = write_floor::refuse_erased_caller(&mut tx, self.profile_id).await {
+            return Err(write_floor::rollback_with(tx, refusal).await);
+        }
+
         // OPEN the envelope (top-level: `parent: None`, so the delegation gate is not exercised).
         let inv = writes::open_invocation_in_tx(
             &mut tx,
@@ -4474,6 +4600,11 @@ impl DbBackend {
         let outcome = self
             .reconcile_apply(&mut tx, cogmap, &cmd.request, owner, emitter, run_ctx)
             .await?;
+
+        // Last, once the run holds every resource it writes: the order the act takes them in.
+        write_floor::hold_caller_to_commit(&mut tx, self.profile_id)
+            .await
+            .map_err(map_commit_err)?;
 
         // CLOSE the envelope `Completed` in the same transaction.
         let outcome_json =
