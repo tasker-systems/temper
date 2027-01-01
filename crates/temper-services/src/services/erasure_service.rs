@@ -233,7 +233,7 @@ pub async fn execute_erasure(
 
     // The act runs resource erasure once per estate resource (20261021100000), so it fails
     // retryably where that act does: a deadlock, a raced edge fold, a remote source that gained or
-    // lost a citer, a collision on the redaction rows (D8). The act is one statement and one
+    // lost a citer, open writes past the act's limit, a collision on the redaction rows (D8). The act is one statement and one
     // transaction, so a failed attempt commits nothing and each retry is a fresh statement against
     // the post-conflict state.
     let mut retries = 0;

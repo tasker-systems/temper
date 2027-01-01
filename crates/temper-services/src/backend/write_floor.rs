@@ -358,7 +358,8 @@ pub const WRITE_LOCK_TIMEOUT_MS: u64 = 5_000;
 ///
 /// **Per transaction, never per pool or per role.** The erasure act and the scrub run on the same
 /// pool and take no floor, so they stay unbounded: an act that timed out under write load would
-/// roll back every time and never complete, a denial of erasure. Their functions also pin
+/// roll back every time and never complete, a denial of erasure. The one wait the act limits itself
+/// (migration `20261231000100`) ends when a write it waits for commits. Their functions also pin
 /// `lock_timeout = 0` themselves (migration `20261015100000`), so a default set later on the pool
 /// or the role cannot reach them.
 ///
