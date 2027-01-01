@@ -2,7 +2,7 @@
 
 use uuid::Uuid;
 
-use crate::error::{ClientError, Result};
+use crate::error::{ClientError, Result, SendFailure};
 use crate::http::HttpClient;
 use crate::ops;
 use temper_core::types::artifact_ask::AskResponse;
@@ -275,17 +275,29 @@ impl<'a> DataArtifactsClient<'a> {
     }
 
     /// Commit one data artifact to a resource.
+    ///
+    /// A commit takes no idempotency key, so each one that lands saves another artifact. A client
+    /// given more than one attempt for unkeyed writes can save two.
     pub async fn commit(
         &self,
         resource_id: Uuid,
         request: &ArtifactCommitRequest,
     ) -> Result<ArtifactCommitResponse> {
-        let token = self.http.resolve_token()?;
+        Ok(self.commit_reporting(resource_id, request).await?)
+    }
+
+    /// [`Self::commit`], whose failure also says whether the artifact may have been saved.
+    pub async fn commit_reporting(
+        &self,
+        resource_id: Uuid,
+        request: &ArtifactCommitRequest,
+    ) -> std::result::Result<ArtifactCommitResponse, SendFailure> {
+        let token = self.http.resolve_token().map_err(SendFailure::unsent)?;
         let op = &ops::COMMIT_ARTIFACT;
-        let path = op.path(&[&resource_id])?;
+        let path = op.path(&[&resource_id]).map_err(SendFailure::unsent)?;
         let req = self.http.request(op, &path).json(request);
         self.http
-            .send_json(&op.method(), &path, req, token.as_deref())
+            .send_json_reporting(&op.method(), &path, req, token.as_deref(), false)
             .await
     }
 

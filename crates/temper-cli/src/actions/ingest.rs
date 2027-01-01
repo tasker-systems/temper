@@ -316,9 +316,14 @@ async fn begin_segmented_attempt(
     let response = p
         .client
         .ingest()
-        .begin_segmented(&payload)
+        .begin_segmented_reporting(&payload)
         .await
-        .map_err(crate::actions::runtime::client_err_to_temper)?;
+        .map_err(|failure| {
+            if failure.may_have_applied {
+                crate::reconcile_hint::record_write_may_have_landed();
+            }
+            crate::actions::runtime::client_err_to_temper(failure.error)
+        })?;
     Ok((response, embed_elapsed, upload_start.elapsed()))
 }
 

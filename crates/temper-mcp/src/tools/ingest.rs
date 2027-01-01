@@ -49,7 +49,7 @@ use temper_core::types::ingest::{
 };
 
 use crate::service::{api_error_cause, AcrossAuth, TemperMcpService};
-use crate::tools::resources::CreateResourceInput;
+use crate::tools::resources::{unconfirmed_create_note, with_note, CreateResourceInput};
 
 /// The segment budget a caller gets when it does not name one. Matches the CLI's default so a
 /// resumed session re-derives identical boundaries. Recorded, never enforced.
@@ -268,12 +268,19 @@ pub async fn ingest_begin(
         ));
     }
 
-    let out = svc
-        .relay_client(parts)?
-        .ingest()
-        .begin_segmented(&wire_begin(input)?)
-        .await
-        .across_auth(|e| map_err(e, "ingest_begin"))?;
+    let client = svc.relay_client(parts)?;
+    let payload = wire_begin(input)?;
+    let mut unconfirmed = None;
+    let answer = match client.ingest().begin_segmented_reporting(&payload).await {
+        Ok(begun) => Ok(begun),
+        Err(failure) => {
+            unconfirmed = unconfirmed_create_note(&failure, payload.idempotency_key);
+            Err(failure.error)
+        }
+    };
+    let out = answer
+        .across_auth(|e| map_err(e, "ingest_begin"))
+        .map_err(|e| with_note(e, unconfirmed))?;
 
     Ok(CallToolResult::success(vec![
         rmcp::model::ContentBlock::text(to_text(&out)),

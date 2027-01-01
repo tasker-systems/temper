@@ -41,7 +41,8 @@ use crate::tools;
 /// property a retry would, so the single retry adds no new replay surface while sparing a
 /// round trip. Safe/idempotent-keyed requests keep temper-client's stock budget.
 /// A body append is the exception to that reasoning, since each repeat adds its text again, so
-/// `update_resource` never sends one without a key.
+/// `update_resource` never sends one without a key. A data artifact commit is another: it takes no
+/// key, so `commit_data_artifact` gives up the retry.
 const RELAY_NON_IDEMPOTENT_ATTEMPTS: u32 = 2;
 
 /// Headers the relay client sets itself — the identity it re-issues (`authorization`, the

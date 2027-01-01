@@ -270,6 +270,10 @@ pub enum ClientError {
     /// again cannot double-apply. So `HttpClient` retries it for every method, unkeyed writes
     /// included, which it never does for a `Server` error, waiting `retry_after`: the wait the
     /// answer's `Retry-After` header named, or a short fallback when the header was missing.
+    ///
+    /// The promise covers the whole call. A write that ends busy after an earlier send of it got no
+    /// clear answer is a [`Self::Server`] with status 503 instead, whose message says that the
+    /// earlier send may have been applied.
     #[error("{message}")]
     ResourceBusy {
         message: String,
@@ -319,7 +323,7 @@ pub type Result<T> = std::result::Result<T, ClientError>;
 ///
 /// The client re-sends some failed requests itself and reports only the last answer. When an earlier
 /// send got no clear answer, that last answer does not speak for it: a refusal such as
-/// [`ClientError::ResourceBusy`] says that *its* send applied nothing, and the earlier one may have
+/// [`ClientError::RateLimited`] says that *its* send applied nothing, and the earlier one may have
 /// landed.
 #[derive(Debug, thiserror::Error)]
 #[error("{error}")]

@@ -24,10 +24,10 @@
 //!   before re-issuing.
 //!
 //! The hint fires only for those two commands, on a genuine transport error. A keyed create gets its
-//! on a server 5xx too, which a gateway can answer after the write landed. A 4xx is unambiguous and
-//! gets none. A body append goes by what the client saw of its own sends instead: the client re-sends
-//! a keyed one itself, so the last answer does not speak for the sends before it, and an error before
-//! anything was sent leaves nothing to reconcile.
+//! on a server 5xx too, which a gateway can answer after the write landed. Beyond the error, a create
+//! and a body append go by what the client saw of its own sends: it re-sends a keyed one itself, so the
+//! last answer does not speak for the sends before it. An append goes by that alone, since an error
+//! before anything was sent leaves nothing to reconcile.
 //!
 //! [issue #581]: https://github.com/tasker-systems/temper/issues/581
 //!
@@ -54,9 +54,10 @@ use uuid::Uuid;
 
 use crate::cli::{AdminAction, AdminErasureAction, Commands, ResourceAction};
 
-/// The opening of a keyed create's hint, which also fires on a server 5xx.
+/// The opening of a keyed create's hint. The error printed beside it may be a later send's refusal.
 const KEYED_PREAMBLE: &str = "\
-note: a create can fail with a network error or a server 5xx *after* the server has already committed it.
+note: a create can fail with a network error or a server 5xx *after* the server has already committed it,
+and the error above may speak only for a retry that followed one.
 This is a lost acknowledgment, not a lost write — it clusters during deploy / cold-start windows.";
 
 /// The multi-line guidance printed after a lost-ack write failure that has no idempotency key to
@@ -108,7 +109,7 @@ the create runs once."
 
 /// The guidance printed after a body append sent with `key` fails and any send of it got no clear
 /// answer: the same command, sent again, adds the text only if it is not there yet. The error printed
-/// beside it may be a later send's refusal, which can say that nothing was applied.
+/// beside it may be a later send's refusal.
 pub fn keyed_append_hint(key: Uuid) -> String {
     format!(
         "note: the append may have landed: a send of it got no clear answer, and the error speaks only for the last one.\n\
@@ -162,22 +163,28 @@ fn resumed_create_key() -> Option<Option<Uuid>> {
     RESUMED_CREATE_KEY.lock().ok().and_then(|slot| *slot)
 }
 
-/// Whether this process's body append had a send that got no clear answer. Written by
-/// [`crate::actions::resource_write::update`] and read only by `main`, as [`RESUMED_CREATE_KEY`] is.
-static APPEND_MAY_HAVE_LANDED: AtomicBool = AtomicBool::new(false);
+/// Whether this process's create or body append had a send that got no clear answer. Written where
+/// those are sent, in [`crate::actions::resource_write`] and [`crate::actions::ingest`], and read only
+/// by `main`, as [`RESUMED_CREATE_KEY`] is.
+static WRITE_MAY_HAVE_LANDED: AtomicBool = AtomicBool::new(false);
 
-/// Record that this process's body append failed after a send that got no clear answer, whatever the
-/// error it ended on says.
-pub fn record_append_may_have_landed() {
-    APPEND_MAY_HAVE_LANDED.store(true, Ordering::Relaxed);
+/// Record that this process's create or body append failed after a send that got no clear answer,
+/// whatever the error it ended on says.
+pub fn record_write_may_have_landed() {
+    WRITE_MAY_HAVE_LANDED.store(true, Ordering::Relaxed);
 }
 
 /// A write whose outcome a lost acknowledgment can hide, and so which errors call for reconciling.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LostAckProne {
-    /// `resource create`: only a transport error is ambiguous. With its key known, the safe retry
-    /// is a replay of that key; without it, a reconcile.
-    ResourceCreate { idempotency_key: Option<Uuid> },
+    /// `resource create`: with its key known, the safe retry is a replay of that key; without it, a
+    /// reconcile. `may_have_landed` is what the client saw of its own sends, known only after dispatch
+    /// ([`LostAckProne::as_dispatched`]): the error the command ends on may be a later send's refusal.
+    /// The error counts too, for the sends that follow a segmented create's first.
+    ResourceCreate {
+        idempotency_key: Option<Uuid>,
+        may_have_landed: bool,
+    },
     /// `resource update`: only a transport error is ambiguous, and there is no key to replay.
     ResourceUpdate,
     /// `resource update --body-append`: with a key, the safe retry replays it; without one, a
@@ -198,23 +205,24 @@ pub enum LostAckProne {
 impl LostAckProne {
     /// This classification as dispatch left it: a create that resumed an interrupted attempt names
     /// the key it resumed under ([`record_resumed_create_key`]) instead of the one pinned before
-    /// dispatch, and an append learns whether a send of it got no clear answer
-    /// ([`record_append_may_have_landed`]). Every other classification is returned unchanged.
+    /// dispatch, and a create or an append learns whether a send of it got no clear answer
+    /// ([`record_write_may_have_landed`]). Every other classification is returned unchanged.
     pub fn as_dispatched(self) -> Self {
-        match (self, resumed_create_key()) {
-            (LostAckProne::ResourceCreate { .. }, Some(idempotency_key)) => {
-                LostAckProne::ResourceCreate { idempotency_key }
-            }
-            (
-                LostAckProne::ResourceAppend {
-                    idempotency_key, ..
-                },
-                _,
-            ) => LostAckProne::ResourceAppend {
-                idempotency_key,
-                may_have_landed: APPEND_MAY_HAVE_LANDED.load(Ordering::Relaxed),
+        let may_have_landed = WRITE_MAY_HAVE_LANDED.load(Ordering::Relaxed);
+        match self {
+            LostAckProne::ResourceCreate {
+                idempotency_key, ..
+            } => LostAckProne::ResourceCreate {
+                idempotency_key: resumed_create_key().unwrap_or(idempotency_key),
+                may_have_landed,
             },
-            (other, _) => other,
+            LostAckProne::ResourceAppend {
+                idempotency_key, ..
+            } => LostAckProne::ResourceAppend {
+                idempotency_key,
+                may_have_landed,
+            },
+            other => other,
         }
     }
 }
@@ -240,6 +248,7 @@ pub fn lost_ack_prone(command: &Commands) -> Option<LostAckProne> {
                 },
         } => Some(LostAckProne::ResourceCreate {
             idempotency_key: idempotency_key.or(*minted_idempotency_key),
+            may_have_landed: false,
         }),
         Commands::Resource {
             action:
@@ -282,8 +291,9 @@ pub fn lost_ack_prone(command: &Commands) -> Option<LostAckProne> {
 /// ran (`BadRequest`: a ref the CLI refused locally), since a gateway's `5xx` can
 /// front an act that completed. A server `400` arrives untyped, as `Api`, so it
 /// gets the hint too. A create whose key is known is told to replay it ([`keyed_create_hint`]), on
-/// a network error or a server 5xx: both can hide a create that landed, and the replay is safe. An
-/// append is hinted on any error once a send of it got no clear answer, and on none otherwise.
+/// a network error or a server 5xx: both can hide a create that landed, and the replay is safe. A
+/// create or an append is hinted on any error once a send of it got no clear answer, and an append on
+/// none otherwise.
 pub fn reconcile_hint(prone: Option<LostAckProne>, err: &TemperError) -> Option<Cow<'static, str>> {
     let network = matches!(err, TemperError::Network(_));
     // A gateway can answer 5xx after the server committed, so the outcome is as unknown there as
@@ -294,11 +304,13 @@ pub fn reconcile_hint(prone: Option<LostAckProne>, err: &TemperError) -> Option<
     match prone? {
         LostAckProne::ResourceCreate {
             idempotency_key: Some(key),
-        } => unknown_outcome.then(|| Cow::Owned(keyed_create_hint(key))),
+            may_have_landed,
+        } => (unknown_outcome || may_have_landed).then(|| Cow::Owned(keyed_create_hint(key))),
         LostAckProne::ResourceCreate {
             idempotency_key: None,
-        }
-        | LostAckProne::ResourceUpdate => network.then_some(Cow::Borrowed(RECONCILE_HINT)),
+            may_have_landed,
+        } => (network || may_have_landed).then_some(Cow::Borrowed(RECONCILE_HINT)),
+        LostAckProne::ResourceUpdate => network.then_some(Cow::Borrowed(RECONCILE_HINT)),
         LostAckProne::ResourceAppend {
             idempotency_key,
             may_have_landed,
@@ -349,7 +361,8 @@ mod tests {
                 action: create_action()
             }),
             Some(LostAckProne::ResourceCreate {
-                idempotency_key: None
+                idempotency_key: None,
+                may_have_landed: false,
             })
         );
     }
@@ -374,7 +387,8 @@ mod tests {
         assert_eq!(
             lost_ack_prone(&keyed),
             Some(LostAckProne::ResourceCreate {
-                idempotency_key: Some(given)
+                idempotency_key: Some(given),
+                may_have_landed: false,
             })
         );
 
@@ -406,7 +420,8 @@ mod tests {
         assert_eq!(
             lost_ack_prone(&unkeyed),
             Some(LostAckProne::ResourceCreate {
-                idempotency_key: Some(minted)
+                idempotency_key: Some(minted),
+                may_have_landed: false,
             })
         );
 
@@ -421,6 +436,7 @@ mod tests {
         let hint = reconcile_hint(
             Some(LostAckProne::ResourceCreate {
                 idempotency_key: Some(key),
+                may_have_landed: false,
             }),
             &TemperError::Network("connection reset".into()),
         )
@@ -437,6 +453,7 @@ mod tests {
         let key = Uuid::now_v7();
         let keyed = Some(LostAckProne::ResourceCreate {
             idempotency_key: Some(key),
+            may_have_landed: false,
         });
         let gateway = TemperError::ServerError {
             status: 504,
@@ -453,9 +470,24 @@ mod tests {
             LostAckProne::ResourceUpdate,
             LostAckProne::ResourceCreate {
                 idempotency_key: None,
+                may_have_landed: false,
             },
         ] {
             assert_eq!(reconcile_hint(Some(prone), &gateway), None, "{prone:?}");
+        }
+    }
+
+    /// FAILS IF a create with no known key is not told to reconcile once a send of it got no clear
+    /// answer, whatever refusal it ended on, or is told to when every send was refused.
+    #[test]
+    fn a_keyless_create_after_a_lost_send_is_told_to_reconcile() {
+        let refusal = TemperError::Api("rate limited".into());
+        for (may_have_landed, hint) in [(true, Some(RECONCILE_HINT)), (false, None)] {
+            let create = LostAckProne::ResourceCreate {
+                idempotency_key: None,
+                may_have_landed,
+            };
+            assert_eq!(reconcile_hint(Some(create), &refusal).as_deref(), hint);
         }
     }
 
@@ -654,6 +686,7 @@ mod tests {
             LostAckProne::ResourceUpdate,
             LostAckProne::ResourceCreate {
                 idempotency_key: None,
+                may_have_landed: false,
             },
         ] {
             assert_eq!(
@@ -672,6 +705,7 @@ mod tests {
             LostAckProne::ResourceUpdate,
             LostAckProne::ResourceCreate {
                 idempotency_key: Some(Uuid::now_v7()),
+                may_have_landed: false,
             },
         ] {
             assert_eq!(reconcile_hint(Some(prone), &err), None, "{prone:?}");

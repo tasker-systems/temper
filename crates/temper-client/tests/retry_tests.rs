@@ -470,3 +470,68 @@ async fn a_truncated_success_may_have_applied() {
     assert!(failure.error.is_network(), "{failure:?}");
     assert_eq!(sends.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
+
+/// A client on `server` that re-sends an unkeyed write once, as the MCP relay's does.
+fn relaying_client(server: &MockServer) -> temper_client::TemperClient {
+    temper_client::TemperClient::with_token(
+        &server.uri(),
+        None,
+        Surface::CliCloud,
+        "token".to_string(),
+        std::sync::Arc::new(temper_client::auth::MemoryTokenStore::empty()),
+    )
+    .expect("a client")
+    .with_non_idempotent_attempts(2)
+}
+
+/// `ResourceBusy` promises that the whole call applied nothing. A write that ends busy after a lost
+/// send cannot say that; a read applies nothing either way.
+///
+/// FAILS IF the promise is made for a write an earlier send of which got no clear answer, or is
+/// withheld from a write every send of which was busy, or from a read.
+#[tokio::test]
+async fn busy_is_promised_only_when_no_earlier_send_was_lost() {
+    for (lost_first, write, promised) in [
+        (true, true, false),
+        (false, true, true),
+        (true, false, true),
+    ] {
+        let server = MockServer::start().await;
+        if lost_first {
+            Mock::given(wiremock::matchers::any())
+                .respond_with(ResponseTemplate::new(502))
+                .up_to_n_times(1)
+                .mount(&server)
+                .await;
+        }
+        Mock::given(wiremock::matchers::any())
+            .respond_with(resource_busy_after(0))
+            .mount(&server)
+            .await;
+        let client = relaying_client(&server);
+        let id = uuid::Uuid::now_v7();
+        let error = if write {
+            let request = temper_core::types::resource::ResourceUpdateRequest::default();
+            client.resources().update(id, &request).await.map(drop)
+        } else {
+            client.resources().get(id, None).await.map(drop)
+        }
+        .expect_err("no send succeeded");
+        let case = format!("lost first {lost_first}, write {write}: {error:?}");
+        assert_eq!(
+            matches!(error, ClientError::ResourceBusy { .. }),
+            promised,
+            "{case}"
+        );
+        if !promised {
+            assert!(
+                matches!(error, ClientError::Server { status: 503, .. }),
+                "{case}"
+            );
+            assert!(
+                error.to_string().contains("may have been applied"),
+                "{case}"
+            );
+        }
+    }
+}

@@ -52,9 +52,14 @@ pub async fn create(client: &TemperClient, input: CreateInput) -> Result<Resourc
         }
         client
             .ingest()
-            .create(&payload)
+            .create_reporting(&payload)
             .await
-            .map_err(crate::actions::runtime::client_err_to_temper)
+            .map_err(|failure| {
+                if failure.may_have_applied {
+                    crate::reconcile_hint::record_write_may_have_landed();
+                }
+                crate::actions::runtime::client_err_to_temper(failure.error)
+            })
     }
     #[cfg(not(feature = "embed"))]
     {
@@ -83,15 +88,7 @@ pub async fn update(
             .await
             .map_err(|failure| {
                 if req.body_append.is_some() && failure.may_have_applied {
-                    crate::reconcile_hint::record_append_may_have_landed();
-                    // Busy, as a code and as a sentence, promises that nothing was applied. That holds
-                    // for the last send only; `api` is the code for an unknown outcome.
-                    if matches!(
-                        failure.error,
-                        temper_client::error::ClientError::ResourceBusy { .. }
-                    ) {
-                        return TemperError::Api("the resource is busy".into());
-                    }
+                    crate::reconcile_hint::record_write_may_have_landed();
                 }
                 crate::actions::runtime::client_err_to_temper(failure.error)
             })

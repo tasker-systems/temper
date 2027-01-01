@@ -99,7 +99,7 @@ the token on it. The typed sub-clients hang off `TemperClient`: `resources()`, `
 
 ## Errors
 
-Every method returns `Result<_, ClientError>`, except `resources().update_reporting` (see *Retries*). The variants a caller most often branches on:
+Every method returns `Result<_, ClientError>`, except the `_reporting` ones (see *Retries*). The variants a caller most often branches on:
 
 | Variant | From | Carries |
 |---|---|---|
@@ -111,7 +111,7 @@ Every method returns `Result<_, ClientError>`, except `resources().update_report
 | `BadRequest`, `PlanRefused`, `UnreadablePlan` | 400 | the message, or every refusal of a composed query |
 | `PreconditionFailed` | 412 | each failed expectation, with the value there now |
 | `RateLimited` | 429 | `retry_after`, `retry_after_named`, `budget_refusal` |
-| `ResourceBusy` | 503 with code `RESOURCE_BUSY` | the message and `retry_after` |
+| `ResourceBusy` | 503 with code `RESOURCE_BUSY`, when no earlier attempt of a write lost its answer | the message and `retry_after` |
 | `Server` | any other 4xx or 5xx | the status and message |
 | `Network` | no HTTP answer | the `reqwest` error |
 
@@ -130,11 +130,15 @@ per-principal budget rather than an edge limit or a proxy.
 | any request, on a 429 | nothing: `RateLimited` is returned after the one request | 1 |
 
 A `RESOURCE_BUSY` answer means the server rolled the write back having applied nothing, so
-re-sending it cannot apply it twice. Each attempt has a 75-second timeout.
+re-sending it cannot apply it twice. `ClientError::ResourceBusy` makes that promise for the whole
+call: a write that ends busy after an earlier attempt got no clear answer is a `Server` error with
+status 503, whose message says that the earlier attempt may have been applied. Each attempt has a
+75-second timeout.
 
-The error a call returns is the last attempt's, and it does not speak for an earlier one: a keyed
-update can lose the answer to its first attempt and then be refused as busy. Where that matters, as it
-does for a `body_append`, call `resources().update_reporting(id, &request)`. Its `SendFailure` carries
+The error a call returns is the last attempt's, and any other refusal does not speak for an earlier
+one: a keyed create can lose the answer to its first attempt and then be refused with a 429. Where that
+matters, call the method's `_reporting` form: `resources().update_reporting`, `ingest().create_reporting`,
+`ingest().begin_segmented_reporting` or `data_artifacts().commit_reporting`. Its `SendFailure` carries
 the same `error`, and `may_have_applied`, which is `true` when any attempt ended without a clear answer.
 
 ## Pagination
