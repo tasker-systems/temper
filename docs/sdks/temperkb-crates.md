@@ -99,7 +99,7 @@ the token on it. The typed sub-clients hang off `TemperClient`: `resources()`, `
 
 ## Errors
 
-Every method returns `Result<_, ClientError>`. The variants a caller most often branches on:
+Every method returns `Result<_, ClientError>`, except `resources().update_reporting` (see *Retries*). The variants a caller most often branches on:
 
 | Variant | From | Carries |
 |---|---|---|
@@ -124,13 +124,18 @@ per-principal budget rather than an edge limit or a proxy.
 
 | Request | Retried on | Attempts |
 |---|---|---|
-| `GET`, `HEAD`, or an ingest create or segmented begin carrying an `idempotency_key` | `Network`, any 5xx | 3, with 200 ms then 400 ms between |
+| `GET`, `HEAD`, or an ingest create, a segmented begin or a resource update carrying an `idempotency_key` | `Network`, any 5xx | 3, with 200 ms then 400 ms between |
 | any other write | nothing | 1 |
 | any request, on `ResourceBusy` | re-sent after `retry_after`, held to 30 s | 3 |
 | any request, on a 429 | nothing: `RateLimited` is returned after the one request | 1 |
 
 A `RESOURCE_BUSY` answer means the server rolled the write back having applied nothing, so
 re-sending it cannot apply it twice. Each attempt has a 75-second timeout.
+
+The error a call returns is the last attempt's, and it does not speak for an earlier one: a keyed
+update can lose the answer to its first attempt and then be refused as busy. Where that matters, as it
+does for a `body_append`, call `resources().update_reporting(id, &request)`. Its `SendFailure` carries
+the same `error`, and `may_have_applied`, which is `true` when any attempt ended without a clear answer.
 
 ## Pagination
 

@@ -23,9 +23,11 @@
 //!   duplicate. For those the recovery is **reconcile first**: confirm server state
 //!   before re-issuing.
 //!
-//! The hint fires only for those two commands, on a genuine transport error. A keyed create and a
-//! body append get theirs on a server 5xx too, which a gateway can answer after the write landed. A
-//! 4xx is unambiguous and gets none.
+//! The hint fires only for those two commands, on a genuine transport error. A keyed create gets its
+//! on a server 5xx too, which a gateway can answer after the write landed. A 4xx is unambiguous and
+//! gets none. A body append goes by what the client saw of its own sends instead: the client re-sends
+//! a keyed one itself, so the last answer does not speak for the sends before it, and an error before
+//! anything was sent leaves nothing to reconcile.
 //!
 //! [issue #581]: https://github.com/tasker-systems/temper/issues/581
 //!
@@ -44,6 +46,7 @@
 //! scrub has its own hint, which names the two answers that mean the act landed.
 
 use std::borrow::Cow;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use temper_core::error::TemperError;
@@ -103,13 +106,14 @@ the create runs once."
     )
 }
 
-/// The guidance printed after a body append sent with `key` fails with a network error or a server
-/// 5xx: the same command, sent again, adds the text only if it is not there yet.
+/// The guidance printed after a body append sent with `key` fails and any send of it got no clear
+/// answer: the same command, sent again, adds the text only if it is not there yet. The error printed
+/// beside it may be a later send's refusal, which can say that nothing was applied.
 pub fn keyed_append_hint(key: Uuid) -> String {
     format!(
-        "note: the append may have landed even though no answer came back.\n\
-It was sent with idempotency key {key}. Re-issue the same command with `--idempotency-key {key}`:
-if the first attempt landed, nothing is written again; if it did not, the append runs once."
+        "note: the append may have landed: a send of it got no clear answer, and the error speaks only for the last one.\n\
+Read the end of the body first (`temper resource show <ref>`). If the text is not there, re-issue the same command
+with `--idempotency-key {key}`, the key it was sent with: if it landed after all, nothing is written again."
     )
 }
 
@@ -158,6 +162,16 @@ fn resumed_create_key() -> Option<Option<Uuid>> {
     RESUMED_CREATE_KEY.lock().ok().and_then(|slot| *slot)
 }
 
+/// Whether this process's body append had a send that got no clear answer. Written by
+/// [`crate::actions::resource_write::update`] and read only by `main`, as [`RESUMED_CREATE_KEY`] is.
+static APPEND_MAY_HAVE_LANDED: AtomicBool = AtomicBool::new(false);
+
+/// Record that this process's body append failed after a send that got no clear answer, whatever the
+/// error it ended on says.
+pub fn record_append_may_have_landed() {
+    APPEND_MAY_HAVE_LANDED.store(true, Ordering::Relaxed);
+}
+
 /// A write whose outcome a lost acknowledgment can hide, and so which errors call for reconciling.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LostAckProne {
@@ -167,8 +181,13 @@ pub enum LostAckProne {
     /// `resource update`: only a transport error is ambiguous, and there is no key to replay.
     ResourceUpdate,
     /// `resource update --body-append`: with a key, the safe retry replays it; without one, a
-    /// retry can add the text twice.
-    ResourceAppend { idempotency_key: Option<Uuid> },
+    /// retry can add the text twice. `may_have_landed` is what the client saw of its own sends, known
+    /// only after dispatch ([`LostAckProne::as_dispatched`]). It alone decides: the error the command
+    /// ends on may be a later send's refusal, or come from a read before the append was sent.
+    ResourceAppend {
+        idempotency_key: Option<Uuid>,
+        may_have_landed: bool,
+    },
     /// A resource, principal or block-history erasure act run with `--execute`: any error but a
     /// refusal or a local parse failure is.
     ErasureAct,
@@ -179,12 +198,22 @@ pub enum LostAckProne {
 impl LostAckProne {
     /// This classification as dispatch left it: a create that resumed an interrupted attempt names
     /// the key it resumed under ([`record_resumed_create_key`]) instead of the one pinned before
-    /// dispatch. Every other classification is returned unchanged.
+    /// dispatch, and an append learns whether a send of it got no clear answer
+    /// ([`record_append_may_have_landed`]). Every other classification is returned unchanged.
     pub fn as_dispatched(self) -> Self {
         match (self, resumed_create_key()) {
             (LostAckProne::ResourceCreate { .. }, Some(idempotency_key)) => {
                 LostAckProne::ResourceCreate { idempotency_key }
             }
+            (
+                LostAckProne::ResourceAppend {
+                    idempotency_key, ..
+                },
+                _,
+            ) => LostAckProne::ResourceAppend {
+                idempotency_key,
+                may_have_landed: APPEND_MAY_HAVE_LANDED.load(Ordering::Relaxed),
+            },
             (other, _) => other,
         }
     }
@@ -221,6 +250,7 @@ pub fn lost_ack_prone(command: &Commands) -> Option<LostAckProne> {
                 },
         } => Some(LostAckProne::ResourceAppend {
             idempotency_key: *idempotency_key,
+            may_have_landed: false,
         }),
         Commands::Resource {
             action: ResourceAction::Update { .. },
@@ -252,12 +282,12 @@ pub fn lost_ack_prone(command: &Commands) -> Option<LostAckProne> {
 /// ran (`BadRequest`: a ref the CLI refused locally), since a gateway's `5xx` can
 /// front an act that completed. A server `400` arrives untyped, as `Api`, so it
 /// gets the hint too. A create whose key is known is told to replay it ([`keyed_create_hint`]), on
-/// a network error or a server 5xx: both can hide a create that landed, and the replay is safe.
+/// a network error or a server 5xx: both can hide a create that landed, and the replay is safe. An
+/// append is hinted on any error once a send of it got no clear answer, and on none otherwise.
 pub fn reconcile_hint(prone: Option<LostAckProne>, err: &TemperError) -> Option<Cow<'static, str>> {
     let network = matches!(err, TemperError::Network(_));
     // A gateway can answer 5xx after the server committed, so the outcome is as unknown there as
-    // after a dropped connection. Replaying a key is safe either way, and an append without one is
-    // the write a blind retry does visible harm to.
+    // after a dropped connection. Replaying a key is safe either way.
     let unknown_outcome =
         network || matches!(err, TemperError::ServerError { status, .. } if *status >= 500);
     let unrefused = !matches!(err, TemperError::Conflict(_) | TemperError::BadRequest(_));
@@ -270,11 +300,12 @@ pub fn reconcile_hint(prone: Option<LostAckProne>, err: &TemperError) -> Option<
         }
         | LostAckProne::ResourceUpdate => network.then_some(Cow::Borrowed(RECONCILE_HINT)),
         LostAckProne::ResourceAppend {
-            idempotency_key: Some(key),
-        } => unknown_outcome.then(|| Cow::Owned(keyed_append_hint(key))),
-        LostAckProne::ResourceAppend {
-            idempotency_key: None,
-        } => unknown_outcome.then_some(Cow::Borrowed(APPEND_RECONCILE_HINT)),
+            idempotency_key,
+            may_have_landed,
+        } => may_have_landed.then(|| match idempotency_key {
+            Some(key) => Cow::Owned(keyed_append_hint(key)),
+            None => Cow::Borrowed(APPEND_RECONCILE_HINT),
+        }),
         LostAckProne::ErasureAct => unrefused.then_some(Cow::Borrowed(ERASURE_RECONCILE_HINT)),
         LostAckProne::FieldScrubAct => {
             unrefused.then_some(Cow::Borrowed(FIELD_SCRUB_RECONCILE_HINT))
@@ -447,37 +478,47 @@ mod tests {
             .command
     }
 
-    /// FAILS IF a keyed append is told to reconcile instead of replaying its key, an unkeyed one is
-    /// told a retry is safe, or any other update is treated as an append.
+    /// FAILS IF an append that may have landed is not hinted on every error, its hint does not name the
+    /// key or (unkeyed) warn of a second copy, one that cannot have landed is hinted on any, or any
+    /// other update is treated as an append.
     #[test]
-    fn an_append_names_its_key_or_warns_of_a_second_copy() {
+    fn an_append_is_hinted_exactly_when_a_send_of_it_may_have_landed() {
         let key = Uuid::now_v7();
-        let network = TemperError::Network("connection reset".into());
-        let gateway = TemperError::ServerError {
-            status: 504,
-            message: "gateway timeout".into(),
-        };
         let flag = key.to_string();
-        let keyed = lost_ack_prone(&update(&[
-            "--body-append",
-            "@x.md",
-            "--idempotency-key",
-            &flag,
-        ]));
-        for err in [&network, &gateway] {
-            let hint = reconcile_hint(keyed, err).expect("a keyed append is hinted");
-            assert!(hint.contains(&format!("--idempotency-key {key}")), "{hint}");
-        }
-        let unkeyed = lost_ack_prone(&update(&["--body-append", "@x.md"]));
-        for err in [&network, &gateway] {
+        let keyed = ["--body-append", "@x.md", "--idempotency-key", &flag];
+        let errors = [
+            TemperError::Network("connection reset".into()),
+            TemperError::ServerError {
+                status: 504,
+                message: "gateway timeout".into(),
+            },
+            TemperError::Api("rate limited".into()),
+            TemperError::Conflict("refused".into()),
+        ];
+        for (args, idempotency_key) in [(&keyed[..], Some(key)), (&keyed[..2], None)] {
+            let before_dispatch = lost_ack_prone(&update(args));
             assert_eq!(
-                reconcile_hint(unkeyed, err).as_deref(),
-                Some(APPEND_RECONCILE_HINT)
+                before_dispatch,
+                Some(LostAckProne::ResourceAppend {
+                    idempotency_key,
+                    may_have_landed: false,
+                })
             );
-        }
-        for prone in [keyed, unkeyed] {
-            let refused = TemperError::Conflict("refused".into());
-            assert_eq!(reconcile_hint(prone, &refused), None);
+            let landed = Some(LostAckProne::ResourceAppend {
+                idempotency_key,
+                may_have_landed: true,
+            });
+            for err in &errors {
+                assert_eq!(reconcile_hint(before_dispatch, err), None, "{err}");
+                let hint = reconcile_hint(landed, err).expect("hinted");
+                let Some(key) = idempotency_key else {
+                    assert_eq!(hint, APPEND_RECONCILE_HINT);
+                    continue;
+                };
+                assert!(hint.contains("may have landed"), "{hint}");
+                assert!(hint.contains("Read the end of the body first"), "{hint}");
+                assert!(hint.contains(&format!("--idempotency-key {key}")), "{hint}");
+            }
         }
         assert_eq!(
             lost_ack_prone(&update(&["--title", "t"])),

@@ -85,6 +85,12 @@ const CLIENT_ONLY: &[(&str, &str)] = &[
     ),
     (
         "resources.rs",
+        // The same act as `update_reporting`, which the CLI calls: it also needs to know whether a
+        // failed append may have landed.
+        "update",
+    ),
+    (
+        "resources.rs",
         // `POST /api/resources/{id}/citation-audits` is a second door for recording a citation
         // audit. Its path id is a routing address whose only job is to refuse a path/body
         // mismatch, and its body carries no act envelope. The CLI records through the

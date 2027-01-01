@@ -79,9 +79,22 @@ pub async fn update(
         }
         client
             .resources()
-            .update(id, &req)
+            .update_reporting(id, &req)
             .await
-            .map_err(crate::actions::runtime::client_err_to_temper)
+            .map_err(|failure| {
+                if req.body_append.is_some() && failure.may_have_applied {
+                    crate::reconcile_hint::record_append_may_have_landed();
+                    // Busy, as a code and as a sentence, promises that nothing was applied. That holds
+                    // for the last send only; `api` is the code for an unknown outcome.
+                    if matches!(
+                        failure.error,
+                        temper_client::error::ClientError::ResourceBusy { .. }
+                    ) {
+                        return TemperError::Api("the resource is busy".into());
+                    }
+                }
+                crate::actions::runtime::client_err_to_temper(failure.error)
+            })
     }
     #[cfg(not(feature = "embed"))]
     {
