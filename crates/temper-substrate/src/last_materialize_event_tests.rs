@@ -1,5 +1,6 @@
 //! [`crate::replay::last_materialize_event`] against the payload-only probe, over every act shape
-//! a writer has produced, and the plan witness that it is answered from the anchor's own index rows.
+//! a writer has produced and generated ones none has, and the witnesses of what it reads: the
+//! anchor's own index rows, and no payload older than its answer.
 
 use crate::events::{fire, SeedAction};
 use crate::ids::{CogmapId, ContextId, EntityId, EventId, LensId};
@@ -14,6 +15,18 @@ use uuid::Uuid;
 const PAYLOAD_PROBE_SQL: &str =
     "SELECT e.id FROM kb_events e JOIN kb_event_types et ON et.id = e.event_type_id \
      WHERE et.name = 'region_materialized' \
+       AND (e.payload->>'lens_id')::uuid = $2 \
+       AND ( (e.payload->>'home_anchor_id')::uuid = $1 \
+          OR (e.payload->>'cogmap_id')::uuid = $1 ) \
+       AND ($3::uuid IS NULL OR e.id < $3) \
+     ORDER BY e.id DESC LIMIT 1";
+
+/// [`LAST_MATERIALIZE_EVENT_SQL`]'s conditions in one `WHERE`: the same answer over any rows, at the
+/// cost of opening every act's payload.
+const SINGLE_WHERE_PROBE_SQL: &str =
+    "SELECT e.id FROM kb_events e JOIN kb_event_types et ON et.id = e.event_type_id \
+     WHERE et.name = 'region_materialized' \
+       AND e.producing_anchor_table = $4 AND e.producing_anchor_id = $1 \
        AND (e.payload->>'lens_id')::uuid = $2 \
        AND ( (e.payload->>'home_anchor_id')::uuid = $1 \
           OR (e.payload->>'cogmap_id')::uuid = $1 ) \
@@ -266,4 +279,199 @@ async fn the_probe_is_answered_from_the_anchors_index_rows(pool: PgPool) {
             "custom plan, before {before:?}: no index condition on the producing anchor in {custom:#}"
         );
     }
+}
+
+/// Over generated acts of every payload shape, including shapes no writer produces (no lens, no
+/// anchor key, another anchor's key, one id used by a context and a cogmap), the probe answers as
+/// its conditions do in one `WHERE`, for every anchor, lens and bound, in both plan modes.
+#[sqlx::test(migrator = "crate::MIGRATOR")]
+async fn the_probe_answers_as_its_conditions_do_in_one_where(pool: PgPool) {
+    let emitter = system_emitter(&pool).await;
+    let ids: Vec<Uuid> = (0..3).map(|_| Uuid::now_v7()).collect();
+    let lenses: Vec<Uuid> = (0..3).map(|_| Uuid::now_v7()).collect();
+    let mut conn = pool.acquire().await.expect("connection");
+
+    // Each dimension cycles at its own period, so the shapes cross. The third lens is never used.
+    sqlx::query(
+        "SELECT _event_append( \
+             CASE WHEN i % 5 = 0 THEN 'resource_created' ELSE 'region_materialized' END, \
+             $1, \
+             CASE WHEN i % 2 = 0 THEN 'kb_contexts' ELSE 'kb_cogmaps' END, \
+             $2[1 + i % 3], \
+             CASE i % 7 WHEN 0 THEN '{}'::jsonb \
+                        WHEN 1 THEN '{\"lens_id\": null}'::jsonb \
+                        ELSE jsonb_build_object('lens_id', $3[1 + (i / 3) % 2]) END \
+             || CASE i % 11 WHEN 0 THEN '{}'::jsonb \
+                            WHEN 1 THEN jsonb_build_object('home_anchor_id', $2[1 + (i + 1) % 3]) \
+                            WHEN 2 THEN jsonb_build_object('home_anchor_id', $2[1 + (i + 1) % 3], \
+                                                           'cogmap_id', $2[1 + i % 3]) \
+                            WHEN 3 THEN jsonb_build_object('cogmap_id', $2[1 + i % 3]) \
+                            ELSE jsonb_build_object('home_anchor_id', $2[1 + i % 3]) END) \
+           FROM generate_series(1, 300) i",
+    )
+    .bind(emitter)
+    .bind(&ids)
+    .bind(&lenses)
+    .execute(&mut *conn)
+    .await
+    .expect("generated acts");
+
+    for mode in ["force_custom_plan", "force_generic_plan"] {
+        sqlx::raw_sql(&format!("SET plan_cache_mode = {mode}"))
+            .execute(&mut *conn)
+            .await
+            .expect("plan_cache_mode");
+        // Every event is a bound, and none is one too; each row is one lookup by both probes.
+        let (asked, answered, differing): (i64, i64, i64) = sqlx::query_as(&format!(
+            "SELECT count(*), count(probe.id), \
+                    count(*) FILTER (WHERE probe.id IS DISTINCT FROM reference.id) \
+               FROM unnest($1::uuid[]) a(id) \
+              CROSS JOIN unnest(ARRAY['kb_contexts', 'kb_cogmaps']) t(name) \
+              CROSS JOIN unnest($2::uuid[]) l(id) \
+              CROSS JOIN (SELECT id FROM kb_events UNION ALL SELECT NULL) b(id) \
+               LEFT JOIN LATERAL ({}) probe ON true \
+               LEFT JOIN LATERAL ({}) reference ON true",
+            correlated(LAST_MATERIALIZE_EVENT_SQL),
+            correlated(SINGLE_WHERE_PROBE_SQL),
+        ))
+        .bind(&ids)
+        .bind(&lenses)
+        .fetch_one(&mut *conn)
+        .await
+        .expect("compare probes");
+        assert_eq!(
+            differing, 0,
+            "{mode}: {differing} of {asked} lookups differ"
+        );
+        assert!(
+            0 < answered && answered < asked,
+            "{mode}: the grid must hold answered and unanswered lookups: {answered} of {asked}"
+        );
+    }
+}
+
+/// A probe's text with its parameters named as the comparison's columns.
+fn correlated(probe: &str) -> String {
+    probe
+        .replace("$1", "a.id")
+        .replace("$2", "l.id")
+        .replace("$3", "b.id")
+        .replace("$4", "t.name")
+}
+
+/// The probe opens no payload older than its answer, whichever way it is planned. Every act here
+/// stores its payload out of line, where opening one reads at least one page of its own, so a probe
+/// that tests them all reads more pages than there are acts.
+#[sqlx::test(migrator = "crate::MIGRATOR")]
+async fn the_probe_opens_no_payload_older_than_its_answer(pool: PgPool) {
+    const ACTS: i64 = 100;
+    let emitter = system_emitter(&pool).await;
+    let ctx = HomeAnchor::Context(ContextId::from(Uuid::now_v7()));
+    let lens = Uuid::now_v7();
+    sqlx::query(
+        "SELECT _event_append('region_materialized', $1, $2, $3, jsonb_build_object( \
+             'home_anchor_table', $2, 'home_anchor_id', $3, 'lens_id', $4::uuid, \
+             'region_ids', (SELECT jsonb_agg(gen_random_uuid()) \
+                              FROM generate_series(1, 400) WHERE i > 0))) \
+           FROM generate_series(1, $5) i",
+    )
+    .bind(emitter)
+    .bind(ctx.table())
+    .bind(ctx.uuid())
+    .bind(lens)
+    .bind(ACTS)
+    .execute(&pool)
+    .await
+    .expect("acts with long region lists");
+    let newest = last_materialize_event(&pool, ctx, lens, None)
+        .await
+        .expect("last_materialize_event")
+        .expect("an act");
+
+    let mut conn = pool.acquire().await.expect("connection");
+    for analyzed in [false, true] {
+        if analyzed {
+            sqlx::raw_sql("ANALYZE kb_events")
+                .execute(&mut *conn)
+                .await
+                .expect("analyze");
+        }
+        for mode in ["force_custom_plan", "force_generic_plan"] {
+            for before in [None, Some(newest)] {
+                let case = format!("{mode}, analyzed {analyzed}, before {before:?}");
+                let probe = pages_read(
+                    &mut conn,
+                    LAST_MATERIALIZE_EVENT_SQL,
+                    mode,
+                    ctx,
+                    lens,
+                    before,
+                )
+                .await;
+                assert!(probe < ACTS, "{case}: {probe} pages for {ACTS} acts");
+                // The bound means something only while opening every payload would break it.
+                let every_payload =
+                    pages_read(&mut conn, SINGLE_WHERE_PROBE_SQL, mode, ctx, lens, before).await;
+                assert!(
+                    every_payload > ACTS,
+                    "{case}: opening every payload read only {every_payload} pages"
+                );
+            }
+        }
+    }
+}
+
+/// The pages `probe` touches, in memory or not, when executed as a prepared statement under `mode`.
+/// Lookups of the event type are left out: how often a plan repeats them says nothing about payloads.
+async fn pages_read(
+    conn: &mut sqlx::PgConnection,
+    probe: &str,
+    mode: &str,
+    anchor: HomeAnchor,
+    lens: Uuid,
+    before: Option<Uuid>,
+) -> i64 {
+    let before = before.map_or("NULL".to_owned(), |id| format!("'{id}'"));
+    sqlx::raw_sql(&format!(
+        "SET plan_cache_mode = {mode}; PREPARE probe (uuid, uuid, uuid, text) AS {probe}"
+    ))
+    .execute(&mut *conn)
+    .await
+    .expect("prepare");
+    let plan: serde_json::Value = sqlx::raw_sql(&format!(
+        "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) EXECUTE probe ('{}', '{lens}', {before}, '{}')",
+        anchor.uuid(),
+        anchor.table(),
+    ))
+    .fetch_one(&mut *conn)
+    .await
+    .expect("explain analyze")
+    .get(0);
+    sqlx::raw_sql("DEALLOCATE probe")
+        .execute(&mut *conn)
+        .await
+        .expect("deallocate");
+    node_pages(&plan[0]["Plan"]) - event_type_pages(&plan[0]["Plan"])
+}
+
+/// A plan node's pages, which include its children's.
+fn node_pages(node: &serde_json::Value) -> i64 {
+    ["Shared Hit Blocks", "Shared Read Blocks"]
+        .iter()
+        .map(|key| {
+            node[key]
+                .as_i64()
+                .unwrap_or_else(|| panic!("no {key} in {node:#}"))
+        })
+        .sum()
+}
+
+/// The pages a plan spends scanning `kb_event_types`.
+fn event_type_pages(node: &serde_json::Value) -> i64 {
+    if node["Relation Name"] == "kb_event_types" {
+        return node_pages(node);
+    }
+    node["Plans"]
+        .as_array()
+        .map_or(0, |plans| plans.iter().map(event_type_pages).sum())
 }
