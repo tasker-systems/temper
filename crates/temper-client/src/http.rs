@@ -64,6 +64,11 @@ const RETRY_BASE_DELAY_MS: u64 = 200;
 /// result, whereas this is a slower failure on a connection that is already dead.
 const HTTP_REQUEST_TIMEOUT_SECS: u64 = 75;
 
+/// The message of a write that ended busy after a send of it that got no clear answer. The server's own
+/// says that nothing was applied.
+const BUSY_AFTER_AN_UNCLEAR_SEND: &str =
+    "the resource is busy, and an earlier send of this request may have been applied";
+
 /// The wait a `429` or a `503 RESOURCE_BUSY` carries when its `Retry-After` header is missing or
 /// unreadable.
 ///
@@ -925,9 +930,23 @@ impl HttpClient {
         }
         .instrument(span)
         .await
-        .map_err(|error| SendFailure {
-            error,
-            may_have_applied: any_unclear.load(Ordering::Relaxed),
+        .map_err(|error| {
+            let may_have_applied = any_unclear.load(Ordering::Relaxed);
+            let writes = !matches!(*method, reqwest::Method::GET | reqwest::Method::HEAD);
+            SendFailure {
+                error: match error {
+                    // `ResourceBusy` promises that nothing was applied, which here holds for the
+                    // last send only.
+                    ClientError::ResourceBusy { .. } if may_have_applied && writes => {
+                        ClientError::Server {
+                            status: 503,
+                            message: BUSY_AFTER_AN_UNCLEAR_SEND.to_owned(),
+                        }
+                    }
+                    error => error,
+                },
+                may_have_applied,
+            }
         })
     }
 

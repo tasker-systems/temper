@@ -215,3 +215,95 @@ fn a_network_error_names_the_key_the_create_sent() {
     Uuid::parse_str(named).expect("the named key is a UUID");
     assert_ne!(named, key, "an unkeyed create names its own minted key");
 }
+
+fn busy() -> ResponseTemplate {
+    ResponseTemplate::new(503)
+        .insert_header("Retry-After", "0")
+        .set_body_json(serde_json::json!({"error": {
+            "code": temper_core::error::RESOURCE_BUSY_CODE,
+            "message": "the resource is busy; nothing was applied, retry the request",
+        }}))
+}
+
+/// The JSON error payload of a create whose sends are answered `answers` in turn (the last one
+/// repeats), and the key it sent.
+fn create_answered(answers: Vec<ResponseTemplate>) -> (serde_json::Value, String) {
+    let rt = tokio::runtime::Runtime::new().expect("test runtime");
+    let server = rt.block_on(async {
+        let server = MockServer::start().await;
+        let last = answers.len() - 1;
+        for (i, answer) in answers.into_iter().enumerate() {
+            let mock = Mock::given(method("POST")).respond_with(answer);
+            if i == last {
+                mock.mount(&server).await;
+            } else {
+                mock.up_to_n_times(1).mount(&server).await;
+            }
+        }
+        server
+    });
+    let dir = TempDir::new().expect("tempdir");
+    let output = run_create(&dir, &server.uri(), &[]);
+    assert!(!output.status.success(), "the create failed");
+    let requests = rt
+        .block_on(server.received_requests())
+        .expect("recording is on");
+    let key = sent_keys(&requests)[0].0.clone().expect("a key was sent");
+    (stdout_json(&output), key)
+}
+
+/// The client re-sends a keyed create itself, so the error it ends on speaks only for the last send.
+///
+/// FAILS IF a create one send of which got no clear answer is not hinted with its key, or still says,
+/// in its message or its code, that nothing was applied.
+#[test]
+fn a_create_whose_answer_was_lost_is_hinted_whatever_the_last_send_was_told() {
+    let gateway = || ResponseTemplate::new(502);
+    let refused = |code: &str| {
+        ResponseTemplate::new(403).set_body_json(serde_json::json!({
+            "error": {"code": code, "message": "not yours"}
+        }))
+    };
+    for (case, answers) in [
+        ("502, busy", vec![gateway(), busy()]),
+        ("502, 429", vec![gateway(), ResponseTemplate::new(429)]),
+        ("502, 403", vec![gateway(), refused("FORBIDDEN")]),
+        (
+            "unreadable 200",
+            vec![ResponseTemplate::new(200).set_body_string("<html></html>")],
+        ),
+    ] {
+        let (payload, key) = create_answered(answers);
+        let message = payload["message"].as_str().expect("a message");
+        assert!(
+            !message.contains("nothing was applied"),
+            "{case}: {message}"
+        );
+        assert_ne!(
+            payload["code"],
+            temper_core::error::RESOURCE_BUSY_CODE,
+            "{case}"
+        );
+        let hint = payload["hint"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{case}: no hint in {payload}"));
+        assert!(
+            hint.contains(&format!("--idempotency-key {key}")),
+            "{case}: {hint}"
+        );
+    }
+}
+
+/// FAILS IF a create every send of which was refused is hinted as one that may have landed, or its
+/// busy answer loses its code.
+#[test]
+fn a_refused_create_is_not_hinted() {
+    for (answer, code) in [
+        (busy(), temper_core::error::RESOURCE_BUSY_CODE),
+        (ResponseTemplate::new(429), "api"),
+    ] {
+        let (payload, _) = create_answered(vec![answer]);
+        assert_eq!(payload["code"], code, "{payload}");
+        assert!(payload["hint"].is_null(), "{payload}");
+    }
+}

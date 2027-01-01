@@ -3,9 +3,10 @@
 //! Sends a fully-processed payload (content + chunks + embeddings) as JSON.
 //! The CLI handles extract → chunk → embed locally.
 
+use serde::de::DeserializeOwned;
 use uuid::Uuid;
 
-use crate::error::Result;
+use crate::error::{Result, SendFailure};
 use crate::http::HttpClient;
 use crate::ops;
 use temper_core::types::ingest::{
@@ -44,23 +45,36 @@ impl<'a> IngestClient<'a> {
     /// key is mirrored into an `Idempotency-Key` header so the apex proxy can retry it too. An
     /// unkeyed create keeps the safe-method-only retry policy.
     pub async fn create(&self, payload: &IngestPayload) -> Result<ResourceView> {
-        let token = self.http.resolve_token()?;
+        Ok(self.create_reporting(payload).await?)
+    }
+
+    /// [`Self::create`], whose failure also says whether the resource may have been created. A caller
+    /// that advises on sending the create again needs that: the error alone describes only the last
+    /// send.
+    pub async fn create_reporting(
+        &self,
+        payload: &IngestPayload,
+    ) -> std::result::Result<ResourceView, SendFailure> {
+        self.post_create(payload).await
+    }
+
+    /// The one send behind a one-shot create and a segmented begin, which differ only in what the
+    /// server answers.
+    async fn post_create<T: DeserializeOwned>(
+        &self,
+        payload: &IngestPayload,
+    ) -> std::result::Result<T, SendFailure> {
+        let token = self.http.resolve_token().map_err(SendFailure::unsent)?;
         let op = &ops::CREATE_INGEST;
-        let path = op.path(&[])?;
-        let req = self.http.request(op, &path).json(payload);
-        match payload.idempotency_key {
-            Some(key) => {
-                let req = req.header(IDEMPOTENCY_KEY_HEADER, key.to_string());
-                self.http
-                    .send_json_idempotent(&op.method(), &path, req, token.as_deref())
-                    .await
-            }
-            None => {
-                self.http
-                    .send_json(&op.method(), &path, req, token.as_deref())
-                    .await
-            }
+        let path = op.path(&[]).map_err(SendFailure::unsent)?;
+        let mut req = self.http.request(op, &path).json(payload);
+        if let Some(key) = payload.idempotency_key {
+            req = req.header(IDEMPOTENCY_KEY_HEADER, key.to_string());
         }
+        let keyed = payload.idempotency_key.is_some();
+        self.http
+            .send_json_reporting(&op.method(), &path, req, token.as_deref(), keyed)
+            .await
     }
 
     /// PUT /api/ingest/:id — update resource content with new chunks.
@@ -77,28 +91,20 @@ impl<'a> IngestClient<'a> {
     /// POST /api/ingest — begin a segmented (multi-block) ingest. `payload.segmented` must be
     /// `Some`; the handler returns the segmented-begin shape (block 0 landed) instead of the
     /// one-shot `ResourceView`.
+    ///
+    /// A keyed begin is retried exactly like a keyed one-shot create: block 0 lands through the same
+    /// `create_resource_impl` claim, so a replayed begin converges on the committed resource
+    /// (returning its landed block set) instead of minting a twin.
     pub async fn begin_segmented(&self, payload: &IngestPayload) -> Result<SegmentedBeginResponse> {
-        let token = self.http.resolve_token()?;
-        let op = &ops::CREATE_INGEST;
-        let path = op.path(&[])?;
-        let req = self.http.request(op, &path).json(payload);
-        // A keyed begin is idempotent-retryable exactly like a keyed one-shot create: block 0 lands
-        // through the same `create_resource_impl` claim, so a replayed begin converges on the
-        // committed resource (returning its landed block set) instead of minting a twin. See
-        // `create` for the header/retry rationale.
-        match payload.idempotency_key {
-            Some(key) => {
-                let req = req.header(IDEMPOTENCY_KEY_HEADER, key.to_string());
-                self.http
-                    .send_json_idempotent(&op.method(), &path, req, token.as_deref())
-                    .await
-            }
-            None => {
-                self.http
-                    .send_json(&op.method(), &path, req, token.as_deref())
-                    .await
-            }
-        }
+        Ok(self.begin_segmented_reporting(payload).await?)
+    }
+
+    /// [`Self::begin_segmented`], whose failure also says whether the resource may have been created.
+    pub async fn begin_segmented_reporting(
+        &self,
+        payload: &IngestPayload,
+    ) -> std::result::Result<SegmentedBeginResponse, SendFailure> {
+        self.post_create(payload).await
     }
 
     /// POST /api/resources/:id/blocks — append one already-chunked segment to a resource whose

@@ -70,6 +70,17 @@ const CLIENT_ONLY: &[(&str, &str)] = &[
     // for one bounded page, and `data-artifact list` without `--limit` calls `list_all`.
     ("data_artifacts.rs", "list_for"),
     (
+        "data_artifacts.rs",
+        // The same act as `commit`, which the CLI calls. MCP needs to know whether a failed commit
+        // may have landed, to say so. The CLI's client sends nothing after an unclear answer to a
+        // commit, so the error the CLI prints is always that answer.
+        "commit_reporting",
+    ),
+    // The same acts as `create_reporting` and `begin_segmented_reporting`, which the CLI calls: it
+    // also needs to know whether a failed create may have landed.
+    ("ingest.rs", "create"),
+    ("ingest.rs", "begin_segmented"),
+    (
         "ingest.rs",
         // `PUT /api/ingest/{id}` is a second door for updating a resource's content. The CLI
         // updates through `PATCH /api/resources/{id}` (`resources.update`, which carries

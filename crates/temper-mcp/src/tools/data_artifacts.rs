@@ -47,6 +47,7 @@ use temper_core::types::resource::SortOrder;
 
 use super::refusals::{map_refusable_error, Refused};
 use crate::service::{api_error_cause, AcrossAuth, TemperMcpService};
+use crate::tools::resources::with_note;
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ListArtifactsInput {
@@ -306,6 +307,12 @@ pub struct CommitArtifactInput {
     pub model: Option<String>,
 }
 
+/// What to do about a commit nobody confirmed. It has no key to send again with.
+const UNCONFIRMED_COMMIT_NOTE: &str =
+    "The commit may have landed all the same: it got no clear answer. Read the resource's artifacts \
+     of this kind with list_data_artifacts first, and commit again only if it is not there: a commit \
+     takes no idempotency key, so a second one saves a second artifact.";
+
 pub async fn commit_artifact(
     svc: &TemperMcpService,
     parts: &http::request::Parts,
@@ -370,11 +377,25 @@ pub async fn commit_artifact(
         },
     };
 
-    let response = svc
-        .relay_client(parts)?
+    // A commit takes no key, so a second send after a lost answer could save a second artifact: this
+    // client gives up the relay's one retry. It still re-sends after a busy answer, which applied
+    // nothing.
+    let client = svc.relay_client(parts)?.with_non_idempotent_attempts(1);
+    let mut unconfirmed = None;
+    let answer = match client
         .data_artifacts()
-        .commit(resource_id.uuid(), &request)
+        .commit_reporting(resource_id.uuid(), &request)
         .await
+    {
+        Ok(response) => Ok(response),
+        Err(failure) => {
+            unconfirmed = failure
+                .may_have_applied
+                .then(|| UNCONFIRMED_COMMIT_NOTE.to_owned());
+            Err(failure.error)
+        }
+    };
+    let response = answer
         .across_auth(|e| match e {
             // The read-on-write commit against an unwritable resource keeps the tool's own
             // write-access sentence under invalid_params — the door's 403 renders bare
@@ -387,7 +408,8 @@ pub async fn commit_artifact(
                 )
             }
             other => map_err(other, "commit_data_artifact"),
-        })?;
+        })
+        .map_err(|e| with_note(e, unconfirmed))?;
 
     compact_result("commit_data_artifact", &response)
 }

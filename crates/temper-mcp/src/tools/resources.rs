@@ -15,7 +15,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use temper_client::error::ClientError;
+use temper_client::error::{ClientError, SendFailure};
 use temper_client::TemperClient;
 use temper_core::types::authorship::ActInput;
 use temper_core::types::ids::ResourceId;
@@ -663,15 +663,32 @@ pub async fn create_resource(
         act: input.act,
     });
 
-    let view = client
-        .ingest()
-        .create(&payload)
-        .await
-        .across_auth(map_create_err)?;
+    let mut unconfirmed = None;
+    let answer = match client.ingest().create_reporting(&payload).await {
+        Ok(view) => Ok(view),
+        Err(failure) => {
+            unconfirmed = unconfirmed_create_note(&failure, payload.idempotency_key);
+            Err(failure.error)
+        }
+    };
+    let view = answer
+        .across_auth(map_create_err)
+        .map_err(|e| with_note(e, unconfirmed))?;
 
     // Read back through the same door `get_resource` uses so the response carries both
     // tiers plus derived embedding status, exactly as the shape it replaced did.
-    let (enriched, _) = enriched_view(&client, Uuid::from(view.id), false).await?;
+    let id = Uuid::from(view.id);
+    let (enriched, _) = enriched_view(&client, id, false).await.map_err(|mut e| {
+        // The resource exists by now: a bare read error would have the caller create it again. The
+        // bare id is named, not the decorated ref, which would put the title in an error.
+        e.message = format!(
+            "The resource was created as {id}, but it could not be read back: {}. Do not create it \
+             again; read it with get_resource.",
+            e.message
+        )
+        .into();
+        e
+    })?;
     let response = CreateResourceResponse {
         resource: enriched,
         status: CreateStatus::Created,
@@ -1166,20 +1183,11 @@ pub async fn update_resource(
         ClientError::Conflict { message } => {
             rmcp::ErrorData::invalid_params(api_error_cause(&message).to_string(), None)
         }
-        // Its sentence says that nothing was applied, which holds for the last send only.
-        ClientError::ResourceBusy { .. } if unconfirmed.is_some() => {
-            rmcp::ErrorData::internal_error("Failed to update resource: the resource is busy", None)
-        }
         other => {
             rmcp::ErrorData::internal_error(format!("Failed to update resource: {other}"), None)
         }
     });
-    let written = written.map_err(|mut e| {
-        if let Some(hint) = &unconfirmed {
-            e.message = format!("{}\n{hint}", e.message).into();
-        }
-        e
-    })?;
+    let written = written.map_err(|e| with_note(e, unconfirmed))?;
 
     // A server that predates `body_append` ignores it and answers 200 with no body token.
     if appends && written.body_token.is_none() {
@@ -1220,6 +1228,26 @@ fn unconfirmed_append_hint(key: Uuid) -> String {
          send the same call again with idempotency_key {key}, which adds it only if it has not \
          landed. Sent without that key, it could be added twice."
     )
+}
+
+/// What to do about a create nobody confirmed, `None` when every send of it was refused. The key is
+/// named because the tool may have minted it.
+pub(crate) fn unconfirmed_create_note(failure: &SendFailure, key: Option<Uuid>) -> Option<String> {
+    let key = key.filter(|_| failure.may_have_applied)?;
+    Some(format!(
+        "The resource may have been created all the same: a send of this create got no clear answer, \
+         and this error speaks only for the last one. Send the same call again with idempotency_key \
+         {key}: it returns the resource if it exists, and creates it only if not. Sent without that \
+         key, it could be created twice."
+    ))
+}
+
+/// `e`, with `note` on its own line after the message.
+pub(crate) fn with_note(mut e: rmcp::ErrorData, note: Option<String>) -> rmcp::ErrorData {
+    if let Some(note) = note {
+        e.message = format!("{}\n{note}", e.message).into();
+    }
+    e
 }
 
 pub async fn annotate_resource(

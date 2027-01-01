@@ -1,0 +1,31 @@
+title    = "A create or artifact commit whose answer was lost says it may have landed"
+pr       = "self"
+classes  = ["additive", "behavioral"]
+surfaces = ["mcp", "cli-stdout", "clients"]
+status   = "signal-only"
+body = '''
+**MCP.** `commit_data_artifact` no longer sends a commit again after a 5xx or a dropped connection: a
+commit takes no idempotency key, so the second send could save a second artifact. It sends once, and
+the error says that the commit may have landed and to read `list_data_artifacts` first. A commit that
+met a passing 5xx and succeeded on the relay's own second send is now answered with that error. A busy
+answer, which applied nothing, is still sent again.
+
+`create_resource` and `segmented_ingest` begin, whose creates are keyed and sent up to three times, now
+say when a send got no clear answer that the resource may have been created, and name the
+`idempotency_key` to send the same call again with, including one the tool minted. When the create
+landed and only the read that follows it failed, `create_resource` says that the resource was created
+and gives its id. Error kinds, codes and structured data are unchanged.
+
+**CLI.** `resource create` gives its keyed hint on any error once a send of it got no clear answer, not
+only on a network error or a 5xx, and the hint says that the error may speak only for a later send.
+
+**Every write.** "Nothing was applied" is no longer said of a write that ended busy after an earlier
+send of it got no clear answer. The message is "the resource is busy, and an earlier send of this
+request may have been applied", and the CLI's `code` is `api`, not `RESOURCE_BUSY`.
+
+**`temperkb-client`.** In that case a write returns `ClientError::Server` with status 503 instead of
+`ClientError::ResourceBusy`, so `ResourceBusy` holds for the whole call. New methods
+`IngestClient::create_reporting`, `IngestClient::begin_segmented_reporting` and
+`DataArtifactsClient::commit_reporting` also say whether the write may have been applied.
+Release relevance: signal-only.
+'''
