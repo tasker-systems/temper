@@ -20,8 +20,9 @@ A reconcile of a map is refused in the same way. One under way when its sender i
 writes nothing; it may answer `409` or `500`.
 
 Linking two resources, changing a link, or setting or clearing a goal takes the resources' locks in the
-order the act does. The exception is a current goal that the caller cannot read, or that was set a moment
-before: that goal is locked last.
+order the act does. There are two exceptions. A current goal that the caller cannot read, or that was set
+a moment before, is locked last. And when a goal is set to a map's charter in place of an older goal, the
+older goal is locked first. Either update can deadlock with the act: it then answers `500` and writes nothing.
 
 `estate_stragglers` also counts a charter in the person's contexts that still holds text, such as one
 moved there while the act ran. Charters were left out of the count. As before, a count above zero
