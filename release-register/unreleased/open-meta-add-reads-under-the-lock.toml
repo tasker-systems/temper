@@ -1,6 +1,6 @@
 title    = "open_meta_add adds to the list stored when the write lands"
 pr       = "self"
-classes  = ["behavioral"]
+classes  = ["additive", "behavioral"]
 surfaces = ["http", "mcp", "clients"]
 status   = "signal-only"
 body = '''
@@ -19,7 +19,8 @@ Unchanged: every request and answer shape, the union's order and equality, and u
 description in openapi.json and the SDKs no longer gives the old read as the reason.
 
 Who observes: callers that add to the same list at the same time, through HTTP, the MCP
-`update_resource` tool or the CLI's list flags. No client change is needed.
+`update_resource` tool or the CLI's list flags. No client change is needed. `additive` answers for openapi.json,
+where only the description changes.
 
 Witness: crates/temper-services/tests/open_meta_add_lock_test.rs. Release relevance: signal-only.
 '''
