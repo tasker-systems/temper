@@ -1698,14 +1698,26 @@ pub(crate) async fn last_materialize_event<'e, E: sqlx::PgExecutor<'e>>(
 
 /// [`last_materialize_event`]'s query: `$1` anchor id, `$2` lens id, `$3` exclusive upper bound,
 /// `$4` anchor table.
-pub(crate) const LAST_MATERIALIZE_EVENT_SQL: &str =
-    "SELECT e.id FROM kb_events e JOIN kb_event_types et ON et.id = e.event_type_id \
-     WHERE et.name = 'region_materialized' \
-       AND e.producing_anchor_table = $4 AND e.producing_anchor_id = $1 \
-       AND (e.payload->>'lens_id')::uuid = $2 \
-       AND ( (e.payload->>'home_anchor_id')::uuid = $1 \
-          OR (e.payload->>'cogmap_id')::uuid = $1 ) \
+///
+/// `idx_kb_events_producing_anchor` holds an anchor's events in id order, so walking it backwards and
+/// stopping at the first act for the lens costs the events since that act, not the anchor's history.
+/// The `CASE` is what makes Postgres choose that walk. Written as plain `AND`s, the conditions make it
+/// expect almost no matching row, so `LIMIT 1` looks worth nothing, and it can choose to collect and
+/// sort the anchor's acts, opening each one's payload (large, and stored out of line). It does not
+/// estimate a `CASE` that way. The `CASE` also settles that only an act's payload is opened.
+///
+/// Only the cost rests on the plan: the answer is the same either way. With no act to find, every
+/// event of the anchor is read and every act's payload opened. `write::incremental_materialize` asks
+/// only when the lens has live components, and the act that made them is on the ledger.
+pub(crate) const LAST_MATERIALIZE_EVENT_SQL: &str = "SELECT e.id FROM kb_events e \
+     WHERE e.producing_anchor_table = $4 AND e.producing_anchor_id = $1 \
        AND ($3::uuid IS NULL OR e.id < $3) \
+       AND CASE WHEN e.event_type_id = \
+                     (SELECT id FROM kb_event_types WHERE name = 'region_materialized') \
+                THEN (e.payload->>'lens_id')::uuid = $2 \
+                     AND ( (e.payload->>'home_anchor_id')::uuid = $1 \
+                        OR (e.payload->>'cogmap_id')::uuid = $1 ) \
+                ELSE false END \
      ORDER BY e.id DESC LIMIT 1";
 
 /// Did any event whose type is in `names` touch this anchor after `watermark`? The shared body behind
