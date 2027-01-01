@@ -309,9 +309,10 @@ pub struct CommitArtifactInput {
 
 /// What to do about a commit nobody confirmed. It has no key to send again with.
 const UNCONFIRMED_COMMIT_NOTE: &str =
-    "The commit may have landed all the same: it got no clear answer. Read the resource's artifacts \
-     of this kind with list_data_artifacts first, and commit again only if it is not there: a commit \
-     takes no idempotency key, so a second one saves a second artifact.";
+    "The commit may have landed all the same: it got no clear answer. Wait a little, as the \
+     server may still be finishing, then read the resource's artifacts of this kind with \
+     list_data_artifacts, and commit again only if it is not there: a commit takes no idempotency \
+     key, so a second one saves a second artifact.";
 
 pub async fn commit_artifact(
     svc: &TemperMcpService,

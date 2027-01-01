@@ -242,8 +242,9 @@ one key per resource you mean to create, before the first attempt (`K=$(uuidgen)
 same `K` on every retry. Keys are scoped to you, and a replay returns the first write as it stands
 without comparing bodies, so never reuse a key for a different resource. A create sent without the
 flag still carries a key the CLI minted: on a `network` error or a server 5xx (`api`), or on any
-other error when an earlier send of the create met one of those, the `hint` names it, and re-issuing with `--idempotency-key <that key>` is the safe retry. Without the key,
-check that the create landed before retrying it (*A Failed Pipe Is Not a Failed Write*, above). A
+other error when an earlier send of the create met one of those, the `hint` names it, and re-issuing
+with `--idempotency-key <that key>` is the safe retry. Without the key, check that the create landed
+before retrying it (*A Failed Pipe Is Not a Failed Write*, above). A
 large body resumes an interrupted attempt saved in the vault under that attempt's key; given a
 different key, the create is refused and names the saved one to re-run with. `resource update` takes one only
 with `--body-append`, and `data-artifact commit` takes none.

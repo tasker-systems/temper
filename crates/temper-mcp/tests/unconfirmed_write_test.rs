@@ -340,7 +340,7 @@ async fn commit_answered(answers: &[Answer]) -> (String, usize) {
 /// A commit takes no key, so a second send after a lost answer would save a second copy.
 ///
 /// FAILS IF the relay sends a commit again once one send of it may have landed, or the answer does not
-/// say that it may have.
+/// say that it may have, and to wait before listing: a list made at once can miss it.
 #[tokio::test]
 async fn a_commit_whose_answer_was_lost_is_not_sent_again() {
     use Answer::{Busy, Dropped, Page, Status};
@@ -356,6 +356,7 @@ async fn a_commit_whose_answer_was_lost_is_not_sent_again() {
         let (said, sent) = commit_answered(answers).await;
         assert_eq!(sent, sends, "{answers:?}: {said}");
         assert!(said.contains("may have landed"), "{answers:?}: {said}");
+        assert!(said.contains("Wait a little"), "{answers:?}: {said}");
         assert!(said.contains("list_data_artifacts"), "{answers:?}: {said}");
         assert!(!said.contains("nothing was applied"), "{answers:?}: {said}");
     }

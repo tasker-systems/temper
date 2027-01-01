@@ -477,6 +477,20 @@ mod tests {
         }
     }
 
+    /// FAILS IF a create with no known key is not told to reconcile once a send of it got no clear
+    /// answer, whatever refusal it ended on, or is told to when every send was refused.
+    #[test]
+    fn a_keyless_create_after_a_lost_send_is_told_to_reconcile() {
+        let refusal = TemperError::Api("rate limited".into());
+        for (may_have_landed, hint) in [(true, Some(RECONCILE_HINT)), (false, None)] {
+            let create = LostAckProne::ResourceCreate {
+                idempotency_key: None,
+                may_have_landed,
+            };
+            assert_eq!(reconcile_hint(Some(create), &refusal).as_deref(), hint);
+        }
+    }
+
     /// FAILS IF the key-less hint stops stating present truth: the write path has a key, a create
     /// replays safely with it, and only a caller without it must reconcile first.
     #[test]

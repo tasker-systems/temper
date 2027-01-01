@@ -307,3 +307,37 @@ fn a_refused_create_is_not_hinted() {
         assert!(payload["hint"].is_null(), "{payload}");
     }
 }
+
+/// A large create that resumes an interrupted attempt sends the key that attempt saved, not the one
+/// pinned for this invocation. What it records is the process's own, and this is the one test here that
+/// reads it in process; the others run the binary.
+///
+/// FAILS IF the hint names the pinned key after a resume, or names one when the attempt saved none.
+#[test]
+fn a_resumed_create_names_the_key_it_resumed_under() {
+    use temper_cli::reconcile_hint::{
+        reconcile_hint, record_resumed_create_key, LostAckProne, RECONCILE_HINT,
+    };
+
+    let (pinned, saved) = (Uuid::now_v7(), Uuid::now_v7());
+    let hint = || {
+        let create = LostAckProne::ResourceCreate {
+            idempotency_key: Some(pinned),
+            may_have_landed: false,
+        };
+        let error = temper_core::error::TemperError::Network("connection reset".into());
+        reconcile_hint(Some(create.as_dispatched()), &error).expect("a network error is hinted")
+    };
+    assert!(hint().contains(&format!("--idempotency-key {pinned}")));
+
+    record_resumed_create_key(Some(saved));
+    let resumed = hint();
+    assert!(
+        resumed.contains(&format!("--idempotency-key {saved}")),
+        "{resumed}"
+    );
+    assert!(!resumed.contains(&pinned.to_string()), "{resumed}");
+
+    record_resumed_create_key(None);
+    assert_eq!(hint(), RECONCILE_HINT);
+}

@@ -6,7 +6,8 @@ status   = "signal-only"
 body = '''
 **MCP.** `commit_data_artifact` no longer sends a commit again after a 5xx or a dropped connection: a
 commit takes no idempotency key, so the second send could save a second artifact. It sends once, and
-the error says that the commit may have landed and to read `list_data_artifacts` first. A commit that
+the error says that the commit may have landed, and to wait a little and read `list_data_artifacts`
+before committing again. A commit that
 met a passing 5xx and succeeded on the relay's own second send is now answered with that error. A busy
 answer, which applied nothing, is still sent again.
 
