@@ -1,6 +1,6 @@
 //! [`crate::replay::last_materialize_event`] against the payload-only probe, over every act shape
 //! a writer has produced and generated ones none has, and the witnesses of what it reads: the
-//! anchor's own index rows, and no payload older than its answer.
+//! anchor's own index rows, and nothing older than its answer.
 
 use crate::events::{fire, SeedAction};
 use crate::ids::{CogmapId, ContextId, EntityId, EventId, LensId};
@@ -21,8 +21,8 @@ const PAYLOAD_PROBE_SQL: &str =
        AND ($3::uuid IS NULL OR e.id < $3) \
      ORDER BY e.id DESC LIMIT 1";
 
-/// [`LAST_MATERIALIZE_EVENT_SQL`]'s conditions in one `WHERE`: the same answer over any rows, at the
-/// cost of opening every act's payload.
+/// [`LAST_MATERIALIZE_EVENT_SQL`]'s conditions as plain `AND`s over a join to the event type: the same
+/// answer over any rows, with nothing asked of the plan.
 const SINGLE_WHERE_PROBE_SQL: &str =
     "SELECT e.id FROM kb_events e JOIN kb_event_types et ON et.id = e.event_type_id \
      WHERE et.name = 'region_materialized' \
@@ -359,30 +359,37 @@ fn correlated(probe: &str) -> String {
         .replace("$4", "t.name")
 }
 
-/// The probe opens no payload older than its answer, whichever way it is planned. Every act here
-/// stores its payload out of line, where opening one reads at least one page of its own, so a probe
-/// that tests them all reads more pages than there are acts.
+/// The probe reads nothing older than its answer, whichever way it is planned: neither an older act's
+/// payload nor its row. Each act is followed by events wide enough that no two acts share a page, so a
+/// probe that visits every act reads at least one page for each.
 #[sqlx::test(migrator = "crate::MIGRATOR")]
-async fn the_probe_opens_no_payload_older_than_its_answer(pool: PgPool) {
-    const ACTS: i64 = 100;
+async fn the_probe_reads_nothing_older_than_its_answer(pool: PgPool) {
+    const ACTS: i64 = 200;
     let emitter = system_emitter(&pool).await;
     let ctx = HomeAnchor::Context(ContextId::from(Uuid::now_v7()));
     let lens = Uuid::now_v7();
+    // One act in six events, its region list stored out of line. Of the other five, one is the
+    // anchor's own and four are another's, each about a quarter of a page.
     sqlx::query(
-        "SELECT _event_append('region_materialized', $1, $2, $3, jsonb_build_object( \
-             'home_anchor_table', $2, 'home_anchor_id', $3, 'lens_id', $4::uuid, \
-             'region_ids', (SELECT jsonb_agg(gen_random_uuid()) \
-                              FROM generate_series(1, 400) WHERE i > 0))) \
-           FROM generate_series(1, $5) i",
+        "SELECT _event_append( \
+             CASE WHEN i % 6 = 0 THEN 'region_materialized' ELSE 'resource_created' END, $1, $2, \
+             CASE WHEN i % 6 < 2 THEN $3 ELSE $4 END, \
+             CASE WHEN i % 6 = 0 THEN jsonb_build_object( \
+                      'home_anchor_table', $2, 'home_anchor_id', $3, 'lens_id', $5::uuid, \
+                      'region_ids', (SELECT jsonb_agg(gen_random_uuid()) \
+                                       FROM generate_series(1, 400) WHERE i > 0)) \
+                  ELSE jsonb_build_object('filler', repeat('x', 1700)) END) \
+           FROM generate_series(1, $6 * 6) i",
     )
     .bind(emitter)
     .bind(ctx.table())
     .bind(ctx.uuid())
+    .bind(Uuid::now_v7())
     .bind(lens)
     .bind(ACTS)
     .execute(&pool)
     .await
-    .expect("acts with long region lists");
+    .expect("acts among other events");
     let newest = last_materialize_event(&pool, ctx, lens, None)
         .await
         .expect("last_materialize_event")
@@ -408,21 +415,13 @@ async fn the_probe_opens_no_payload_older_than_its_answer(pool: PgPool) {
                     before,
                 )
                 .await;
-                assert!(probe < ACTS, "{case}: {probe} pages for {ACTS} acts");
-                // The bound means something only while opening every payload would break it.
-                let every_payload =
-                    pages_read(&mut conn, SINGLE_WHERE_PROBE_SQL, mode, ctx, lens, before).await;
-                assert!(
-                    every_payload > ACTS,
-                    "{case}: opening every payload read only {every_payload} pages"
-                );
+                assert!(probe < ACTS / 2, "{case}: {probe} pages for {ACTS} acts");
             }
         }
     }
 }
 
 /// The pages `probe` touches, in memory or not, when executed as a prepared statement under `mode`.
-/// Lookups of the event type are left out: how often a plan repeats them says nothing about payloads.
 async fn pages_read(
     conn: &mut sqlx::PgConnection,
     probe: &str,
@@ -451,27 +450,10 @@ async fn pages_read(
         .execute(&mut *conn)
         .await
         .expect("deallocate");
-    node_pages(&plan[0]["Plan"]) - event_type_pages(&plan[0]["Plan"])
-}
-
-/// A plan node's pages, which include its children's.
-fn node_pages(node: &serde_json::Value) -> i64 {
-    ["Shared Hit Blocks", "Shared Read Blocks"]
-        .iter()
-        .map(|key| {
-            node[key]
-                .as_i64()
-                .unwrap_or_else(|| panic!("no {key} in {node:#}"))
-        })
-        .sum()
-}
-
-/// The pages a plan spends scanning `kb_event_types`.
-fn event_type_pages(node: &serde_json::Value) -> i64 {
-    if node["Relation Name"] == "kb_event_types" {
-        return node_pages(node);
-    }
-    node["Plans"]
-        .as_array()
-        .map_or(0, |plans| plans.iter().map(event_type_pages).sum())
+    let pages = |key: &str| {
+        plan[0]["Plan"][key]
+            .as_i64()
+            .unwrap_or_else(|| panic!("no {key} in {plan:#}"))
+    };
+    pages("Shared Hit Blocks") + pages("Shared Read Blocks")
 }
