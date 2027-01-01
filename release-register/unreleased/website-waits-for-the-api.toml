@@ -14,10 +14,11 @@ idempotency key, was sent again after the first 20 s, beside a first attempt tha
 whose connection drops is still sent again once.
 
 Who observes: anyone who reaches the API through the web UI's address. A request to an API that never answers
-now fails after 65 s, not 20 s (40 s where it was sent twice).
+now fails after 65 s, not 20 s (40 s where it was sent twice). The 65 s cover both attempts when a
+dropped connection is tried again.
 
-A self-hosted web UI must be allowed to run for longer than 65 s. Vercel's default is 300 s; a deployment
-that set a lower limit should raise it.
+A self-hosted web UI must be allowed to run for longer than 65 s. Vercel's default is 300 s with Fluid
+compute; check a project that has it off, or that set its own limit.
 
 Release relevance: signal-only.
 '''

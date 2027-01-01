@@ -443,6 +443,40 @@ describe('forwardRequest (upstream failure handling)', () => {
 		}
 	});
 
+	it('spends one time budget across a dropped connection and the retry that hangs', async () => {
+		let hits = 0;
+		const server = createServer((req: IncomingMessage) => {
+			hits += 1;
+			if (hits === 1) {
+				setTimeout(() => req.socket.destroy(), 600);
+			}
+		});
+		await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+		const { port } = server.address() as AddressInfo;
+		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+		try {
+			const started = Date.now();
+			const res = await forwardRequest(
+				`http://127.0.0.1:${port}`,
+				'/api/profile',
+				'',
+				new Request('http://ui.local/api/profile'),
+				{ connectTimeoutMs: 1000 },
+			);
+			expect(res.status).toBe(504);
+			expect(hits).toBe(2);
+			expect(Date.now() - started).toBeLessThan(1400); // a budget each would take 1600
+			expect(logged).toHaveBeenCalledWith(
+				'proxy: upstream unreachable',
+				expect.objectContaining({ attempts: 2, timedOut: true }),
+			);
+		} finally {
+			logged.mockRestore();
+			server.close();
+			server.closeAllConnections();
+		}
+	});
+
 	it('does NOT retry a non-idempotent POST — a dropped write surfaces as 502', async () => {
 		let hits = 0;
 		// No `res` parameter: this handler answers nothing, it destroys the socket. Naming a

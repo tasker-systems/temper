@@ -103,7 +103,7 @@ export function isSelfReferentialUpstream(upstreamBase: string, requestHost: str
  * temper-client's (`HTTP_REQUEST_TIMEOUT_SECS`, 75 s). A relay that gives up before the API does
  * reports a failure for a request that is still running, and for a write the caller cannot tell
  * whether it landed. The UI's own function must be allowed to run longer than this; Vercel's
- * default is 300 s.
+ * default is 300 s with Fluid compute.
  */
 export const UPSTREAM_CONNECT_TIMEOUT_MS = 65_000;
 
@@ -144,7 +144,7 @@ function isReplayable(request: Request): boolean {
 
 /** Options for {@link forwardRequest}; defaulted in production, overridden in tests. */
 export interface ForwardOptions {
-	/** Header/connect timeout in ms. Default {@link UPSTREAM_CONNECT_TIMEOUT_MS}. */
+	/** Header/connect timeout in ms, for all attempts together. Default {@link UPSTREAM_CONNECT_TIMEOUT_MS}. */
 	connectTimeoutMs?: number;
 	/**
 	 * Retries beyond the first attempt after a dropped connection, applied only where
@@ -305,6 +305,8 @@ export async function forwardRequest(
 	// and an unkeyed write never retries, so both skip the read and stream straight through.
 	const bufferedBody = retries > 0 && request.body ? await request.arrayBuffer() : undefined;
 
+	// One budget for all attempts, so a retry after a late drop cannot outlast the caller.
+	const deadline = Date.now() + timeoutMs;
 	let lastErr: unknown;
 	let attempts = 0;
 	while (attempts <= retries) {
@@ -314,7 +316,7 @@ export async function forwardRequest(
 				target,
 				request,
 				traceparent,
-				timeoutMs,
+				deadline - Date.now(),
 				bufferedBody,
 				options.edgeProxySecret,
 				signInCookies(pathname, request.headers.get('cookie')),
@@ -341,8 +343,8 @@ export async function forwardRequest(
 			return response;
 		} catch (err) {
 			lastErr = err;
-			// The time budget is spent, and the upstream may still be working on this attempt: a
-			// second one would run beside it and outlast the caller's own deadline.
+			// The budget is spent, and the upstream may still be working on this attempt: a second one
+			// would run beside it.
 			if (isTimeout(err)) {
 				break;
 			}

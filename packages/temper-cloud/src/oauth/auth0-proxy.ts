@@ -69,7 +69,7 @@ const STATE_TTL_MS = 10 * 60 * 1000;
  * Ceiling on the token call to Auth0, from sending it to reading the last of its answer. It is the only
  * call of its request, and Auth0 may have spent the code or rotated the refresh token by the time it
  * is abandoned, so it is given longer than the 10 s the website waits on a provider. It ends before
- * the website's proxy gives up on this server (`UPSTREAM_CONNECT_TIMEOUT_MS`, 20 s, in
+ * the website's proxy gives up on this server (`UPSTREAM_CONNECT_TIMEOUT_MS` in
  * `packages/temper-ui/src/lib/server/proxy.ts`), so that the caller gets this server's answer.
  */
 export const TOKEN_CALL_LIMIT_MS = 15_000;
