@@ -1,0 +1,23 @@
+title    = "The website waits as long as the API may run before it answers 504"
+pr       = "self"
+classes  = ["behavioral"]
+surfaces = ["http"]
+status   = "signal-only"
+body = '''
+The web UI relays `/api`, `/mcp`, `/oauth` and `/.well-known` to the API. It answered `504` when the API had
+not begun to respond within 20 s, though the API may run for 60 s and usually finished. It now waits 65 s, so
+a slow search or a long erasure is answered by the API, and a request the API gives up on shows the API's
+own error.
+
+A request that runs out of this time is no longer sent a second time. Before, a read, or a write with an
+idempotency key, was sent again after the first 20 s, beside a first attempt that could still be running. One
+whose connection drops is still sent again once.
+
+Who observes: anyone who reaches the API through the web UI's address. A request to an API that never answers
+now fails after 65 s, not 20 s (40 s where it was sent twice).
+
+A self-hosted web UI must be allowed to run for longer than 65 s. Vercel's default is 300 s; a deployment
+that set a lower limit should raise it.
+
+Release relevance: signal-only.
+'''

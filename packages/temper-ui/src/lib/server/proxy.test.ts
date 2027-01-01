@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { gzipSync } from 'node:zlib';
@@ -9,6 +10,7 @@ import {
 	isProxiedPath,
 	isSelfReferentialUpstream,
 	signInCookies,
+	UPSTREAM_CONNECT_TIMEOUT_MS,
 } from './proxy';
 
 describe('isProxiedPath', () => {
@@ -378,8 +380,9 @@ describe('forwardRequest (upstream failure handling)', () => {
 	it('returns 504 when the upstream does not respond within the connect timeout', async () => {
 		// A server that accepts the connection but never writes a response header,
 		// so only the connect timeout can end the wait.
+		let hits = 0;
 		const hung = createServer(() => {
-			/* intentionally never responds */
+			hits += 1;
 		});
 		await new Promise<void>((resolve) => hung.listen(0, '127.0.0.1', resolve));
 		const { port } = hung.address() as AddressInfo;
@@ -395,9 +398,22 @@ describe('forwardRequest (upstream failure handling)', () => {
 			expect(await res.json()).toMatchObject({
 				message: expect.stringContaining('did not respond'),
 			});
+			expect(hits).toBe(1); // a GET, but the upstream may still be working: not sent again
 		} finally {
 			hung.close();
 		}
+	});
+
+	it('waits longer than the API may run, and less long than temper-client waits', () => {
+		const repo = new URL('../../../../../', import.meta.url);
+		const api = JSON.parse(readFileSync(new URL('vercel.json', repo), 'utf8'));
+		const client = readFileSync(new URL('crates/temper-client/src/http.rs', repo), 'utf8');
+		const clientSecs = Number(client.match(/HTTP_REQUEST_TIMEOUT_SECS: u64 = (\d+);/)?.[1]);
+
+		for (const entry of ['api/axum.rs', 'api/mcp.rs']) {
+			expect(UPSTREAM_CONNECT_TIMEOUT_MS).toBeGreaterThan(api.functions[entry].maxDuration * 1000);
+		}
+		expect(UPSTREAM_CONNECT_TIMEOUT_MS).toBeLessThan(clientSecs * 1000);
 	});
 
 	it('retries an idempotent GET once after a dropped connection, then succeeds', async () => {
