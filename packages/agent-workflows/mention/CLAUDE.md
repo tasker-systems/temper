@@ -156,12 +156,14 @@ error), and a non-sign-in `interaction.opened` (eve's default posts approval/que
 `content.completed` text part in any phase but `reply` is narration and delivers nothing, the same
 fail-closed test eve's default applies.
 
-The overrides are a Slack **renderer** (`ephemeralRenderer`, passed as `slackChannel({ renderers })`):
-each handler replaces the default by never calling `next`. The one that calls it is a **sign-in**'s
-`interaction.opened`, whose context eve narrows to private delivery and whose default delivers the
-challenge ephemerally. The renderer also no-ops `received` (no `Thinking...` status while
-`onAppMention` decides) and returns no `taskCard` (eve would post a public task card), both to keep
-what 0.18 rendered. `turn.started`, `turn.paused`, `model.started`, `model.settled`,
+The overrides are a Slack **renderer** (`ephemeralRenderer`, passed as `slackChannel({ renderers
+})`): each handler replaces the default by never calling `next`. Two call it. A **sign-in**'s
+`interaction.opened` does, because eve narrows its context to private delivery and its default
+delivers the challenge ephemerally. `turn.settled` does, with the failure removed, because only
+eve's default stops the timer that re-posts the thread status and closes the Slack agent session.
+The renderer also no-ops `received` (no `Thinking...` status while `onAppMention` decides) and
+returns no `taskCard` (eve would post a public task card), both to keep what 0.18 rendered.
+`turn.started`, `turn.paused`, `model.started`, `model.settled`, `call.started`, `delivery.settled`,
 `response.admitted`, `response.settled` and `interaction.settled` are left as eve's defaults, each
 verified content-free (`model.started` only because no override writes `threadStatus` or task
 results — see `events.ts`). `tests/events.test.ts` derives all of this from eve's real
@@ -264,7 +266,7 @@ the distinction survives into the log even though the user-facing remedy is grou
 ## eve inbound identity contract (verified against eve@0.18.1; re-verified against eve@0.73.0 and eve@0.91.0)
 
 Verified by reading the installed package, not the docs:
-`node_modules/eve/dist/src/public/channels/slack/auth.js` (`buildSlackAuthContext`),
+`node_modules/eve/dist/src/channels/slack/auth.js` (`buildSlackAuthContext`),
 `slackChannel.d.ts`, and `defaults.d.ts`. Re-verify against the package on any eve upgrade.
 
 `defaultSlackAuth(message, ctx)` returns `SessionAuthContext | null` — **null when the message has

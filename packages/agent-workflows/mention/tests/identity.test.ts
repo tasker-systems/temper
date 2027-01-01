@@ -16,7 +16,7 @@ import {
 
 /**
  * Principal fixtures mirroring the four shapes eve's Slack channel actually
- * mints (verified against `eve/dist/src/public/channels/slack/auth.js` at
+ * mints (verified against `eve/dist/src/channels/slack/auth.js` at
  * 0.18.1). The whole point of these tests is that the varying segment count
  * never reaches our logic as a parse.
  */

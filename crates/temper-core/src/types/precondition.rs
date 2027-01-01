@@ -58,8 +58,8 @@ fn unquote(s: &str) -> &str {
 ///   (`temper-title`, `temper-slug`, `temper-id`, `temper-context`, `temper-goal`,
 ///   `temper-type`). **`managed`** names managed workflow and provenance keys only
 ///   (`temper-stage`, `temper-status`, …). Anything else is a `400`.
-/// - **A key named here may not also be in `open_meta_add`** (`400`): the union is computed
-///   from a read taken before the guard is judged.
+/// - **A key named here may not also be in `open_meta_add`** (`400`): to guard a list, read
+///   it and write the whole list through `open_meta`.
 /// - **An `expect` on a request that writes nothing is a `400`**: a check without a write is a
 ///   read.
 ///
@@ -70,7 +70,7 @@ fn unquote(s: &str) -> &str {
 ///   wrote. Make guarded values unique to the writer (a claim id, a lease token) so that refusal
 ///   reads as "my earlier attempt landed".
 /// - **Only the named keys are guarded.** Other keys the same write sets land as they would without
-///   an `expect`; an `open_meta_add` on an unguarded key unions over a read taken before the lock.
+///   an `expect`; an `open_meta_add` on an unguarded key adds to whatever is stored when it lands.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "web-api", derive(utoipa::ToSchema))]
