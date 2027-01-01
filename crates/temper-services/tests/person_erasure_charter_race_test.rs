@@ -466,8 +466,11 @@ async fn stop_the_act(pool: &PgPool, charter: ResourceId) -> Transaction<'static
 
 const SEARCH_ROW: &str = "SELECT 1 FROM kb_resource_search_index WHERE resource_id = $1 FOR UPDATE";
 const HOME_ROW: &str = "SELECT 1 FROM kb_resource_homes WHERE resource_id = $1 FOR UPDATE";
-const SOURCE: &str = "SELECT _upsert_remote_source('https://example.test/charter-source') \
-                      WHERE $1::uuid IS NOT NULL";
+const SOURCE: &str = "INSERT INTO kb_remote_sources (uri, uri_normalized) \
+                      SELECT u, normalize_remote_uri(u) \
+                        FROM (VALUES ('https://example.test/charter-source')) AS a(u) \
+                       WHERE $1::uuid IS NOT NULL \
+                      ON CONFLICT (uri_normalized) DO UPDATE SET uri_normalized = excluded.uri_normalized";
 
 /// The person's own writes, each with the row that stops it after its events.
 fn writes_to(resource: ResourceId) -> Vec<(&'static str, UpdateResource, &'static str)> {
