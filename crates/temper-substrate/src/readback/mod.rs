@@ -351,13 +351,14 @@ pub struct ReconstructedMeta {
 /// in `open` here (`is_managed_property_key` returns false for it). That asymmetry cannot occur for the
 /// fixed production key set; if the managed vocabulary ever grows, extend `MANAGED_PROPERTY_KEYS`.
 ///
-/// Read-only; no writes.
+/// Read-only; no writes. Takes a connection, not a pool: its caller is an update that reads the open
+/// tier it is about to write, on its own transaction and under the resource's writer lock.
 pub async fn meta(
-    pool: &PgPool,
+    conn: &mut sqlx::PgConnection,
     principal: ProfileId,
     new_id: ResourceId,
 ) -> std::result::Result<ReconstructedMeta, ReadbackError> {
-    ensure_visible(pool, principal, new_id).await?;
+    ensure_visible(&mut *conn, principal, new_id).await?;
     let rows = sqlx::query!(
         r#"SELECT property_key, property_value
              FROM kb_properties
@@ -365,7 +366,7 @@ pub async fn meta(
             ORDER BY created, id"#,
         new_id.uuid(),
     )
-    .fetch_all(pool)
+    .fetch_all(conn)
     .await?;
 
     classify_properties(

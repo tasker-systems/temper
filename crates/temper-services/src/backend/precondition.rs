@@ -24,8 +24,8 @@ use temper_substrate::keys::{is_managed_property_key, key_fate, KeyFate};
 /// - an `open` key that is not open-tier state: `facet`, `doc_type`, a managed key, or an identity
 ///   key the meta path never stores as a property;
 /// - a `managed` key outside the managed workflow and provenance vocabulary;
-/// - a key also named in `open_meta_add`, whose union is computed from a read taken before the
-///   guard is judged, and whose list union drops a stored non-array value outright.
+/// - a key also named in `open_meta_add`: a guard is on the whole value a write replaces, and an add
+///   does not say that value. Its list union also drops a stored non-array value outright.
 pub(crate) fn refuse_malformed(
     expect: &MetaExpect,
     open_meta_add: Option<&Value>,

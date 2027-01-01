@@ -1,0 +1,26 @@
+title    = "open_meta_add adds to the list stored when the write lands"
+pr       = "self"
+classes  = ["additive", "behavioral"]
+surfaces = ["http", "mcp", "clients"]
+status   = "signal-only"
+body = '''
+What changed: PATCH /api/resources/{id} with `open_meta_add` reads the stored list under the
+resource's writer lock, in the write's own transaction, and writes the union of that list and the
+request's. Before, the list was read ahead of the lock, so an update that waited for another write of
+the resource could write a union made from an older list. Updates of one resource that each add to the
+same key now all land.
+
+Two answers move, each only in a rare case. A caller who loses read access while the update waits now
+gets 404 and nothing is written; before, the update could land. When the stored list itself has a shape
+the key no longer allows and an `expect` on another key also fails, the answer is 412 where it was 400.
+
+Unchanged: every request and answer shape, the union's order and equality, and updates that do not send
+`open_meta_add`. The rule that a key may not be in both `expect` and `open_meta_add` stays; its
+description in openapi.json and the SDKs no longer gives the old read as the reason.
+
+Who observes: callers that add to the same list at the same time, through HTTP, the MCP
+`update_resource` tool or the CLI's list flags. No client change is needed. `additive` answers for openapi.json,
+where only the description changes.
+
+Witness: crates/temper-services/tests/open_meta_add_lock_test.rs. Release relevance: signal-only.
+'''
