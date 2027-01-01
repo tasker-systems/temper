@@ -49,6 +49,7 @@ fn create_cmd(home: HomeAnchor, slug: &str) -> CreateResource {
             content_hash: None,
             chunks_packed: None,
             sources: Vec::new(),
+            append: None,
             content_block: None,
         }),
         managed_meta: ManagedMeta::default(),

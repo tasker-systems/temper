@@ -40,6 +40,8 @@ use crate::tools;
 /// the hop's common transient, and the CALLER's own redrive has the same double-apply
 /// property a retry would, so the single retry adds no new replay surface while sparing a
 /// round trip. Safe/idempotent-keyed requests keep temper-client's stock budget.
+/// A body append is the exception to that reasoning, since each repeat adds its text again, so
+/// `update_resource` never sends one without a key.
 const RELAY_NON_IDEMPOTENT_ATTEMPTS: u32 = 2;
 
 /// Headers the relay client sets itself — the identity it re-issues (`authorization`, the
@@ -309,7 +311,7 @@ impl TemperMcpService {
     }
 
     #[tool(
-        description = "Update a resource's title, slug, or content. Only provided fields are changed. New content triggers re-indexing. The returned `body_hash` is prose-chunk identity, not byte identity. A heading-only edit writes the new content and moves `updated`, but usually leaves `body_hash` unchanged. Detect an edit by `updated`, never by `body_hash`. Pass `expect` to make the update conditional on per-key meta values; if any does not hold, nothing is written and the error result's `structuredContent.precondition.failed` lists each key with its current value. Guard on a value unique to you: a `current` equal to your own value means an earlier attempt of yours landed. `context_to` moves the resource to another context and `type_to` converts its doc type; each keeps the id, body and both meta tiers. A move needs write access to the destination as well as to the resource, and a refusal of either names both causes; a bare context name is refused by name, and a type name no schema knows converts the resource to that unschematized type.",
+        description = "Update a resource's title, slug, or content. Only provided fields are changed. New content triggers re-indexing. To add to the end of the body, pass `body_append` instead of reading and resending the whole of it: concurrent appends all land. The returned `body_hash` is prose-chunk identity, not byte identity. A heading-only edit writes the new content and moves `updated`, but usually leaves `body_hash` unchanged. Detect an edit by `updated`, never by `body_hash`. Pass `expect` to make the update conditional on per-key meta values; if any does not hold, nothing is written and the error result's `structuredContent.precondition.failed` lists each key with its current value. Guard on a value unique to you: a `current` equal to your own value means an earlier attempt of yours landed. `context_to` moves the resource to another context and `type_to` converts its doc type; each keeps the id, body and both meta tiers. A move needs write access to the destination as well as to the resource, and a refusal of either names both causes; a bare context name is refused by name, and a type name no schema knows converts the resource to that unschematized type.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,

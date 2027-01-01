@@ -85,6 +85,7 @@ async fn person_with_a_resource(pool: &PgPool, handle: &str) -> (Uuid, ResourceI
                 content_hash: None,
                 chunks_packed: None,
                 sources: vec![],
+                append: None,
                 content_block: None,
             }),
             managed_meta: ManagedMeta::default(),

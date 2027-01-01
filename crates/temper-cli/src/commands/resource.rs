@@ -2197,6 +2197,11 @@ pub struct UpdateParams<'a> {
     /// `Some("-")` (explicit stdin; errors if empty), or `Some("@<path>")`
     /// (read from file; errors if empty).
     pub body: Option<String>,
+    /// Text to add at the end of the body (`--body-append`): `-` or `@<path>`, as `body` takes.
+    /// When set, `body` is not resolved, so an implicit stdin pipe is never read as a rewrite.
+    pub body_append: Option<String>,
+    /// The key that makes a retried `body_append` safe (`--idempotency-key`).
+    pub idempotency_key: Option<uuid::Uuid>,
     /// Provenance source refs (`--sources`) — resolved to `ProvenanceSource::Resource`
     /// (refs) or `ProvenanceSource::Remote` (URLs) and attached to the addressed block.
     /// Requires a body update.
@@ -2662,12 +2667,23 @@ pub fn update(config: &Config, params: &UpdateParams<'_>) -> Result<()> {
 
     // 2. --body resolution.
     let stdin_is_tty = std::io::stdin().is_terminal();
-    let resolved_body = crate::actions::body_source::resolve_body_source(
-        params.body.as_deref(),
+    let (flag_name, flag) = match params.body_append.as_deref() {
+        Some(append) => ("--body-append", Some(append)),
+        None => ("--body", params.body.as_deref()),
+    };
+    let resolved = crate::actions::body_source::resolve_flag_source(
+        flag_name,
+        flag,
         stdin_is_tty,
         std::io::stdin(),
         crate::actions::body_source::stdin_has_input_within,
     )?;
+    let appends = params.body_append.is_some();
+    let (resolved_body, body_append) = if appends {
+        (None, resolved)
+    } else {
+        (resolved, None)
+    };
 
     // 2b. Resolve --sources refs → provenance records. A ref that fails to parse is a hard
     // error (escalate). Sources or a --content-block without a body are the server's to refuse.
@@ -2696,6 +2712,8 @@ pub fn update(config: &Config, params: &UpdateParams<'_>) -> Result<()> {
         open_meta: build_open_meta_for_update(params)?,
         open_meta_add: build_open_meta_add_for_update(params)?,
         content: resolved_body,
+        body_append,
+        idempotency_key: params.idempotency_key,
         sources: resolved_sources,
         content_block: params.content_block,
         context_to: params.context_to.map(String::from),
@@ -2713,6 +2731,15 @@ pub fn update(config: &Config, params: &UpdateParams<'_>) -> Result<()> {
         uuid::Uuid::from(id),
         input,
     ))?;
+    // A write of the body always answers its token. A server that predates `body_append` ignores
+    // the field and answers 200, which would otherwise read as an append that landed.
+    if appends && updated_row.body_token.is_none() {
+        return Err(TemperError::Api(
+            "the server did not append: it answered without a body token, so it predates \
+             --body-append. Any other field sent with it was applied, but no reference edge was added."
+                .to_string(),
+        ));
+    }
 
     // 6. Projection refresh: rewrite the affected projection file from
     //    the returned server row. Best-effort — a projection write
@@ -3513,6 +3540,8 @@ mod build_helpers_tests {
             clear_goal: false,
             status: None,
             body: None,
+            body_append: None,
+            idempotency_key: None,
             sources: &[],
             content_block: None,
             format: crate::format::OutputFormat::Json,

@@ -73,6 +73,10 @@ pub struct UpdateInput {
     pub open_meta_add: Option<Value>,
     /// A body revise. An empty string means no revise, the same as `None`.
     pub content: Option<String>,
+    /// Text to add at the end of the body, sent as written: a blank one is the server's to refuse.
+    pub body_append: Option<String>,
+    /// The key that makes a retried `body_append` safe.
+    pub idempotency_key: Option<Uuid>,
     pub sources: Vec<ProvenanceSource>,
     pub content_block: Option<Uuid>,
     /// Move the resource to this context, by the caller's ref, sent as written.
@@ -139,9 +143,15 @@ pub fn shape_update(input: UpdateInput) -> ResourceUpdateRequest {
         managed_meta: non_empty(input.managed_meta),
         open_meta: input.open_meta,
         open_meta_add: input.open_meta_add,
-        content: input.content.filter(|c| !c.is_empty()),
+        // An empty `content` is no body change, except beside an append: the two are never sent
+        // together, and the server says so.
+        content: input
+            .content
+            .filter(|c| !c.is_empty() || input.body_append.is_some()),
         content_hash: None,
         chunks_packed: None,
+        body_append: input.body_append,
+        idempotency_key: input.idempotency_key,
         context_to: input.context_to,
         type_to: input.type_to,
         goal,

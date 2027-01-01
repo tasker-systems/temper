@@ -39,6 +39,17 @@ const STDIN_POLL_TIMEOUT_MS: i32 = 300;
 pub fn resolve_body_source<R: Read>(
     flag: Option<&str>,
     stdin_is_tty: bool,
+    stdin_reader: R,
+    stdin_ready: impl FnOnce() -> bool,
+) -> Result<Option<String>> {
+    resolve_flag_source("--body", flag, stdin_is_tty, stdin_reader, stdin_ready)
+}
+
+/// [`resolve_body_source`] for a flag of another name, so that a refusal names the flag typed.
+pub fn resolve_flag_source<R: Read>(
+    name: &str,
+    flag: Option<&str>,
+    stdin_is_tty: bool,
     mut stdin_reader: R,
     stdin_ready: impl FnOnce() -> bool,
 ) -> Result<Option<String>> {
@@ -46,33 +57,33 @@ pub fn resolve_body_source<R: Read>(
         Some(s) if s.starts_with('@') => {
             let path = &s[1..];
             let content = std::fs::read_to_string(path)
-                .map_err(|e| TemperError::Vault(format!("read --body @{path}: {e}")))?;
+                .map_err(|e| TemperError::Vault(format!("read {name} @{path}: {e}")))?;
             if content.is_empty() {
                 return Err(TemperError::Project(format!(
-                    "--body @{path} resolved to empty content; refusing to write empty body"
+                    "{name} @{path} resolved to empty content; nothing to write"
                 )));
             }
             Ok(Some(content))
         }
         Some("-") => {
             if stdin_is_tty {
-                return Err(TemperError::Project(
-                    "--body - requires non-TTY stdin".to_string(),
-                ));
+                return Err(TemperError::Project(format!(
+                    "{name} - requires non-TTY stdin"
+                )));
             }
             let mut buf = String::new();
             stdin_reader
                 .read_to_string(&mut buf)
                 .map_err(|e| TemperError::Vault(format!("read stdin: {e}")))?;
             if buf.is_empty() {
-                return Err(TemperError::Project(
-                    "--body - resolved to empty stdin; refusing to write empty body".to_string(),
-                ));
+                return Err(TemperError::Project(format!(
+                    "{name} - resolved to empty stdin; nothing to write"
+                )));
             }
             Ok(Some(buf))
         }
         Some(other) => Err(TemperError::Project(format!(
-            "--body argument must be '-' or '@<path>', got: {other}"
+            "{name} argument must be '-' or '@<path>', got: {other}"
         ))),
         None => {
             // Implicit auto-detect: only read when stdin is a non-TTY that
@@ -358,5 +369,22 @@ mod tests {
             "a pipe at EOF must report ready so the read can drain/return empty"
         );
         close_fd(read_fd);
+    }
+
+    /// FAILS IF a refusal tells someone who typed another flag to fix `--body`.
+    #[test]
+    fn a_refusal_names_the_flag_that_was_typed() {
+        for flag in ["-", "text", "@/no/such/file"] {
+            let refusal = resolve_flag_source(
+                "--body-append",
+                Some(flag),
+                /*stdin_is_tty:*/ false,
+                Cursor::new(b""),
+                || unreachable!("an explicit source is never polled"),
+            )
+            .unwrap_err()
+            .to_string();
+            assert!(refusal.contains("--body-append"), "{refusal}");
+        }
     }
 }

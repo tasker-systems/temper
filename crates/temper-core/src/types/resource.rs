@@ -519,6 +519,31 @@ pub struct ResourceUpdateRequest {
     /// `content` is `Some`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chunks_packed: Option<String>,
+    /// Markdown to add at the end of the body, without sending the body. The server adds it to
+    /// the body the resource holds when the write lands, so two callers appending at once both
+    /// land, in one order or the other. A line break goes in between when the body does not end
+    /// in one; nothing else is added. `sources` attribute the sections that hold the added text,
+    /// and what a section already cited stays. The `body_token` answered is of the whole body, which
+    /// may hold text you have not read: read it before replacing `content` on that token. Refused
+    /// with 400 beside `content`, `content_hash`, `chunks_packed` or `content_block`, when blank, or
+    /// when it would leave a body of headings alone; with 409 while the body is still uploading, and
+    /// on a body saved before its exact text was kept, until `content` saves it once.
+    ///
+    /// `ts(skip)`-ped like `sources`: the SvelteKit UI does not send it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "typescript", ts(skip))]
+    pub body_append: Option<String>,
+    /// Makes a retried `body_append` safe: mint one UUID per append, before the first attempt, and
+    /// send it on every retry. The same request sent again with its key writes nothing and answers
+    /// the resource as it stands, with the first write's `body_token`; a different request under a
+    /// used key is refused with 409. A key is yours alone, belongs to the one resource, and is never
+    /// removed while the resource exists. Once the resource's block history or a field of it is
+    /// scrubbed, any repeat is refused with 409, because what the key was sent with is no longer
+    /// known. What the update expects (`expect`, `If-Match`) is not compared, and is not judged on a
+    /// repeat. Refused with 400 without `body_append`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "typescript", ts(skip))]
+    pub idempotency_key: Option<Uuid>,
     /// Context move ref: a bare UUID or `@owner/slug` decorated form.
     /// Bare names (no `@`/`+` prefix, not a UUID) are rejected 400 by the
     /// server (Decision 1). When present the server resolves the ref to a
@@ -545,8 +570,8 @@ pub struct ResourceUpdateRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clear_goal: Option<bool>,
     /// Block-provenance sources this body was distilled from — recorded against the
-    /// resource's body block, position → accretion `seq`. Sent without `content`, they are
-    /// refused with 400: there is no body revise to attribute.
+    /// resource's body block, position → accretion `seq`. Sent with neither `content` nor
+    /// `body_append`, they are refused with 400: there is no body write to attribute.
     ///
     /// `ts(skip)`-ped: `ProvenanceSource` is a `{kind,value}`-tagged enum with no ts-rs
     /// `export_to`, and the SvelteKit UI never sends provenance (this is a CLI/agent
@@ -778,6 +803,8 @@ mod wire_tests {
             goal: None,
             clear_goal: None,
             act: Default::default(),
+            body_append: None,
+            idempotency_key: None,
             sources: Vec::new(),
             content_block: Some(uuid::Uuid::nil()),
         };
@@ -819,6 +846,8 @@ mod wire_tests {
             goal: None,
             clear_goal: None,
             act: Default::default(),
+            body_append: None,
+            idempotency_key: None,
             sources: Vec::new(),
             content_block: None,
         };

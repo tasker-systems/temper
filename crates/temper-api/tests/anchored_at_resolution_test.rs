@@ -126,6 +126,7 @@ async fn put_body(
                 content_hash: None,
                 chunks_packed: None,
                 sources,
+                append: None,
                 content_block: None,
             }),
             managed_meta: None,

@@ -109,14 +109,24 @@ impl<'a> ResourceClient<'a> {
     /// hold, nothing is applied and the answer is
     /// [`ClientError::PreconditionFailed`], carrying
     /// each failed key and what is there now.
+    ///
+    /// With an `idempotency_key` a repeat writes nothing, so the request is retried on a
+    /// transient failure as a keyed create is. Without one it gets the unkeyed budget, and a client
+    /// given more than one attempt can add a `body_append` twice.
     pub async fn update(&self, id: Uuid, request: &ResourceUpdateRequest) -> Result<ResourceView> {
         let token = self.http.resolve_token()?;
         let op = &ops::UPDATE_RESOURCE;
         let path = op.path(&[&id])?;
         let req = self.http.request(op, &path).json(request);
-        self.http
-            .send_json(&op.method(), &path, req, token.as_deref())
-            .await
+        if request.idempotency_key.is_some() {
+            self.http
+                .send_json_idempotent(&op.method(), &path, req, token.as_deref())
+                .await
+        } else {
+            self.http
+                .send_json(&op.method(), &path, req, token.as_deref())
+                .await
+        }
     }
 
     /// Annotate a resource's block with provenance sources — no body revise (issue #355).

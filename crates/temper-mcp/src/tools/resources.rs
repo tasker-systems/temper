@@ -286,10 +286,27 @@ pub struct UpdateResourceInput {
     /// New markdown content. Replaces existing content and triggers
     /// re-processing.
     pub content: Option<String>,
+    /// Markdown to add at the end of the body, without reading or resending the body. It is added
+    /// to the body the resource holds when the write lands, so two callers appending at once both
+    /// land. A line break goes in between when the body does not end in one; start the text with
+    /// a blank line if it should be a new paragraph. Not with `content` or `content_block`, and
+    /// not headings alone when the body has no other text. Refused while the body is still
+    /// uploading, and on a body saved before its exact text was kept, until `content` saves it once. The
+    /// `body_token` answered is of the whole body, which may hold text you have not read: read the
+    /// resource before replacing its `content` on that token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body_append: Option<String>,
+    /// Makes a retried `body_append` safe: mint one UUID per append and send it on every attempt.
+    /// The same call sent again with its key writes nothing; a different call under a used key is
+    /// refused, and so is any repeat after the resource's block history or a field of it was
+    /// scrubbed. Keys are never
+    /// removed while the resource exists. Only with `body_append`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idempotency_key: Option<Uuid>,
     /// Block-provenance sources this body was distilled from: resource refs (UUID or decorated) or
     /// external http/https URLs. Each becomes a provenance record on the resource's body block (list
-    /// position → accretion `seq`). Requires `content` — with no body update there is nothing to
-    /// attribute.
+    /// position → accretion `seq`). Requires `content` or `body_append` — with no body update there
+    /// is nothing to attribute.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sources: Option<Vec<String>>,
     /// Which content block the body revise + `sources` target (a block UUID). Omit to address the
@@ -1071,12 +1088,20 @@ pub async fn update_resource(
             ..meta.map(Into::into).unwrap_or_default()
         }),
     };
+    let appends = input.body_append.is_some();
+    // The relay retries a failed write itself, so an append always goes out with a key. One minted
+    // here covers that retry; a caller learns it only from an answer that could not confirm the
+    // append, and otherwise needs its own.
+    let idempotency_key = input.idempotency_key.or_else(|| appends.then(Uuid::now_v7));
+    let unconfirmed = idempotency_key.filter(|_| appends);
     let request = shape_update(UpdateInput {
         title: input.title.clone(),
         managed_meta: input.managed_meta,
         open_meta: input.open_meta,
         open_meta_add: input.open_meta_add,
         content: input.content,
+        body_append: input.body_append,
+        idempotency_key,
         sources: resolve_sources(input.sources)?,
         content_block: input.content_block,
         // Sent as written: the server parses and resolves the ref (a bare name is a 400 naming
@@ -1119,20 +1144,67 @@ pub async fn update_resource(
         | ClientError::BadRequest { message } => {
             rmcp::ErrorData::invalid_params(api_error_cause(&message).to_string(), None)
         }
+        // Every `409` this route answers is the caller's to correct: an append key already used, or
+        // a body that cannot be appended to yet.
+        ClientError::Conflict { message } => {
+            rmcp::ErrorData::invalid_params(api_error_cause(&message).to_string(), None)
+        }
         other => {
-            rmcp::ErrorData::internal_error(format!("Failed to update resource: {other}"), None)
+            let hint = unconfirmed
+                .filter(|_| outcome_unknown(&other))
+                .map(|key| format!("\n{}", unconfirmed_append_hint(key)))
+                .unwrap_or_default();
+            rmcp::ErrorData::internal_error(
+                format!("Failed to update resource: {other}{hint}"),
+                None,
+            )
         }
     })?;
+
+    // A server that predates `body_append` ignores it and answers 200 with no body token.
+    if appends && written.body_token.is_none() {
+        return Err(rmcp::ErrorData::internal_error(
+            "the server did not append: it answered without a body token, so it predates \
+             body_append. Any other field sent with it was applied.",
+            None,
+        ));
+    }
 
     // Return the enriched current state, read back through the same door `get_resource` uses.
     // The body token is the write's own, from the PATCH answer, never this re-read's: it was
     // computed inside the write's transaction and describes exactly the body the write left. A
-    // write that sent no `content` answers none.
-    let (mut enriched, _) = enriched_view(&client, input.id, false).await?;
+    // write that sent no `content` and no `body_append` answers none.
+    let (mut enriched, _) = match enriched_view(&client, input.id, false).await {
+        // The append is in the body by now: a bare read error would have the caller send it again.
+        Err(mut e) if appends => {
+            e.message = format!(
+                "The append landed, but the resource could not be read back: {}. Do not send it again.",
+                e.message
+            )
+            .into();
+            return Err(e);
+        }
+        read => read?,
+    };
     enriched.body_token = written.body_token;
     Ok(CallToolResult::success(vec![
         rmcp::model::ContentBlock::text(to_text(&enriched)),
     ]))
+}
+
+/// Whether a failed write may have committed: the answer was lost, or something in front of the server
+/// gave up on it. The rule the CLI's hint for an append follows.
+fn outcome_unknown(e: &ClientError) -> bool {
+    e.is_network() || matches!(e, ClientError::Server { status, .. } if *status >= 500)
+}
+
+/// What to do about an append nobody confirmed. The key is named because the relay may have minted it.
+fn unconfirmed_append_hint(key: Uuid) -> String {
+    format!(
+        "The append may have landed all the same: this error cannot say. Read the end of the body \
+         first. If the text is not there, send the same call again with idempotency_key {key}, \
+         which adds it only if it has not landed. Sent without that key, it could be added twice."
+    )
 }
 
 pub async fn annotate_resource(

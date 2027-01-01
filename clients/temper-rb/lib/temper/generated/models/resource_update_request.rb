@@ -37,6 +37,9 @@ module Temper::Generated
     # Free-text reasoning for the act. Authorship field — requires `confidence`. At most 16384 bytes.
     attr_accessor :reasoning
 
+    # Markdown to add at the end of the body, without sending the body. The server adds it to the body the resource holds when the write lands, so two callers appending at once both land, in one order or the other. A line break goes in between when the body does not end in one; nothing else is added. `sources` attribute the sections that hold the added text, and what a section already cited stays. The `body_token` answered is of the whole body, which may hold text you have not read: read it before replacing `content` on that token. Refused with 400 beside `content`, `content_hash`, `chunks_packed` or `content_block`, when blank, or when it would leave a body of headings alone; with 409 while the body is still uploading, and on a body saved before its exact text was kept, until `content` saves it once.  `ts(skip)`-ped like `sources`: the SvelteKit UI does not send it.
+    attr_accessor :body_append
+
     # Pre-computed chunks (base64-encoded MessagePack). Required iff `content` is `Some`.
     attr_accessor :chunks_packed
 
@@ -61,6 +64,9 @@ module Temper::Generated
     # Goal-set: the resolved goal `ResourceId` (as UUID) to link this resource to. When present the server folds any existing `advances`→goal edge and asserts a new one. Mutually exclusive with `clear_goal` (the CLI rejects both together). Forwarded from the CLI `--goal <ref>` flag (resolved client-side).
     attr_accessor :goal
 
+    # Makes a retried `body_append` safe: mint one UUID per append, before the first attempt, and send it on every retry. The same request sent again with its key writes nothing and answers the resource as it stands, with the first write's `body_token`; a different request under a used key is refused with 409. A key is yours alone, belongs to the one resource, and is never removed while the resource exists. Once the resource's block history or a field of it is scrubbed, any repeat is refused with 409, because what the key was sent with is no longer known. What the update expects (`expect`, `If-Match`) is not compared, and is not judged on a repeat. Refused with 400 without `body_append`.
+    attr_accessor :idempotency_key
+
     # Partial managed_meta — only fields with `Some` apply. Untouched fields preserve their stored value. There is no in-band signal for \"clear this field\"; field-clearing is reserved for a future PUT endpoint.
     attr_accessor :managed_meta
 
@@ -68,7 +74,7 @@ module Temper::Generated
 
     attr_accessor :open_meta_add
 
-    # Block-provenance sources this body was distilled from — recorded against the resource's body block, position → accretion `seq`. Sent without `content`, they are refused with 400: there is no body revise to attribute.  `ts(skip)`-ped: `ProvenanceSource` is a `{kind,value}`-tagged enum with no ts-rs `export_to`, and the SvelteKit UI never sends provenance (this is a CLI/agent write path, exactly like `act` below). Skipping keeps the generated TS honest — the UI cannot set provenance — and avoids emitting a dangling `ProvenanceSource` import. (Precedent: the `act` field below, likewise `ts(skip)`-ped.)
+    # Block-provenance sources this body was distilled from — recorded against the resource's body block, position → accretion `seq`. Sent with neither `content` nor `body_append`, they are refused with 400: there is no body write to attribute.  `ts(skip)`-ped: `ProvenanceSource` is a `{kind,value}`-tagged enum with no ts-rs `export_to`, and the SvelteKit UI never sends provenance (this is a CLI/agent write path, exactly like `act` below). Skipping keeps the generated TS honest — the UI cannot set provenance — and avoids emitting a dangling `ProvenanceSource` import. (Precedent: the `act` field below, likewise `ts(skip)`-ped.)
     attr_accessor :sources
 
     attr_accessor :title
@@ -108,6 +114,7 @@ module Temper::Generated
         :'persona' => :'persona',
         :'rationale' => :'rationale',
         :'reasoning' => :'reasoning',
+        :'body_append' => :'body_append',
         :'chunks_packed' => :'chunks_packed',
         :'clear_goal' => :'clear_goal',
         :'content' => :'content',
@@ -116,6 +123,7 @@ module Temper::Generated
         :'context_to' => :'context_to',
         :'expect' => :'expect',
         :'goal' => :'goal',
+        :'idempotency_key' => :'idempotency_key',
         :'managed_meta' => :'managed_meta',
         :'open_meta' => :'open_meta',
         :'open_meta_add' => :'open_meta_add',
@@ -145,6 +153,7 @@ module Temper::Generated
         :'persona' => :'String',
         :'rationale' => :'String',
         :'reasoning' => :'String',
+        :'body_append' => :'String',
         :'chunks_packed' => :'String',
         :'clear_goal' => :'Boolean',
         :'content' => :'String',
@@ -153,6 +162,7 @@ module Temper::Generated
         :'context_to' => :'String',
         :'expect' => :'ResourceExpect',
         :'goal' => :'String',
+        :'idempotency_key' => :'String',
         :'managed_meta' => :'ManagedMeta',
         :'open_meta' => :'Object',
         :'open_meta_add' => :'Object',
@@ -172,6 +182,7 @@ module Temper::Generated
         :'persona',
         :'rationale',
         :'reasoning',
+        :'body_append',
         :'chunks_packed',
         :'clear_goal',
         :'content',
@@ -180,6 +191,7 @@ module Temper::Generated
         :'context_to',
         :'expect',
         :'goal',
+        :'idempotency_key',
         :'managed_meta',
         :'open_meta',
         :'open_meta_add',
@@ -232,6 +244,10 @@ module Temper::Generated
         self.reasoning = attributes[:'reasoning']
       end
 
+      if attributes.key?(:'body_append')
+        self.body_append = attributes[:'body_append']
+      end
+
       if attributes.key?(:'chunks_packed')
         self.chunks_packed = attributes[:'chunks_packed']
       end
@@ -262,6 +278,10 @@ module Temper::Generated
 
       if attributes.key?(:'goal')
         self.goal = attributes[:'goal']
+      end
+
+      if attributes.key?(:'idempotency_key')
+        self.idempotency_key = attributes[:'idempotency_key']
       end
 
       if attributes.key?(:'managed_meta')
@@ -318,6 +338,7 @@ module Temper::Generated
           persona == o.persona &&
           rationale == o.rationale &&
           reasoning == o.reasoning &&
+          body_append == o.body_append &&
           chunks_packed == o.chunks_packed &&
           clear_goal == o.clear_goal &&
           content == o.content &&
@@ -326,6 +347,7 @@ module Temper::Generated
           context_to == o.context_to &&
           expect == o.expect &&
           goal == o.goal &&
+          idempotency_key == o.idempotency_key &&
           managed_meta == o.managed_meta &&
           open_meta == o.open_meta &&
           open_meta_add == o.open_meta_add &&
@@ -343,7 +365,7 @@ module Temper::Generated
     # Calculates hash code according to all attributes.
     # @return [Integer] Hash code
     def hash
-      [confidence, correlation_id, invocation_id, model, persona, rationale, reasoning, chunks_packed, clear_goal, content, content_block, content_hash, context_to, expect, goal, managed_meta, open_meta, open_meta_add, sources, title, type_to].hash
+      [confidence, correlation_id, invocation_id, model, persona, rationale, reasoning, body_append, chunks_packed, clear_goal, content, content_block, content_hash, context_to, expect, goal, idempotency_key, managed_meta, open_meta, open_meta_add, sources, title, type_to].hash
     end
 
     # Builds the object from hash

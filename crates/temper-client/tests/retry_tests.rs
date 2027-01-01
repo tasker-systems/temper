@@ -324,3 +324,35 @@ async fn patch_does_not_retry_a_plain_503() {
         .expect_err("a plain 503 write propagates without retrying");
     assert!(matches!(err, ClientError::Server { status: 503, .. }));
 }
+
+/// A keyed update is retried on a 5xx as a keyed create is: a repeat writes nothing. An unkeyed one
+/// is sent once.
+#[tokio::test]
+async fn an_update_is_retried_only_under_its_key() {
+    for (key, sends) in [(Some(uuid::Uuid::now_v7()), 3), (None, 1)] {
+        let server = MockServer::start().await;
+        Mock::given(method("PATCH"))
+            .respond_with(ResponseTemplate::new(502))
+            .expect(sends)
+            .mount(&server)
+            .await;
+        let client = temper_client::TemperClient::with_token(
+            &server.uri(),
+            None,
+            Surface::CliCloud,
+            "token".to_string(),
+            std::sync::Arc::new(temper_client::auth::MemoryTokenStore::empty()),
+        )
+        .expect("a client");
+        let request = temper_core::types::resource::ResourceUpdateRequest {
+            body_append: Some("more\n".to_string()),
+            idempotency_key: key,
+            ..Default::default()
+        };
+        client
+            .resources()
+            .update(uuid::Uuid::now_v7(), &request)
+            .await
+            .expect_err("the 502 surfaces");
+    }
+}

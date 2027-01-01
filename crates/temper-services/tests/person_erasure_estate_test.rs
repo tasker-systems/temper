@@ -7,10 +7,9 @@
 //! `erasure_service::execute_erasure`. Every witness below fails against the act before this
 //! migration: that act reached only `@me` contexts, emptied prose by hash, and left titles,
 //! properties, edge labels and the ledger. Witness W3 of the design (a charter in the estate) has
-//! no witness here: a charter's telos resource is homed in its own cogmap
-//! (`_project_cogmap_seeded`) and `kb_resource_homes` allows one home per resource, so no write
-//! path puts a charter in an estate context. The act's charter disposition is a guard for a state
-//! no write path produces.
+//! no witness here. A charter's telos resource is born homed in its own cogmap
+//! (`_project_cogmap_seeded`), but an update that moves it to a context re-homes it, so the act's
+//! charter disposition is reached: `body_append_test.rs` moves one and erases its owner.
 
 use sqlx::PgPool;
 use uuid::Uuid;

@@ -5,6 +5,7 @@
 //! read path); writes compose `temper_substrate::writes` and fire through the event ledger.
 
 pub mod artifact_ask_read;
+mod body_append;
 mod db_backend;
 mod precondition;
 pub mod query_read;

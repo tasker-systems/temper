@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT request_hash, body_token\n               FROM kb_body_append_keys\n              WHERE resource_id = $1 AND profile_id = $2 AND idempotency_key = $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "request_hash",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "body_token",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "a7a9b2b6c70a704acc2622780d8a21fe7e1b308606a3e75a6884817b2a589b76"
+}

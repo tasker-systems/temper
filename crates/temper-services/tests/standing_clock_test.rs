@@ -97,6 +97,7 @@ fn create_cmd(
             content_hash: None,
             chunks_packed: None,
             sources,
+            append: None,
             content_block: None,
         }),
         managed_meta: ManagedMeta::default(),

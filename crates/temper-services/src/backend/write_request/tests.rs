@@ -87,3 +87,61 @@ fn a_patch_with_content_and_its_addressing_passes() {
 fn a_meta_only_patch_passes() {
     assert!(check_update_request(&ResourceUpdateRequest::default()).is_ok());
 }
+
+fn append(text: &str) -> ResourceUpdateRequest {
+    ResourceUpdateRequest {
+        body_append: Some(text.to_owned()),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn an_append_may_carry_sources_and_a_key() {
+    let req = ResourceUpdateRequest {
+        sources: vec![ProvenanceSource::Resource(Uuid::now_v7())],
+        idempotency_key: Some(Uuid::now_v7()),
+        ..append("more\n")
+    };
+    assert!(check_update_request(&req).is_ok());
+}
+
+#[test]
+fn an_append_beside_a_body_or_a_block_is_refused() {
+    for req in [
+        ResourceUpdateRequest {
+            content: Some("all of it".to_owned()),
+            ..append("more")
+        },
+        ResourceUpdateRequest {
+            content_block: Some(Uuid::now_v7()),
+            ..append("more")
+        },
+        ResourceUpdateRequest {
+            chunks_packed: Some("packed".to_owned()),
+            ..append("more")
+        },
+        ResourceUpdateRequest {
+            content_hash: Some("hash".to_owned()),
+            ..append("more")
+        },
+    ] {
+        assert_eq!(refusal(check_update_request(&req)), APPEND_WITH_CONTENT);
+    }
+}
+
+#[test]
+fn a_blank_append_is_refused() {
+    for text in ["", " \n\t"] {
+        assert_eq!(refusal(check_update_request(&append(text))), BLANK_APPEND);
+    }
+}
+
+#[test]
+fn a_key_with_nothing_to_append_is_refused() {
+    let req = ResourceUpdateRequest {
+        content: Some("all of it".to_owned()),
+        idempotency_key: Some(Uuid::now_v7()),
+        ..Default::default()
+    };
+    assert_eq!(refusal(check_update_request(&req)), KEY_WITHOUT_APPEND);
+}

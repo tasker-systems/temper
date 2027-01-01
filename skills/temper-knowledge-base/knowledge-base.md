@@ -88,6 +88,10 @@ context is `update_resource`'s `context_to`.
 - **A content write replaces the whole body.** No tool edits one block's text in place, and
   `annotate_resource` never touches text. Re-read just before writing; for metadata alone use
   `update_resource_meta`. Once a resource has more than one block, name the `content_block`.
+- **To add at the end of a body, send `body_append`, not `content`.** The server adds the text to the
+  body as it stands then, so concurrent appends all land. Start the text with a blank line for a new
+  paragraph. Send an `idempotency_key` (one new UUID per append) to retry safely. The `body_token`
+  answered covers text you may not have read: re-read before replacing `content`.
 - **A move or a conversion keeps the resource.** `update_resource`'s `context_to` changes only its
   home; `type_to` changes only its doc type. The id, body and both meta tiers are kept. What each
   refuses:
@@ -128,7 +132,8 @@ context is `update_resource`'s `context_to`.
   comparable and there is no combined score. A hit names a resource; it carries no snippet.
 - **`segmented_ingest`:** `seq` starts at 1, since begin landed segment 0; `expected_blocks` counts
   segment 0; echo the `body_hash` verbatim — it is opaque. Re-appending a landed `seq` is a no-op.
-- **`sources` on `update_resource` needs `content`** — no body update, nothing to attribute.
+- **`sources` on `update_resource` needs `content` or `body_append`** — no body update, nothing to
+  attribute.
   `confidence` is required whenever any other authorship field is sent.
 - **The changes feed is a hint, not an invalidation guarantee.** It never announces an erasure, so
   re-read what you mirror and drop what is refused.

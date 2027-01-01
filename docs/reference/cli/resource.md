@@ -469,6 +469,8 @@ Body-source precedence, first match wins:
 
 1. `--body @<path>` — read the file; stdin is ignored entirely. 2. `--body -` — read stdin explicitly (blocks; errors on a TTY or empty input). 3. implicit stdin — read stdin only when it is a non-TTY with input *ready* and non-empty (the `cat new.md | temper resource update <ref>` case); an idle or empty pipe is "no body". 4. none of the above — the body is left unchanged; only frontmatter is PATCHed.
 
+`--body-append` takes the same `@<path>` and `-`, adds to the body instead of rewriting it, and never reads implicit stdin.
+
 FOOTGUN: implicit non-TTY stdin is a body rewrite. Do NOT run `update` inside a redirected loop (`while read n ref; do temper resource update "$ref" --title …; done < refs.txt`): every `update` inherits the loop's stdin (`refs.txt`) and rewrites the body with the leftover lines. For frontmatter-only edits (e.g. `--title`), invoke once per resource with stdin untouched; rewrite a body only via an explicit `cat file | temper resource update <ref>`.
 
 Usage: temper resource update [OPTIONS] <REF>
@@ -558,6 +560,12 @@ Options:
 
       --body <BODY>
           Body source, first match wins: `@<path>` reads a file (stdin ignored); `-` reads stdin explicitly (blocks; errors on a TTY or empty input); omit to auto-detect a *ready* non-TTY stdin pipe (an idle/empty pipe = no body). WARNING: implicit stdin is a body rewrite — never run this inside a `while read … done < file` loop (each call inherits the redirected file as its body); for frontmatter-only edits leave stdin untouched
+
+      --body-append <SOURCE>
+          Add text at the end of the body without reading or resending the body: `@<path>` reads a file, `-` reads stdin. The server adds it to the body as it stands when the write lands, so two appends at once both land. A line break goes in between when the body does not end in one; start the text with a blank line to begin a new paragraph. Piped stdin is ignored unless this is `-`. Refused while the body is still uploading, on a body saved before its exact text was kept (save it once with `--body`), and when it would leave a body of headings alone
+
+      --idempotency-key <UUID>
+          Make a retried --body-append safe: mint one UUID per append, before the first attempt, and send it on every retry. The same command sent again with its key writes nothing; a different one under a used key is refused. Omitted: a retry after a lost answer may append twice. Keys are never removed while the resource exists; after its block history or a field of it is scrubbed, any repeat is refused
 
       --sources <SOURCES>
           Provenance sources this body was distilled from — comma-separated resource refs (UUID or decorated) or http(s) URLs. Each becomes a block-provenance record on the addressed block. Requires a body update
