@@ -59,19 +59,20 @@ use temper_substrate::writes::{release_blob_bytes, resolve_emitter};
 use temper_workflow::operations::Surface;
 
 use crate::auth::SystemAdmin;
-use crate::error::{ApiError, ApiResult};
+use crate::error::{ApiError, ApiResult, LOCK_NOT_AVAILABLE};
 use crate::services::erasure_fence_service::{
     classify_blob_outcome, content_hash_of_pathname, BlobOutcomeClass, BLOB_TARGET,
 };
 use crate::services::erasure_service::BlobStrikeOutcome;
 use crate::services::workflow_job_service;
 
-/// How many times one act re-runs after a retryable failure (a deadlock or a raced edge fold)
-/// before it answers `Internal`. Two retries, three attempts: the byte-delete fence's bound for
-/// the same deadlock class (`erasure_fence_service::drain`). The act is one statement and one
-/// transaction, so a failed attempt commits nothing and each retry is a fresh statement against
-/// the post-conflict state.
-pub(super) const MAX_ACT_RETRIES: u32 = 2;
+/// How many times one act re-runs after a retryable failure ([`is_retryable_act_error`]) before it
+/// answers `Internal`. Five retries, six attempts: several erasures sharing addresses at one moment
+/// can each lose more than one race. The act gives up on open writes after 4 s an attempt
+/// (migration `20261231000100`), so a resource's six attempts spend at most about 24 s of a 60 s request on that wait.
+/// The act is one statement and one transaction, so a failed attempt commits nothing and each retry
+/// is a fresh statement against the post-conflict state.
+pub(super) const MAX_ACT_RETRIES: u32 = 5;
 
 /// The one refusal detail today: a charter resource's erasure is map-grain, filed as its own task
 /// (01a0e960-0ca2-7f42-b33e-1ed19b024e6b). Fixed text, because the refusal event is an admin
@@ -635,8 +636,8 @@ pub(super) fn listed_refusal(
 }
 
 /// Whether a failed call into `resource_erasure_execute` is one a fresh attempt can succeed at: a
-/// deadlock, a raced edge fold, a remote source that gained or lost a citer, or a collision on the
-/// redaction rows. The person act runs this act once per estate resource and retries on the same
+/// deadlock, a raced edge fold, a remote source that gained or lost a citer, open writes still
+/// citing a source the act was to delete, or a collision on the redaction rows. The person act runs this act once per estate resource and retries on the same
 /// classification (person-erasure design D8).
 pub(super) fn is_retryable_act_error(err: &sqlx::Error) -> bool {
     matches!(classify_act_error(err), ActFailure::Retryable)
@@ -654,11 +655,13 @@ fn classify_act_error(err: &sqlx::Error) -> ActFailure {
 /// The pure classifier over a database error's SQLSTATE and message. The literals it matches
 /// are the act's own raises (migration 20260929040730) and `blob_delete`'s already-struck raise
 /// (20260906000010), all SQLSTATE `P0001`; each `%` in them is an id, so each arm matches a
-/// stable prefix and suffix. A deadlock is matched by its SQLSTATE alone.
+/// stable prefix and suffix. A deadlock, and the act's own limit on waiting for open writes, are
+/// matched by SQLSTATE alone.
 /// `p_resource is required` and `p_request_ref is required` are `Other`: the service always
 /// supplies both, so either raise is a bug here, not a state of the resource.
 fn classify_act_failure(code: Option<&str>, message: &str) -> ActFailure {
     if code == Some(DEADLOCK_DETECTED)
+        || code == Some(LOCK_NOT_AVAILABLE)
         || (code == Some(UNIQUE_VIOLATION) && message.contains(REDACTIONS_KEY))
     {
         return ActFailure::Retryable;
@@ -1321,6 +1324,18 @@ mod classifier_tests {
     fn a_deadlock_is_retryable_whatever_its_message() {
         assert_eq!(
             classify_act_failure(Some("40P01"), "deadlock detected"),
+            ActFailure::Retryable
+        );
+    }
+
+    // The act stops waiting for open writes after its limit (20261231000100).
+    #[test]
+    fn a_wait_past_the_acts_limit_is_retryable() {
+        assert_eq!(
+            classify_act_failure(
+                Some("55P03"),
+                "resource_erasure_execute: open writes still cite addresses to delete"
+            ),
             ActFailure::Retryable
         );
     }
