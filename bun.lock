@@ -37,7 +37,7 @@
       "version": "0.6.8",
       "dependencies": {
         "@fontsource-variable/inter": "^6.0.1",
-        "@fontsource-variable/jetbrains-mono": "^5.3.1",
+        "@fontsource-variable/jetbrains-mono": "^6.0.1",
         "@fontsource-variable/source-serif-4": "^6.0.2",
         "@opentelemetry/api": "^1.10.0",
         "@tasker-systems/temper-design": "file:../temper-design",
@@ -179,7 +179,7 @@
 
     "@fontsource-variable/inter": ["@fontsource-variable/inter@6.0.1", "", {}, "sha512-VFakf7imBMTVCdtuReS2pq/Bg7oD+aN6iEl50LgA9Xtw8+IiI94JDRfTNhzbtSrOB5a30GddSB0xLOxqvaa8Hw=="],
 
-    "@fontsource-variable/jetbrains-mono": ["@fontsource-variable/jetbrains-mono@5.3.1", "", {}, "sha512-vMT6GZLekHGSS+WxmiIcIiA7rStudDPKVMNezDVonS/8cVB12vyF0bhGAHWWBJuTq4c8VYf36/N+eMLhlPsQBg=="],
+    "@fontsource-variable/jetbrains-mono": ["@fontsource-variable/jetbrains-mono@6.0.1", "", {}, "sha512-pEUszzkFWBr/FrxImOcZTdfCiTFD1iZZzgQUfz78UpTJdCBpvJvixxseHjzBzlwPRW31JtKlJ8xT7jCurnUqOg=="],
 
     "@fontsource-variable/source-serif-4": ["@fontsource-variable/source-serif-4@6.0.2", "", {}, "sha512-5sg7AUyv+h+nOM1vFmr1v/lq0Ud/8oAImPRlL1qVR3TclKjmrzzVEszwJE5h8dxaBdupsZ21+2ZoQLvtdOvbnA=="],
 
